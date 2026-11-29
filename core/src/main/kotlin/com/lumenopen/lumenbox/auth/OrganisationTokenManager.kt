@@ -167,6 +167,7 @@ class OrganisationTokenManager(
         val storedRefreshToken = store.readRefreshToken(connectionId)
             ?: throw OrganisationAuthException("missing_refresh_token", "缺少设备刷新凭据，请重新登录")
         val storedRtHash = sha256Hex(storedRefreshToken)
+        // Below this point `presentedToken` is the token the request carries, which a `409` may change.
 
         val currentMem = memoryTokens[connectionId]
         if (currentMem != null && clockMillis() + proactiveRefreshSkewMillis < currentMem.expiresAtEpochMillis) {
@@ -175,73 +176,103 @@ class OrganisationTokenManager(
             }
         }
 
-        // Reuse the persisted Idempotency-Key if an earlier attempt for this exact refreshToken crashed/dropped!
-        val existingAttempt = readPendingAttempt(connectionId)
-        val idempotencyKey = if (existingAttempt != null && existingAttempt.refreshTokenSha256Hex == storedRtHash) {
-            existingAttempt.idempotencyKey
-        } else {
-            UUID.randomUUID().toString().also { freshKey ->
-                writePendingAttempt(connectionId, PendingRefreshAttempt(storedRtHash, freshKey))
+        // One presentation of the stored refresh token; a `409 refresh-superseded` may ask for another.
+        var presentedToken = storedRefreshToken
+        var presentations = 0
+        while (true) {
+            presentations++
+            val presentedRtHash = sha256Hex(presentedToken)
+            // Reuse the persisted Idempotency-Key if an earlier attempt for this exact refreshToken crashed/dropped!
+            val existingAttempt = readPendingAttempt(connectionId)
+            val idempotencyKey = if (existingAttempt != null && existingAttempt.refreshTokenSha256Hex == presentedRtHash) {
+                existingAttempt.idempotencyKey
+            } else {
+                UUID.randomUUID().toString().also { freshKey ->
+                    writePendingAttempt(connectionId, PendingRefreshAttempt(presentedRtHash, freshKey))
+                }
             }
-        }
 
-        val reqBody = LumenBoxJson.default.encodeToString(
-            RefreshRequestPayload.serializer(),
-            RefreshRequestPayload(refreshToken = storedRefreshToken),
-        ).toByteArray(StandardCharsets.UTF_8)
+            val reqBody = LumenBoxJson.default.encodeToString(
+                RefreshRequestPayload.serializer(),
+                RefreshRequestPayload(refreshToken = presentedToken),
+            ).toByteArray(StandardCharsets.UTF_8)
 
-        val response = kotlinx.coroutines.runBlocking {
-            refreshRoundTrip(
-                connection.serverOriginOrRelayUrl,
-                TransportRequest(
-                    method = "POST",
-                    path = "/api/v1/auth/refresh",
-                    headers = mapOf(
-                        "Content-Type" to "application/json",
-                        "Accept" to "application/json",
-                        "Idempotency-Key" to idempotencyKey,
+            val response = kotlinx.coroutines.runBlocking {
+                refreshRoundTrip(
+                    connection.serverOriginOrRelayUrl,
+                    TransportRequest(
+                        method = "POST",
+                        path = "/api/v1/auth/refresh",
+                        headers = mapOf(
+                            "Content-Type" to "application/json",
+                            "Accept" to "application/json",
+                            "Idempotency-Key" to idempotencyKey,
+                        ),
+                        body = reqBody,
+                        idempotencyKey = idempotencyKey,
                     ),
-                    body = reqBody,
-                    idempotencyKey = idempotencyKey,
-                ),
+                )
+            }
+
+            if (response.statusCode == 409) {
+                val env = decodeErrorEnvelopeOrNull(response.body)
+                if (env != null && env.code == "refresh-superseded") {
+                    // Spent under some other key, by a process that then could not keep the pair; nothing
+                    // ended. The newer token is where this device keeps its tokens when it was kept at
+                    // all; when it was not, the device signs in again (`docs/110 §4.4`).
+                    val newest = store.readRefreshToken(connectionId)
+                    if (presentations < 3 && newest != null && newest != presentedToken) {
+                        presentedToken = newest
+                        continue
+                    }
+                    clearCredentials(connectionId)
+                    throw ApiEnvelopeException(409, env)
+                }
+                // Any other 409 is a refusal like the rest.
+            }
+            if (response.statusCode == 401) {
+                val env = decodeErrorEnvelopeOrNull(response.body)
+                if (env != null && env.isAccessRemoved) {
+                    wipeOnAccessRemoved(connectionId)
+                    throw ApiEnvelopeException(401, env)
+                }
+                if (env != null) {
+                    throw ApiEnvelopeException(401, env)
+                }
+                throw OrganisationAuthException("refresh_unauthorized", "刷新设备令牌被拒绝（HTTP 401）")
+            }
+            if (response.statusCode !in 200..299) {
+                val env = decodeErrorEnvelopeOrNull(response.body)
+                if (env != null) throw ApiEnvelopeException(response.statusCode, env)
+                throw OrganisationAuthException("refresh_failed", "刷新设备令牌失败（HTTP ${response.statusCode}）")
+            }
+
+            val obj = LumenBoxJson.default.parseToJsonElement(String(response.body, StandardCharsets.UTF_8)).jsonObject
+            val nextAccessToken = obj["accessToken"]?.jsonPrimitive?.contentOrNull
+                ?: throw OrganisationAuthException("invalid_refresh_response", "刷新响应缺少 accessToken")
+            val nextRefreshToken = obj["refreshToken"]?.jsonPrimitive?.contentOrNull
+                ?: throw OrganisationAuthException("invalid_refresh_response", "刷新响应缺少 refreshToken")
+            val expiresIn = obj["expiresInSeconds"]?.jsonPrimitive?.longOrNull
+                ?: obj["expiresIn"]?.jsonPrimitive?.longOrNull
+                ?: DEFAULT_ACCESS_TOKEN_TTL_SECONDS
+
+            store.saveRefreshToken(connectionId, nextRefreshToken)
+            clearPendingAttempt(connectionId)
+            val nextRtHash = sha256Hex(nextRefreshToken)
+            memoryTokens[connectionId] = InMemoryAccessToken(
+                value = nextAccessToken,
+                expiresAtEpochMillis = clockMillis() + expiresIn.coerceAtLeast(1L) * 1_000L,
+                issuedForRefreshTokenSha256Hex = nextRtHash,
             )
+            return nextAccessToken
         }
+    }
 
-        if (response.statusCode == 401) {
-            val env = decodeErrorEnvelopeOrNull(response.body)
-            if (env != null && env.isAccessRemoved) {
-                wipeOnAccessRemoved(connectionId)
-                throw ApiEnvelopeException(401, env)
-            }
-            if (env != null) {
-                throw ApiEnvelopeException(401, env)
-            }
-            throw OrganisationAuthException("refresh_unauthorized", "刷新设备令牌被拒绝（HTTP 401）")
-        }
-        if (response.statusCode !in 200..299) {
-            val env = decodeErrorEnvelopeOrNull(response.body)
-            if (env != null) throw ApiEnvelopeException(response.statusCode, env)
-            throw OrganisationAuthException("refresh_failed", "刷新设备令牌失败（HTTP ${response.statusCode}）")
-        }
-
-        val obj = LumenBoxJson.default.parseToJsonElement(String(response.body, StandardCharsets.UTF_8)).jsonObject
-        val nextAccessToken = obj["accessToken"]?.jsonPrimitive?.contentOrNull
-            ?: throw OrganisationAuthException("invalid_refresh_response", "刷新响应缺少 accessToken")
-        val nextRefreshToken = obj["refreshToken"]?.jsonPrimitive?.contentOrNull
-            ?: throw OrganisationAuthException("invalid_refresh_response", "刷新响应缺少 refreshToken")
-        val expiresIn = obj["expiresInSeconds"]?.jsonPrimitive?.longOrNull
-            ?: obj["expiresIn"]?.jsonPrimitive?.longOrNull
-            ?: DEFAULT_ACCESS_TOKEN_TTL_SECONDS
-
-        store.saveRefreshToken(connectionId, nextRefreshToken)
+    /** What is left of a device's sign-in when its refresh token can no longer be presented: nothing. */
+    private fun clearCredentials(connectionId: String) {
+        memoryTokens.remove(connectionId)
+        vault.write("conn.$connectionId", "refreshToken", ByteArray(0))
         clearPendingAttempt(connectionId)
-        val nextRtHash = sha256Hex(nextRefreshToken)
-        memoryTokens[connectionId] = InMemoryAccessToken(
-            value = nextAccessToken,
-            expiresAtEpochMillis = clockMillis() + expiresIn.coerceAtLeast(1L) * 1_000L,
-            issuedForRefreshTokenSha256Hex = nextRtHash,
-        )
-        return nextAccessToken
     }
 
     private suspend fun executeOnce(

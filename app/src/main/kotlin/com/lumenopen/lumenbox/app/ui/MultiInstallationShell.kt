@@ -56,7 +56,6 @@ import com.lumenopen.lumenbox.conversation.LightManagementCoordinator
 import com.lumenopen.lumenbox.conversation.ConversationHapticMoment
 import com.lumenopen.lumenbox.conversation.ConversationHapticTriggerDetector
 import com.lumenopen.lumenbox.conversation.HapticObservationSnapshot
-import com.lumenopen.lumenbox.conversation.LiveSseConnector
 import com.lumenopen.lumenbox.desktop.DesktopBinaryStreamOpener
 import com.lumenopen.lumenbox.desktop.ReadOnlyDesktopSessionCoordinator
 import com.lumenopen.lumenbox.inbox.NeedsYouInboxCoordinator
@@ -397,9 +396,7 @@ fun MultiInstallationShell(
                                     store = store,
                                     transportProvider = { personalCoordinator.activeApiTransport() },
                                     sseConnectorProvider = {
-                                        personalCoordinator.activeRelayMux()?.let {
-                                            LiveSseConnector.overRelayMux { personalCoordinator.activeRelayMux() }
-                                        }
+                                        personalCoordinator.activeRelayMux()?.let { personalCoordinator.sseConnector() }
                                     },
                                 )
                             }

@@ -43,6 +43,7 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import java.io.File
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.time.Instant
@@ -180,6 +181,8 @@ class PersonalPairingAndShellTest {
             val coordinator = PersonalMacSessionCoordinator(
                 store = store,
                 connector = connector,
+                vault = sharedVault,
+                lockDirectory = File(tmpDir, "locks"),
                 clock = { now },
             )
 
@@ -253,7 +256,13 @@ class PersonalPairingAndShellTest {
             // 6. Cold-restart persistence: re-opening InstallationStore + Coordinator restores connections & HostSleeping banner
             coordinator.closeActiveSession()
             val reloadedStore = InstallationStore(sharedVault, tmpDir)
-            val reloadedCoordinator = PersonalMacSessionCoordinator(reloadedStore, connector, clock = { now })
+            val reloadedCoordinator = PersonalMacSessionCoordinator(
+                reloadedStore,
+                connector,
+                vault = sharedVault,
+                lockDirectory = File(tmpDir, "locks"),
+                clock = { now },
+            )
             val restoredState = reloadedCoordinator.state.value
             assertTrue(restoredState is PersonalMacSessionState.HostSleeping)
             assertEquals(sleepAt, (restoredState as PersonalMacSessionState.HostSleeping).lastSeenAt)

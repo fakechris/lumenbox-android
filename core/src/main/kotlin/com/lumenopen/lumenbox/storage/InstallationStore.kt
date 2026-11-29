@@ -197,8 +197,9 @@ class InstallationStore(
         vault.write("conn.$connectionId", "refreshToken", refreshToken.toByteArray(StandardCharsets.UTF_8))
     }
 
+    /** The device's refresh token, or null when it has none: an emptied entry is none. */
     fun readRefreshToken(connectionId: String): String? =
-        vault.read("conn.$connectionId", "refreshToken")?.toString(StandardCharsets.UTF_8)
+        vault.read("conn.$connectionId", "refreshToken")?.toString(StandardCharsets.UTF_8)?.takeIf { it.isNotEmpty() }
 
     fun getOrCreatePushInstallationDeviceId(): String = synchronized(lock) {
         val existing = vault.read("push.gateway", "deviceId")?.toString(StandardCharsets.UTF_8)

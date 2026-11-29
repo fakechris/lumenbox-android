@@ -1,23 +1,30 @@
 package com.lumenopen.lumenbox.session
 
+import com.lumenopen.lumenbox.auth.OrganisationTokenManager
+import com.lumenopen.lumenbox.contract.ApiEnvelopeException
 import com.lumenopen.lumenbox.contract.InboxDecisionItem
 import com.lumenopen.lumenbox.contract.LumenBoxJson
+import com.lumenopen.lumenbox.conversation.LiveSseConnector
 import com.lumenopen.lumenbox.inbox.InboxCache
 import com.lumenopen.lumenbox.relay.ConnectedPhoneSession
 import com.lumenopen.lumenbox.relay.HostSleepingInfo
 import com.lumenopen.lumenbox.relay.NoiseRelayException
 import com.lumenopen.lumenbox.relay.ParsedPairingOffer
 import com.lumenopen.lumenbox.relay.TransportPathMode
+import com.lumenopen.lumenbox.relay.VirtualHttpRequest
 import com.lumenopen.lumenbox.relay.WebSocketRelayConnector
 import com.lumenopen.lumenbox.relay.X25519Keypair
 import com.lumenopen.lumenbox.storage.InstallationConnection
 import com.lumenopen.lumenbox.storage.InstallationPresence
 import com.lumenopen.lumenbox.storage.InstallationStore
 import com.lumenopen.lumenbox.storage.PersonalInstallationAlreadyExistsException
+import com.lumenopen.lumenbox.storage.KeyStoreVault
 import com.lumenopen.lumenbox.storage.PersonalMacPairingMetadata
+import com.lumenopen.lumenbox.security.StepUpSigner
 import com.lumenopen.lumenbox.transport.ApiTransport
 import com.lumenopen.lumenbox.transport.EncryptedRelayTransport
 import com.lumenopen.lumenbox.transport.TransportRequest
+import com.lumenopen.lumenbox.transport.TransportResponse
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -28,6 +35,7 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import java.io.File
 import java.nio.charset.StandardCharsets
 import java.time.Instant
 import java.util.Base64
@@ -90,11 +98,21 @@ sealed interface PersonalMacSessionState {
 /**
  * Coordinates Personal Mac `#fragment` QR pairing (`Noise_NK`), persistent `Noise_IK` sessions,
  * `host_sleeping` banner transitions, offline cache snapshots, and paired-device management (`INV-2254`).
+ *
+ * Pairing is the sign-in (`docs/110 §3.2.1`, INV-2345): the token pair the pairing answers is this
+ * device's credential for the Mac, kept as an organisation's is — the access token in memory only,
+ * the refresh token in the installation's own vault namespace, rotated under the cross-process lock —
+ * and every `/api/v1` request and stream of the sessions that follow carries it as a bearer. A
+ * refresh goes through the session itself: away from home, the Mac is reachable no other way.
  */
 class PersonalMacSessionCoordinator(
     private val store: InstallationStore,
     private val connector: WebSocketRelayConnector,
+    private val vault: KeyStoreVault,
+    private val lockDirectory: File,
+    private val stepUpSigner: StepUpSigner? = null,
     private val clock: () -> Instant = { Instant.now() },
+    clockMillis: () -> Long = { System.currentTimeMillis() },
 ) {
     companion object {
         const val PERSONAL_INSTALLATION_ID = "personal-mac"
@@ -107,6 +125,15 @@ class PersonalMacSessionCoordinator(
     private val b64Encoder = Base64.getUrlEncoder().withoutPadding()
     private val b64Decoder = Base64.getUrlDecoder()
     private val sessionLock = Any()
+
+    /** The paired Mac's device credentials (`docs/110 §3.2.1`), with their refresh carried by the relay session. */
+    private val tokenManager = OrganisationTokenManager(
+        store = store,
+        vault = vault,
+        lockDirectory = lockDirectory,
+        refreshRoundTrip = { _, request -> relayRoundTrip(request) },
+        clockMillis = clockMillis,
+    )
 
     @Volatile
     private var activeSession: ConnectedPhoneSession? = null
@@ -173,12 +200,16 @@ class PersonalMacSessionCoordinator(
 
         _state.value = PersonalMacSessionState.Pairing(displayName)
         val deviceKeypair = X25519Keypair.generate()
+        // The step-up key goes with the pairing, so the device the Mac signs in can be asked for a proof.
+        val stepUpSpki = runCatching { stepUpSigner?.publicKeySpki() }.getOrNull()
         val pairResult = try {
             connector.pairPhoneWithOffer(
                 offer = offer,
                 deviceKeypair = deviceKeypair,
                 deviceName = deviceName,
                 platform = "android",
+                stepUpKeyId = stepUpSpki?.let { stepUpSigner?.keyId },
+                stepUpPublicKey = stepUpSpki?.let { b64Encoder.encodeToString(it) },
             )
         } catch (err: Throwable) {
             _state.value = PersonalMacSessionState.Unpaired
@@ -205,6 +236,15 @@ class PersonalMacSessionCoordinator(
         store.addConnection(connection)
         store.savePersonalDeviceKeypair(connection.id, deviceKeypair)
         store.selectActiveInstallation(connection.id)
+        // The pairing answer's token pair is the device's credential; a server before INV-2327 sends none.
+        pairResult.tokens?.let { tokens ->
+            tokenManager.seedAuthenticatedSession(
+                connectionId = connection.id,
+                accessToken = tokens.accessToken,
+                expiresInSeconds = tokens.expiresInSeconds.toLong(),
+                refreshToken = tokens.refreshToken,
+            )
+        }
 
         return reconnect()
     }
@@ -288,13 +328,68 @@ class PersonalMacSessionCoordinator(
         }
     }
 
+    /**
+     * The active session as an [ApiTransport]: with the device's bearer on every request, refreshed
+     * through the session when it stops working and retried once (`OrganisationTokenManager`, the
+     * organisation's rules), and the installation wiped when the Mac ends this device. A server that
+     * signed nothing in at the pairing is talked to without one, as before.
+     */
     fun activeApiTransport(): ApiTransport? {
-        val mux = activeSession?.mux ?: return null
-        return EncryptedRelayTransport.overMux(mux)
+        val mux = activeRelayMux() ?: return null
+        val personal = store.findPersonalInstallation() ?: return null
+        if (!hasCredentials(personal.id)) return EncryptedRelayTransport.overMux(mux)
+        val authenticated = tokenManager.createAuthenticatedTransport(personal.id) { _, request, headers ->
+            relayRoundTrip(request, headers)
+        }
+        return ApiTransport { request ->
+            try {
+                authenticated.send(request)
+            } catch (err: ApiEnvelopeException) {
+                // The token manager wiped the installation; the session it was for goes too.
+                if (err.envelope.isAccessRemoved) onAccessRemoved()
+                throw err
+            }
+        }
     }
+
+    /** The `events` and conversation streams of the session, opened with the device's bearer as the requests are. */
+    fun sseConnector(): LiveSseConnector = LiveSseConnector.overRelayMux(
+        muxProvider = ::activeRelayMux,
+        authorization = { accessTokenForStreams() },
+    )
 
     /** Exposes the active authenticated [com.lumenopen.lumenbox.relay.RelayMux] for multiplexed streams. */
     fun activeRelayMux(): com.lumenopen.lumenbox.relay.RelayMux? = activeSession?.mux
+
+    private suspend fun accessTokenForStreams(): String? {
+        val personal = store.findPersonalInstallation() ?: return null
+        if (!hasCredentials(personal.id)) return null
+        return tokenManager.validAccessToken(personal.id)
+    }
+
+    private fun hasCredentials(connectionId: String): Boolean = store.readRefreshToken(connectionId) != null
+
+    /** One `/api/v1` call over the live session, as the phone relay carries it (`src/web/phone-relay.ts`). */
+    private suspend fun relayRoundTrip(
+        request: TransportRequest,
+        headers: Map<String, String> = request.headers,
+    ): TransportResponse {
+        val mux = activeRelayMux()
+            ?: throw NoiseRelayException("relay_offline", "The Mac's relay session is not connected")
+        val merged = LinkedHashMap<String, String>(headers)
+        request.idempotencyKey?.let { merged["Idempotency-Key"] = it }
+        val response = mux.request(
+            VirtualHttpRequest(method = request.method, path = request.path, headers = merged, body = request.body),
+        )
+        return TransportResponse(statusCode = response.status, headers = response.headers, body = response.body)
+    }
+
+    /** `401 access-removed`: the Mac ended this device. Nothing of the pairing is left to reconnect with. */
+    private fun onAccessRemoved() {
+        tokenManager.clearMemoryToken(PERSONAL_INSTALLATION_ID)
+        closeActiveSession()
+        _state.value = PersonalMacSessionState.Unpaired
+    }
 
     /** Saves the latest `Needs you` items into the encrypted offline cache and updates the top-level count. */
     fun cacheInboxItems(items: List<InboxDecisionItem>) {
@@ -373,6 +468,7 @@ class PersonalMacSessionCoordinator(
     /** Removes the Personal Mac pairing locally, wiping its keystore vault entries and encrypted cache. */
     fun unpairLocalMac() {
         closeActiveSession()
+        tokenManager.clearMemoryToken(PERSONAL_INSTALLATION_ID)
         val personal = store.findPersonalInstallation()
         if (personal != null) {
             store.wipeConnection(personal.id)

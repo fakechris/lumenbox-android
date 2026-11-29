@@ -133,7 +133,8 @@ class SseFrameParser(
  * Dual-transport SSE stream connector (`docs/106 §4.2`, `docs/110 §2, §3.2`):
  * - Opens `GET /api/v1/events` (`StreamTarget.EVENTS`) or `GET /api/v1/conversations/{id}/stream`
  *   (`StreamTarget.CONVERSATION_STREAM`).
- * - Runs identically over `RelayMux.openStream(...)` in Personal Mac mode and authenticated
+ * - Runs identically over `RelayMux.openStream(...)` in Personal Mac mode (with the device's bearer:
+ *   the relay is a transport, not a credential, `docs/110 §3.2.1`) and authenticated
  *   `HttpURLConnection` streaming in Organisation HTTPS mode (enforcing `401 access-removed` wipe).
  */
 fun interface LiveSseConnector {
@@ -144,17 +145,33 @@ fun interface LiveSseConnector {
     ): Flow<SseFrame>
 
     companion object {
-        fun overRelayMux(muxProvider: () -> RelayMux?): LiveSseConnector = LiveSseConnector { target, path, lastEventId ->
+        /**
+         * @param authorization the device's access token for the stream's request, as every request of the
+         * session carries one (`docs/110 §3.2.1`); null leaves the stream without one.
+         */
+        fun overRelayMux(
+            authorization: (suspend () -> String?)? = null,
+            muxProvider: () -> RelayMux?,
+        ): LiveSseConnector = LiveSseConnector { target, path, lastEventId ->
             callbackFlow {
                 val mux = muxProvider()
                     ?: run {
                         close(IllegalStateException("Personal Mac relay session is not connected"))
                         return@callbackFlow
                     }
+                val token = try {
+                    authorization?.invoke()
+                } catch (err: Throwable) {
+                    close(err)
+                    return@callbackFlow
+                }
                 val headers = LinkedHashMap<String, String>().apply {
                     put("Accept", "text/event-stream")
                     if (!lastEventId.isNullOrBlank()) {
                         put("Last-Event-ID", lastEventId)
+                    }
+                    if (token != null) {
+                        put("Authorization", "Bearer $token")
                     }
                 }
                 val stream = try {
