@@ -164,9 +164,9 @@ class PersonalRelayCredentialsTest {
         try {
             // The stream is a socket to the server for one request: the HTTP/1.1 answer comes off it,
             // and only the body is events.
-            val frames: List<SseFrame> = coordinator.sseConnector()
-                .openSseStream(StreamTarget.EVENTS, "/api/v1/events", "6")
-                .toList()
+            val frames: List<SseFrame> = kotlinx.coroutines.runBlocking {
+                coordinator.sseConnector().openSseStream(StreamTarget.EVENTS, "/api/v1/events", "6").toList()
+            }
             assertEquals(listOf(SseFrame(id = "7", event = "change", data = """{"seq":7}""")), frames)
             val open = fixture.host.streamOpens.single()
             assertEquals(StreamTarget.EVENTS, open.target)
@@ -272,7 +272,8 @@ class PersonalRelayCredentialsTest {
         val (fixture, coordinator) = paired()
         try {
             fixture.host.accessExpired = true
-            val frames = coordinator.sseConnector().openSseStream(StreamTarget.EVENTS, "/api/v1/events", "6").toList()
+            // Real time: the stream's answer comes off another thread, which a test scheduler's clock outruns.
+            val frames = kotlinx.coroutines.runBlocking { coordinator.sseConnector().openSseStream(StreamTarget.EVENTS, "/api/v1/events", "6").toList() }
             assertEquals(listOf(SseFrame(id = "7", event = "change", data = """{"seq":7}""")), frames)
             val opens = fixture.host.streamOpens
             assertEquals(listOf("Bearer lbxd_1", "Bearer lbxd_2"), opens.map { authorization(it.headers) })
