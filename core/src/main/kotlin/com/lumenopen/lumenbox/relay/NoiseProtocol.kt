@@ -141,6 +141,12 @@ class NoiseCipherState(keyBytes: ByteArray? = null) {
         nonceCounter = nonce
     }
 
+    /**
+     * The same key at the same nonce: a counterpart state for the other side of a session in tests
+     * (the host's receive is the phone's send), where the handshake gives one side's session only.
+     */
+    internal fun copy(): NoiseCipherState = NoiseCipherState(key?.encoded).also { it.nonceCounter = nonceCounter }
+
     private fun nextNonceBytes(counter: Long): ByteArray {
         if (java.lang.Long.compareUnsigned(counter, -2L) > 0) {
             throw NoiseRelayException("nonce_exhausted", "Noise cipher nonce exhausted")

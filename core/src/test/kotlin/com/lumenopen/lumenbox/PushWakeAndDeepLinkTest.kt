@@ -1,8 +1,10 @@
 package com.lumenopen.lumenbox
 
 import com.lumenopen.lumenbox.contract.LumenBoxJson
-import com.lumenopen.lumenbox.generated.models.GeneratedDevicePushConfigRequest
-import com.lumenopen.lumenbox.generated.models.GeneratedDevicePushPreferences
+import com.lumenopen.lumenbox.generated.models.DevicePush
+import com.lumenopen.lumenbox.generated.models.DevicePushRemoved
+import com.lumenopen.lumenbox.generated.models.DevicePushRequest
+import kotlinx.serialization.json.jsonObject
 import com.lumenopen.lumenbox.push.ConnectionPushPreferences
 import com.lumenopen.lumenbox.push.DevicePushSyncCoordinator
 import com.lumenopen.lumenbox.push.DisplayedNotification
@@ -89,22 +91,26 @@ class PushWakeAndDeepLinkTest {
                 )
             }
 
-            val hostPutRequests = mutableListOf<GeneratedDevicePushConfigRequest>()
+            val hostPutRequests = mutableListOf<DevicePushRequest>()
+            val hostPutBodies = mutableListOf<String>()
             var hostDeleteCount = 0
 
             val hostTransport = ApiTransport { req ->
                 when {
                     req.method == "PUT" && req.path == "/api/v1/devices/self/push" -> {
-                        val parsed = LumenBoxJson.default.decodeFromString(
-                            GeneratedDevicePushConfigRequest.serializer(),
-                            String(req.body!!, StandardCharsets.UTF_8),
+                        val body = String(req.body!!, StandardCharsets.UTF_8)
+                        hostPutBodies.add(body)
+                        hostPutRequests.add(LumenBoxJson.default.decodeFromString(DevicePushRequest.serializer(), body))
+                        // `DevicePush { deviceId, connId, level, updatedAt, quietFrom?, quietUntil?, timeZone? }`
+                        TransportResponse(
+                            200,
+                            emptyMap(),
+                            """{"deviceId":"dev_1","connId":"c_org_cn_88","level":"needs-you","quietFrom":"23:00","quietUntil":"08:00","timeZone":"Asia/Shanghai","updatedAt":"2026-11-28T10:00:00Z"}""".toByteArray(StandardCharsets.UTF_8),
                         )
-                        hostPutRequests.add(parsed)
-                        TransportResponse(200, emptyMap(), """{"ok":true,"durableSeq":77}""".toByteArray(StandardCharsets.UTF_8))
                     }
                     req.method == "DELETE" && req.path == "/api/v1/devices/self/push" -> {
                         hostDeleteCount++
-                        TransportResponse(200, emptyMap(), """{"ok":true,"durableSeq":78}""".toByteArray(StandardCharsets.UTF_8))
+                        TransportResponse(200, emptyMap(), """{"deviceId":"dev_1","removed":true}""".toByteArray(StandardCharsets.UTF_8))
                     }
                     else -> TransportResponse(404, emptyMap(), ByteArray(0))
                 }
@@ -147,9 +153,16 @@ class PushWakeAndDeepLinkTest {
             val putWire = hostPutRequests[0]
             assertEquals(issuedToken, putWire.pushToken)
             assertEquals("c_org_cn_88", putWire.connId)
-            assertEquals("huawei_hms", putWire.channel)
-            assertEquals(GeneratedDevicePushPreferences.Level.NEEDS_MINUS_YOU_MINUS_ONLY, putWire.preferences.level)
-            assertEquals("Asia/Shanghai", putWire.preferences.quietHours?.timezone)
+            // The server's words: `needs-you` (not the app's own `needs-you-only`), quiet hours as three fields.
+            assertEquals("needs-you", putWire.level)
+            assertEquals("23:00", putWire.quietFrom)
+            assertEquals("08:00", putWire.quietUntil)
+            assertEquals("Asia/Shanghai", putWire.timeZone)
+            // `DevicePushRequest` takes these and nothing else: the channel stays between the app and the gateway.
+            assertEquals(
+                setOf("pushToken", "connId", "level", "quietFrom", "quietUntil", "timeZone"),
+                LumenBoxJson.default.parseToJsonElement(hostPutBodies.single()).jsonObject.keys,
+            )
 
             // Turning level to OFF calls DELETE /api/v1/devices/self/push
             val disabled = syncCoordinator.syncConnectionPush(
@@ -220,11 +233,11 @@ class PushWakeAndDeepLinkTest {
                             body = """
                                 {
                                   "seq": 901,
-                                  "kind": "tool_approval",
+                                  "itemId": "approval:apr_prod_99",
+                                  "kind": "approval",
                                   "title": "Approve deploy to prod",
                                   "body": "Agent coder wants to run kubectl apply",
-                                  "createdAt": "2026-11-27T22:40:00Z",
-                                  "inboxId": "apr_prod_99"
+                                  "at": "2026-11-27T22:40:00Z"
                                 }
                             """.trimIndent().toByteArray(StandardCharsets.UTF_8),
                         )
@@ -243,7 +256,7 @@ class PushWakeAndDeepLinkTest {
             assertEquals("Approve deploy to prod", finalOpen.title)
             assertEquals("Agent coder wants to run kubectl apply", finalOpen.body)
             assertFalse(finalOpen.redactOnLockScreen)
-            assertTrue(finalOpen.deepLinkUri!!.contains("inboxId=apr_prod_99"))
+            assertTrue(finalOpen.deepLinkUri!!.contains("apr_prod_99"), finalOpen.deepLinkUri)
 
             // Case 2: Lock-screen redaction policy active (`redactLockScreenNotifications = true`)
             postedTimeline.clear()
@@ -255,7 +268,7 @@ class PushWakeAndDeepLinkTest {
             assertEquals(WakeNotificationCoordinator.FALLBACK_BODY, finalRedacted.body)
             assertFalse(finalRedacted.body.contains("kubectl"))
             // Deep-link still routes straight to the decision once unlocked!
-            assertTrue(finalRedacted.deepLinkUri!!.contains("inboxId=apr_prod_99"))
+            assertTrue(finalRedacted.deepLinkUri!!.contains("apr_prod_99"), finalRedacted.deepLinkUri)
 
             // Case 3: Disconnected intranet VPN / offline -> Phase 1 fallback banner stays visible
             postedTimeline.clear()

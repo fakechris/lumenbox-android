@@ -3,10 +3,8 @@ package com.lumenopen.lumenbox.push
 import com.lumenopen.lumenbox.contract.ApiEnvelopeException
 import com.lumenopen.lumenbox.contract.ApiErrorEnvelope
 import com.lumenopen.lumenbox.contract.LumenBoxJson
-import com.lumenopen.lumenbox.generated.models.GeneratedActionAck
-import com.lumenopen.lumenbox.generated.models.GeneratedDevicePushConfigRequest
-import com.lumenopen.lumenbox.generated.models.GeneratedDevicePushPreferences
-import com.lumenopen.lumenbox.generated.models.GeneratedQuietHoursWindow
+import com.lumenopen.lumenbox.generated.models.DevicePush
+import com.lumenopen.lumenbox.generated.models.DevicePushRequest
 import com.lumenopen.lumenbox.session.OrganisationSessionCoordinator
 import com.lumenopen.lumenbox.storage.InstallationStore
 import com.lumenopen.lumenbox.transport.ApiTransport
@@ -277,28 +275,22 @@ class DevicePushSyncCoordinator(
         require(LumenPushToken.isValid(capabilityToken)) { "Invalid LumenPushToken" }
 
         val transport = transportForConnection(connectionId) ?: return false
+        // `DevicePushRequest { pushToken, connId, level?, quietFrom?, quietUntil?, timeZone? }` (docs/110 §5.1):
+        // the server's `level` is `needs-you` or `needs-you-and-completions`; off is `DELETE`, made above.
         val wireLevel = when (prefs.level) {
-            PushNotificationLevel.NEEDS_YOU_ONLY -> GeneratedDevicePushPreferences.Level.NEEDS_MINUS_YOU_MINUS_ONLY
-            PushNotificationLevel.NEEDS_YOU_AND_COMPLETIONS -> GeneratedDevicePushPreferences.Level.NEEDS_MINUS_YOU_MINUS_AND_MINUS_COMPLETIONS
-            PushNotificationLevel.OFF -> GeneratedDevicePushPreferences.Level.OFF
-        }
-        val wireQuiet = prefs.quietHours?.let {
-            GeneratedQuietHoursWindow(
-                startLocalTime = it.startLocalTime,
-                endLocalTime = it.endLocalTime,
-                timezone = it.timezone,
-            )
+            PushNotificationLevel.NEEDS_YOU_ONLY -> "needs-you"
+            PushNotificationLevel.NEEDS_YOU_AND_COMPLETIONS -> "needs-you-and-completions"
+            PushNotificationLevel.OFF -> "needs-you"
         }
         val reqBody = LumenBoxJson.default.encodeToString(
-            GeneratedDevicePushConfigRequest.serializer(),
-            GeneratedDevicePushConfigRequest(
+            DevicePushRequest.serializer(),
+            DevicePushRequest(
                 pushToken = capabilityToken,
                 connId = connection.connId,
-                channel = channel.wireName,
-                preferences = GeneratedDevicePushPreferences(
-                    level = wireLevel,
-                    quietHours = wireQuiet,
-                ),
+                level = wireLevel,
+                quietFrom = prefs.quietHours?.startLocalTime,
+                quietUntil = prefs.quietHours?.endLocalTime,
+                timeZone = prefs.quietHours?.timezone,
             ),
         ).toByteArray(StandardCharsets.UTF_8)
 
@@ -315,11 +307,11 @@ class DevicePushSyncCoordinator(
             )
         )
         throwIfError(res.statusCode, res.body)
-        val ack = LumenBoxJson.default.decodeFromString(
-            GeneratedActionAck.serializer(),
+        val push = LumenBoxJson.default.decodeFromString(
+            DevicePush.serializer(),
             String(res.body, StandardCharsets.UTF_8),
         )
-        return ack.ok
+        return push.deviceId.isNotBlank() && push.connId == connection.connId
     }
 
     /** Calls `DELETE /api/v1/devices/self/push` on the target installation. */

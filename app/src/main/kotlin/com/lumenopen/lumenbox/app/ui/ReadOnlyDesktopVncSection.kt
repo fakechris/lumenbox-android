@@ -148,7 +148,7 @@ fun ReadOnlyDesktopVncSection(
                                 onClick = { selectedAgentId = agent.id },
                                 enabled = agent.hasDesktop,
                                 label = {
-                                    val rolePart = agent.role?.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()
+                                    val rolePart = agent.title?.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()
                                     Text("${agent.name}$rolePart")
                                 },
                             )

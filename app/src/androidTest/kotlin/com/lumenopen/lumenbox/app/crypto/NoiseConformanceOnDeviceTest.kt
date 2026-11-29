@@ -30,4 +30,12 @@ class NoiseConformanceOnDeviceTest {
     fun refusals() {
         assertEquals(46, NoiseConformance.refusals(asset("relay-test-vectors.json")))
     }
+
+    /** The vendored contract package's vectors (`contracts/lumenbox-contract/vectors`), which a client vending the package replays itself. */
+    @Test
+    fun contractPackageVectors() {
+        assertEquals(mapOf(NoiseConformance.NK to 1, NoiseConformance.IK to 1), NoiseConformance.packageHandshakes(asset("noise-cacophony.json")))
+        assertEquals(mapOf(NoiseConformance.NK to 1, NoiseConformance.IK to 1), NoiseConformance.packageHandshakes(asset("noise-relay.json")))
+        assertEquals(7, NoiseConformance.packageRecords(asset("records.json")))
+    }
 }

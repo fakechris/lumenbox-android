@@ -6,26 +6,22 @@ import com.lumenopen.lumenbox.contract.ApprovalGrantScope
 import com.lumenopen.lumenbox.contract.InboxDecisionItem
 import com.lumenopen.lumenbox.contract.LumenBoxJson
 import com.lumenopen.lumenbox.contract.StepUpProof
-import com.lumenopen.lumenbox.generated.models.GeneratedApprovalDecisionRequest
-import com.lumenopen.lumenbox.generated.models.GeneratedInboxAnswerRequest
-import com.lumenopen.lumenbox.generated.models.GeneratedStepUpProofPayload
-import com.lumenopen.lumenbox.generated.models.GeneratedWorkDecisionRequest
+import com.lumenopen.lumenbox.generated.models.ApprovalDecision
+import com.lumenopen.lumenbox.generated.models.InboxAnswer
+import com.lumenopen.lumenbox.generated.models.InboxPage
+import com.lumenopen.lumenbox.generated.models.WorkDecision
 import com.lumenopen.lumenbox.security.StepUpAuthenticationException
 import com.lumenopen.lumenbox.security.StepUpChallenge
 import com.lumenopen.lumenbox.storage.InstallationStore
 import com.lumenopen.lumenbox.storage.OutboundActionDraft
 import com.lumenopen.lumenbox.transport.ApiTransport
 import com.lumenopen.lumenbox.transport.TransportRequest
-import kotlinx.serialization.builtins.ListSerializer
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.longOrNull
 import java.nio.ByteBuffer
 import java.nio.CharBuffer
 import java.nio.charset.StandardCharsets
-import java.security.SecureRandom
+import java.time.Instant
+import java.time.OffsetDateTime
+import java.time.ZoneOffset
 import java.util.UUID
 
 sealed interface ToolApprovalDecision {
@@ -33,38 +29,52 @@ sealed interface ToolApprovalDecision {
     data class Allow(val scope: ApprovalGrantScope) : ToolApprovalDecision
     data class Deny(val reason: String? = null) : ToolApprovalDecision
 
+    /** The step-up text's `decision`: `allow:once`, `allow:session`, or `deny`. */
     fun canonicalDecisionTag(): String = when (this) {
-        is Allow -> "allow:${scope.wireName}"
+        is Allow -> StepUpChallenge.allowDecision(scope)
         is Deny -> "deny"
     }
 }
 
+/** `WorkDecision.decision`, as the contract names them (`POST /api/v1/work/{id}/decisions`). */
 enum class WorkResolutionKind(val wireName: String) {
+    /** Count it as done; for a proposal to close, accept it. */
     COUNT_AS_DONE("done"),
-    PUT_OFF("put_off"),
+
+    /** Refuse a proposal to close it. */
+    KEEP_OPEN("keep-open"),
+
+    /** Ask again at `until`. */
+    PUT_OFF("put-off"),
+
+    /** Stop it and drop it. */
     STOP("stop"),
-    RETRY("retry"),
 }
 
 fun interface StepUpChallengeAuthenticator {
-    suspend fun authenticateAndSign(
-        challenge: StepUpChallenge,
-        item: InboxDecisionItem.ToolApproval,
-    ): StepUpProof
+    /**
+     * Unlocks the step-up key and signs [challenge]; throws when the person declines or cannot.
+     * [item] is what is being answered, for the prompt's words.
+     */
+    suspend fun authenticateAndSign(challenge: StepUpChallenge, item: InboxDecisionItem?): StepUpProof
 }
 
 /**
- * Polymorphic `Needs you` inbox coordinator (`docs/106 §4.2`, `docs/110 §1, §4.4`, INV-2256).
+ * The person's inbox (`docs/106 §4.2`, `docs/110 §1, §4.4`, INV-2256), answered as the contract
+ * says each kind is (`src/web/client-api/inbox.ts`):
+ * - an approval at `POST /api/v1/approvals/{approval.id}` with `ApprovalDecision`; only `once` or
+ *   `session` are ever asked for, never `"always"`, and only those the item offers;
+ * - a draft, a question and a secret at `POST /api/v1/inbox/{id}/answer` with `InboxAnswer`, and only
+ *   the actions the item's `actions` names;
+ * - a proposal about work at `POST /api/v1/work/{workId}/decisions` with `WorkDecision`.
+ *
+ * Allowing or approving what leaves the box or touches authority needs a proof from the device's
+ * registered key over the server's own text (`StepUpChallenge`); refusing never does. A secret goes
+ * straight to the vault and is never written to local disk or the offline queue. Other decisions
+ * wait in the idempotent outbound queue, so a subway ride retries safely under the same key.
  *
  * Works identically over Personal Mac (`EncryptedRelayTransport.overMux`) and Organisation
- * (`AuthenticatedHttpsTransport`), using OpenAPI-generated request models from `contracts/v1.openapi.json`:
- * - Enforces `once` / `session` approval scopes (never `"always"`).
- * - Requires hardware biometric [StepUpProof] bound to `(approvalId, decision, timestamp, nonce)`
- *   whenever `item.stepUpRequired == true` and the user allows the tool.
- * - Submits `AskSecret` (`SecretPrompt`) write-only directly to `POST /api/v1/inbox/{id}/answer`
- *   without ever writing the secret to local disk/offline queue, zeroing `CharArray` buffers after send.
- * - Persists non-secret decisions in [com.lumenopen.lumenbox.storage.ConnectionOfflineStore]'s
- *   idempotent outbound queue so subway/Wi-Fi handovers retry safely with the same `Idempotency-Key`.
+ * (`DirectHttpsTransport`).
  */
 class NeedsYouInboxCoordinator(
     private val connectionId: String,
@@ -72,195 +82,203 @@ class NeedsYouInboxCoordinator(
     private val transportProvider: () -> ApiTransport?,
     private val stepUpAuthenticator: StepUpChallengeAuthenticator? = null,
     private val clockEpochSeconds: () -> Long = { System.currentTimeMillis() / 1_000L },
+    /** This device's credential id, the `deviceId` of its sign-in: the first line the step-up text binds. */
+    private val deviceIdProvider: () -> String? = { null },
 ) {
     companion object {
-        private const val INBOX_TABLE = "inboxSnapshot"
-        private const val INBOX_ITEMS_ROW = "items"
+        private const val INBOX_ETAG_TABLE = "inboxSnapshot"
         private const val INBOX_ETAG_ROW = "etag"
+        private const val ORG_META_TABLE = "orgMeta"
+        private const val DEVICE_ID_ROW = "selfDeviceId"
+        private const val INBOX_PAGE = 100
+        private const val MAX_INBOX_PAGES = 5
+        private const val DEFAULT_PUT_OFF_SECONDS = 24L * 3600
+        private const val DEFAULT_REJECTION_REASON = "在手机上拒绝"
     }
-
-    private val random = SecureRandom()
 
     fun readCachedItems(): List<InboxDecisionItem> {
         val offline = runCatching { store.openOfflineStore(connectionId) }.getOrNull() ?: return emptyList()
-        return offline.getJson(INBOX_TABLE, INBOX_ITEMS_ROW, ListSerializer(InboxDecisionItem.serializer()))
-            ?: emptyList()
+        return InboxCache.views(offline)
     }
 
     /**
-     * Refreshes `GET /api/v1/inbox` using `If-None-Match` when an `ETag` is cached (`docs/106 §4.1`).
+     * Reads `GET /api/v1/inbox`, every page up to [MAX_INBOX_PAGES], sending `If-None-Match` when an
+     * `ETag` is cached (`docs/106 §4.1`). What is kept is the items as the server sent them.
      */
     suspend fun refreshInbox(): List<InboxDecisionItem> {
         val transport = transportProvider() ?: return readCachedItems()
         val offline = store.openOfflineStore(connectionId)
         val headers = LinkedHashMap<String, String>()
         headers["Accept"] = "application/json"
-        offline.getText(INBOX_TABLE, INBOX_ETAG_ROW)?.takeIf { it.isNotBlank() }?.let { etag ->
+        offline.getText(INBOX_ETAG_TABLE, INBOX_ETAG_ROW)?.takeIf { it.isNotBlank() }?.let { etag ->
             headers["If-None-Match"] = etag
         }
 
-        val res = transport.send(
-            TransportRequest(
-                method = "GET",
-                path = "/api/v1/inbox",
-                headers = headers,
-            )
-        )
+        val res = transport.send(TransportRequest(method = "GET", path = "/api/v1/inbox?limit=$INBOX_PAGE", headers = headers))
         if (res.statusCode == 304) {
             val cached = readCachedItems()
             store.updateNeedsYouCount(connectionId, cached.size)
             return cached
         }
         throwIfError(res.statusCode, res.body)
-
-        val raw = String(res.body, StandardCharsets.UTF_8)
-        val root = LumenBoxJson.default.parseToJsonElement(raw)
-        val itemsJson = when {
-            root is JsonObject && "items" in root -> root["items"]?.jsonArray
-            else -> runCatching { root.jsonArray }.getOrNull()
-        } ?: emptyList()
-
-        val items = itemsJson.map { elem ->
-            LumenBoxJson.default.decodeFromJsonElement(InboxDecisionItem.serializer(), elem)
-        }
-        offline.putJson(INBOX_TABLE, INBOX_ITEMS_ROW, ListSerializer(InboxDecisionItem.serializer()), items)
         res.headers["etag"]?.takeIf { it.isNotBlank() }?.let { etag ->
-            offline.putText(INBOX_TABLE, INBOX_ETAG_ROW, etag)
+            offline.putText(INBOX_ETAG_TABLE, INBOX_ETAG_ROW, etag)
         }
+
+        val items = decode(InboxPage.serializer(), res.body).items.toMutableList()
+        var cursor = decode(InboxPage.serializer(), res.body).nextCursor
+        var pages = 1
+        while (cursor != null && pages < MAX_INBOX_PAGES) {
+            pages += 1
+            val next = transport.send(
+                TransportRequest(method = "GET", path = "/api/v1/inbox?limit=$INBOX_PAGE&cursor=${urlEncode(cursor)}", headers = mapOf("Accept" to "application/json"))
+            )
+            throwIfError(next.statusCode, next.body)
+            val page = decode(InboxPage.serializer(), next.body)
+            items += page.items
+            cursor = page.nextCursor
+        }
+
+        InboxCache.write(offline, items)
         store.updateNeedsYouCount(connectionId, items.size)
-        return items
+        return items.map { InboxDecisionItem.from(it) }
     }
 
     /**
-     * Submits a tool approval decision (`POST /api/v1/approvals/{id}`).
-     * Strictly caps scope to `once` or `session`, and requires hardware biometric [StepUpProof]
-     * whenever `item.stepUpRequired` is true on an [ToolApprovalDecision.Allow] decision.
+     * Answers an approval (`POST /api/v1/approvals/{approval.id}`): `allow` with `once` or `session`,
+     * or `deny`. Only what the item offers is asked for, and allowing what leaves the box or touches
+     * authority carries a proof from the device's key over `allow:<scope>`.
      */
     suspend fun submitToolApproval(
         item: InboxDecisionItem.ToolApproval,
         decision: ToolApprovalDecision,
     ) {
-        val proofPayload: GeneratedStepUpProofPayload? = if (item.stepUpRequired && decision is ToolApprovalDecision.Allow) {
-            val authenticator = stepUpAuthenticator
-                ?: throw StepUpAuthenticationException("该高危工具审批需要硬件生物识别签名（BiometricPrompt），当前设备未就绪。")
-            val nonce = ByteArray(16).also { random.nextBytes(it) }
-            val challenge = StepUpChallenge(
-                approvalId = item.id,
-                decision = decision.canonicalDecisionTag(),
-                timestampEpochSeconds = clockEpochSeconds(),
-                nonce = nonce,
-            )
-            val proof = authenticator.authenticateAndSign(challenge, item)
-            if (proof.approvalId != challenge.approvalId || proof.decision != challenge.decision || proof.signatureBase64Url.isBlank()) {
-                throw StepUpAuthenticationException("步进生物识别签名绑定校验不一致，已拒绝发送。")
+        val request = when (decision) {
+            is ToolApprovalDecision.Allow -> {
+                require(item.may("allow")) { "该审批不接受「允许」：可在页面上处理。" }
+                require(decision.scope.wireName in item.scopes) { "该审批只能允许这一次。" }
+                ApprovalDecision(
+                    decision = "allow",
+                    scope = decision.scope.wireName,
+                    stepUp = if (item.stepUpRequired) {
+                        proofFor(item, itemId = item.approvalId, decision = decision.canonicalDecisionTag(), detail = StepUpChallenge.DEFAULT_DETAIL)
+                    } else {
+                        null
+                    },
+                )
             }
-            GeneratedStepUpProofPayload(
-                keyId = proof.keyId,
-                approvalId = proof.approvalId,
-                decision = proof.decision,
-                signatureBase64Url = proof.signatureBase64Url,
-                timestampEpochSeconds = challenge.timestampEpochSeconds,
-                nonceBase64Url = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(challenge.nonce),
-                assuranceLevel = proof.assuranceLevel?.rawValue,
-                challengeConfirmationCode = proof.challengeConfirmationCode,
-            )
-        } else {
-            null
+            is ToolApprovalDecision.Deny -> {
+                require(item.may("deny")) { "该审批不接受「拒绝」：可在页面上处理。" }
+                ApprovalDecision(decision = "deny", reason = decision.reason)
+            }
         }
-
-        val generatedRequest = when (decision) {
-            is ToolApprovalDecision.Allow -> GeneratedApprovalDecisionRequest(
-                action = GeneratedApprovalDecisionRequest.Action.ALLOW,
-                scope = when (decision.scope) {
-                    ApprovalGrantScope.ONCE -> GeneratedApprovalDecisionRequest.Scope.ONCE
-                    ApprovalGrantScope.SESSION -> GeneratedApprovalDecisionRequest.Scope.SESSION
-                },
-                stepUpProof = proofPayload,
-            )
-            is ToolApprovalDecision.Deny -> GeneratedApprovalDecisionRequest(
-                action = GeneratedApprovalDecisionRequest.Action.DENY,
-                reason = decision.reason,
-            )
-        }
-
-        val payloadJson = LumenBoxJson.default.encodeToString(
-            GeneratedApprovalDecisionRequest.serializer(),
-            generatedRequest,
-        )
         submitDurableAction(
             itemIdToRemove = item.id,
             kind = "tool_approval",
-            path = "/api/v1/approvals/${item.id}",
-            payloadJson = payloadJson,
+            path = "/api/v1/approvals/${urlEncodePath(item.approvalId)}",
+            payloadJson = encode(ApprovalDecision.serializer(), request),
         )
     }
 
+    /** Answers a question or a paused run with words (`InboxAnswer { action: answer, text }`). */
     suspend fun answerQuestion(
         item: InboxDecisionItem.Question,
         answerText: String,
     ) {
         val trimmed = answerText.trim()
         require(trimmed.isNotEmpty()) { "Answer must not be blank" }
-        val payloadJson = LumenBoxJson.default.encodeToString(
-            GeneratedInboxAnswerRequest.serializer(),
-            GeneratedInboxAnswerRequest(
-                kind = "question",
-                answer = trimmed,
-            ),
-        )
+        require(item.may("answer")) { "该条目不在这里回答：可在页面上处理。" }
         submitDurableAction(
             itemIdToRemove = item.id,
             kind = "question_answer",
-            path = "/api/v1/inbox/${item.id}/answer",
-            payloadJson = payloadJson,
+            path = "/api/v1/inbox/${urlEncodePath(item.id)}/answer",
+            payloadJson = encode(InboxAnswer.serializer(), InboxAnswer(action = "answer", text = trimmed)),
         )
     }
 
+    /**
+     * Approves a draft as it stands, or rejects it with a reason. Sending something outside the box
+     * is stepped up; rejecting is not.
+     */
     suspend fun decideOutboxDraft(
         item: InboxDecisionItem.OutboxDraft,
         approveSend: Boolean,
+        rejectionReason: String? = null,
     ) {
-        val payloadJson = LumenBoxJson.default.encodeToString(
-            GeneratedInboxAnswerRequest.serializer(),
-            GeneratedInboxAnswerRequest(
-                kind = "outbox_draft",
-                action = if (approveSend) "send" else "discard",
-            ),
+        val request = if (approveSend) {
+            require(item.may("approve")) { "该草稿不在这里批准：可在页面上处理。" }
+            InboxAnswer(
+                action = "approve",
+                stepUp = if (item.stepUpRequired) {
+                    proofFor(item, itemId = item.id, decision = "approve", detail = StepUpChallenge.DEFAULT_DETAIL)
+                } else {
+                    null
+                },
+            )
+        } else {
+            require(item.may("reject")) { "该草稿不在这里拒绝：可在页面上处理。" }
+            val reason = rejectionReason?.trim().orEmpty()
+            InboxAnswer(action = "reject", reason = reason)
+        }
+        submitDurableAction(
+            itemIdToRemove = item.id,
+            kind = "outbox_decision",
+            path = "/api/v1/inbox/${urlEncodePath(item.id)}/answer",
+            payloadJson = encode(InboxAnswer.serializer(), request),
+        )
+    }
+
+    /** Sends other words in the draft's place (`InboxAnswer { action: edit, body }`); always stepped up, over the words' digest. */
+    suspend fun editOutboxDraft(
+        item: InboxDecisionItem.OutboxDraft,
+        newBody: String,
+    ) {
+        val words = newBody.trim()
+        require(words.isNotEmpty()) { "An edit has words" }
+        require(item.may("edit")) { "该草稿不在这里改写：可在页面上处理。" }
+        val request = InboxAnswer(
+            action = "edit",
+            body = words,
+            stepUp = proofFor(item, itemId = item.id, decision = "edit", detail = StepUpChallenge.wordsDigest(words)),
         )
         submitDurableAction(
             itemIdToRemove = item.id,
             kind = "outbox_decision",
-            path = "/api/v1/inbox/${item.id}/answer",
-            payloadJson = payloadJson,
+            path = "/api/v1/inbox/${urlEncodePath(item.id)}/answer",
+            payloadJson = encode(InboxAnswer.serializer(), request),
         )
     }
 
+    /** Decides about the work an item is of (`WorkDecision`): done, keep open, put off until [until], or stop. */
     suspend fun resolveWorkItem(
         inboxItemId: String,
         workId: String,
         resolution: WorkResolutionKind,
         note: String? = null,
+        until: String? = null,
     ) {
         require(workId.isNotBlank()) { "workId must not be blank" }
-        val payloadJson = LumenBoxJson.default.encodeToString(
-            GeneratedWorkDecisionRequest.serializer(),
-            GeneratedWorkDecisionRequest(
-                decision = resolution.wireName,
-                note = note,
-            ),
-        )
+        // `WorkDecision.until` is a time; asked again tomorrow when none is given.
+        val putOffUntil = if (resolution == WorkResolutionKind.PUT_OFF) {
+            runCatching { OffsetDateTime.parse(until) }.getOrNull()
+                ?: Instant.ofEpochSecond(clockEpochSeconds() + DEFAULT_PUT_OFF_SECONDS).atOffset(ZoneOffset.UTC)
+        } else {
+            null
+        }
+        val request = WorkDecision(decision = resolution.wireName, until = putOffUntil, note = note)
         submitDurableAction(
             itemIdToRemove = inboxItemId,
             kind = "work_decision",
-            path = "/api/v1/work/$workId/decisions",
-            payloadJson = payloadJson,
+            path = "/api/v1/work/${urlEncodePath(workId)}/decisions",
+            payloadJson = encode(WorkDecision.serializer(), request),
         )
     }
 
     /**
-     * Write-only `AskSecret` submission (`docs/106 §4.2`, `docs/110 §4.4`):
+     * Saves a secret (`InboxAnswer { action: save, value }`, docs/110 §4.4): a planted value is an
+     * effect, so the proof covers the value itself (the SHA-256 of it).
      * - Transmits straight to the server vault (`POST /api/v1/inbox/{id}/answer`).
-     * - NEVER writes [secretChars] into local storage or the offline queue!
+     * - NEVER writes [secretChars] into local storage or the offline queue.
      * - Zeroes [secretChars] and intermediate byte buffers in `finally`.
      */
     suspend fun submitSecretDirectToVault(
@@ -268,11 +286,12 @@ class NeedsYouInboxCoordinator(
         secretChars: CharArray,
     ) {
         require(secretChars.isNotEmpty()) { "密钥内容不能为空" }
+        require(item.may("save")) { "该密钥不在这里保存：只有管理员能保存，可在页面上处理。" }
         val transport = transportProvider()
             ?: run {
                 secretChars.fill('\u0000')
                 throw IllegalStateException("当前离线：为确保密钥永不落盘缓存，请恢复在线后直接提交至服务器保险库。")
-            }
+        }
 
         var utf8SecretBytes: ByteArray? = null
         var bodyBytes: ByteArray? = null
@@ -281,32 +300,26 @@ class NeedsYouInboxCoordinator(
             utf8SecretBytes = ByteArray(byteBuf.remaining()).also { byteBuf.get(it) }
             byteBuf.array().fill(0)
 
-            val reqModel = GeneratedInboxAnswerRequest(
-                kind = "secret_prompt",
-                secretName = item.secretName,
-                secretValue = String(utf8SecretBytes, StandardCharsets.UTF_8),
+            val value = String(utf8SecretBytes, StandardCharsets.UTF_8)
+            val request = InboxAnswer(
+                action = "save",
+                value = value,
+                stepUp = proofFor(item, itemId = item.id, decision = "save", detail = StepUpChallenge.wordsDigest(value)),
             )
-            bodyBytes = LumenBoxJson.default.encodeToString(
-                GeneratedInboxAnswerRequest.serializer(),
-                reqModel,
-            ).toByteArray(StandardCharsets.UTF_8)
+            bodyBytes = encode(InboxAnswer.serializer(), request).toByteArray(StandardCharsets.UTF_8)
 
-            val idempotencyKey = UUID.randomUUID().toString()
             val res = transport.send(
                 TransportRequest(
                     method = "POST",
-                    path = "/api/v1/inbox/${item.id}/answer",
-                    headers = mapOf(
-                        "Content-Type" to "application/json",
-                        "Accept" to "application/json",
-                    ),
+                    path = "/api/v1/inbox/${urlEncodePath(item.id)}/answer",
+                    headers = mapOf("Content-Type" to "application/json", "Accept" to "application/json"),
                     body = bodyBytes,
-                    idempotencyKey = idempotencyKey,
+                    idempotencyKey = UUID.randomUUID().toString(),
                 )
             )
             throwIfError(res.statusCode, res.body)
-            advanceSeqIfPresent(res.body)
-            removeItemFromCache(item.id)
+            InboxCache.remove(store.openOfflineStore(connectionId), item.id)
+            store.updateNeedsYouCount(connectionId, readCachedItems().size)
         } finally {
             secretChars.fill('\u0000')
             utf8SecretBytes?.fill(0)
@@ -336,13 +349,33 @@ class NeedsYouInboxCoordinator(
             }.getOrNull() ?: break
             if (res.statusCode in 200..299 || res.statusCode == 409) {
                 offline.acknowledgeOutboundAction(pending.clientMessageId)
-                advanceSeqIfPresent(res.body)
                 flushed += 1
             } else {
                 break
             }
         }
         return flushed
+    }
+
+    private suspend fun proofFor(
+        item: InboxDecisionItem?,
+        itemId: String,
+        decision: String,
+        detail: String,
+    ): com.lumenopen.lumenbox.generated.models.StepUpProof {
+        val authenticator = stepUpAuthenticator
+            ?: throw StepUpAuthenticationException("该高危操作需要硬件生物识别签名（BiometricPrompt / 锁屏凭据），当前设备未就绪。")
+        val deviceId = deviceIdProvider()
+            ?: runCatching { store.openOfflineStore(connectionId).getText(ORG_META_TABLE, DEVICE_ID_ROW) }.getOrNull()
+            ?: throw StepUpAuthenticationException("没有本设备的凭据 id，无法签名：请重新登录后再试。")
+        val proof = authenticator.authenticateAndSign(
+            StepUpChallenge(deviceId = deviceId, itemId = itemId, decision = decision, detail = detail),
+            item,
+        )
+        if (proof.keyId.isBlank() || proof.signatureBase64Url.isBlank()) {
+            throw StepUpAuthenticationException("步进签名为空，已拒绝发送。")
+        }
+        return proof.toWire()
     }
 
     private suspend fun submitDurableAction(
@@ -375,45 +408,37 @@ class NeedsYouInboxCoordinator(
             TransportRequest(
                 method = "POST",
                 path = path,
-                headers = mapOf(
-                    "Content-Type" to "application/json",
-                    "Accept" to "application/json",
-                ),
+                headers = mapOf("Content-Type" to "application/json", "Accept" to "application/json"),
                 body = payloadJson.toByteArray(StandardCharsets.UTF_8),
                 idempotencyKey = idempotencyKey,
             )
         )
         throwIfError(res.statusCode, res.body)
         offline.acknowledgeOutboundAction(clientMessageId)
-        advanceSeqIfPresent(res.body)
         removeItemFromCache(itemIdToRemove)
     }
 
     private fun removeItemFromCache(itemId: String) {
         val offline = runCatching { store.openOfflineStore(connectionId) }.getOrNull() ?: return
-        val remaining = readCachedItems().filterNot { it.id == itemId }
-        offline.putJson(INBOX_TABLE, INBOX_ITEMS_ROW, ListSerializer(InboxDecisionItem.serializer()), remaining)
+        val remaining = InboxCache.remove(offline, itemId)
         store.updateNeedsYouCount(connectionId, remaining.size)
     }
 
-    private fun advanceSeqIfPresent(body: ByteArray) {
-        if (body.isEmpty()) return
-        val seq = runCatching {
-            LumenBoxJson.default.parseToJsonElement(String(body, StandardCharsets.UTF_8))
-                .jsonObject["durableSeq"]?.jsonPrimitive?.longOrNull
-        }.getOrNull() ?: return
-        runCatching { store.openOfflineStore(connectionId).advanceDurableSeq(seq) }
-    }
+    private fun <T> encode(serializer: kotlinx.serialization.KSerializer<T>, value: T): String =
+        LumenBoxJson.default.encodeToString(serializer, value)
+
+    private fun <T> decode(serializer: kotlinx.serialization.KSerializer<T>, body: ByteArray): T =
+        LumenBoxJson.default.decodeFromString(serializer, body.toString(StandardCharsets.UTF_8))
+
+    private fun urlEncode(value: String): String =
+        java.net.URLEncoder.encode(value, StandardCharsets.UTF_8.name())
+
+    private fun urlEncodePath(segment: String): String =
+        java.net.URLEncoder.encode(segment, StandardCharsets.UTF_8.name()).replace("+", "%20")
 
     private fun throwIfError(statusCode: Int, body: ByteArray) {
         if (statusCode in 200..299) return
-        val env = runCatching {
-            LumenBoxJson.default.decodeFromString(
-                ApiErrorEnvelope.serializer(),
-                String(body, StandardCharsets.UTF_8),
-            )
-        }.getOrNull()
-        if (env != null) throw ApiEnvelopeException(statusCode, env)
+        ApiErrorEnvelope.inBody(body)?.let { throw ApiEnvelopeException(statusCode, it) }
         throw IllegalStateException("Inbox operation failed with HTTP $statusCode")
     }
 }

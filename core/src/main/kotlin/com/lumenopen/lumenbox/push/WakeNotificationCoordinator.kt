@@ -1,7 +1,9 @@
 package com.lumenopen.lumenbox.push
 
 import com.lumenopen.lumenbox.contract.LumenBoxJson
-import com.lumenopen.lumenbox.contract.NotificationSummary
+import com.lumenopen.lumenbox.contract.WakeNotification
+import com.lumenopen.lumenbox.conversation.isoInstant
+import com.lumenopen.lumenbox.generated.models.Notification
 import com.lumenopen.lumenbox.contract.WakePayload
 import com.lumenopen.lumenbox.storage.InstallationConnection
 import com.lumenopen.lumenbox.storage.InstallationStore
@@ -73,15 +75,26 @@ class WakeNotificationCoordinator(
                 TransportRequest(method = "GET", path = "/api/v1/notifications/${wake.seq}")
             )
             if (res.statusCode != 200) return fallback
-            val summary = LumenBoxJson.default.decodeFromString(
-                NotificationSummary.serializer(),
+            // `Notification { seq, itemId, kind, title, body, at, work? }`: the item is an inbox item, or the work for `kind: work`.
+            val notification = LumenBoxJson.default.decodeFromString(
+                Notification.serializer(),
                 res.body.toString(StandardCharsets.UTF_8),
+            )
+            val summary = WakeNotification(
+                seq = notification.seq,
+                itemId = notification.itemId,
+                kind = notification.kind,
+                title = notification.title,
+                body = notification.body,
+                at = notification.at.isoInstant(),
+                workId = notification.work?.id,
+                workState = notification.work?.state,
             )
             val richDeepLink = LumenBoxDeepLinkRouter.buildNotificationOpenUri(
                 connId = wake.connId,
                 seq = wake.seq,
                 inboxId = summary.inboxId,
-                conversationId = summary.conversationId,
+                conversationId = null,
                 workId = summary.workId,
             )
             val updated = if (connection.redactLockScreenNotifications) {

@@ -2,6 +2,7 @@ package com.lumenopen.lumenbox.session
 
 import com.lumenopen.lumenbox.contract.InboxDecisionItem
 import com.lumenopen.lumenbox.contract.LumenBoxJson
+import com.lumenopen.lumenbox.inbox.InboxCache
 import com.lumenopen.lumenbox.relay.ConnectedPhoneSession
 import com.lumenopen.lumenbox.relay.HostSleepingInfo
 import com.lumenopen.lumenbox.relay.NoiseRelayException
@@ -99,8 +100,6 @@ class PersonalMacSessionCoordinator(
         const val PERSONAL_INSTALLATION_ID = "personal-mac"
         private const val HOST_STATUS_TABLE = "hostStatus"
         private const val HOST_STATUS_ROW = "latest"
-        private const val INBOX_CACHE_TABLE = "inboxSnapshot"
-        private const val INBOX_CACHE_ROW = "items"
         private const val DEVICES_CACHE_TABLE = "pairedDevices"
         private const val DEVICES_CACHE_ROW = "items"
     }
@@ -301,7 +300,7 @@ class PersonalMacSessionCoordinator(
     fun cacheInboxItems(items: List<InboxDecisionItem>) {
         val personal = store.findPersonalInstallation() ?: return
         val offline = store.openOfflineStore(personal.id)
-        offline.putJson(INBOX_CACHE_TABLE, INBOX_CACHE_ROW, ListSerializer(InboxDecisionItem.serializer()), items)
+        InboxCache.write(offline, items.map { it.wire })
         store.updateNeedsYouCount(personal.id, items.size)
     }
 
@@ -309,8 +308,7 @@ class PersonalMacSessionCoordinator(
     fun readCachedInboxItems(): List<InboxDecisionItem> {
         val personal = store.findPersonalInstallation() ?: return emptyList()
         val offline = runCatching { store.openOfflineStore(personal.id) }.getOrNull() ?: return emptyList()
-        return offline.getJson(INBOX_CACHE_TABLE, INBOX_CACHE_ROW, ListSerializer(InboxDecisionItem.serializer()))
-            ?: emptyList()
+        return InboxCache.views(offline)
     }
 
     fun pendingOfflineActionCount(): Int {

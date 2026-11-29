@@ -191,8 +191,6 @@ class AndroidKeystoreStepUpSigner(
         val der = authenticatedSignature.sign()
         return StepUpProof(
             keyId = keyId,
-            approvalId = challenge.approvalId,
-            decision = challenge.decision,
             signatureBase64Url = Base64.getUrlEncoder().withoutPadding().encodeToString(der),
             assuranceLevel = OpenEnum.Known(assurance, assurance.wireName),
         )
@@ -214,8 +212,6 @@ class AndroidKeystoreStepUpSigner(
         sig.update(challenge.canonicalPayload())
         return StepUpProof(
             keyId = credentialAlias,
-            approvalId = challenge.approvalId,
-            decision = challenge.decision,
             signatureBase64Url = Base64.getUrlEncoder().withoutPadding().encodeToString(sig.sign()),
             assuranceLevel = OpenEnum.Known(
                 StepUpAssuranceLevel.DEVICE_CREDENTIAL,
@@ -232,8 +228,6 @@ class AndroidKeystoreStepUpSigner(
         sig.update(challenge.canonicalPayload())
         return StepUpProof(
             keyId = unsecuredAlias,
-            approvalId = challenge.approvalId,
-            decision = challenge.decision,
             signatureBase64Url = Base64.getUrlEncoder().withoutPadding().encodeToString(sig.sign()),
             assuranceLevel = OpenEnum.Known(
                 StepUpAssuranceLevel.APP_EXPLICIT_CHALLENGE,

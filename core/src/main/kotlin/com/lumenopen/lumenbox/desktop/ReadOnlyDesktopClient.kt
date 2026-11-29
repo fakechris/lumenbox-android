@@ -3,9 +3,9 @@ package com.lumenopen.lumenbox.desktop
 import com.lumenopen.lumenbox.contract.ApiEnvelopeException
 import com.lumenopen.lumenbox.contract.ApiErrorEnvelope
 import com.lumenopen.lumenbox.contract.LumenBoxJson
-import com.lumenopen.lumenbox.generated.models.GeneratedAgentPage
-import com.lumenopen.lumenbox.generated.models.GeneratedDesktopTicketRequest
-import com.lumenopen.lumenbox.generated.models.GeneratedDesktopTicketResponse
+import com.lumenopen.lumenbox.generated.models.AgentPage
+import com.lumenopen.lumenbox.generated.models.DesktopTicket
+import com.lumenopen.lumenbox.generated.models.DesktopTicketRequest
 import com.lumenopen.lumenbox.relay.DuplexRelayStream
 import com.lumenopen.lumenbox.relay.RelayMux
 import com.lumenopen.lumenbox.relay.RelayWebSocket
@@ -35,7 +35,8 @@ import java.util.UUID
 data class AgentDesktopSummary(
     val id: String,
     val name: String,
-    val role: String? = null,
+    /** A short subtitle, e.g. "release manager" (`Agent.title`; `role` is a person's, not an agent's). */
+    val title: String? = null,
     val status: String? = null,
     val hasDesktop: Boolean = true,
 )
@@ -43,7 +44,10 @@ data class AgentDesktopSummary(
 data class IssuedReadOnlyDesktopTicket(
     val agentId: String,
     val ticket: String,
+    /** `DesktopTicket.path`: where to open the socket over HTTPS, the ticket already in it. */
     val streamPathWithTicket: String,
+    /** `DesktopTicket.relayPath`: the same through the encrypted relay (a personal installation). */
+    val relayPathWithTicket: String? = null,
     val wsUrlWithTicket: String?,
     val expiresInSeconds: Int,
 )
@@ -89,7 +93,7 @@ fun interface DesktopBinaryStreamOpener {
             val stream: DuplexRelayStream = mux.openStream(
                 VirtualStreamRequest(
                     target = StreamTarget.VNC_RO,
-                    path = issued.streamPathWithTicket,
+                    path = issued.relayPathWithTicket ?: issued.streamPathWithTicket,
                 )
             )
             object : DesktopByteStream {
@@ -196,7 +200,7 @@ fun interface DesktopBinaryStreamOpener {
 
 /**
  * Coordinates read-only Agent desktop watching (`docs/106 §5 R6`, `docs/110 §0.7, §4.4`, INV-2258):
- * - Requests single-use 60-second `view` tickets ONLY (`GeneratedDesktopTicketRequest.Mode.VIEW`).
+ * - Requests single-use 60-second `view` tickets ONLY (`DesktopTicketRequest { mode: "view" }`).
  * - Verifies that the granted stream path routes to `/vnc-ro/...` (rejecting any `/vnc/` control path!).
  * - Streams RFB 3.8 frames through [ReadOnlyRfb38Decoder] with zero pointer/keyboard transmission.
  */
@@ -241,15 +245,16 @@ class ReadOnlyDesktopSessionCoordinator(
         throwIfError(res.statusCode, res.body)
 
         val page = LumenBoxJson.default.decodeFromString(
-            GeneratedAgentPage.serializer(),
+            AgentPage.serializer(),
             String(res.body, StandardCharsets.UTF_8),
         )
         val mapped = page.items.map { wire ->
             AgentDesktopSummary(
                 id = wire.id,
                 name = wire.name,
-                role = wire.role,
+                title = wire.title,
                 status = wire.status,
+                // Not said: watched for, and found out when a ticket is asked for.
                 hasDesktop = wire.hasDesktop ?: true,
             )
         }
@@ -272,8 +277,8 @@ class ReadOnlyDesktopSessionCoordinator(
             ?: throw IllegalStateException("当前处于离线状态，无法申请 60 秒单次桌面观看票据。")
 
         val reqBody = LumenBoxJson.default.encodeToString(
-            GeneratedDesktopTicketRequest.serializer(),
-            GeneratedDesktopTicketRequest(mode = GeneratedDesktopTicketRequest.Mode.VIEW),
+            DesktopTicketRequest.serializer(),
+            DesktopTicketRequest(mode = "view"),
         ).toByteArray(StandardCharsets.UTF_8)
 
         val encodedAgent = URLEncoder.encode(agentId, StandardCharsets.UTF_8.name()).replace("+", "%20")
@@ -292,21 +297,26 @@ class ReadOnlyDesktopSessionCoordinator(
         throwIfError(res.statusCode, res.body)
 
         val wire = LumenBoxJson.default.decodeFromString(
-            GeneratedDesktopTicketResponse.serializer(),
+            DesktopTicket.serializer(),
             String(res.body, StandardCharsets.UTF_8),
         )
         require(wire.ticket.isNotBlank()) { "Server returned blank desktop view ticket" }
+        require(wire.mode == "view") { "Server returned a '${wire.mode}' ticket; only view is asked for" }
         require(wire.expiresInSeconds in 1..EXPECTED_MAX_TICKET_TTL_SECONDS) {
             "Desktop view ticket TTL (${wire.expiresInSeconds}s) violates 60s single-use cap"
         }
 
+        // `DesktopTicket.path`: where to open the socket over HTTPS, the ticket already in it.
         val rawPath = wire.path.trim()
+        val relayPath = wire.relayPath.trim()
         val pathOnly = rawPath.substringBefore('?')
-        if (!DesktopBinaryStreamOpener.isReadOnlyVncPath(pathOnly)) {
-            throw RfbProtocolException(
-                "non_readonly_path_refused",
-                "Security guard refused non-read-only desktop path '$pathOnly' (expected /vnc-ro/...)",
-            )
+        for (candidate in listOf(pathOnly, relayPath.substringBefore('?'))) {
+            if (!DesktopBinaryStreamOpener.isReadOnlyVncPath(candidate)) {
+                throw RfbProtocolException(
+                    "non_readonly_path_refused",
+                    "Security guard refused non-read-only desktop path '$candidate' (expected /vnc-ro/...)",
+                )
+            }
         }
 
         val fullPathWithTicket = if (rawPath.contains("?ticket=") || rawPath.contains("&ticket=")) {
@@ -320,7 +330,9 @@ class ReadOnlyDesktopSessionCoordinator(
             agentId = agentId,
             ticket = wire.ticket,
             streamPathWithTicket = fullPathWithTicket,
-            wsUrlWithTicket = wire.wsUrl,
+            // Both are paths on the server: the opener joins the installation's origin to the one it uses.
+            relayPathWithTicket = relayPath,
+            wsUrlWithTicket = null,
             expiresInSeconds = wire.expiresInSeconds,
         )
     }

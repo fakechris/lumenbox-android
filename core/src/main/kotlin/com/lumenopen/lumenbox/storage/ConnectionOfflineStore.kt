@@ -17,6 +17,7 @@ import java.security.SecureRandom
 import javax.crypto.Cipher
 import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.SecretKeySpec
+import com.lumenopen.lumenbox.generated.infrastructure.Serializer
 
 /** Thrown when a sealed table fails AEAD authentication (tampering or row substitution). */
 class OfflineCacheCorruptedException(
@@ -75,7 +76,12 @@ class ConnectionOfflineStore private constructor(
     private val lock = Any()
     private val random = SecureRandom()
     private val keySpec = SecretKeySpec(dbKey.copyOf(), ChaCha20Poly1305.KEY_ALGORITHM)
-    private val json = Json { ignoreUnknownKeys = true }
+    // Unknown keys are ignored so a row written by another version still reads; the adapters are the
+    // generated contract models' date-time fields, which the cache now holds (InboxItem).
+    private val json = Json {
+        ignoreUnknownKeys = true
+        serializersModule = Serializer.kotlinxSerializationAdapters
+    }
     /** tableName -> (primaryKey -> value), populated lazily per table on first access. */
     private val tables = HashMap<String, HashMap<String, ByteArray>>()
     private val loadedTables = HashSet<String>()

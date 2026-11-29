@@ -7,7 +7,8 @@ import com.lumenopen.lumenbox.desktop.ReadOnlyDesktopSessionCoordinator
 import com.lumenopen.lumenbox.desktop.ReadOnlyRfb38Decoder
 import com.lumenopen.lumenbox.desktop.RfbFrameSnapshot
 import com.lumenopen.lumenbox.desktop.RfbProtocolException
-import com.lumenopen.lumenbox.generated.models.GeneratedDesktopTicketRequest
+import com.lumenopen.lumenbox.generated.models.DesktopTicket
+import com.lumenopen.lumenbox.generated.models.DesktopTicketRequest
 import com.lumenopen.lumenbox.relay.DuplexRelayStream
 import com.lumenopen.lumenbox.relay.HostMuxHandlers
 import com.lumenopen.lumenbox.relay.NoiseCipherState
@@ -48,15 +49,14 @@ import java.util.concurrent.CopyOnWriteArrayList
 class ReadOnlyDesktopVncTest {
 
     @Test
-    fun `OpenAPI desktop ticket schema strictly locks Mode to VIEW with no control mode`() {
-        val allowedModes = GeneratedDesktopTicketRequest.Mode.entries.map { it.value }
-        assertEquals(listOf("view"), allowedModes)
-        val encoded = LumenBoxJson.default.encodeToString(
-            GeneratedDesktopTicketRequest.serializer(),
-            GeneratedDesktopTicketRequest(mode = GeneratedDesktopTicketRequest.Mode.VIEW),
-        )
-        assertTrue(encoded.contains("\"mode\":\"view\""))
-        assertFalse(encoded.contains("control"))
+    fun `the app asks for a view ticket only, and takes only a view ticket`() {
+        // The contract's `mode` is open (`view`, and `control`, which v1 refuses): what is sent is the app's word.
+        val encoded = LumenBoxJson.default.encodeToString(DesktopTicketRequest.serializer(), DesktopTicketRequest(mode = "view"))
+        assertEquals("""{"mode":"view"}""", encoded)
+        val answered = LumenBoxJson.default.decodeFromString(DesktopTicket.serializer(), """{"ticket":"t","path":"/vnc-ro/1?ticket=t","relayPath":"/vnc-ro/1?ticket=t","mode":"view","expiresInSeconds":60,"expiresAt":"2026-11-28T10:00:00Z"}""")
+        assertEquals("view", answered.mode)
+        assertEquals(60, answered.expiresInSeconds)
+        assertTrue(answered.path.endsWith("ticket=t"), "the ticket is already in the path")
     }
 
     @Test
@@ -220,7 +220,7 @@ class ReadOnlyDesktopVncTest {
                             VirtualHttpResponse(
                                 status = 200,
                                 headers = mapOf("content-type" to "application/json"),
-                                body = """{"items":[{"id":"agent-coder","name":"Coder","role":"engineer","status":"idle","hasDesktop":true}]}"""
+                                body = """{"items":[{"id":"agent-coder","name":"Coder","title":"engineer","boxId":"box_1","boxName":"Home","teams":[],"status":"idle","isHome":false,"hasDesktop":true}]}"""
                                     .toByteArray(StandardCharsets.UTF_8),
                             )
                         }
@@ -229,7 +229,8 @@ class ReadOnlyDesktopVncTest {
                             VirtualHttpResponse(
                                 status = 200,
                                 headers = mapOf("content-type" to "application/json"),
-                                body = """{"ticket":"tk_once_60s","path":"/vnc-ro/0/websockify?ticket=tk_once_60s","expiresInSeconds":60}"""
+                                // `DesktopTicket { ticket, path, relayPath, mode, expiresInSeconds, expiresAt }`
+                                body = """{"ticket":"tk_once_60s","path":"/vnc-ro/0/websockify?ticket=tk_once_60s","relayPath":"/vnc-ro/0/websockify?ticket=tk_once_60s","mode":"view","expiresInSeconds":60,"expiresAt":"2026-11-28T10:01:00Z"}"""
                                     .toByteArray(StandardCharsets.UTF_8),
                             )
                         }
@@ -354,7 +355,7 @@ class ReadOnlyDesktopVncTest {
                 )
             )
 
-            var nextTicketJson = """{"ticket":"tk_org_view","path":"/vnc-ro/2/websockify","expiresInSeconds":60}"""
+            var nextTicketJson = """{"ticket":"tk_org_view","path":"/vnc-ro/2/websockify?ticket=tk_org_view","relayPath":"/vnc-ro/2/websockify?ticket=tk_org_view","mode":"view","expiresInSeconds":60,"expiresAt":"2026-11-28T10:01:00Z"}"""
             val fakeTransport = ApiTransport { req: TransportRequest ->
                 when {
                     req.method == "POST" && req.path == "/api/v1/desktops/agent-ops/tickets" ->
@@ -432,7 +433,7 @@ class ReadOnlyDesktopVncTest {
             assertTrue(wsClosed)
 
             // Security check: if a buggy server ever returned `/vnc/2/websockify` (control endpoint), client MUST refuse!
-            nextTicketJson = """{"ticket":"tk_bad","path":"/vnc/2/websockify","expiresInSeconds":60}"""
+            nextTicketJson = """{"ticket":"tk_bad","path":"/vnc/2/websockify","relayPath":"/vnc/2/websockify","mode":"view","expiresInSeconds":60,"expiresAt":"2026-11-28T10:01:00Z"}"""
             assertThrows(RfbProtocolException::class.java) {
                 kotlinx.coroutines.runBlocking {
                     coordinator.issueReadOnlyTicket("agent-ops")

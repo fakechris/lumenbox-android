@@ -10,7 +10,9 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.charset.StandardCharsets
@@ -229,6 +231,129 @@ object NoiseConformance {
         return checked
     }
 
+    // ---- The contract package's vectors (`contracts/lumenbox-contract/vectors`, docs/110 §6.1) ----
+
+    /**
+     * Every handshake vector in a package file, as the phone (the initiator): message 1 is ours
+     * byte for byte, message 2 decrypts to its payload, the handshake hash matches where the
+     * vector gives one, then the transport messages alternate (even: we encrypt and compare; odd:
+     * we decrypt and compare the payload). For `noise-cacophony.json` (the specification's own,
+     * prologue "John Galt") and `noise-relay.json` (this relay's pairing and reconnect from fixed
+     * keys, prologue `lumenbox-relay/1`). Returns vectors compared per protocol.
+     */
+    fun packageHandshakes(json: String): Map<String, Int> {
+        val root = Json.parseToJsonElement(json).jsonObject
+        val counts = linkedMapOf(NK to 0, IK to 0)
+        for (element in root.getValue("vectors").jsonArray) {
+            val v = element.jsonObject
+            val name = v.str("protocol")
+            if (name !in counts) continue
+            val messages = v.getValue("messages").jsonArray.map { it.jsonObject }
+            val prologue = hex(v.str("prologue"))
+            val responderStatic = hex(v.str("respStaticPub"))
+            assertHex(v.str("respStaticPub"), X25519Keypair.fromPrivateSeed(hex(v.str("respStatic"))).publicKey, "$name: the responder's static key")
+            val ephemeral = X25519Keypair.fromPrivateSeed(hex(v.str("initEphemeral")))
+            val (ours, state) = when (name) {
+                NK -> NoiseHandshakes.startNkInitiator(responderStatic, prologue, hex(messages[0].str("payload")), ephemeral)
+                else -> NoiseHandshakes.startIkInitiator(
+                    X25519Keypair.fromPrivateSeed(hex(v.str("initStatic"))),
+                    responderStatic,
+                    prologue,
+                    hex(messages[0].str("payload")),
+                    ephemeral,
+                )
+            }
+            assertHex(messages[0].str("ciphertext"), ours, "$name message 1 (phone to host)")
+            val (reply, session) = state.completeMessage2(hex(messages[1].str("ciphertext")))
+            assertHex(messages[1].str("payload"), reply, "$name message 2 payload")
+            if ("handshakeHash" in v) assertHex(v.str("handshakeHash"), state.handshakeHash, "$name handshake hash")
+            for (i in 2 until messages.size) {
+                val m = messages[i]
+                if (i % 2 == 0) {
+                    val ct = session.send.encryptWithAd(ByteArray(0), hex(m.str("payload")))
+                    assertHex(m.str("ciphertext"), ct, "$name message $i (phone to host)")
+                } else {
+                    val pt = session.receive.decryptWithAd(ByteArray(0), hex(m.str("ciphertext")))
+                    assertHex(m.str("payload"), pt, "$name message $i (host to phone)")
+                }
+            }
+            counts[name] = counts.getValue(name) + 1
+        }
+        for ((name, n) in counts) if (n == 0) throw AssertionError("no vector for $name")
+        return counts
+    }
+
+    /**
+     * `records.json`: chunk framing under a fixed key from nonce 0. Each record is sealed here and
+     * compared with the server's bytes — whole where the file keeps them (the small ones), and by
+     * length, digest and head for the two at the chunk boundary (65,509 bytes is one full chunk,
+     * 65,510 is two) — then the server's bytes are opened here and give back the record. The two
+     * the server refuses are refused here, for the server's reason. Returns vectors compared.
+     */
+    fun packageRecords(json: String): Int {
+        val root = Json.parseToJsonElement(json).jsonObject
+        val key = hex(root.str("key"))
+        if (root.int("maxChunkData") != RecordFramer.MAX_CHUNK_DATA_BYTES) {
+            throw AssertionError("maxChunkData ${root.int("maxChunkData")} is not this client's ${RecordFramer.MAX_CHUNK_DATA_BYTES}")
+        }
+        var compared = 0
+        for (element in root.getValue("vectors").jsonArray) {
+            val v = element.jsonObject
+            val what = v.str("name")
+            val kind = v.int("kind")
+            val streamId = v.long("streamId")
+            val length = v.int("plaintextLength")
+            // "A large plaintext is byte i = i mod 251"; a small one is given.
+            val plaintext = if ("plaintext" in v) hex(v.str("plaintext")) else ByteArray(length) { (it % 251).toByte() }
+            if (plaintext.size != length) throw AssertionError("$what: plaintext is ${plaintext.size} bytes, not $length")
+
+            // Every record starts a cipher at nonce 0: this helper runs in another module on a device too,
+            // where the nonce cannot be set, so a vector from another nonce is refused here, loudly.
+            if (v.long("firstNonce") != 0L) throw AssertionError("$what: starts at nonce ${v.long("firstNonce")}, which this check does not replay")
+            val wire = RecordFramer.sealRecord(NoiseCipherState(key), kind, streamId, plaintext)
+            if (wire.size != v.int("wireLength")) throw AssertionError("$what: sealed ${wire.size} bytes, the server ${v.int("wireLength")}")
+            if ("wire" in v) assertHex(v.str("wire"), wire, "$what (sealed here)")
+            val digest = toHex(java.security.MessageDigest.getInstance("SHA-256").digest(wire))
+            if (digest != v.str("wireSha256")) throw AssertionError("$what (digest of what was sealed here):\n expected ${v.str("wireSha256")}\n actual   $digest")
+            assertHex(v.str("wireHead"), wire.copyOfRange(0, v.str("wireHead").length / 2), "$what (head of what was sealed here)")
+            // One (u16 BE length || ciphertext) per chunk: the server's chunk list, in order.
+            val chunkLengths = ArrayList<Int>()
+            var offset = 0
+            while (offset < wire.size) {
+                val ctLength = ((wire[offset].toInt() and 0xff) shl 8) or (wire[offset + 1].toInt() and 0xff)
+                chunkLengths.add(ctLength)
+                offset += 2 + ctLength
+            }
+            val serverChunks = v.getValue("chunks").jsonArray.map { it.jsonObject }
+            if (chunkLengths != serverChunks.map { it.int("ciphertextLength") }) {
+                throw AssertionError("$what: chunked as $chunkLengths, the server as ${serverChunks.map { it.int("ciphertextLength") }}")
+            }
+
+            // The server's bytes open here, as the record they are.
+            val serverWire = if ("wire" in v) hex(v.str("wire")) else wire
+            val opened = RecordFramer.openRecord(NoiseCipherState(key), serverWire)
+            if (opened.kind != kind || opened.streamId != streamId || !opened.payload.contentEquals(plaintext)) {
+                throw AssertionError("$what: the server's record does not open as what it is")
+            }
+            compared += 1
+        }
+        for (element in root.getValue("refused").jsonArray) {
+            val v = element.jsonObject
+            val what = v.str("name")
+            when (v.str("because")) {
+                "decrypt_failed" -> expectCode("decryption_failed", what) {
+                    RecordFramer.openRecord(NoiseCipherState(key), hex(v.str("wire")))
+                }
+                "truncated" -> expectCode("truncated_record", what) {
+                    RecordFramer.openRecord(NoiseCipherState(key), hex(v.str("wire")))
+                }
+                else -> throw AssertionError("$what: a refusal this check does not know, '${v.str("because")}'")
+            }
+            compared += 1
+        }
+        return compared
+    }
+
     private fun ikStart(v: JsonObject, client: X25519Keypair, prologue: ByteArray) =
         NoiseHandshakes.startIkInitiator(
             client, hex(v.str("hostPubHex")), prologue, "hello-host".toByteArray(StandardCharsets.UTF_8),
@@ -270,6 +395,12 @@ object NoiseConformance {
 
     private fun JsonObject.str(key: String): String =
         (this[key] ?: throw AssertionError("vector without '$key'")).jsonPrimitive.content
+
+    private fun JsonObject.int(key: String): Int =
+        (this[key] ?: throw AssertionError("vector without '$key'")).jsonPrimitive.intOrNull ?: throw AssertionError("'$key' is not an integer")
+
+    private fun JsonObject.long(key: String): Long =
+        (this[key] ?: throw AssertionError("vector without '$key'")).jsonPrimitive.longOrNull ?: throw AssertionError("'$key' is not an integer")
 
     fun hex(s: String): ByteArray = ByteArray(s.length / 2) { s.substring(it * 2, it * 2 + 2).toInt(16).toByte() }
 

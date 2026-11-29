@@ -2,15 +2,19 @@ package com.lumenopen.lumenbox.conversation
 
 import com.lumenopen.lumenbox.contract.ApiEnvelopeException
 import com.lumenopen.lumenbox.contract.LumenBoxJson
+import com.lumenopen.lumenbox.conversation.PlannedCreateConversationRequest
+import com.lumenopen.lumenbox.conversation.PlannedPatchRoutineRequest
 import com.lumenopen.lumenbox.desktop.AgentDesktopSummary
-import com.lumenopen.lumenbox.generated.models.GeneratedCreateConversationRequest
-import com.lumenopen.lumenbox.generated.models.GeneratedPatchRoutineRequest
 import com.lumenopen.lumenbox.storage.InMemoryKeyStoreVault
 import com.lumenopen.lumenbox.storage.InstallationConnection
 import com.lumenopen.lumenbox.storage.InstallationStore
 import com.lumenopen.lumenbox.transport.ApiTransport
 import com.lumenopen.lumenbox.transport.TransportRequest
 import com.lumenopen.lumenbox.transport.TransportResponse
+import java.io.File
+import java.nio.charset.StandardCharsets
+import java.nio.file.Files
+import java.time.Instant
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -19,10 +23,6 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import java.io.File
-import java.nio.charset.StandardCharsets
-import java.nio.file.Files
-import java.time.Instant
 
 class LightManagementCoordinatorTest {
 
@@ -95,8 +95,8 @@ class LightManagementCoordinatorTest {
 
         // 4. Filter agents & skills
         val roster = listOf(
-            AgentDesktopSummary(id = "coder", name = "工程研发", role = "Full-stack Kotlin/TS", status = "idle", hasDesktop = true),
-            AgentDesktopSummary(id = "ops", name = "值班管家", role = "Infra & SRE", status = "busy", hasDesktop = false),
+            AgentDesktopSummary(id = "coder", name = "工程研发", title = "Full-stack Kotlin/TS", status = "idle", hasDesktop = true),
+            AgentDesktopSummary(id = "ops", name = "值班管家", title = "Infra & SRE", status = "busy", hasDesktop = false),
         )
         assertEquals(listOf("ops"), ComposerLexicalTriggerParser.filterAgents(roster, "sre").map { it.id })
         val skills = listOf(
@@ -112,7 +112,7 @@ class LightManagementCoordinatorTest {
         try {
             val store = newTestStore(tmpDir)
             var onlineTransport: ApiTransport? = null
-            val capturedRequests = mutableListOf<Pair<String?, GeneratedCreateConversationRequest>>()
+            val capturedRequests = mutableListOf<Pair<String?, PlannedCreateConversationRequest>>()
 
             val lightCoord = LightManagementCoordinator(
                 connectionId = "conn_alpha",
@@ -136,7 +136,7 @@ class LightManagementCoordinatorTest {
                 explicitClientConversationKey = "cconv_fixed_01",
             )
             assertTrue(offlineCreated.id.startsWith("local_conv_"))
-            assertEquals(listOf("coder", "reviewer", "qa"), offlineCreated.participantAgentIds)
+            assertEquals("coder", offlineCreated.agentId)
             assertEquals(1, lightCoord.pendingCreateConversationCount())
 
             val cachedConvsOffline = convCoord.readCachedConversations()
@@ -162,7 +162,7 @@ class LightManagementCoordinatorTest {
             var failFirstAttempt = true
             onlineTransport = ApiTransport { req: TransportRequest ->
                 val parsed = LumenBoxJson.default.decodeFromString(
-                    GeneratedCreateConversationRequest.serializer(),
+                    PlannedCreateConversationRequest.serializer(),
                     String(req.body ?: ByteArray(0), StandardCharsets.UTF_8),
                 )
                 capturedRequests.add(req.idempotencyKey to parsed)
@@ -172,7 +172,6 @@ class LightManagementCoordinatorTest {
                 }
                 val respJson = """
                     {
-                      "durableSeq": 88,
                       "conversation": {
                         "id": "conv_srv_9001",
                         "title": "排查构建超时根因",
@@ -219,12 +218,12 @@ class LightManagementCoordinatorTest {
             // Placeholder conversation was replaced cleanly by conv_srv_9001
             val cachedAfterFlush = convCoord.readCachedConversations()
             assertEquals(listOf("conv_srv_9001"), cachedAfterFlush.map { it.id })
-            assertEquals(listOf("coder", "reviewer", "qa"), cachedAfterFlush.single().participantAgentIds)
+            assertEquals("工程研发", cachedAfterFlush.single().agentName)
             assertTrue(convCoord.readCachedMessages(offlineCreated.id).isEmpty())
             val serverMsgs = convCoord.readCachedMessages("conv_srv_9001")
             assertEquals(1, serverMsgs.size)
             assertFalse(serverMsgs.single().pendingSend)
-            assertEquals(88L, convCoord.currentDurableSeq())
+            assertEquals(0L, convCoord.currentDurableSeq(), "the planned operation's answer names no position in the ledger")
         } finally {
             tmpDir.deleteRecursively()
         }
@@ -241,7 +240,7 @@ class LightManagementCoordinatorTest {
                     "/api/v1/agents" -> TransportResponse(
                         statusCode = 200,
                         headers = emptyMap(),
-                        body = """{"items":[{"id":"main","name":"主控管家","role":"Coordinator","status":"idle","hasDesktop":true}]}"""
+                        body = """{"items":[{"id":"main","name":"主控管家","title":"Coordinator","boxId":"box_1","boxName":"Home","teams":[],"status":"idle","isHome":true,"hasDesktop":true}]}"""
                             .toByteArray(StandardCharsets.UTF_8),
                     )
                     "/api/v1/templates" -> if (templatesStatus == 404) {
@@ -300,14 +299,13 @@ class LightManagementCoordinatorTest {
             val store = newTestStore(tmpDir)
             var patchShouldFail500 = false
             var isOffline = false
-            val patchPayloads = mutableListOf<GeneratedPatchRoutineRequest>()
+            val patchPayloads = mutableListOf<PlannedPatchRoutineRequest>()
 
             val transport = ApiTransport { req ->
                 when {
                     req.method == "GET" && req.path == "/api/v1/routines" -> {
                         val json = """
                             {
-                              "durableSeq": 51,
                               "items": [
                                 {
                                   "id": "rt_morning",
@@ -340,7 +338,7 @@ class LightManagementCoordinatorTest {
 
                     req.method == "PATCH" && req.path == "/api/v1/routines/rt_morning" -> {
                         val patch = LumenBoxJson.default.decodeFromString(
-                            GeneratedPatchRoutineRequest.serializer(),
+                            PlannedPatchRoutineRequest.serializer(),
                             String(req.body ?: ByteArray(0), StandardCharsets.UTF_8),
                         )
                         patchPayloads.add(patch)

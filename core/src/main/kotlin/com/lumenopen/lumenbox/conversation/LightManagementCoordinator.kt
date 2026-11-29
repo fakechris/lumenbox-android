@@ -5,16 +5,7 @@ import com.lumenopen.lumenbox.contract.ApiErrorEnvelope
 import com.lumenopen.lumenbox.contract.LumenBoxJson
 import com.lumenopen.lumenbox.contract.OpenEnum
 import com.lumenopen.lumenbox.desktop.AgentDesktopSummary
-import com.lumenopen.lumenbox.generated.models.GeneratedAgentPage
-import com.lumenopen.lumenbox.generated.models.GeneratedCreateConversationRequest
-import com.lumenopen.lumenbox.generated.models.GeneratedCreateConversationResponse
-import com.lumenopen.lumenbox.generated.models.GeneratedPatchRoutineRequest
-import com.lumenopen.lumenbox.generated.models.GeneratedRoutinePage
-import com.lumenopen.lumenbox.generated.models.GeneratedRoutineSummary
-import com.lumenopen.lumenbox.generated.models.GeneratedSkillPage
-import com.lumenopen.lumenbox.generated.models.GeneratedSlashSkillSummary
-import com.lumenopen.lumenbox.generated.models.GeneratedStarterTemplate
-import com.lumenopen.lumenbox.generated.models.GeneratedTemplatePage
+import com.lumenopen.lumenbox.generated.models.AgentPage
 import com.lumenopen.lumenbox.storage.InstallationStore
 import com.lumenopen.lumenbox.transport.ApiTransport
 import com.lumenopen.lumenbox.transport.TransportRequest
@@ -172,7 +163,7 @@ object ComposerLexicalTriggerParser {
         return agents.filter {
             it.name.contains(needle, ignoreCase = true) ||
                 it.id.contains(needle, ignoreCase = true) ||
-                (it.role?.contains(needle, ignoreCase = true) == true)
+                (it.title?.contains(needle, ignoreCase = true) == true)
         }
     }
 
@@ -309,14 +300,14 @@ class LightManagementCoordinator(
         throwIfError(res.statusCode, res.body)
 
         val page = LumenBoxJson.default.decodeFromString(
-            GeneratedAgentPage.serializer(),
+            AgentPage.serializer(),
             String(res.body, StandardCharsets.UTF_8),
         )
         val agents = page.items.map {
             AgentDesktopSummary(
                 id = it.id,
                 name = it.name,
-                role = it.role,
+                title = it.title,
                 status = it.status,
                 hasDesktop = it.hasDesktop ?: false,
             )
@@ -348,7 +339,7 @@ class LightManagementCoordinator(
         throwIfError(res.statusCode, res.body)
 
         val page = LumenBoxJson.default.decodeFromString(
-            GeneratedTemplatePage.serializer(),
+            PlannedTemplatePage.serializer(),
             String(res.body, StandardCharsets.UTF_8),
         )
         val templates = page.items.map { it.toDomain() }
@@ -378,7 +369,7 @@ class LightManagementCoordinator(
         throwIfError(res.statusCode, res.body)
 
         val page = LumenBoxJson.default.decodeFromString(
-            GeneratedSkillPage.serializer(),
+            PlannedSkillPage.serializer(),
             String(res.body, StandardCharsets.UTF_8),
         )
         val skills = page.items.map { it.toDomain() }
@@ -451,10 +442,8 @@ class LightManagementCoordinator(
             title = resolvedTitle,
             agentId = primaryAgentId,
             agentName = primaryAgentName,
-            participantAgentIds = distinctParticipants,
             updatedAt = record.createdAt,
             running = !record.initialText.isNullOrBlank(),
-            lastMessagePreview = record.initialText,
         )
         upsertConversationInCache(offline, optimisticSummary)
         if (!record.initialText.isNullOrBlank()) {
@@ -500,16 +489,16 @@ class LightManagementCoordinator(
         record: PendingCreateConversationRecord,
     ): ConversationSummary? {
         val transport = transportProvider() ?: return null
-        val reqPayload = GeneratedCreateConversationRequest(
+        val reqPayload = PlannedCreateConversationRequest(
             clientConversationKey = record.clientConversationKey,
-            title = record.title,
+            title = record.title ?: "",
             agentId = record.primaryAgentId,
             participantAgentIds = record.participantAgentIds.takeIf { it.size > 1 },
             templateId = record.templateId,
             initialText = record.initialText,
         )
         val bodyBytes = LumenBoxJson.default.encodeToString(
-            GeneratedCreateConversationRequest.serializer(),
+            PlannedCreateConversationRequest.serializer(),
             reqPayload,
         ).toByteArray(StandardCharsets.UTF_8)
 
@@ -534,25 +523,25 @@ class LightManagementCoordinator(
         if (res.statusCode == 401) {
             throwIfError(res.statusCode, res.body)
         }
-        if (res.statusCode !in 200..299) {
-            throwIfError(res.statusCode, res.body)
+        // A server without the operation yet answers `404 api-not-found` (INV-2264): the record stays
+        // queued and is delivered when the server has it.
+        if (res.statusCode == 404) {
+            return null
         }
+        throwIfError(res.statusCode, res.body)
 
         val parsed = LumenBoxJson.default.decodeFromString(
-            GeneratedCreateConversationResponse.serializer(),
+            PlannedCreateConversationResponse.serializer(),
             String(res.body, StandardCharsets.UTF_8),
         )
-        parsed.durableSeq?.let { offline.advanceDurableSeq(it) }
 
         val serverSummary = ConversationSummary(
             id = parsed.conversation.id,
             title = parsed.conversation.title,
             agentId = parsed.conversation.agentId,
             agentName = parsed.conversation.agentName ?: record.primaryAgentName,
-            participantAgentIds = parsed.conversation.participantAgentIds ?: record.participantAgentIds,
-            updatedAt = parsed.conversation.updatedAt,
+            updatedAt = parsed.conversation.updatedAt ?: EARLIEST_INSTANT,
             running = parsed.conversation.running ?: false,
-            lastMessagePreview = parsed.conversation.lastMessagePreview ?: record.initialText,
         )
 
         // Replace local placeholder conversation and migrate initial message cache cleanly
@@ -565,10 +554,9 @@ class LightManagementCoordinator(
                 id = wireMsg.id,
                 conversationId = wireMsg.conversationId,
                 clientMessageId = wireMsg.clientMessageId,
-                role = MessageRole.fromWire(wireMsg.role),
+                role = messageRoleFor(if (wireMsg.role == "user") "person" else "agent"),
                 text = wireMsg.text,
-                thinking = wireMsg.thinking,
-                createdAt = wireMsg.createdAt,
+                createdAt = wireMsg.createdAt ?: EARLIEST_INSTANT,
                 pendingSend = false,
             )
             offline.putJson(
@@ -600,11 +588,10 @@ class LightManagementCoordinator(
         throwIfError(res.statusCode, res.body)
 
         val page = LumenBoxJson.default.decodeFromString(
-            GeneratedRoutinePage.serializer(),
+            PlannedRoutinePage.serializer(),
             String(res.body, StandardCharsets.UTF_8),
         )
         val offline = store.openOfflineStore(connectionId)
-        page.durableSeq?.let { offline.advanceDurableSeq(it) }
         val items = page.items.map { it.toDomain() }
         offline.putJson(
             ROUTINES_TABLE,
@@ -660,12 +647,12 @@ class LightManagementCoordinator(
         }
 
         try {
-            val req = GeneratedPatchRoutineRequest(
+            val req = PlannedPatchRoutineRequest(
                 enabled = enabled,
                 muted = muted,
             )
             val bodyBytes = LumenBoxJson.default.encodeToString(
-                GeneratedPatchRoutineRequest.serializer(),
+                PlannedPatchRoutineRequest.serializer(),
                 req,
             ).toByteArray(StandardCharsets.UTF_8)
 
@@ -684,7 +671,7 @@ class LightManagementCoordinator(
             throwIfError(res.statusCode, res.body)
 
             val updatedServerItem = LumenBoxJson.default.decodeFromString(
-                GeneratedRoutineSummary.serializer(),
+                PlannedRoutineSummary.serializer(),
                 String(res.body, StandardCharsets.UTF_8),
             ).toDomain()
 
@@ -782,7 +769,7 @@ class LightManagementCoordinator(
     private fun urlEncodePath(segment: String): String =
         URLEncoder.encode(segment, StandardCharsets.UTF_8.name()).replace("+", "%20")
 
-    private fun GeneratedStarterTemplate.toDomain(): StarterTemplateSummary = StarterTemplateSummary(
+    private fun PlannedStarterTemplate.toDomain(): StarterTemplateSummary = StarterTemplateSummary(
         id = id,
         title = title,
         summary = summary,
@@ -791,13 +778,13 @@ class LightManagementCoordinator(
         category = category,
     )
 
-    private fun GeneratedSlashSkillSummary.toDomain(): SlashSkillSummary = SlashSkillSummary(
+    private fun PlannedSlashSkillSummary.toDomain(): SlashSkillSummary = SlashSkillSummary(
         name = name,
         summary = summary,
         argumentHint = argumentHint,
     )
 
-    private fun GeneratedRoutineSummary.toDomain(): RoutineItemSummary = RoutineItemSummary(
+    private fun PlannedRoutineSummary.toDomain(): RoutineItemSummary = RoutineItemSummary(
         id = id,
         name = name,
         agentId = agentId,

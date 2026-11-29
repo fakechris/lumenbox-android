@@ -134,7 +134,8 @@ fun OrganisationSignInScreen(
             }
 
             is OrganisationOnboardingState.ProvidersReady -> {
-                val orgName = state.discovery.meta.installation.name ?: state.discovery.normalizedOrigin
+                // The contract's `Installation` names the mode and nothing else: the origin is the name.
+                val orgName = state.discovery.normalizedOrigin
                 Card(modifier = Modifier.fillMaxWidth()) {
                     Column(
                         modifier = Modifier.padding(16.dp),
@@ -153,7 +154,7 @@ fun OrganisationSignInScreen(
                                         runCatching {
                                             val authUrl = coordinator.beginCustomTabsSignIn(
                                                 discovery = state.discovery,
-                                                providerId = provider.id.rawValue,
+                                                providerId = provider.id,
                                             )
                                             val customTabs = CustomTabsIntent.Builder()
                                                 .setShareState(CustomTabsIntent.SHARE_STATE_OFF)

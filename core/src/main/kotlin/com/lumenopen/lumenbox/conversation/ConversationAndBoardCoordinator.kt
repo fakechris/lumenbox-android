@@ -5,21 +5,24 @@ import com.lumenopen.lumenbox.contract.ApiErrorEnvelope
 import com.lumenopen.lumenbox.contract.InboxDecisionItem
 import com.lumenopen.lumenbox.contract.LumenBoxJson
 import com.lumenopen.lumenbox.contract.OpenEnum
-import com.lumenopen.lumenbox.generated.models.GeneratedBoardColumn
-import com.lumenopen.lumenbox.generated.models.GeneratedBoardProjection
-import com.lumenopen.lumenbox.generated.models.GeneratedCardActionRequest
-import com.lumenopen.lumenbox.generated.models.GeneratedChangesResponse
-import com.lumenopen.lumenbox.generated.models.GeneratedConversationMessage
-import com.lumenopen.lumenbox.generated.models.GeneratedConversationPage
-import com.lumenopen.lumenbox.generated.models.GeneratedConversationSummary
-import com.lumenopen.lumenbox.generated.models.GeneratedDeliverableLink
-import com.lumenopen.lumenbox.generated.models.GeneratedDeliverableSummary
-import com.lumenopen.lumenbox.generated.models.GeneratedMessagePage
-import com.lumenopen.lumenbox.generated.models.GeneratedSendMessageAck
-import com.lumenopen.lumenbox.generated.models.GeneratedSendMessageRequest
-import com.lumenopen.lumenbox.generated.models.GeneratedUploadDescriptor
-import com.lumenopen.lumenbox.generated.models.GeneratedWorkPage
-import com.lumenopen.lumenbox.generated.models.GeneratedWorkSummary
+import com.lumenopen.lumenbox.generated.models.Agent
+import com.lumenopen.lumenbox.generated.models.Board
+import com.lumenopen.lumenbox.generated.models.CardAction
+import com.lumenopen.lumenbox.generated.models.ChangeRecord
+import com.lumenopen.lumenbox.generated.models.Changes
+import com.lumenopen.lumenbox.generated.models.ConversationEvent
+import com.lumenopen.lumenbox.generated.models.ConversationPage
+import com.lumenopen.lumenbox.generated.models.Deliverable
+import com.lumenopen.lumenbox.generated.models.InboxPage
+import com.lumenopen.lumenbox.generated.models.MessagePage
+import com.lumenopen.lumenbox.generated.models.MessageSent
+import com.lumenopen.lumenbox.generated.models.SendMessage
+import com.lumenopen.lumenbox.generated.models.Upload
+import com.lumenopen.lumenbox.generated.models.Work
+import com.lumenopen.lumenbox.generated.models.WorkChange
+import com.lumenopen.lumenbox.generated.models.WorkChangePage
+import com.lumenopen.lumenbox.generated.models.WorkPage
+import com.lumenopen.lumenbox.inbox.InboxCache
 import com.lumenopen.lumenbox.relay.StreamTarget
 import com.lumenopen.lumenbox.storage.ConnectionOfflineStore
 import com.lumenopen.lumenbox.storage.InstallationStore
@@ -34,17 +37,14 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
-import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
+import kotlinx.serialization.json.put
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import java.time.Instant
-import java.util.Base64
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
@@ -69,13 +69,28 @@ private data class StagedPromptBundle(
     val uploads: List<StagedUploadSpec> = emptyList(),
 )
 
+/** What a frame of a conversation's live stream left the app to do once it is handled. */
+enum class ConversationStreamEffect {
+    NONE,
+
+    /** A message was kept: what the conversation holds is read again from `/messages`. */
+    MESSAGES_CHANGED,
+
+    /** The turn is over: the words shown live are replaced by the record's. */
+    TURN_ENDED,
+}
+
 /**
- * Dual-track streaming conversation, `/changes?since=<durableSeq>` durable sync, idempotent
- * multimedia upload, work/board browser, and short-lived deliverable preview coordinator
- * (`docs/106 §4.2`, `docs/110 §2`, INV-2257).
+ * Conversations and their messages, work and the board, deliverables, and the inbox snapshot
+ * (`docs/106 §4.2`, `docs/110 §2`), kept in the installation's encrypted store and brought up to
+ * date from the server's change ledger.
  *
- * Works identically across Personal Mac (`EncryptedRelayTransport.overMux` + `RelayMux.openStream`)
- * and Organisation (`AuthenticatedHttpsTransport` + HTTPS SSE) installations.
+ * The ledger says *what* changed, never the thing itself (`GET /changes?since=`, `GET /events`):
+ * each record is followed to its content — `GET /work/{id}`, `/conversations/{id}/messages`,
+ * `/inbox`, `/deliverables/{id}` — and only once every record of a page is dealt with is the
+ * watermark (`durableSeq`) moved. A `reset` means too much was missed to be told change by change:
+ * everything is read again. Works identically across Personal Mac (`EncryptedRelayTransport.overMux`
+ * + `RelayMux.openStream`) and Organisation (`DirectHttpsTransport` + HTTPS SSE) installations.
  */
 class ConversationAndBoardCoordinator(
     private val connectionId: String,
@@ -84,6 +99,8 @@ class ConversationAndBoardCoordinator(
     private val sseConnectorProvider: () -> LiveSseConnector? = { null },
     private val clock: () -> Instant = { Instant.now() },
     private val linkExpirySafetySkewSeconds: Long = 15L,
+    /** The server's origin, for what the contract gives as a path on this server; null when not known here. */
+    private val serverOriginProvider: () -> String? = { null },
 ) {
     companion object {
         private const val CONVERSATIONS_TABLE = "conversationsSnapshot"
@@ -95,13 +112,15 @@ class ConversationAndBoardCoordinator(
         private const val BOARD_ROW = "projection"
         private const val DELIVERABLES_TABLE = "deliverablesSnapshot"
         private const val DELIVERABLES_ROW = "items"
-        private const val INBOX_TABLE = "inboxSnapshot"
-        private const val INBOX_ITEMS_ROW = "items"
         private const val EVENTS_META_TABLE = "eventsCursor"
         private const val LAST_EVENT_ID_ROW = "lastEventId"
         private const val STAGED_BUNDLES_TABLE = "stagedPromptBundles"
         private const val STAGED_BLOBS_TABLE = "stagedUploadBlobs"
         private const val MAX_CHANGES_PAGES_PER_SYNC = 32
+
+        /** Past this many changed things of one kind in one page, the list is read again instead of each thing. */
+        private const val MAX_FETCHED_PER_KIND = 25
+        private const val INBOX_PAGE = 100
     }
 
     private val flushMutex = Mutex()
@@ -113,52 +132,33 @@ class ConversationAndBoardCoordinator(
     // ---- Local Encrypted Cache Readers ----
 
     fun readCachedConversations(): List<ConversationSummary> =
-        openStoreOrNull()?.getJson(
-            CONVERSATIONS_TABLE,
-            CONVERSATIONS_ROW,
-            ListSerializer(ConversationSummary.serializer()),
-        ).orEmpty()
+        openStoreOrNull()?.getJson(CONVERSATIONS_TABLE, CONVERSATIONS_ROW, ListSerializer(ConversationSummary.serializer())).orEmpty()
 
     fun readCachedMessages(conversationId: String): List<CommittedMessage> =
-        openStoreOrNull()?.getJson(
-            MESSAGES_TABLE,
-            conversationId,
-            ListSerializer(CommittedMessage.serializer()),
-        ).orEmpty()
+        openStoreOrNull()?.getJson(MESSAGES_TABLE, conversationId, ListSerializer(CommittedMessage.serializer())).orEmpty()
 
     fun readCachedWorkItems(): List<WorkItemSummary> =
-        openStoreOrNull()?.getJson(
-            WORK_TABLE,
-            WORK_ROW,
-            ListSerializer(WorkItemSummary.serializer()),
-        ).orEmpty()
+        openStoreOrNull()?.getJson(WORK_TABLE, WORK_ROW, ListSerializer(WorkItemSummary.serializer())).orEmpty()
 
     fun readCachedBoard(): BoardSnapshot =
-        openStoreOrNull()?.getJson(
-            BOARD_TABLE,
-            BOARD_ROW,
-            BoardSnapshot.serializer(),
-        ) ?: BoardSnapshot()
+        openStoreOrNull()?.getJson(BOARD_TABLE, BOARD_ROW, BoardSnapshot.serializer()) ?: BoardSnapshot()
 
     fun readCachedDeliverables(): List<DeliverableMetadata> =
-        openStoreOrNull()?.getJson(
-            DELIVERABLES_TABLE,
-            DELIVERABLES_ROW,
-            ListSerializer(DeliverableMetadata.serializer()),
-        ).orEmpty()
+        openStoreOrNull()?.getJson(DELIVERABLES_TABLE, DELIVERABLES_ROW, ListSerializer(DeliverableMetadata.serializer())).orEmpty()
 
-    fun currentDurableSeq(): Long =
-        openStoreOrNull()?.durableSeq() ?: 0L
+    fun readCachedInboxItems(): List<InboxDecisionItem> =
+        openStoreOrNull()?.let { InboxCache.views(it) }.orEmpty()
 
-    fun pendingPromptCount(): Int =
-        openStoreOrNull()?.rowKeys(STAGED_BUNDLES_TABLE)?.size ?: 0
+    fun currentDurableSeq(): Long = openStoreOrNull()?.durableSeq() ?: 0L
+
+    fun pendingPromptCount(): Int = openStoreOrNull()?.rowKeys(STAGED_BUNDLES_TABLE)?.size ?: 0
 
     // ---- 1. Durable Ledger Catch-Up (`GET /api/v1/changes?since=<durableSeq>`) ----
 
     /**
-     * Incrementally catches up the local encrypted store from `GET /api/v1/changes?since=<durableSeq>`
-     * on app launch, foreground resume, or wake (`docs/110 §2`). Loops while `hasMore == true`
-     * and monotonically advances `durableSeq`.
+     * Brings the local store up to date on app launch, foreground resume, or wake (`docs/110 §2`).
+     * Loops while `hasMore`. Each page's records are followed to their content first; the watermark
+     * moves to the page's `durableSeq` only when they all are, so a page that fails is asked for again.
      */
     suspend fun syncDurableChanges(): Long {
         val transport = transportProvider() ?: return currentDurableSeq()
@@ -169,88 +169,148 @@ class ConversationAndBoardCoordinator(
         while (pages < MAX_CHANGES_PAGES_PER_SYNC) {
             pages += 1
             val res = transport.send(
-                TransportRequest(
-                    method = "GET",
-                    path = "/api/v1/changes?since=$cursor",
-                    headers = mapOf("Accept" to "application/json"),
-                )
+                TransportRequest(method = "GET", path = "/api/v1/changes?since=$cursor", headers = mapOf("Accept" to "application/json"))
             )
             throwIfError(res.statusCode, res.body)
+            val changes = decode(Changes.serializer(), res.body)
 
-            val raw = String(res.body, StandardCharsets.UTF_8)
-            val parsed = LumenBoxJson.default.decodeFromString(GeneratedChangesResponse.serializer(), raw)
-            val rawRoot = runCatching { LumenBoxJson.default.parseToJsonElement(raw).jsonObject }.getOrNull()
-
-            applyChangesDelta(offline, parsed, rawRoot)
-
-            val nextSeq = parsed.durableSeq
-            offline.advanceDurableSeq(nextSeq)
-            val progressed = nextSeq > cursor
-            cursor = offline.durableSeq() ?: nextSeq
-
-            if (parsed.hasMore != true || !progressed) {
-                break
+            if (changes.reset) {
+                // Too far behind to be told change by change: read everything again, then go on from here.
+                reloadEverything(offline, transport)
+            } else {
+                applyChangeRecords(offline, transport, changes.items)
             }
+
+            val next = changes.durableSeq
+            offline.advanceDurableSeq(next)
+            val progressed = next > cursor
+            cursor = next
+            if (!changes.hasMore || !progressed) break
         }
         return offline.durableSeq() ?: cursor
     }
 
-    private fun applyChangesDelta(
-        offline: ConnectionOfflineStore,
-        delta: GeneratedChangesResponse,
-        rawRoot: JsonObject?,
-    ) {
-        val removedIds = delta.removedConversationIds.orEmpty().toSet()
-        if (!delta.conversations.isNullOrEmpty() || removedIds.isNotEmpty()) {
-            val existing = readCachedConversations().associateByTo(LinkedHashMap()) { it.id }
-            removedIds.forEach { id ->
-                existing.remove(id)
-                offline.deleteRow(MESSAGES_TABLE, id)
-            }
-            for (wire in delta.conversations.orEmpty()) {
-                existing[wire.id] = wire.toDomain()
-            }
-            val sorted = existing.values.sortedByDescending { it.updatedAt }
-            offline.putJson(CONVERSATIONS_TABLE, CONVERSATIONS_ROW, ListSerializer(ConversationSummary.serializer()), sorted)
-        }
+    /**
+     * Follows each change record to what it names (`ChangeRecord`): the work, the deliverable, the
+     * conversations and their messages are read again, the inbox is read again when anything in it
+     * changed, and what is gone is removed. A thing the server no longer has is removed too.
+     */
+    private suspend fun applyChangeRecords(offline: ConnectionOfflineStore, transport: ApiTransport, records: List<ChangeRecord>) {
+        val (gone, changed) = records.partition { it.op == "delete" }
+        val conversationsGone = gone.filter { it.type == "conversation" }.map { it.id }.toSet()
+        val workGone = gone.filter { it.type == "work" }.map { it.id }.toSet()
+        val deliverablesGone = gone.filter { it.type == "deliverable" }.map { it.id }.toSet()
+        val workChanged = changed.filter { it.type == "work" }.map { it.id }.toSet()
+        val deliverablesChanged = changed.filter { it.type == "deliverable" }.map { it.id }.toSet()
+        val inboxChanged = records.any { it.type == "inbox" }
 
-        if (!delta.messages.isNullOrEmpty()) {
-            val byConv = delta.messages.groupBy { it.conversationId }
-            for ((convId, incoming) in byConv) {
-                if (convId in removedIds) continue
-                mergeMessagesIntoCache(offline, convId, incoming.map { it.toDomain() })
-            }
-        }
+        // A conversation is new, or something was sent in it; a message names the conversation it is in.
+        val conversationsChanged = changed.filter { it.type == "conversation" }.map { it.id }.toSet() +
+            changed.filter { it.type == "message" }.mapNotNull { it.conversationId }.toSet()
 
-        // If `inbox` array is present in `/changes`, update cached inbox & top-level Needs you count
-        if (rawRoot != null && "inbox" in rawRoot) {
-            val inboxArray = rawRoot["inbox"]?.jsonArray
-            if (inboxArray != null) {
-                val items = inboxArray.map { elem ->
-                    LumenBoxJson.default.decodeFromJsonElement(InboxDecisionItem.serializer(), elem)
-                }
-                offline.putJson(INBOX_TABLE, INBOX_ITEMS_ROW, ListSerializer(InboxDecisionItem.serializer()), items)
-                store.updateNeedsYouCount(connectionId, items.size)
-            }
-        }
+        conversationsGone.forEach { removeConversation(offline, it) }
+        workGone.forEach { removeWork(offline, it) }
+        deliverablesGone.forEach { removeDeliverable(offline, it) }
 
-        if (!delta.work.isNullOrEmpty()) {
-            val existing = readCachedWorkItems().associateByTo(LinkedHashMap()) { it.id }
-            for (wire in delta.work) {
-                existing[wire.id] = wire.toDomain()
-            }
-            val merged = existing.values.sortedByDescending { it.updatedAt }
-            offline.putJson(WORK_TABLE, WORK_ROW, ListSerializer(WorkItemSummary.serializer()), merged)
+        if (workChanged.size > MAX_FETCHED_PER_KIND) {
+            refreshWorkItems()
+        } else {
+            for (id in workChanged) upsertWork(offline, transport, id)
         }
+        if (deliverablesChanged.size > MAX_FETCHED_PER_KIND) {
+            changed.filter { it.type == "work" }.map { it.id }.toSet().forEach { upsertWork(offline, transport, it) }
+        } else {
+            for (id in deliverablesChanged) upsertDeliverable(offline, transport, id)
+        }
+        if (inboxChanged) refreshInboxSnapshot(offline, transport)
 
-        if (!delta.deliverables.isNullOrEmpty()) {
-            val existing = readCachedDeliverables().associateByTo(LinkedHashMap()) { it.id }
-            for (wire in delta.deliverables) {
-                existing[wire.id] = wire.toDomain()
+        if (conversationsChanged.isNotEmpty() || conversationsGone.isNotEmpty()) {
+            refreshConversations()
+            for (id in conversationsChanged) {
+                refreshConversationMessages(id)
             }
-            val merged = existing.values.sortedByDescending { it.createdAt }
-            offline.putJson(DELIVERABLES_TABLE, DELIVERABLES_ROW, ListSerializer(DeliverableMetadata.serializer()), merged)
         }
+        // Agents (`type: agent`) are read where they are listed; their `status` is not a change.
+    }
+
+    /** Everything this coordinator keeps, read again: after a `reset`, or a first sync with nothing kept. */
+    suspend fun reloadEverything() {
+        val transport = transportProvider() ?: return
+        reloadEverything(store.openOfflineStore(connectionId), transport)
+    }
+
+    private suspend fun reloadEverything(offline: ConnectionOfflineStore, transport: ApiTransport) {
+        refreshBoard()
+        refreshWorkItems()
+        refreshConversations()
+        refreshInboxSnapshot(offline, transport)
+        // The open conversation's messages are read when it is opened.
+    }
+
+    private suspend fun upsertWork(offline: ConnectionOfflineStore, transport: ApiTransport, workId: String) {
+        val work = fetch(transport, "/api/v1/work/${urlEncodePath(workId)}", Work.serializer()) ?: run {
+            removeWork(offline, workId)
+            return
+        }
+        putWorkItems(offline, readCachedWorkItems().filterNot { it.id == workId } + work.toDomain())
+    }
+
+    private fun removeWork(offline: ConnectionOfflineStore, workId: String) {
+        putWorkItems(offline, readCachedWorkItems().filterNot { it.id == workId })
+    }
+
+    private fun putWorkItems(offline: ConnectionOfflineStore, items: List<WorkItemSummary>) {
+        val sorted = items.sortedByDescending { it.updatedAt }
+        offline.putJson(WORK_TABLE, WORK_ROW, ListSerializer(WorkItemSummary.serializer()), sorted)
+    }
+
+    private suspend fun upsertDeliverable(offline: ConnectionOfflineStore, transport: ApiTransport, deliverableId: String) {
+        val deliverable = fetch(transport, "/api/v1/deliverables/${urlEncodePath(deliverableId)}", Deliverable.serializer()) ?: run {
+            removeDeliverable(offline, deliverableId)
+            return
+        }
+        val metadata = DeliverableMetadata(
+            id = deliverable.id,
+            title = deliverable.name,
+            mimeType = deliverable.mimeType,
+            sizeBytes = deliverable.sizeBytes,
+            workId = deliverable.workId,
+            conversationId = null,
+            createdAt = deliverable.at.isoInstant(),
+        )
+        putDeliverables(offline, readCachedDeliverables().filterNot { it.id == deliverableId } + metadata)
+    }
+
+    private fun removeDeliverable(offline: ConnectionOfflineStore, deliverableId: String) {
+        putDeliverables(offline, readCachedDeliverables().filterNot { it.id == deliverableId })
+    }
+
+    private fun putDeliverables(offline: ConnectionOfflineStore, items: List<DeliverableMetadata>) {
+        offline.putJson(DELIVERABLES_TABLE, DELIVERABLES_ROW, ListSerializer(DeliverableMetadata.serializer()), items.sortedByDescending { it.createdAt })
+    }
+
+    private fun removeConversation(offline: ConnectionOfflineStore, conversationId: String) {
+        offline.putJson(
+            CONVERSATIONS_TABLE,
+            CONVERSATIONS_ROW,
+            ListSerializer(ConversationSummary.serializer()),
+            readCachedConversations().filterNot { it.id == conversationId }.sortedByDescending { it.updatedAt },
+        )
+        offline.deleteRow(MESSAGES_TABLE, conversationId)
+        clearLiveTurn(conversationId)
+    }
+
+    /** `GET /api/v1/inbox`, first page: what the installation's `Needs you` count is made of. */
+    suspend fun refreshInboxSnapshot(): List<InboxDecisionItem> {
+        val transport = transportProvider() ?: return readCachedInboxItems()
+        return refreshInboxSnapshot(store.openOfflineStore(connectionId), transport)
+    }
+
+    private suspend fun refreshInboxSnapshot(offline: ConnectionOfflineStore, transport: ApiTransport): List<InboxDecisionItem> {
+        val page = fetch(transport, "/api/v1/inbox?limit=$INBOX_PAGE", InboxPage.serializer()) ?: return readCachedInboxItems()
+        InboxCache.write(offline, page.items)
+        store.updateNeedsYouCount(connectionId, page.items.size)
+        return page.items.map { InboxDecisionItem.from(it) }
     }
 
     // ---- 2. Conversations & Committed Messages ----
@@ -261,28 +321,14 @@ class ConversationAndBoardCoordinator(
             add("limit=${limit.coerceIn(1, 100)}")
             if (!cursor.isNullOrBlank()) add("cursor=${urlEncode(cursor)}")
         }.joinToString("&")
-        val res = transport.send(
-            TransportRequest(
-                method = "GET",
-                path = "/api/v1/conversations?$query",
-                headers = mapOf("Accept" to "application/json"),
-            )
-        )
-        throwIfError(res.statusCode, res.body)
-
-        val page = LumenBoxJson.default.decodeFromString(
-            GeneratedConversationPage.serializer(),
-            String(res.body, StandardCharsets.UTF_8),
-        )
+        val page = fetch(transport, "/api/v1/conversations?$query", ConversationPage.serializer()) ?: return readCachedConversations()
         val offline = store.openOfflineStore(connectionId)
         val mergedMap = if (cursor == null) {
             LinkedHashMap()
         } else {
             readCachedConversations().associateByTo(LinkedHashMap()) { it.id }
         }
-        for (item in page.items) {
-            mergedMap[item.id] = item.toDomain()
-        }
+        for (item in page.items) mergedMap[item.id] = item.toDomain()
         val merged = mergedMap.values.sortedByDescending { it.updatedAt }
         offline.putJson(CONVERSATIONS_TABLE, CONVERSATIONS_ROW, ListSerializer(ConversationSummary.serializer()), merged)
         return merged
@@ -298,19 +344,11 @@ class ConversationAndBoardCoordinator(
             add("limit=${limit.coerceIn(1, 100)}")
             if (!cursor.isNullOrBlank()) add("cursor=${urlEncode(cursor)}")
         }.joinToString("&")
-        val res = transport.send(
-            TransportRequest(
-                method = "GET",
-                path = "/api/v1/conversations/${urlEncodePath(conversationId)}/messages?$query",
-                headers = mapOf("Accept" to "application/json"),
-            )
-        )
-        throwIfError(res.statusCode, res.body)
-
-        val page = LumenBoxJson.default.decodeFromString(
-            GeneratedMessagePage.serializer(),
-            String(res.body, StandardCharsets.UTF_8),
-        )
+        val page = fetch(
+            transport,
+            "/api/v1/conversations/${urlEncodePath(conversationId)}/messages?$query",
+            MessagePage.serializer(),
+        ) ?: return readCachedMessages(conversationId)
         val offline = store.openOfflineStore(connectionId)
         return mergeMessagesIntoCache(offline, conversationId, page.items.map { it.toDomain() })
     }
@@ -318,8 +356,10 @@ class ConversationAndBoardCoordinator(
     // ---- 3. Foreground Live Streams (`/events` & `/conversations/{id}/stream`) ----
 
     /**
-     * Collects global foreground durable state transitions from `GET /api/v1/events`
-     * with `Last-Event-ID` resume (`docs/110 §2`).
+     * Collects the global event stream (`GET /api/v1/events`) with `Last-Event-ID` resume. Each
+     * `change` event is one `ChangeRecord` (its `id` the record's `seq`), followed as in
+     * [syncDurableChanges]; `ready` names the newest position once the replay is done; `reset` says
+     * to read everything again. An event this client does not know changes nothing.
      */
     suspend fun collectGlobalEventsStream(
         onDurableEvent: (SseFrame) -> Unit = {},
@@ -336,14 +376,35 @@ class ConversationAndBoardCoordinator(
             if (!frame.id.isNullOrBlank()) {
                 offline.putText(EVENTS_META_TABLE, LAST_EVENT_ID_ROW, frame.id)
             }
-            applyGlobalEventFrame(offline, frame)
+            transportProvider()?.let { transport -> handleGlobalEvent(offline, transport, frame) }
             onDurableEvent(frame)
         }
     }
 
+    private suspend fun handleGlobalEvent(offline: ConnectionOfflineStore, transport: ApiTransport, frame: SseFrame) {
+        when (frame.event) {
+            "change" -> {
+                val record = runCatching { decode(ChangeRecord.serializer(), frame.data.toByteArray(StandardCharsets.UTF_8)) }.getOrNull() ?: return
+                applyChangeRecords(offline, transport, listOf(record))
+                offline.advanceDurableSeq(record.seq)
+            }
+            "ready" -> frame.id?.trim()?.toLongOrNull()?.let { offline.advanceDurableSeq(it) }
+            "reset" -> {
+                val seq = runCatching {
+                    LumenBoxJson.default.parseToJsonElement(frame.data).jsonObject["durableSeq"]?.jsonPrimitive?.longOrNull
+                }.getOrNull()
+                reloadEverything(offline, transport)
+                seq?.let { offline.advanceDurableSeq(it) }
+            }
+        }
+    }
+
     /**
-     * Subscribes to transient live deltas (`thinking`, `text`, `tool`, `ShowUI` cards, `message_committed`,
-     * `turn_stopped`) while [conversationId] is open on screen (`GET /api/v1/conversations/{id}/stream`).
+     * Subscribes to a conversation's live stream while it is open on screen
+     * (`GET /api/v1/conversations/{id}/stream`): the agent's words as they come (`text`), a step
+     * starting or ending (`step`), the turn's state (`turn`), a message taken or kept (`sent`,
+     * `message`). Nothing is replayed, and the words shown live are replaced by the record's once
+     * the turn is over.
      */
     suspend fun collectConversationStream(
         conversationId: String,
@@ -356,189 +417,84 @@ class ConversationAndBoardCoordinator(
                 path = "/api/v1/conversations/${urlEncodePath(conversationId)}/stream",
                 lastEventId = null,
             ).collect { frame ->
-                applyConversationStreamFrame(conversationId, frame)
+                when (applyConversationStreamFrame(conversationId, frame)) {
+                    ConversationStreamEffect.NONE -> Unit
+                    ConversationStreamEffect.MESSAGES_CHANGED -> refreshConversationMessages(conversationId)
+                    ConversationStreamEffect.TURN_ENDED -> {
+                        refreshConversationMessages(conversationId)
+                        val current = _liveTurns.value[conversationId]
+                        if (current != null && !current.isRunning) clearLiveTurn(conversationId)
+                    }
+                }
                 onDraftUpdated(_liveTurns.value[conversationId])
             }
         } finally {
-            // Clear transient live draft if the turn had already stopped when the screen closes
+            // The screen closed with a finished turn still showing: the record has its words now.
             val current = _liveTurns.value[conversationId]
-            if (current != null && !current.isRunning && current.responseText.isEmpty() && current.thinkingText.isEmpty()) {
-                clearLiveTurn(conversationId)
-            }
+            if (current != null && !current.isRunning) clearLiveTurn(conversationId)
         }
     }
 
     /**
-     * Processes a single `/conversations/{id}/stream` SSE frame deterministically (exposed for both
-     * live stream collection and deterministic unit tests).
+     * Handles one frame of a conversation's stream, deterministically (exposed for the live stream
+     * and for tests): its name is the event's `kind` and its data a `ConversationEvent`.
      */
-    fun applyConversationStreamFrame(conversationId: String, frame: SseFrame) {
-        val obj = runCatching { LumenBoxJson.default.parseToJsonElement(frame.data).jsonObject }.getOrNull()
-            ?: return
-        val type = obj["type"]?.jsonPrimitive?.contentOrNull ?: frame.event
-        val turnId = obj["turnId"]?.jsonPrimitive?.contentOrNull
-            ?: _liveTurns.value[conversationId]?.turnId
-            ?: "turn_live"
+    fun applyConversationStreamFrame(conversationId: String, frame: SseFrame): ConversationStreamEffect {
+        val event = runCatching { decode(ConversationEvent.serializer(), frame.data.toByteArray(StandardCharsets.UTF_8)) }.getOrNull()
+            ?: return ConversationStreamEffect.NONE
 
-        when (type) {
-            "thinking_delta", "thinking" -> {
-                val delta = obj["delta"]?.jsonPrimitive?.contentOrNull
-                    ?: obj["text"]?.jsonPrimitive?.contentOrNull
-                    ?: return
-                updateLiveTurn(conversationId, turnId) { prev ->
-                    prev.copy(thinkingText = prev.thinkingText + delta, isRunning = true)
-                }
+        event.text?.let { text ->
+            updateLiveTurn(conversationId) { prev -> prev.copy(responseText = prev.responseText + text.delta, isRunning = true) }
+            return ConversationStreamEffect.NONE
+        }
+        event.step?.let { step ->
+            val status = when (step.state) {
+                "started" -> ToolRunStatus.RUNNING
+                "ended" -> if (step.ok == false) ToolRunStatus.FAILED else ToolRunStatus.COMPLETED
+                else -> return ConversationStreamEffect.NONE
             }
-
-            "text_delta", "delta" -> {
-                val delta = obj["delta"]?.jsonPrimitive?.contentOrNull
-                    ?: obj["text"]?.jsonPrimitive?.contentOrNull
-                    ?: return
-                updateLiveTurn(conversationId, turnId) { prev ->
-                    prev.copy(responseText = prev.responseText + delta, isRunning = true)
-                }
+            val entry = ToolTimelineEntry(id = step.phrase, name = step.phrase, status = OpenEnum.Known(status, status.wireName), summary = step.phrase)
+            updateLiveTurn(conversationId) { prev ->
+                val updated = prev.toolCalls.toMutableList()
+                val index = updated.indexOfFirst { it.id == entry.id }
+                if (index >= 0) updated[index] = entry else updated.add(entry)
+                prev.copy(toolCalls = updated, isRunning = true)
             }
-
-            "tool_progress", "tool_call", "tool" -> {
-                val toolId = obj["toolCallId"]?.jsonPrimitive?.contentOrNull
-                    ?: obj["id"]?.jsonPrimitive?.contentOrNull
-                    ?: return
-                val toolName = obj["name"]?.jsonPrimitive?.contentOrNull ?: "tool"
-                val statusRaw = obj["status"]?.jsonPrimitive?.contentOrNull ?: "running"
-                val summary = obj["summary"]?.jsonPrimitive?.contentOrNull
-                val entry = ToolTimelineEntry(
-                    id = toolId,
-                    name = toolName,
-                    status = ToolRunStatus.fromWire(statusRaw),
-                    summary = summary,
-                )
-                updateLiveTurn(conversationId, turnId) { prev ->
-                    val updatedList = prev.toolCalls.toMutableList()
-                    val idx = updatedList.indexOfFirst { it.id == toolId }
-                    if (idx >= 0) updatedList[idx] = entry else updatedList.add(entry)
-                    prev.copy(toolCalls = updatedList, isRunning = true)
+            return ConversationStreamEffect.NONE
+        }
+        event.turn?.let { turn ->
+            when (turn.state) {
+                "started" -> updateLiveTurn(conversationId) { it.copy(isRunning = true) }
+                "ended", "failed" -> {
+                    _liveTurns.value[conversationId]?.let { current ->
+                        _liveTurns.value = _liveTurns.value + (conversationId to current.copy(isRunning = false))
+                    }
+                    return ConversationStreamEffect.TURN_ENDED
                 }
-            }
-
-            "show_ui", "card" -> {
-                val cardElem = obj["card"] ?: obj
-                val cardId = cardElem.jsonObject["cardId"]?.jsonPrimitive?.contentOrNull ?: return
-                val title = cardElem.jsonObject["title"]?.jsonPrimitive?.contentOrNull ?: cardId
-                val body = cardElem.jsonObject["body"]?.jsonPrimitive?.contentOrNull
-                val actions = cardElem.jsonObject["actions"]?.jsonArray?.mapNotNull { act ->
-                    val actObj = runCatching { act.jsonObject }.getOrNull() ?: return@mapNotNull null
-                    val actionId = actObj["actionId"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
-                    val label = actObj["label"]?.jsonPrimitive?.contentOrNull ?: actionId
-                    ShowUiCardAction(actionId = actionId, label = label, style = actObj["style"]?.jsonPrimitive?.contentOrNull)
-                }.orEmpty()
-                val parsedCard = ShowUiCard(cardId = cardId, title = title, body = body, actions = actions)
-                updateLiveTurn(conversationId, turnId) { prev ->
-                    val nextCards = prev.cards.filterNot { it.cardId == cardId } + parsedCard
-                    prev.copy(cards = nextCards, isRunning = true)
-                }
-            }
-
-            "message_committed", "turn_completed" -> {
-                val msgElem: JsonElement? = obj["message"]
-                if (msgElem != null) {
-                    val wireMsg = runCatching {
-                        LumenBoxJson.default.decodeFromJsonElement(GeneratedConversationMessage.serializer(), msgElem)
-                    }.getOrNull()
-                    if (wireMsg != null) {
-                        val offline = store.openOfflineStore(connectionId)
-                        mergeMessagesIntoCache(offline, conversationId, listOf(wireMsg.toDomain()))
+                "stopped" -> {
+                    _liveTurns.value[conversationId]?.let { current ->
+                        _liveTurns.value = _liveTurns.value + (conversationId to current.copy(isRunning = false))
                     }
                 }
-                obj["durableSeq"]?.jsonPrimitive?.longOrNull?.let { seq ->
-                    runCatching { store.openOfflineStore(connectionId).advanceDurableSeq(seq) }
-                }
-                setConversationRunningFlag(conversationId, false)
-                clearLiveTurn(conversationId)
+                else -> return ConversationStreamEffect.NONE
             }
-
-            "turn_stopped", "stopped" -> {
-                setConversationRunningFlag(conversationId, false)
-                val existing = _liveTurns.value[conversationId]
-                if (existing != null) {
-                    if (existing.responseText.isEmpty() && existing.thinkingText.isEmpty() && existing.toolCalls.isEmpty()) {
-                        clearLiveTurn(conversationId)
-                    } else {
-                        _liveTurns.value = _liveTurns.value + (conversationId to existing.copy(isRunning = false))
-                    }
-                }
-            }
+            return ConversationStreamEffect.NONE
         }
-    }
-
-    private fun applyGlobalEventFrame(offline: ConnectionOfflineStore, frame: SseFrame) {
-        val obj = runCatching { LumenBoxJson.default.parseToJsonElement(frame.data).jsonObject }.getOrNull()
-            ?: return
-        obj["durableSeq"]?.jsonPrimitive?.longOrNull?.let { offline.advanceDurableSeq(it) }
-
-        val type = obj["type"]?.jsonPrimitive?.contentOrNull ?: frame.event
-        when (type) {
-            "message_committed" -> {
-                val msgElem = obj["message"] ?: return
-                val wire = runCatching {
-                    LumenBoxJson.default.decodeFromJsonElement(GeneratedConversationMessage.serializer(), msgElem)
-                }.getOrNull() ?: return
-                mergeMessagesIntoCache(offline, wire.conversationId, listOf(wire.toDomain()))
-            }
-
-            "conversation_updated" -> {
-                val convElem = obj["conversation"] ?: return
-                val wire = runCatching {
-                    LumenBoxJson.default.decodeFromJsonElement(GeneratedConversationSummary.serializer(), convElem)
-                }.getOrNull() ?: return
-                val map = readCachedConversations().associateByTo(LinkedHashMap()) { it.id }
-                map[wire.id] = wire.toDomain()
-                offline.putJson(
-                    CONVERSATIONS_TABLE,
-                    CONVERSATIONS_ROW,
-                    ListSerializer(ConversationSummary.serializer()),
-                    map.values.sortedByDescending { it.updatedAt },
+        event.sent?.let { sent ->
+            // The person's message was taken: the one waiting in the timeline gets the record's id for it.
+            val waiting = readCachedMessages(conversationId).firstOrNull { it.pendingSend && it.clientMessageId != null }
+            if (waiting != null) {
+                mergeMessagesIntoCache(
+                    store.openOfflineStore(connectionId),
+                    conversationId,
+                    listOf(waiting.copy(id = sent.id, pendingSend = false)),
+                    replacePending = true,
                 )
             }
-
-            "inbox_updated" -> {
-                val itemsArr = obj["items"]?.jsonArray ?: return
-                val items = itemsArr.map {
-                    LumenBoxJson.default.decodeFromJsonElement(InboxDecisionItem.serializer(), it)
-                }
-                offline.putJson(INBOX_TABLE, INBOX_ITEMS_ROW, ListSerializer(InboxDecisionItem.serializer()), items)
-                store.updateNeedsYouCount(connectionId, items.size)
-            }
-
-            "work_updated" -> {
-                val workElem = obj["work"] ?: return
-                val wire = runCatching {
-                    LumenBoxJson.default.decodeFromJsonElement(GeneratedWorkSummary.serializer(), workElem)
-                }.getOrNull() ?: return
-                val map = readCachedWorkItems().associateByTo(LinkedHashMap()) { it.id }
-                map[wire.id] = wire.toDomain()
-                offline.putJson(
-                    WORK_TABLE,
-                    WORK_ROW,
-                    ListSerializer(WorkItemSummary.serializer()),
-                    map.values.sortedByDescending { it.updatedAt },
-                )
-            }
-
-            "deliverable_created", "deliverable_updated" -> {
-                val delivElem = obj["deliverable"] ?: return
-                val wire = runCatching {
-                    LumenBoxJson.default.decodeFromJsonElement(GeneratedDeliverableSummary.serializer(), delivElem)
-                }.getOrNull() ?: return
-                val map = readCachedDeliverables().associateByTo(LinkedHashMap()) { it.id }
-                map[wire.id] = wire.toDomain()
-                offline.putJson(
-                    DELIVERABLES_TABLE,
-                    DELIVERABLES_ROW,
-                    ListSerializer(DeliverableMetadata.serializer()),
-                    map.values.sortedByDescending { it.createdAt },
-                )
-            }
+            return ConversationStreamEffect.NONE
         }
+        event.message?.let { return ConversationStreamEffect.MESSAGES_CHANGED }
+        return ConversationStreamEffect.NONE
     }
 
     // ---- 4. Idempotent Multimedia Uploads & Prompt Sending ----
@@ -593,23 +549,18 @@ class ConversationAndBoardCoordinator(
         offline.putJson(STAGED_BUNDLES_TABLE, clientMessageId, StagedPromptBundle.serializer(), bundle)
 
         val optimisticAttachments = uploadSpecs.map {
-            AttachmentSummary(
-                id = "local:${it.localId}",
-                name = it.fileName,
-                mimeType = it.mimeType,
-                kind = it.kind,
-                sizeBytes = it.sizeBytes,
-            )
+            AttachmentSummary(id = "local:${it.localId}", name = it.fileName, mimeType = it.mimeType, kind = it.kind, sizeBytes = it.sizeBytes)
         }
         val optimisticMessage = CommittedMessage(
             id = "pending:$clientMessageId",
             conversationId = conversationId,
             clientMessageId = clientMessageId,
-            role = OpenEnum.Known(MessageRole.USER, MessageRole.USER.wireName),
+            role = messageRoleFor("person"),
             text = trimmedText,
             createdAt = nowIso,
             attachments = optimisticAttachments,
             pendingSend = true,
+            kind = "person",
         )
         mergeMessagesIntoCache(offline, conversationId, listOf(optimisticMessage))
 
@@ -619,8 +570,9 @@ class ConversationAndBoardCoordinator(
     }
 
     /**
-     * Submits a structured `ShowUI` card action (`POST /api/v1/conversations/{id}/card-actions`)
-     * backed by the idempotent outbound queue so transient drops replay safely.
+     * Presses an action on a card (`POST /api/v1/conversations/{id}/card-actions`: `CardAction`,
+     * the card by its `surfaceId` and the action by the name its A2UI gives it), backed by the
+     * idempotent outbound queue so transient drops replay safely.
      */
     suspend fun submitShowUiCardAction(
         conversationId: String,
@@ -631,13 +583,15 @@ class ConversationAndBoardCoordinator(
         val offline = store.openOfflineStore(connectionId)
         val clientMessageId = "card_${UUID.randomUUID()}"
         val idempotencyKey = UUID.randomUUID().toString()
-        val reqModel = GeneratedCardActionRequest(
-            clientMessageId = clientMessageId,
-            cardId = cardId,
-            actionId = actionId,
-            payload = payload.takeIf { it.isNotEmpty() },
+        val contextJson = if (payload.isEmpty()) {
+            null
+        } else {
+            buildJsonObject { payload.forEach { (key, value) -> put(key, value) } }.toString()
+        }
+        val payloadJson = LumenBoxJson.default.encodeToString(
+            CardAction.serializer(),
+            CardAction(clientMessageId = clientMessageId, surfaceId = cardId, action = actionId, contextJson = contextJson),
         )
-        val payloadJson = LumenBoxJson.default.encodeToString(GeneratedCardActionRequest.serializer(), reqModel)
         offline.enqueueOutboundAction(
             OutboundActionDraft(
                 idempotencyKey = idempotencyKey,
@@ -651,9 +605,7 @@ class ConversationAndBoardCoordinator(
         flushPendingCardActions()
     }
 
-    /**
-     * Stops the active agent turn in [conversationId] (`POST /api/v1/conversations/{id}/stop`).
-     */
+    /** Stops the active agent turn in [conversationId] (`POST /api/v1/conversations/{id}/stop`). */
     suspend fun stopConversationTurn(conversationId: String) {
         val transport = transportProvider()
             ?: throw IllegalStateException("当前处于离线状态，无法立即发送停止指令。")
@@ -666,7 +618,6 @@ class ConversationAndBoardCoordinator(
             )
         )
         throwIfError(res.statusCode, res.body)
-        advanceSeqFromBodyIfPresent(res.body)
         setConversationRunningFlag(conversationId, false)
         val currentDraft = _liveTurns.value[conversationId]
         if (currentDraft != null) {
@@ -675,7 +626,7 @@ class ConversationAndBoardCoordinator(
     }
 
     /**
-     * Flushes all staged multimedia uploads + prompts AND queued `ShowUI` card actions in FIFO order.
+     * Flushes all staged multimedia uploads + prompts AND queued card actions in FIFO order.
      * Safe to invoke concurrently from UI coroutines and background `WorkManager` retries.
      */
     suspend fun flushPendingConversationsQueue(): Int = flushMutex.withLock {
@@ -700,16 +651,15 @@ class ConversationAndBoardCoordinator(
                 val bytes = offline.get(STAGED_BLOBS_TABLE, blobKey)
                     ?: throw IllegalStateException("Staged attachment bytes missing for ${spec.fileName}")
 
+                // `POST /uploads?conversationId=…&name=…`: the body is the file's bytes, `Content-Type` its type.
                 val uploadRes = try {
                     transport.send(
                         TransportRequest(
                             method = "POST",
-                            path = "/api/v1/uploads",
+                            path = "/api/v1/uploads?conversationId=${urlEncode(currentBundle.conversationId)}&name=${urlEncode(spec.fileName)}",
                             headers = mapOf(
                                 "Content-Type" to spec.mimeType,
                                 "Accept" to "application/json",
-                                "X-Upload-Filename" to encodeFilenameHeader(spec.fileName),
-                                "X-Upload-Kind" to spec.kind,
                             ),
                             body = bytes,
                             idempotencyKey = spec.uploadIdempotencyKey,
@@ -729,20 +679,11 @@ class ConversationAndBoardCoordinator(
                     break
                 }
 
-                val descriptor = LumenBoxJson.default.decodeFromString(
-                    GeneratedUploadDescriptor.serializer(),
-                    String(uploadRes.body, StandardCharsets.UTF_8),
-                )
-                descriptor.durableSeq?.let { offline.advanceDurableSeq(it) }
-                updatedSpecs[idx] = spec.copy(uploadedAttachmentId = descriptor.attachmentId)
+                val upload = decode(Upload.serializer(), uploadRes.body)
+                updatedSpecs[idx] = spec.copy(uploadedAttachmentId = upload.id)
                 currentBundle = currentBundle.copy(uploads = updatedSpecs)
                 // Persist progress immediately so a drop on attachment #2 never re-uploads attachment #1!
-                offline.putJson(
-                    STAGED_BUNDLES_TABLE,
-                    currentBundle.clientMessageId,
-                    StagedPromptBundle.serializer(),
-                    currentBundle,
-                )
+                offline.putJson(STAGED_BUNDLES_TABLE, currentBundle.clientMessageId, StagedPromptBundle.serializer(), currentBundle)
                 offline.deleteRow(STAGED_BLOBS_TABLE, blobKey)
             }
 
@@ -750,14 +691,9 @@ class ConversationAndBoardCoordinator(
 
             // Step B: Send the prompt referencing the uploaded attachmentIds with stable Idempotency-Key + clientMessageId
             val attachmentIds = currentBundle.uploads.mapNotNull { it.uploadedAttachmentId }
-            val sendReq = GeneratedSendMessageRequest(
-                clientMessageId = currentBundle.clientMessageId,
-                text = currentBundle.text,
-                attachmentIds = attachmentIds.takeIf { it.isNotEmpty() },
-            )
             val reqBytes = LumenBoxJson.default.encodeToString(
-                GeneratedSendMessageRequest.serializer(),
-                sendReq,
+                SendMessage.serializer(),
+                SendMessage(clientMessageId = currentBundle.clientMessageId, text = currentBundle.text, attachmentIds = attachmentIds.takeIf { it.isNotEmpty() }),
             ).toByteArray(StandardCharsets.UTF_8)
 
             val msgRes = try {
@@ -765,10 +701,7 @@ class ConversationAndBoardCoordinator(
                     TransportRequest(
                         method = "POST",
                         path = "/api/v1/conversations/${urlEncodePath(currentBundle.conversationId)}/messages",
-                        headers = mapOf(
-                            "Content-Type" to "application/json",
-                            "Accept" to "application/json",
-                        ),
+                        headers = mapOf("Content-Type" to "application/json", "Accept" to "application/json"),
                         body = reqBytes,
                         idempotencyKey = currentBundle.sendIdempotencyKey,
                     )
@@ -785,33 +718,23 @@ class ConversationAndBoardCoordinator(
                 break
             }
 
-            val ack = runCatching {
-                LumenBoxJson.default.decodeFromString(
-                    GeneratedSendMessageAck.serializer(),
-                    String(msgRes.body, StandardCharsets.UTF_8),
-                )
-            }.getOrNull()
-            ack?.durableSeq?.let { offline.advanceDurableSeq(it) }
+            // `MessageSent`: the message's id on the record. A replay of the same `clientMessageId` names the same one.
+            val ack = runCatching { decode(MessageSent.serializer(), msgRes.body) }.getOrNull()
 
             val finalizedId = ack?.messageId ?: "msg_${currentBundle.clientMessageId}"
             val finalizedAttachments = currentBundle.uploads.map { spec ->
-                AttachmentSummary(
-                    id = spec.uploadedAttachmentId ?: spec.localId,
-                    name = spec.fileName,
-                    mimeType = spec.mimeType,
-                    kind = spec.kind,
-                    sizeBytes = spec.sizeBytes,
-                )
+                AttachmentSummary(id = spec.uploadedAttachmentId ?: spec.localId, name = spec.fileName, mimeType = spec.mimeType, kind = spec.kind, sizeBytes = spec.sizeBytes)
             }
             val committed = CommittedMessage(
                 id = finalizedId,
                 conversationId = currentBundle.conversationId,
                 clientMessageId = currentBundle.clientMessageId,
-                role = OpenEnum.Known(MessageRole.USER, MessageRole.USER.wireName),
+                role = messageRoleFor("person"),
                 text = currentBundle.text,
-                createdAt = currentBundle.createdAt,
+                createdAt = ack?.acceptedAt?.isoInstant() ?: currentBundle.createdAt,
                 attachments = finalizedAttachments,
                 pendingSend = false,
+                kind = "person",
             )
             mergeMessagesIntoCache(offline, currentBundle.conversationId, listOf(committed))
             offline.deleteRow(STAGED_BUNDLES_TABLE, currentBundle.clientMessageId)
@@ -844,10 +767,7 @@ class ConversationAndBoardCoordinator(
                     TransportRequest(
                         method = "POST",
                         path = pending.path,
-                        headers = mapOf(
-                            "Content-Type" to "application/json",
-                            "Accept" to "application/json",
-                        ),
+                        headers = mapOf("Content-Type" to "application/json", "Accept" to "application/json"),
                         body = pending.payloadJson.toByteArray(StandardCharsets.UTF_8),
                         idempotencyKey = pending.idempotencyKey,
                     )
@@ -861,7 +781,6 @@ class ConversationAndBoardCoordinator(
             }
             if (res.statusCode in 200..299 || res.statusCode == 409) {
                 offline.acknowledgeOutboundAction(pending.clientMessageId)
-                advanceSeqFromBodyIfPresent(res.body)
                 sent += 1
             } else {
                 break
@@ -885,56 +804,51 @@ class ConversationAndBoardCoordinator(
             if (!agentId.isNullOrBlank()) add("agentId=${urlEncode(agentId)}")
             if (waitsOnMe != null) add("waitsOnMe=$waitsOnMe")
         }.joinToString("&")
-        val res = transport.send(
-            TransportRequest(
-                method = "GET",
-                path = "/api/v1/work?$query",
-                headers = mapOf("Accept" to "application/json"),
-            )
-        )
-        throwIfError(res.statusCode, res.body)
-
-        val page = LumenBoxJson.default.decodeFromString(
-            GeneratedWorkPage.serializer(),
-            String(res.body, StandardCharsets.UTF_8),
-        )
+        val page = fetch(transport, "/api/v1/work?$query", WorkPage.serializer()) ?: return readCachedWorkItems()
         val items = page.items.map { it.toDomain() }
         if (stateFilter == null && agentId == null && waitsOnMe == null) {
-            store.openOfflineStore(connectionId).putJson(
-                WORK_TABLE,
-                WORK_ROW,
-                ListSerializer(WorkItemSummary.serializer()),
-                items,
-            )
+            putWorkItems(store.openOfflineStore(connectionId), items)
         }
         return items
     }
 
+    /** `GET /api/v1/work/{id}`: one piece of work, as a change record is followed to it. */
+    suspend fun getWork(workId: String): WorkItemSummary? {
+        val transport = transportProvider() ?: return readCachedWorkItems().firstOrNull { it.id == workId }
+        val work = fetch(transport, "/api/v1/work/${urlEncodePath(workId)}", Work.serializer()) ?: return null
+        upsertWork(store.openOfflineStore(connectionId), transport, workId)
+        return work.toDomain()
+    }
+
+    /** `GET /api/v1/work/{id}/history`: who did what to it, newest first. */
+    suspend fun getWorkHistory(workId: String, limit: Int = 50, cursor: String? = null): List<WorkChange> {
+        val transport = transportProvider() ?: return emptyList()
+        val query = buildList {
+            add("limit=${limit.coerceIn(1, 100)}")
+            if (!cursor.isNullOrBlank()) add("cursor=${urlEncode(cursor)}")
+        }.joinToString("&")
+        return fetch(transport, "/api/v1/work/${urlEncodePath(workId)}/history?$query", WorkChangePage.serializer())?.items.orEmpty()
+    }
+
+    /** `GET /api/v1/agents/{id}`. */
+    suspend fun getAgent(agentId: String): Agent? {
+        val transport = transportProvider() ?: return null
+        return fetch(transport, "/api/v1/agents/${urlEncodePath(agentId)}", Agent.serializer())
+    }
+
     suspend fun refreshBoard(): BoardSnapshot {
         val transport = transportProvider() ?: return readCachedBoard()
-        val res = transport.send(
-            TransportRequest(
-                method = "GET",
-                path = "/api/v1/board",
-                headers = mapOf("Accept" to "application/json"),
-            )
-        )
-        throwIfError(res.statusCode, res.body)
-
-        val wire = LumenBoxJson.default.decodeFromString(
-            GeneratedBoardProjection.serializer(),
-            String(res.body, StandardCharsets.UTF_8),
-        )
+        val wire = fetch(transport, "/api/v1/board?limit=100", Board.serializer()) ?: return readCachedBoard()
         val snapshot = wire.toDomain()
-        val offline = store.openOfflineStore(connectionId)
-        offline.putJson(BOARD_TABLE, BOARD_ROW, BoardSnapshot.serializer(), snapshot)
+        store.openOfflineStore(connectionId).putJson(BOARD_TABLE, BOARD_ROW, BoardSnapshot.serializer(), snapshot)
         return snapshot
     }
 
     /**
-     * Resolves a short-lived signed preview/download link from `GET /api/v1/deliverables/{id}`
-     * (`docs/106 §4.2`). Reuses an in-memory ticket only while its `expiresAt` remains safely
-     * in the future; automatically mints a fresh short-lived URL once expired.
+     * Resolves a short-lived link from `GET /api/v1/deliverables/{id}` (`docs/106 §4.2`): good for
+     * five minutes, for this device, no credential in it. Reuses an in-memory ticket only while its
+     * `urlExpiresAt` remains safely in the future. `url` is a path on the server; when the server's
+     * origin is known here it is made absolute, else fetch it with [downloadDeliverable].
      */
     suspend fun resolveDeliverablePreview(
         deliverableId: String,
@@ -951,38 +865,34 @@ class ConversationAndBoardCoordinator(
         }
         val transport = transportProvider()
             ?: throw IllegalStateException("当前离线：交付物预览使用短时签名链接，请恢复连接后获取最新链接。")
-        val res = transport.send(
-            TransportRequest(
-                method = "GET",
-                path = "/api/v1/deliverables/${urlEncodePath(deliverableId)}",
-                headers = mapOf("Accept" to "application/json"),
-            )
-        )
-        throwIfError(res.statusCode, res.body)
-
-        val wire = LumenBoxJson.default.decodeFromString(
-            GeneratedDeliverableLink.serializer(),
-            String(res.body, StandardCharsets.UTF_8),
-        )
-        val ticket = DeliverablePreviewTicket(
-            id = wire.id,
-            title = wire.title,
-            mimeType = wire.mimeType,
-            sizeBytes = wire.sizeBytes,
-            url = wire.url,
-            expiresAt = wire.expiresAt,
-            inlinePreviewText = wire.inlinePreviewText,
-        )
+        val wire = fetch(transport, "/api/v1/deliverables/${urlEncodePath(deliverableId)}", Deliverable.serializer())
+            ?: throw IllegalStateException("交付物不存在或已不可用。")
+        var ticket = wire.toDomain()
+        if (ticket.url.startsWith("/")) {
+            serverOriginProvider()?.trimEnd('/')?.let { origin -> ticket = ticket.copy(url = origin + ticket.url) }
+        }
         previewCache[deliverableId] = ticket
         return ticket
     }
 
-    // ---- Internal Helpers & Mappers ----
+    /** `GET /api/v1/deliverables/{id}/content`: the deliverable's bytes, through this installation's own transport. */
+    suspend fun downloadDeliverable(ticket: DeliverablePreviewTicket): ByteArray {
+        val transport = transportProvider()
+            ?: throw IllegalStateException("当前离线：请恢复连接后下载交付物。")
+        val path = serverOriginProvider()?.trimEnd('/')?.let { origin -> ticket.url.removePrefix(origin) } ?: ticket.url
+        val res = transport.send(TransportRequest(method = "GET", path = path, headers = mapOf("Accept" to "*/*")))
+        if (res.statusCode == 410) throw IllegalStateException("交付物链接已过期，请重新获取。")
+        throwIfError(res.statusCode, res.body)
+        return res.body
+    }
+
+    // ---- Internal Helpers ----
 
     private fun mergeMessagesIntoCache(
         offline: ConnectionOfflineStore,
         conversationId: String,
         incoming: List<CommittedMessage>,
+        replacePending: Boolean = false,
     ): List<CommittedMessage> {
         val current = readCachedMessages(conversationId).toMutableList()
         for (msg in incoming) {
@@ -993,31 +903,22 @@ class ConversationAndBoardCoordinator(
             if (matchIdx >= 0) {
                 val prev = current[matchIdx]
                 // Never let an optimistic pendingSend overwrite an already server-committed message!
-                if (!prev.pendingSend && msg.pendingSend) continue
+                if (!replacePending && !prev.pendingSend && msg.pendingSend) continue
                 current[matchIdx] = msg
             } else {
                 current.add(msg)
             }
         }
-        val ordered = current.sortedWith(
-            compareBy<CommittedMessage> { it.createdAt }.thenBy { it.id }
-        )
-        offline.putJson(
-            MESSAGES_TABLE,
-            conversationId,
-            ListSerializer(CommittedMessage.serializer()),
-            ordered,
-        )
+        val ordered = current.sortedWith(compareBy<CommittedMessage> { it.createdAt }.thenBy { it.id })
+        offline.putJson(MESSAGES_TABLE, conversationId, ListSerializer(CommittedMessage.serializer()), ordered)
         return ordered
     }
 
     private fun updateLiveTurn(
         conversationId: String,
-        turnId: String,
         transform: (LiveTurnDraft) -> LiveTurnDraft,
     ) {
-        val prev = _liveTurns.value[conversationId]?.takeIf { it.turnId == turnId }
-            ?: LiveTurnDraft(conversationId = conversationId, turnId = turnId)
+        val prev = _liveTurns.value[conversationId] ?: LiveTurnDraft(conversationId = conversationId, turnId = "turn_live")
         _liveTurns.value = _liveTurns.value + (conversationId to transform(prev))
     }
 
@@ -1037,27 +938,24 @@ class ConversationAndBoardCoordinator(
         offline.putJson(CONVERSATIONS_TABLE, CONVERSATIONS_ROW, ListSerializer(ConversationSummary.serializer()), next)
     }
 
-    private fun advanceSeqFromBodyIfPresent(body: ByteArray) {
-        if (body.isEmpty()) return
-        val seq = runCatching {
-            LumenBoxJson.default.parseToJsonElement(String(body, StandardCharsets.UTF_8))
-                .jsonObject["durableSeq"]?.jsonPrimitive?.longOrNull
-        }.getOrNull() ?: return
-        runCatching { store.openOfflineStore(connectionId).advanceDurableSeq(seq) }
-    }
-
     private fun openStoreOrNull(): ConnectionOfflineStore? =
         runCatching { store.openOfflineStore(connectionId) }.getOrNull()
 
+    /** Reads what an operation answers; a thing the server no longer has (`api-not-found`) is null, nothing else is. */
+    private suspend fun <T> fetch(transport: ApiTransport, path: String, serializer: kotlinx.serialization.KSerializer<T>): T? {
+        val res = transport.send(TransportRequest(method = "GET", path = path, headers = mapOf("Accept" to "application/json")))
+        val envelope = ApiErrorEnvelope.inBody(res.body)
+        if (res.statusCode == 404 && envelope?.code == "api-not-found") return null
+        throwIfError(res.statusCode, res.body)
+        return decode(serializer, res.body)
+    }
+
+    private fun <T> decode(serializer: kotlinx.serialization.KSerializer<T>, body: ByteArray): T =
+        LumenBoxJson.default.decodeFromString(serializer, body.toString(StandardCharsets.UTF_8))
+
     private fun throwIfError(statusCode: Int, body: ByteArray) {
         if (statusCode in 200..299) return
-        val env = runCatching {
-            LumenBoxJson.default.decodeFromString(
-                ApiErrorEnvelope.serializer(),
-                String(body, StandardCharsets.UTF_8),
-            )
-        }.getOrNull()
-        if (env != null) throw ApiEnvelopeException(statusCode, env)
+        ApiErrorEnvelope.inBody(body)?.let { throw ApiEnvelopeException(statusCode, it) }
         throw IllegalStateException("API call failed with HTTP $statusCode")
     }
 
@@ -1066,91 +964,4 @@ class ConversationAndBoardCoordinator(
 
     private fun urlEncodePath(segment: String): String =
         URLEncoder.encode(segment, StandardCharsets.UTF_8.name()).replace("+", "%20")
-
-    private fun encodeFilenameHeader(fileName: String): String =
-        Base64.getUrlEncoder().withoutPadding().encodeToString(fileName.toByteArray(StandardCharsets.UTF_8))
-
-    private fun GeneratedConversationSummary.toDomain(): ConversationSummary = ConversationSummary(
-        id = id,
-        title = title,
-        agentId = agentId,
-        agentName = agentName,
-        participantAgentIds = participantAgentIds.orEmpty(),
-        updatedAt = updatedAt,
-        running = running ?: false,
-        lastMessagePreview = lastMessagePreview,
-    )
-
-    private fun GeneratedConversationMessage.toDomain(): CommittedMessage = CommittedMessage(
-        id = id,
-        conversationId = conversationId,
-        clientMessageId = clientMessageId,
-        role = MessageRole.fromWire(role),
-        text = text,
-        thinking = thinking,
-        createdAt = createdAt,
-        attachments = attachments.orEmpty().map { att ->
-            AttachmentSummary(
-                id = att.id,
-                name = att.name,
-                mimeType = att.mimeType,
-                kind = att.kind ?: AttachmentMediaKind.infer(null, att.mimeType).wireName,
-                sizeBytes = att.sizeBytes,
-            )
-        },
-        toolCalls = toolCalls.orEmpty().map { tc ->
-            ToolTimelineEntry(
-                id = tc.id,
-                name = tc.name,
-                status = ToolRunStatus.fromWire(tc.status),
-                summary = tc.summary,
-            )
-        },
-        cards = cards.orEmpty().map { card ->
-            ShowUiCard(
-                cardId = card.cardId,
-                title = card.title,
-                body = card.body,
-                actions = card.actions.orEmpty().map { act ->
-                    ShowUiCardAction(actionId = act.actionId, label = act.label, style = act.style)
-                },
-            )
-        },
-        deliverableIds = deliverableIds.orEmpty(),
-        pendingSend = false,
-    )
-
-    private fun GeneratedWorkSummary.toDomain(): WorkItemSummary = WorkItemSummary(
-        id = id,
-        title = title,
-        state = WorkStateKind.fromWire(state),
-        agentId = agentId,
-        agentName = agentName,
-        conversationId = conversationId,
-        waitsOnMe = waitsOnMe ?: false,
-        summary = summary,
-        deliverableIds = deliverableIds.orEmpty(),
-        updatedAt = updatedAt,
-    )
-
-    private fun GeneratedBoardColumn.toDomain(): BoardColumnSnapshot = BoardColumnSnapshot(
-        id = id,
-        title = title,
-        cards = cards.map { it.toDomain() },
-    )
-
-    private fun GeneratedBoardProjection.toDomain(): BoardSnapshot = BoardSnapshot(
-        columns = columns.map { it.toDomain() },
-        updatedAt = updatedAt,
-    )
-
-    private fun GeneratedDeliverableSummary.toDomain(): DeliverableMetadata = DeliverableMetadata(
-        id = id,
-        title = title,
-        mimeType = mimeType,
-        sizeBytes = sizeBytes,
-        workId = workId,
-        conversationId = conversationId,
-        createdAt = createdAt,
-    )
 }
