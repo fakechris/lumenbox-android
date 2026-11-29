@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.net.HttpURLConnection
@@ -201,8 +202,15 @@ fun interface LiveSseConnector {
                             answer.absorb(piece)
                         }
                         if (answer.isHttp && answer.status !in 200..299) {
-                            // The rest of the stream is the refusal's body.
-                            val body = answer.afterHead + chunks.drain()
+                            // The rest of the stream is the refusal's body: small and soon ended, or the
+                            // stream is given up rather than waited on.
+                            if (answer.afterHead.size > REFUSAL_BODY_LIMIT_BYTES) {
+                                throw IllegalStateException("SSE stream refusal body exceeds $REFUSAL_BODY_LIMIT_BYTES bytes")
+                            }
+                            val body = answer.afterHead + chunks.drain(
+                                limitBytes = REFUSAL_BODY_LIMIT_BYTES - answer.afterHead.size,
+                                timeoutMillis = REFUSAL_TIMEOUT_MILLIS,
+                            )
                             val envelope = ApiErrorEnvelope.inBody(body)
                             if (envelope != null && envelope.isAccessRemoved) throw ApiEnvelopeException(answer.status, envelope)
                             if (authorization != null && !refreshed && envelope != null && envelope.code in deadAccessTokenCodes) {
@@ -340,7 +348,11 @@ private class RelayStreamAnswer {
             text.startsWith("HTTP/1.1 ") || text.startsWith("HTTP/1.0 ") -> {
                 isHttp = true
                 val end = text.indexOf("\r\n\r\n")
-                if (end < 0) return
+                if (end < 0) {
+                    // A head that does not end is not an answer: the stream is given up, not waited on.
+                    if (all.size > HEAD_LIMIT_BYTES) throw IllegalStateException("Relay stream answer head exceeds $HEAD_LIMIT_BYTES bytes")
+                    return
+                }
                 decided = true
                 status = text.substring(0, end).substringBefore("\r\n").split(' ').getOrNull(1)?.toIntOrNull() ?: 0
                 received.reset()
@@ -351,11 +363,22 @@ private class RelayStreamAnswer {
     }
 }
 
-/** Everything a closed channel still holds, as one array. */
-private suspend fun ReceiveChannel<ByteArray>.drain(): ByteArray {
-    val pieces = ArrayList<ByteArray>()
-    for (piece in this) pieces.add(piece)
+private const val REFUSAL_BODY_LIMIT_BYTES = 64 * 1024
+private const val REFUSAL_TIMEOUT_MILLIS = 5_000L
+
+/** The most an answer's head can be: the server's own headers are a few hundred bytes. */
+private const val HEAD_LIMIT_BYTES = 16 * 1024
+
+/** Everything a closed channel still holds, as one array; no more than `limitBytes` in all, and ended within `timeoutMillis`. */
+private suspend fun ReceiveChannel<ByteArray>.drain(limitBytes: Int, timeoutMillis: Long): ByteArray {
     val out = java.io.ByteArrayOutputStream()
-    pieces.forEach(out::write)
+    val channel = this
+    val read = withTimeoutOrNull(timeoutMillis) {
+        for (piece in channel) {
+            if (out.size() + piece.size > limitBytes) throw IllegalStateException("SSE stream refusal body exceeds $limitBytes bytes")
+            out.write(piece)
+        }
+    }
+    if (read == null) throw IllegalStateException("SSE stream refusal did not end within $timeoutMillis ms")
     return out.toByteArray()
 }

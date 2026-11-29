@@ -44,6 +44,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -349,8 +350,11 @@ class PersonalRelayCredentialsTest {
             assertEquals(PersonalMacSessionState.Unpaired, coordinator.state.value)
             assertNull(fixture.store.readRefreshToken(PersonalMacSessionCoordinator.PERSONAL_INSTALLATION_ID))
 
+            // The first QR code was spent by the pairing that could not be written: a fresh one pairs.
+            val fresh = secret(0x55)
+            fixture.host.showNewSecret(fresh)
             fixture.vault.failWritesOf = null
-            pairIt(fixture, coordinator)
+            kotlinx.coroutines.runBlocking { coordinator.pairAndConnect(fixture.offerUriFor(fresh), "Studio MacBook Pro", "Pixel 9 Pro") }
             assertEquals("dev_2", (coordinator.state.value as PersonalMacSessionState.Online).deviceId)
             assertEquals("lbxr_1", fixture.store.readRefreshToken(PersonalMacSessionCoordinator.PERSONAL_INSTALLATION_ID))
         } finally {
@@ -443,6 +447,71 @@ class PersonalRelayCredentialsTest {
         }
     }
 
+    @Test
+    fun `an expired QR code offered over a lost pairing changes nothing, as the pairing is read first`() = runTest {
+        val (fixture, coordinator) = paired()
+        try {
+            fixture.vault.write("conn.${PersonalMacSessionCoordinator.PERSONAL_INSTALLATION_ID}", "refreshToken", ByteArray(0))
+            val expired = "lumenbox://pair#hostPub=${Base64.getUrlEncoder().withoutPadding().encodeToString(fixture.hostStatic.publicKey)}" +
+                "&relay=wss%3A%2F%2Frelay.lumenbox.com&route=rt_home_mac" +
+                "&pairSecret=${Base64.getUrlEncoder().withoutPadding().encodeToString(secret(0x77))}&exp=1000"
+            val refused = assertThrows(NoiseRelayException::class.java) {
+                kotlinx.coroutines.runBlocking { coordinator.pairAndConnect(expired, "Studio MacBook Pro", "Pixel 9 Pro") }
+            }
+            assertEquals("expired_pairing_offer", refused.code)
+            // Nothing was retired for a QR code that could not be read.
+            assertTrue(fixture.store.hasPersonalInstallation())
+            assertNotNull(coordinator.activeRelayMux())
+        } finally {
+            fixture.close()
+        }
+    }
+
+    @Test
+    fun `a refusal that arrives for a pairing since replaced does not touch the one that stands`() = runTest {
+        val (fixture, coordinator) = paired()
+        try {
+            // A connector made for the first pairing, then the person unpaired and paired again.
+            val stale = coordinator.sseConnector()
+            coordinator.unpairLocalMac()
+            val fresh = secret(0x66)
+            fixture.host.showNewSecret(fresh)
+            kotlinx.coroutines.runBlocking { coordinator.pairAndConnect(fixture.offerUriFor(fresh), "Studio MacBook Pro", "Pixel 9 Pro") }
+            assertEquals("dev_2", (coordinator.state.value as PersonalMacSessionState.Online).deviceId)
+
+            // The refusal the stale connector reports is for a pairing that no longer stands.
+            fixture.host.deviceRemoved = true
+            assertThrows(ApiEnvelopeException::class.java) {
+                kotlinx.coroutines.runBlocking { stale.openSseStream(StreamTarget.EVENTS, "/api/v1/events", null).toList() }
+            }
+            assertTrue(fixture.store.hasPersonalInstallation())
+            assertEquals("dev_2", (coordinator.state.value as PersonalMacSessionState.Online).deviceId)
+        } finally {
+            fixture.close()
+        }
+    }
+
+    @Test
+    fun `a stream whose answer head never ends, or whose refusal body runs on, is given up rather than waited on`() = runTest {
+        val (fixture, coordinator) = paired()
+        try {
+            fixture.host.streamScript = RelayHostState.StreamScript.ENDLESS_HEAD
+            val endless = assertThrows(IllegalStateException::class.java) {
+                kotlinx.coroutines.runBlocking { coordinator.sseConnector().openSseStream(StreamTarget.EVENTS, "/api/v1/events", null).toList() }
+            }
+            if (!endless.message!!.contains("head exceeds")) throw AssertionError("endless head: ${endless.message}")
+
+            fixture.host.streamScript = RelayHostState.StreamScript.HUGE_REFUSAL
+            fixture.host.deviceRemoved = true
+            val huge = assertThrows(IllegalStateException::class.java) {
+                kotlinx.coroutines.runBlocking { coordinator.sseConnector().openSseStream(StreamTarget.EVENTS, "/api/v1/events", null).toList() }
+            }
+            if (!huge.message!!.contains("refusal body exceeds")) throw AssertionError("huge refusal: ${huge.message}")
+        } finally {
+            fixture.close()
+        }
+    }
+
     // MARK: - Fixture
 
     private class Fixture(
@@ -454,12 +523,21 @@ class PersonalRelayCredentialsTest {
         val signer: JcaP256StepUpSigner,
         val clock: AtomicLong,
         val tmpDir: File,
-        val offerUri: String,
+        val hostStatic: X25519Keypair,
     ) {
+        val offerUri: String get() = offerUriFor(secret(0x44))
+
+        /** The QR code the Mac shows for `secret`. */
+        fun offerUriFor(secret: ByteArray): String =
+            "lumenbox://pair#hostPub=${Base64.getUrlEncoder().withoutPadding().encodeToString(hostStatic.publicKey)}" +
+                "&relay=wss%3A%2F%2Frelay.lumenbox.com&route=rt_home_mac" +
+                "&pairSecret=${Base64.getUrlEncoder().withoutPadding().encodeToString(secret)}"
+
         fun close() {
             tmpDir.deleteRecursively()
         }
     }
+
 
     /** A phone with no personal Mac, a Mac to pair with, and a coordinator; `pairIt` pairs them. */
     private fun unpaired(signsIn: Boolean = true): Pair<Fixture, PersonalMacSessionCoordinator> {
@@ -467,7 +545,7 @@ class PersonalRelayCredentialsTest {
         val vault = RecordingVault()
         val store = InstallationStore(vault, tmpDir)
         val hostStatic = X25519Keypair.generate()
-        val pairSecret = ByteArray(32) { (0x44 + it).toByte() }
+        val pairSecret = secret(0x44)
         val host = RelayHostState(hostStatic, pairSecret, signsIn)
         val connector = WebSocketRelayConnector(socketFactory = RelayWebSocketFactory { _, _ -> HostSocket(host) })
         val clock = AtomicLong(1_795_800_000_000L)
@@ -480,10 +558,7 @@ class PersonalRelayCredentialsTest {
             stepUpSigner = signer,
             clockMillis = clock::get,
         )
-        val offerUri = "lumenbox://pair#hostPub=${Base64.getUrlEncoder().withoutPadding().encodeToString(hostStatic.publicKey)}" +
-            "&relay=wss%3A%2F%2Frelay.lumenbox.com&route=rt_home_mac" +
-            "&pairSecret=${Base64.getUrlEncoder().withoutPadding().encodeToString(pairSecret)}"
-        val fixture = Fixture(store, vault, File(tmpDir, "locks"), connector, host, signer, clock, tmpDir, offerUri)
+        val fixture = Fixture(store, vault, File(tmpDir, "locks"), connector, host, signer, clock, tmpDir, hostStatic)
         return fixture to coordinator
     }
 
@@ -559,7 +634,7 @@ class PersonalRelayCredentialsTest {
      */
     private class RelayHostState(
         val hostStatic: X25519Keypair,
-        val expectedPairSecret: ByteArray,
+        firstPairSecret: ByteArray,
         val signsIn: Boolean,
     ) {
         private val json = LumenBoxJson.default
@@ -572,6 +647,16 @@ class PersonalRelayCredentialsTest {
         val streamOpens = CopyOnWriteArrayList<VirtualStreamRequest>()
         val registeredDevices = LinkedHashMap<String, ByteArray>()
         val sockets = CopyOnWriteArrayList<HostSocket>()
+
+        /** The secrets this Mac showed, and the ones already spent: a QR code is one-time. */
+        private val shownSecrets = CopyOnWriteArrayList<ByteArray>()
+        private val spentSecrets = CopyOnWriteArrayList<ByteArray>()
+
+        /** How a stream is answered, besides the frame's own decision. */
+        enum class StreamScript { ANSWER, ENDLESS_HEAD, HUGE_REFUSAL }
+
+        @Volatile
+        var streamScript = StreamScript.ANSWER
 
         /** The pair the device currently holds, as the store has it. */
         var access = "lbxd_1"
@@ -600,6 +685,23 @@ class PersonalRelayCredentialsTest {
 
         private val b64Encoder = Base64.getUrlEncoder().withoutPadding()
 
+        init {
+            shownSecrets.add(firstPairSecret)
+        }
+
+        /** The Mac shows a new QR code: a secret no phone has spent. */
+        fun showNewSecret(secret: ByteArray) {
+            shownSecrets.add(secret)
+        }
+
+        /** Takes the secret of a QR code: false unless it is one this Mac showed and no phone has spent. */
+        fun takeSecret(secret: ByteArray): Boolean {
+            if (shownSecrets.none { it.contentEquals(secret) }) return false
+            if (spentSecrets.any { it.contentEquals(secret) }) return false
+            spentSecrets.add(secret)
+            return true
+        }
+
         val handlers: HostMuxHandlers = object : HostMuxHandlers {
             override suspend fun onHttpRequest(req: VirtualHttpRequest, deviceId: String?): VirtualHttpResponse {
                 requests.add(SeenRequest(req.method, req.path, req.headers, req.body?.copyOf()))
@@ -614,6 +716,20 @@ class PersonalRelayCredentialsTest {
 
             override suspend fun onOpenStream(req: VirtualStreamRequest, stream: com.lumenopen.lumenbox.relay.DuplexRelayStream, deviceId: String?) {
                 streamOpens.add(req)
+                when (streamScript) {
+                    StreamScript.ENDLESS_HEAD -> {
+                        // An answer whose head never ends.
+                        stream.send(("HTTP/1.1 200 OK\r\n" + "x".repeat(20 * 1024)).toByteArray(StandardCharsets.UTF_8))
+                        stream.close()
+                        return
+                    }
+                    StreamScript.HUGE_REFUSAL -> {
+                        stream.send(("HTTP/1.1 401 X\r\ncontent-type: application/json\r\n\r\n" + "x".repeat(70 * 1024)).toByteArray(StandardCharsets.UTF_8))
+                        stream.close()
+                        return
+                    }
+                    StreamScript.ANSWER -> Unit
+                }
                 val refused = if (signsIn) (if (deviceRemoved) error(401, "access-removed") else admit(authorization(req.headers))) else null
                 // A stream is a socket to the server for one request: the phone reads the HTTP/1.1 answer off it.
                 if (refused != null) {
@@ -717,7 +833,8 @@ class PersonalRelayCredentialsTest {
             sym.mixKey(X25519Curve.diffieHellman(host.hostStatic.privateKey, clientEphPub))
             val request = json.parseToJsonElement(String(sym.decryptAndHash(msg1.copyOfRange(32, msg1.size)), StandardCharsets.UTF_8)).jsonObject
             host.pairRequests.add(request)
-            check(b64Decoder.decode(request["pairSecret"]!!.jsonPrimitive.content).contentEquals(host.expectedPairSecret)) { "Invalid pairSecret" }
+            val shown = b64Decoder.decode(request["pairSecret"]!!.jsonPrimitive.content)
+            check(host.takeSecret(shown)) { "Pairing secret unknown or already used" }
 
             // `register` in `src/web/phone-relay.ts`: one device, signed in by the pairing, its key kept for the sessions.
             val deviceStaticPub = b64Decoder.decode(request["deviceStaticPub"]!!.jsonPrimitive.content)
@@ -815,3 +932,6 @@ class PersonalRelayCredentialsTest {
         }
     }
 }
+
+/** A pairing secret, told apart by its first byte. */
+private fun secret(first: Int): ByteArray = ByteArray(32) { (first + it).toByte() }
