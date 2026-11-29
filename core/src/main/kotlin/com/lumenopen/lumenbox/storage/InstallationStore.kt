@@ -43,6 +43,8 @@ data class PersonalMacPairingMetadata(
     val directUrls: List<String> = emptyList(),
     val deviceId: String,
     val scopes: List<String> = emptyList(),
+    /** Whether the Mac signed this device in by the pairing (`docs/110 §3.2.1`); false from one before INV-2327. */
+    val signedIn: Boolean = false,
 )
 
 /**

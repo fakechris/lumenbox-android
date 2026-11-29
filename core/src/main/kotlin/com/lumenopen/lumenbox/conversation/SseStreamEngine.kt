@@ -9,6 +9,8 @@ import com.lumenopen.lumenbox.relay.StreamTarget
 import com.lumenopen.lumenbox.relay.VirtualStreamRequest
 import com.lumenopen.lumenbox.storage.InstallationStore
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
@@ -130,6 +132,14 @@ class SseFrameParser(
 }
 
 /**
+ * The device's access token for a stream's request, as every request of the session carries one
+ * (`docs/110 §3.2.1`); `forceRefresh` once the Mac refused the one that was sent.
+ */
+fun interface RelayAccessToken {
+    suspend fun accessToken(forceRefresh: Boolean): String?
+}
+
+/**
  * Dual-transport SSE stream connector (`docs/106 §4.2`, `docs/110 §2, §3.2`):
  * - Opens `GET /api/v1/events` (`StreamTarget.EVENTS`) or `GET /api/v1/conversations/{id}/stream`
  *   (`StreamTarget.CONVERSATION_STREAM`).
@@ -145,60 +155,71 @@ fun interface LiveSseConnector {
     ): Flow<SseFrame>
 
     companion object {
+        /** What refuses a request for want of a working access token. */
+        private val deadAccessTokenCodes = setOf("api-credential-expired", "api-credential-invalid", "api-credential-needed")
+
         /**
-         * @param authorization the device's access token for the stream's request, as every request of the
-         * session carries one (`docs/110 §3.2.1`); null leaves the stream without one.
+         * Over the relay a stream is a socket to the server for one request (`src/web/phone-relay.ts`):
+         * the Mac's frame answers it with its HTTP/1.1 answer, whose head is read off the stream before
+         * the body. A refusal is answered as a request's is: the device removed ends the installation,
+         * and a bearer that stopped working is refreshed once, the stream reopening from the same event.
+         * A body without an answer head is a stream from an older host, and is read as it comes.
+         *
+         * @param authorization the device's access token; null leaves the stream without one.
          */
         fun overRelayMux(
-            authorization: (suspend () -> String?)? = null,
+            authorization: RelayAccessToken? = null,
             muxProvider: () -> RelayMux?,
         ): LiveSseConnector = LiveSseConnector { target, path, lastEventId ->
-            callbackFlow {
-                val mux = muxProvider()
-                    ?: run {
-                        close(IllegalStateException("Personal Mac relay session is not connected"))
-                        return@callbackFlow
+            flow {
+                val mux = muxProvider() ?: throw IllegalStateException("Personal Mac relay session is not connected")
+                var refreshed = false
+                while (true) {
+                    val token = authorization?.accessToken(refreshed)
+                    val headers = LinkedHashMap<String, String>().apply {
+                        put("Accept", "text/event-stream")
+                        if (!lastEventId.isNullOrBlank()) put("Last-Event-ID", lastEventId)
+                        if (token != null) put("Authorization", "Bearer $token")
                     }
-                val token = try {
-                    authorization?.invoke()
-                } catch (err: Throwable) {
-                    close(err)
-                    return@callbackFlow
-                }
-                val headers = LinkedHashMap<String, String>().apply {
-                    put("Accept", "text/event-stream")
-                    if (!lastEventId.isNullOrBlank()) {
-                        put("Last-Event-ID", lastEventId)
-                    }
-                    if (token != null) {
-                        put("Authorization", "Bearer $token")
-                    }
-                }
-                val stream = try {
-                    mux.openStream(VirtualStreamRequest(target = target, path = path, headers = headers))
-                } catch (err: Throwable) {
-                    close(err)
-                    return@callbackFlow
-                }
+                    val stream = mux.openStream(VirtualStreamRequest(target = target, path = path, headers = headers))
+                    try {
+                        val chunks = Channel<ByteArray>(Channel.UNLIMITED)
+                        stream.onData { chunk, _ -> chunks.trySend(chunk) }
+                        stream.onClose { chunks.close() }
 
-                val parser = SseFrameParser { frame ->
-                    trySend(frame)
-                }
-                val lock = Any()
-                stream.onData { chunk, _ ->
-                    val text = String(chunk, StandardCharsets.UTF_8)
-                    synchronized(lock) {
-                        parser.feed(text)
-                    }
-                }
-                stream.onClose {
-                    synchronized(lock) {
+                        val frames = ArrayDeque<SseFrame>()
+                        val parser = SseFrameParser { frame -> frames.addLast(frame) }
+                        suspend fun feed(piece: ByteArray) {
+                            parser.feed(String(piece, StandardCharsets.UTF_8))
+                            while (frames.isNotEmpty()) emit(frames.removeFirst())
+                        }
+
+                        val answer = RelayStreamAnswer()
+                        while (!answer.decided) {
+                            // The stream ended before saying what it is: what came is read as the body.
+                            val piece = chunks.receiveCatching().getOrNull() ?: break
+                            answer.absorb(piece)
+                        }
+                        if (answer.isHttp && answer.status !in 200..299) {
+                            // The rest of the stream is the refusal's body.
+                            val body = answer.afterHead + chunks.drain()
+                            val envelope = ApiErrorEnvelope.inBody(body)
+                            if (envelope != null && envelope.isAccessRemoved) throw ApiEnvelopeException(answer.status, envelope)
+                            if (authorization != null && !refreshed && envelope != null && envelope.code in deadAccessTokenCodes) {
+                                refreshed = true
+                                continue
+                            }
+                            val code = envelope?.let { " (${it.code})" } ?: ""
+                            throw IllegalStateException("SSE stream refused with HTTP ${answer.status}$code")
+                        }
+                        if (answer.afterHead.isNotEmpty()) feed(answer.afterHead)
+                        for (chunk in chunks) feed(chunk)
                         parser.finish()
+                        while (frames.isNotEmpty()) emit(frames.removeFirst())
+                        return@flow
+                    } finally {
+                        runCatching { stream.close() }
                     }
-                    close()
-                }
-                awaitClose {
-                    runCatching { stream.close() }
                 }
             }
         }
@@ -291,4 +312,50 @@ fun interface LiveSseConnector {
             }.getOrNull()?.takeIf { it.isAccessRemoved }
         }
     }
+}
+
+/** What a relay stream begins with: the server's HTTP/1.1 answer (`src/web/phone-relay.ts`), head first, or a bare body from an older host. */
+private class RelayStreamAnswer {
+    private val received = java.io.ByteArrayOutputStream()
+
+    /** Whether what came is known to be an answer's head or a bare body. */
+    var decided = false
+        private set
+    var isHttp = false
+        private set
+    var status = 0
+        private set
+
+    /** What came after the head, or everything when the body is bare. */
+    val afterHead: ByteArray
+        get() = received.toByteArray()
+
+    fun absorb(chunk: ByteArray) {
+        received.write(chunk)
+        if (decided) return
+        val all = received.toByteArray()
+        val text = String(all, StandardCharsets.ISO_8859_1)
+        when {
+            "HTTP/1.1 ".startsWith(text) || "HTTP/1.0 ".startsWith(text) -> return // too little to tell by yet
+            text.startsWith("HTTP/1.1 ") || text.startsWith("HTTP/1.0 ") -> {
+                isHttp = true
+                val end = text.indexOf("\r\n\r\n")
+                if (end < 0) return
+                decided = true
+                status = text.substring(0, end).substringBefore("\r\n").split(' ').getOrNull(1)?.toIntOrNull() ?: 0
+                received.reset()
+                received.write(all, end + 4, all.size - end - 4)
+            }
+            else -> decided = true
+        }
+    }
+}
+
+/** Everything a closed channel still holds, as one array. */
+private suspend fun ReceiveChannel<ByteArray>.drain(): ByteArray {
+    val pieces = ArrayList<ByteArray>()
+    for (piece in this) pieces.add(piece)
+    val out = java.io.ByteArrayOutputStream()
+    pieces.forEach(out::write)
+    return out.toByteArray()
 }

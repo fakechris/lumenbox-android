@@ -8,6 +8,8 @@ import com.lumenopen.lumenbox.relay.NoiseSymmetricState
 import com.lumenopen.lumenbox.relay.NoiseTransportSession
 import com.lumenopen.lumenbox.relay.RelayMux
 import com.lumenopen.lumenbox.relay.RelayWebSocket
+import com.lumenopen.lumenbox.relay.NoiseRelayException
+import com.lumenopen.lumenbox.relay.ParsedPairingOffer
 import com.lumenopen.lumenbox.relay.RelayWebSocketFactory
 import com.lumenopen.lumenbox.relay.StreamTarget
 import com.lumenopen.lumenbox.relay.VirtualHttpRequest
@@ -24,6 +26,10 @@ import com.lumenopen.lumenbox.storage.InMemoryKeyStoreVault
 import com.lumenopen.lumenbox.storage.InstallationStore
 import com.lumenopen.lumenbox.storage.KeyStoreVault
 import com.lumenopen.lumenbox.conversation.SseFrame
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import com.lumenopen.lumenbox.transport.TransportRequest
 import com.lumenopen.lumenbox.transport.TransportResponse
 import kotlinx.coroutines.flow.toList
@@ -155,6 +161,8 @@ class PersonalRelayCredentialsTest {
     fun `the events and conversation streams open with the bearer, as the requests do`() = runTest {
         val (fixture, coordinator) = paired()
         try {
+            // The stream is a socket to the server for one request: the HTTP/1.1 answer comes off it,
+            // and only the body is events.
             val frames: List<SseFrame> = coordinator.sseConnector()
                 .openSseStream(StreamTarget.EVENTS, "/api/v1/events", "6")
                 .toList()
@@ -258,6 +266,183 @@ class PersonalRelayCredentialsTest {
         }
     }
 
+    @Test
+    fun `a stream refused for a stopped bearer is opened once more with a refreshed one, from the same event`() = runTest {
+        val (fixture, coordinator) = paired()
+        try {
+            fixture.host.accessExpired = true
+            val frames = coordinator.sseConnector().openSseStream(StreamTarget.EVENTS, "/api/v1/events", "6").toList()
+            assertEquals(listOf(SseFrame(id = "7", event = "change", data = """{"seq":7}""")), frames)
+            val opens = fixture.host.streamOpens
+            assertEquals(listOf("Bearer lbxd_1", "Bearer lbxd_2"), opens.map { authorization(it.headers) })
+            assertEquals(listOf("6", "6"), opens.map { it.headers["Last-Event-ID"] })
+        } finally {
+            fixture.close()
+        }
+    }
+
+    @Test
+    fun `a stream refused with access-removed ends the pairing too, not only a request`() = runTest {
+        val (fixture, coordinator) = paired()
+        try {
+            fixture.host.deviceRemoved = true
+            val refused = assertThrows(ApiEnvelopeException::class.java) {
+                kotlinx.coroutines.runBlocking { coordinator.sseConnector().openSseStream(StreamTarget.EVENTS, "/api/v1/events", null).toList() }
+            }
+            assertTrue(refused.envelope.isAccessRemoved)
+            assertFalse(fixture.store.hasPersonalInstallation())
+            assertEquals(PersonalMacSessionState.Unpaired, coordinator.state.value)
+            assertNull(coordinator.activeRelayMux())
+        } finally {
+            fixture.close()
+        }
+    }
+
+    @Test
+    fun `a refused bearer is not sent again when another coordinator of this phone already turned the pair over`() = runTest {
+        val (fixture, coordinator) = paired()
+        try {
+            // The messaging service refreshed the pair while the app was in the background: the Mac holds
+            // lbxd_2, and the store the refresh token it came with.
+            fixture.host.rotateElsewhere()
+            fixture.store.saveRefreshToken(PersonalMacSessionCoordinator.PERSONAL_INSTALLATION_ID, "lbxr_2")
+            val before = fixture.host.requests.size
+            val response = coordinator.activeApiTransport()!!.send(TransportRequest(method = "GET", path = "/api/v1/me"))
+            assertEquals(200, response.statusCode)
+
+            val after = fixture.host.requests.drop(before)
+            val refresh = after.first { it.path == "/api/v1/auth/refresh" }
+            assertEquals(
+                "lbxr_2",
+                json.parseToJsonElement(String(refresh.body!!, StandardCharsets.UTF_8)).jsonObject["refreshToken"]?.jsonPrimitive?.contentOrNull,
+                "the stored token is spent, not the refused bearer again",
+            )
+            assertEquals("Bearer lbxd_3", authorization(after.last { it.path == "/api/v1/me" }.headers))
+            assertEquals(listOf("/api/v1/me", "/api/v1/auth/refresh", "/api/v1/me"), after.map { it.path })
+        } finally {
+            fixture.close()
+        }
+    }
+
+    @Test
+    fun `a pairing that signed in, whose credential is gone, is forgotten rather than talked to without a bearer`() = runTest {
+        val (fixture, coordinator) = paired()
+        try {
+            // The vault can no longer produce the refresh token.
+            fixture.vault.write("conn.${PersonalMacSessionCoordinator.PERSONAL_INSTALLATION_ID}", "refreshToken", ByteArray(0))
+            assertNull(coordinator.activeApiTransport())
+            assertEquals(PersonalMacSessionState.Unpaired, coordinator.state.value)
+            assertFalse(fixture.store.hasPersonalInstallation())
+            assertNull(coordinator.activeRelayMux())
+        } finally {
+            fixture.close()
+        }
+    }
+
+    @Test
+    fun `a pairing that cannot be written down is not left half-paired, and the next QR code pairs`() = runTest {
+        val (fixture, coordinator) = unpaired()
+        try {
+            fixture.vault.failWritesOf = "refreshToken"
+            assertThrows(java.security.KeyStoreException::class.java) { pairIt(fixture, coordinator) }
+            assertFalse(fixture.store.hasPersonalInstallation())
+            assertEquals(PersonalMacSessionState.Unpaired, coordinator.state.value)
+            assertNull(fixture.store.readRefreshToken(PersonalMacSessionCoordinator.PERSONAL_INSTALLATION_ID))
+
+            fixture.vault.failWritesOf = null
+            pairIt(fixture, coordinator)
+            assertEquals("dev_2", (coordinator.state.value as PersonalMacSessionState.Online).deviceId)
+            assertEquals("lbxr_1", fixture.store.readRefreshToken(PersonalMacSessionCoordinator.PERSONAL_INSTALLATION_ID))
+        } finally {
+            fixture.close()
+        }
+    }
+
+    @Test
+    fun `the step-up key goes with its id or not at all, so half a registration is refused before anything is sent`() = runTest {
+        val (fixture, _) = unpaired()
+        try {
+            val offer = ParsedPairingOffer.parse(fixture.offerUri, fixture.clock.get())
+            val refused = assertThrows(NoiseRelayException::class.java) {
+                kotlinx.coroutines.runBlocking {
+                    fixture.connector.pairPhoneWithOffer(offer, X25519Keypair.generate(), "Pixel 9 Pro", "android", stepUpKeyId = "k", stepUpPublicKey = null)
+                }
+            }
+            assertEquals("invalid_pair_request", refused.code)
+            assertTrue(fixture.host.pairRequests.isEmpty())
+        } finally {
+            fixture.close()
+        }
+    }
+
+    @Test
+    fun `two refreshes of one device in one process wait for each other instead of overlapping the lock`() = runTest {
+        val tmpDir = Files.createTempDirectory("lumenbox-overlapping-lock").toFile()
+        try {
+            val vault = RecordingVault()
+            val store = InstallationStore(vault, tmpDir)
+            val locks = File(tmpDir, "locks")
+            store.addConnection(organisationConnection())
+            val served = AtomicInteger()
+            val roundTrip: suspend (String, TransportRequest) -> TransportResponse = { _, _ ->
+                delay(200)
+                val n = served.incrementAndGet()
+                tokens("lbxd_s$n", "lbxr_s$n")
+            }
+            // As many token managers as coordinators: the app's and the messaging service's.
+            val managers = (1..2).map { OrganisationTokenManager(store, vault, locks, roundTrip, clockMillis = { 0L }) }
+            managers.forEach { it.seedAuthenticatedSession("org-1", "lbxd_1", 900, "lbxr_1") }
+
+            val tokens = kotlinx.coroutines.runBlocking {
+                coroutineScope { (0..1).map { async { managers[it].validAccessToken("org-1", forceRefresh = true) } }.awaitAll() }
+            }
+            // Both came back, in sequence: the first turned the pair over under the lock, the second
+            // found that pair and turned it over again.
+            assertEquals(setOf("lbxd_s1", "lbxd_s2"), tokens.toSet())
+            assertEquals(2, served.get())
+            assertEquals("lbxr_s2", store.readRefreshToken("org-1"))
+        } finally {
+            tmpDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `a superseded refresh stops at three presentations and leaves a newer token it did not present`() = runTest {
+        val tmpDir = Files.createTempDirectory("lumenbox-refresh-limit").toFile()
+        try {
+            val vault = RecordingVault()
+            val store = InstallationStore(vault, tmpDir)
+            val clock = AtomicLong(1_795_800_000_000L)
+            store.addConnection(organisationConnection())
+            store.saveRefreshToken("org-1", "lbxr_1")
+            val presented = CopyOnWriteArrayList<String>()
+            val tokenManager = OrganisationTokenManager(
+                store = store,
+                vault = vault,
+                lockDirectory = File(tmpDir, "locks"),
+                refreshRoundTrip = { _, request ->
+                    val refreshToken = json.parseToJsonElement(String(request.body!!, StandardCharsets.UTF_8)).jsonObject["refreshToken"]!!.jsonPrimitive.content
+                    presented.add(refreshToken)
+                    // Every time, a newer token was kept that this refresh did not get to.
+                    store.saveRefreshToken("org-1", "lbxr_${presented.size + 1}")
+                    refused(409, "refresh-superseded")
+                },
+                clockMillis = clock::get,
+            )
+            tokenManager.seedAuthenticatedSession("org-1", "lbxd_1", 900, "lbxr_1")
+            clock.addAndGet(16 * 60 * 1_000L)
+
+            val stopped = assertThrows(ApiEnvelopeException::class.java) {
+                kotlinx.coroutines.runBlocking { tokenManager.validAccessToken("org-1") }
+            }
+            assertEquals(409, stopped.statusCode)
+            assertEquals(listOf("lbxr_1", "lbxr_2", "lbxr_3"), presented.toList())
+            assertEquals("lbxr_4", store.readRefreshToken("org-1"), "kept for the next refresh")
+        } finally {
+            tmpDir.deleteRecursively()
+        }
+    }
+
     // MARK: - Fixture
 
     private class Fixture(
@@ -269,13 +454,15 @@ class PersonalRelayCredentialsTest {
         val signer: JcaP256StepUpSigner,
         val clock: AtomicLong,
         val tmpDir: File,
+        val offerUri: String,
     ) {
         fun close() {
             tmpDir.deleteRecursively()
         }
     }
 
-    private fun paired(signsIn: Boolean = true): Pair<Fixture, PersonalMacSessionCoordinator> {
+    /** A phone with no personal Mac, a Mac to pair with, and a coordinator; `pairIt` pairs them. */
+    private fun unpaired(signsIn: Boolean = true): Pair<Fixture, PersonalMacSessionCoordinator> {
         val tmpDir = Files.createTempDirectory("lumenbox-personal-credentials").toFile()
         val vault = RecordingVault()
         val store = InstallationStore(vault, tmpDir)
@@ -293,11 +480,20 @@ class PersonalRelayCredentialsTest {
             stepUpSigner = signer,
             clockMillis = clock::get,
         )
-        val qrUri = "lumenbox://pair#hostPub=${Base64.getUrlEncoder().withoutPadding().encodeToString(hostStatic.publicKey)}" +
+        val offerUri = "lumenbox://pair#hostPub=${Base64.getUrlEncoder().withoutPadding().encodeToString(hostStatic.publicKey)}" +
             "&relay=wss%3A%2F%2Frelay.lumenbox.com&route=rt_home_mac" +
             "&pairSecret=${Base64.getUrlEncoder().withoutPadding().encodeToString(pairSecret)}"
-        kotlinx.coroutines.runBlocking { coordinator.pairAndConnect(qrUri, "Studio MacBook Pro", "Pixel 9 Pro") }
-        val fixture = Fixture(store, vault, File(tmpDir, "locks"), connector, host, signer, clock, tmpDir)
+        val fixture = Fixture(store, vault, File(tmpDir, "locks"), connector, host, signer, clock, tmpDir, offerUri)
+        return fixture to coordinator
+    }
+
+    private fun pairIt(fixture: Fixture, coordinator: PersonalMacSessionCoordinator) {
+        kotlinx.coroutines.runBlocking { coordinator.pairAndConnect(fixture.offerUri, "Studio MacBook Pro", "Pixel 9 Pro") }
+    }
+
+    private fun paired(signsIn: Boolean = true): Pair<Fixture, PersonalMacSessionCoordinator> {
+        val (fixture, coordinator) = unpaired(signsIn)
+        pairIt(fixture, coordinator)
         return fixture to coordinator
     }
 
@@ -314,7 +510,12 @@ class PersonalRelayCredentialsTest {
         private val inner = InMemoryKeyStoreVault()
         val written = CopyOnWriteArrayList<ByteArray>()
 
+        /** A key whose writes fail, as a Keystore that will not take them; null for none. */
+        @Volatile
+        var failWritesOf: String? = null
+
         override fun write(namespace: String, key: String, value: ByteArray) {
+            if (key == failWritesOf) throw java.security.KeyStoreException("The Keystore cannot write $key now")
             written.add(value.copyOf())
             inner.write(namespace, key, value)
         }
@@ -377,11 +578,21 @@ class PersonalRelayCredentialsTest {
         var refresh = "lbxr_1"
         private var generation = 1
         private val spentRefreshTokens = mutableSetOf<String>()
-        private val answeredAttempts = HashMap<String, String>()
+        /** What an attempt was answered, by its `Idempotency-Key` and the refresh token it presented. */
+        private val answeredAttempts = HashMap<String, Pair<String, String>>()
 
         /** The Mac expired the access token (a 401 `api-credential-expired`), as after its fifteen minutes. */
         @Volatile
         var accessExpired = false
+
+        /** Another process of this phone refreshed the pair: the Mac holds one this coordinator has not seen. */
+        fun rotateElsewhere() {
+            spentRefreshTokens.add(refresh)
+            generation += 1
+            access = "lbxd_$generation"
+            refresh = "lbxr_$generation"
+            accessExpired = false
+        }
 
         /** The person removed this phone: every credential of it is refused (`401 access-removed`). */
         @Volatile
@@ -431,16 +642,18 @@ class PersonalRelayCredentialsTest {
             val key = req.headers.entries.firstOrNull { it.key.equals("Idempotency-Key", ignoreCase = true) }?.value
                 ?: return error(400, "api-param-invalid")
             if (presented == refresh) {
-                answeredAttempts[key]?.let { return ok(it) }
+                answeredAttempts[key]?.let { if (it.first == presented) return ok(it.second) }
                 spentRefreshTokens.add(refresh)
                 generation += 1
                 access = "lbxd_$generation"
                 refresh = "lbxr_$generation"
                 accessExpired = false
-                return ok(tokensJson().also { answeredAttempts[key] = it })
+                val pair = tokensJson()
+                answeredAttempts[key] = presented to pair
+                return ok(pair)
             }
-            // Spent under some other key: answered again only as the attempt that spent it was.
-            answeredAttempts[key]?.let { return ok(it) }
+            // Spent under some other key: answered again only as the attempt, key and token, that spent it was.
+            answeredAttempts[key]?.let { if (it.first == presented) return ok(it.second) }
             return if (spentRefreshTokens.contains(presented)) error(409, "refresh-superseded") else error(401, "api-credential-invalid")
         }
 

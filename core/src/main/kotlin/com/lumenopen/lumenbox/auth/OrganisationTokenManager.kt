@@ -171,7 +171,12 @@ class OrganisationTokenManager(
 
         val currentMem = memoryTokens[connectionId]
         if (currentMem != null && clockMillis() + proactiveRefreshSkewMillis < currentMem.expiresAtEpochMillis) {
-            if (!forceRefresh || currentMem.value != previousAccessToken || currentMem.issuedForRefreshTokenSha256Hex != storedRtHash) {
+            // On a forced refresh the bearer held is reused only if it is another one than was refused,
+            // and was issued for the refresh token this device holds now: after another coordinator of
+            // this phone rotated the pair, the stored token is the one to spend, not the refused bearer.
+            val reusable = !forceRefresh ||
+                (currentMem.value != previousAccessToken && currentMem.issuedForRefreshTokenSha256Hex == storedRtHash)
+            if (reusable) {
                 return currentMem.value
             }
         }
@@ -221,9 +226,13 @@ class OrganisationTokenManager(
                     // ended. The newer token is where this device keeps its tokens when it was kept at
                     // all; when it was not, the device signs in again (`docs/110 §4.4`).
                     val newest = store.readRefreshToken(connectionId)
-                    if (presentations < 3 && newest != null && newest != presentedToken) {
-                        presentedToken = newest
-                        continue
+                    if (newest != null && newest != presentedToken) {
+                        // A newer token is kept; present it, or leave it for the next refresh to.
+                        if (presentations < 3) {
+                            presentedToken = newest
+                            continue
+                        }
+                        throw ApiEnvelopeException(409, env)
                     }
                     clearCredentials(connectionId)
                     throw ApiEnvelopeException(409, env)

@@ -525,6 +525,9 @@ class WebSocketRelayConnector(
         stepUpKeyId: String? = null,
         stepUpPublicKey: String? = null,
     ): PairingResult {
+        if ((stepUpKeyId == null) != (stepUpPublicKey == null)) {
+            throw NoiseRelayException("invalid_pair_request", "stepUpKeyId and stepUpPublicKey go together")
+        }
         var ws: RelayWebSocket? = null
         var selectedMode = TransportPathMode.RELAY
         var selectedUrl = offer.relayUrl
@@ -555,10 +558,8 @@ class WebSocketRelayConnector(
                     put("deviceStaticPub", b64Encoder.encodeToString(deviceKeypair.publicKey))
                     put("deviceName", deviceName)
                     put("platform", platform)
-                    if (stepUpKeyId != null && stepUpPublicKey != null) {
-                        put("stepUpKeyId", stepUpKeyId)
-                        put("stepUpPublicKey", stepUpPublicKey)
-                    }
+                    stepUpKeyId?.let { put("stepUpKeyId", it) }
+                    stepUpPublicKey?.let { put("stepUpPublicKey", it) }
                 }
             ).toByteArray(StandardCharsets.UTF_8)
 
