@@ -243,7 +243,7 @@ fun NeedsYouInboxSection(
                             busy = isItemBusy,
                             onResolve = { kind ->
                                 executeDecision(item.id) {
-                                    coordinator.resolveWorkItem(item.id, item.workId, kind)
+                                    coordinator.resolveWorkItem(item.id, item.workId.orEmpty(), kind)
                                 }
                             },
                         )
@@ -253,7 +253,7 @@ fun NeedsYouInboxSection(
                             busy = isItemBusy,
                             onResolve = { kind ->
                                 executeDecision(item.id) {
-                                    coordinator.resolveWorkItem(item.id, item.workId, kind)
+                                    coordinator.resolveWorkItem(item.id, item.workId.orEmpty(), kind)
                                 }
                             },
                         )
@@ -301,33 +301,43 @@ private fun ToolApprovalCard(
                 )
             }
         }
-        Text(item.summary, style = MaterialTheme.typography.bodyMedium)
-        item.detail?.takeIf { it.isNotBlank() }?.let {
+        // `approval.description`: the action exactly as it will run — what consent is given to.
+        Text(item.description, style = MaterialTheme.typography.bodyMedium)
+        item.why?.takeIf { it.isNotBlank() }?.let {
             Text(it, style = MaterialTheme.typography.bodySmall)
         }
-        // Strictly once / session / deny — NO "always" option exists on mobile credentials!
+        // Only `once` or `session` are ever asked for — never "always" — and only those the item offers.
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Button(
-                onClick = { onDecision(ToolApprovalDecision.Allow(ApprovalGrantScope.ONCE)) },
-                enabled = !busy,
-            ) {
-                Text(if (item.stepUpRequired) "验证身份 · 允许一次" else "允许一次 (once)")
+            if (item.may("allow") && ApprovalGrantScope.ONCE.wireName in item.scopes) {
+                Button(
+                    onClick = { onDecision(ToolApprovalDecision.Allow(ApprovalGrantScope.ONCE)) },
+                    enabled = !busy,
+                ) {
+                    Text(if (item.stepUpRequired) "验证身份 · 允许一次" else "允许一次")
+                }
             }
-            OutlinedButton(
-                onClick = { onDecision(ToolApprovalDecision.Allow(ApprovalGrantScope.SESSION)) },
-                enabled = !busy,
-            ) {
-                Text("本次会话允许 (session)")
+            if (item.may("allow") && ApprovalGrantScope.SESSION.wireName in item.scopes) {
+                OutlinedButton(
+                    onClick = { onDecision(ToolApprovalDecision.Allow(ApprovalGrantScope.SESSION)) },
+                    enabled = !busy,
+                ) {
+                    Text("本回合允许")
+                }
             }
-            OutlinedButton(
-                onClick = { onDecision(ToolApprovalDecision.Deny()) },
-                enabled = !busy,
-            ) {
-                Text("拒绝")
+            if (item.may("deny")) {
+                OutlinedButton(
+                    onClick = { onDecision(ToolApprovalDecision.Deny()) },
+                    enabled = !busy,
+                ) {
+                    Text("拒绝")
+                }
             }
+        }
+        if (item.actions.isEmpty()) {
+            Text("此项需在页面上处理", style = MaterialTheme.typography.bodySmall)
         }
     }
 }
@@ -341,15 +351,20 @@ private fun SecretPromptCard(
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text("保险库密钥请求 · ${item.secretName}", style = MaterialTheme.typography.titleSmall)
-        Text(item.summary, style = MaterialTheme.typography.bodyMedium)
-        item.hint?.takeIf { it.isNotBlank() }?.let {
+        // `secret.description`: what the agent says it is for.
+        Text(item.hint ?: item.summary, style = MaterialTheme.typography.bodyMedium)
+        item.detail.takeIf { it.isNotBlank() }?.let {
             Text(it, style = MaterialTheme.typography.bodySmall)
         }
-        Button(
-            onClick = onOpenSecureSheet,
-            enabled = !busy && isOnline,
-        ) {
-            Text(if (isOnline) "在防截屏安全面板中输入密钥" else "离线时不可缓存密钥（请恢复连接）")
+        if (item.may("save")) {
+            Button(
+                onClick = onOpenSecureSheet,
+                enabled = !busy && isOnline,
+            ) {
+                Text(if (isOnline) "在防截屏安全面板中输入密钥" else "离线时不可缓存密钥（请恢复连接）")
+            }
+        } else {
+            Text("此项需在页面上处理（只有管理员能保存密钥）", style = MaterialTheme.typography.bodySmall)
         }
     }
 }
@@ -363,15 +378,22 @@ private fun OutboxDraftCard(
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text("外发草稿确认 · ${item.channel}", style = MaterialTheme.typography.titleSmall)
         Text(item.summary, style = MaterialTheme.typography.bodyMedium)
+        item.recipient?.takeIf { it.isNotBlank() }?.let {
+            Text("发给：$it", style = MaterialTheme.typography.bodySmall)
+        }
         item.draftBody?.takeIf { it.isNotBlank() }?.let {
             Text(it, style = MaterialTheme.typography.bodySmall)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = { onApprove(true) }, enabled = !busy) {
-                Text("批准发送")
+            if (item.may("approve")) {
+                Button(onClick = { onApprove(true) }, enabled = !busy) {
+                    Text(if (item.stepUpRequired) "验证身份 · 批准发送" else "批准发送")
+                }
             }
-            OutlinedButton(onClick = { onApprove(false) }, enabled = !busy) {
-                Text("丢弃草稿")
+            if (item.may("reject")) {
+                OutlinedButton(onClick = { onApprove(false) }, enabled = !busy) {
+                    Text("拒绝发送")
+                }
             }
         }
     }
@@ -432,16 +454,31 @@ private fun CloseProposalCard(
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text("结项确认", style = MaterialTheme.typography.titleSmall)
         Text(item.summary, style = MaterialTheme.typography.bodyMedium)
+        // Only the decisions the server says may be made here (`WorkDecision.decision`).
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = { onResolve(WorkResolutionKind.COUNT_AS_DONE) }, enabled = !busy) {
-                Text("确认完成")
+            if (item.may(WorkResolutionKind.COUNT_AS_DONE.wireName)) {
+                Button(onClick = { onResolve(WorkResolutionKind.COUNT_AS_DONE) }, enabled = !busy) {
+                    Text("确认完成")
+                }
             }
-            OutlinedButton(onClick = { onResolve(WorkResolutionKind.PUT_OFF) }, enabled = !busy) {
-                Text("推迟")
+            if (item.may(WorkResolutionKind.KEEP_OPEN.wireName)) {
+                OutlinedButton(onClick = { onResolve(WorkResolutionKind.KEEP_OPEN) }, enabled = !busy) {
+                    Text("暂不结项")
+                }
             }
-            OutlinedButton(onClick = { onResolve(WorkResolutionKind.STOP) }, enabled = !busy) {
-                Text("停止任务")
+            if (item.may(WorkResolutionKind.PUT_OFF.wireName)) {
+                OutlinedButton(onClick = { onResolve(WorkResolutionKind.PUT_OFF) }, enabled = !busy) {
+                    Text("推迟")
+                }
             }
+            if (item.may(WorkResolutionKind.STOP.wireName)) {
+                OutlinedButton(onClick = { onResolve(WorkResolutionKind.STOP) }, enabled = !busy) {
+                    Text("停止任务")
+                }
+            }
+        }
+        if (item.actions.isEmpty() || item.workId == null) {
+            Text("此项需在页面上处理", style = MaterialTheme.typography.bodySmall)
         }
     }
 }
@@ -457,16 +494,24 @@ private fun ExceptionRecoveryCard(
         val codeSuffix = item.errorCode?.let { " ($it)" }.orEmpty()
         Text("异常 / 暂停待恢复$codeSuffix", style = MaterialTheme.typography.titleSmall)
         Text(item.summary, style = MaterialTheme.typography.bodyMedium)
+        item.detail.takeIf { it.isNotBlank() }?.let {
+            Text(it, style = MaterialTheme.typography.bodySmall)
+        }
+        // The server offers no "retry" from a phone: the run is put off or stopped here, or resumed on the page.
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = { onResolve(WorkResolutionKind.RETRY) }, enabled = !busy) {
-                Text("重试继续")
+            if (item.may(WorkResolutionKind.PUT_OFF.wireName)) {
+                OutlinedButton(onClick = { onResolve(WorkResolutionKind.PUT_OFF) }, enabled = !busy) {
+                    Text("推迟")
+                }
             }
-            OutlinedButton(onClick = { onResolve(WorkResolutionKind.PUT_OFF) }, enabled = !busy) {
-                Text("推迟")
+            if (item.may(WorkResolutionKind.STOP.wireName)) {
+                OutlinedButton(onClick = { onResolve(WorkResolutionKind.STOP) }, enabled = !busy) {
+                    Text("停止")
+                }
             }
-            OutlinedButton(onClick = { onResolve(WorkResolutionKind.STOP) }, enabled = !busy) {
-                Text("停止")
-            }
+        }
+        if (item.actions.isEmpty() || item.workId == null) {
+            Text("此项需在页面上处理", style = MaterialTheme.typography.bodySmall)
         }
     }
 }

@@ -160,8 +160,9 @@ fun MultiInstallationShell(
             StepUpChallengeAuthenticator { challenge, item ->
                 gw.signWithStepUp(
                     context = context,
-                    title = "高危工具审批验证",
-                    subtitle = "${item.toolName}：${item.summary}",
+                    title = "高危操作验证",
+                    // An approval, a draft about to be sent, or a secret about to be saved.
+                    subtitle = item?.let { "${it.summary}：${it.detail}" } ?: challenge.decision,
                     challenge = challenge,
                     policy = StepUpSecurityPolicy.PERSONAL_DEFAULT,
                     explicitDialog = explicitChallengeDialog,
@@ -175,8 +176,8 @@ fun MultiInstallationShell(
             StepUpChallengeAuthenticator { challenge, item ->
                 gw.signWithStepUp(
                     context = context,
-                    title = "高危工具审批验证",
-                    subtitle = "${item.toolName}：${item.summary}",
+                    title = "高危操作验证",
+                    subtitle = item?.let { "${it.summary}：${it.detail}" } ?: challenge.decision,
                     challenge = challenge,
                     policy = StepUpSecurityPolicy.ORGANISATION_DEFAULT,
                     explicitDialog = explicitChallengeDialog,

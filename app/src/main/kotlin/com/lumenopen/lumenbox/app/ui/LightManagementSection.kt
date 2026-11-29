@@ -212,7 +212,7 @@ fun NewConversationRosterSheet(
                                             )
                                         }
                                     }
-                                    agent.role?.takeIf { it.isNotBlank() }?.let { role ->
+                                    agent.title?.takeIf { it.isNotBlank() }?.let { role ->
                                         Text(
                                             role,
                                             style = MaterialTheme.typography.bodySmall,
@@ -435,7 +435,7 @@ fun ComposerAutocompleteSuggestionBar(
                             AssistChip(
                                 onClick = { onPickAgent(agent) },
                                 label = {
-                                    val roleTag = agent.role?.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()
+                                    val roleTag = agent.title?.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()
                                     Text("@${agent.name}$roleTag")
                                 },
                             )

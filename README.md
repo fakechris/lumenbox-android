@@ -11,6 +11,33 @@ Supports both **Personal mode** (one paired Mac over direct LAN/tailnet or untru
 | `:core` | Pure Kotlin multi-transport core: `/api/v1` contract + `openapi-generator` (`kotlinx.serialization`) config, forward-compatible `.Other(rawKind)` decoders, RFC 7748 + `ChaCha20-Poly1305` `Noise_NK` / `Noise_IK` & `65,509`-byte AEAD chunk framing, multi-installation store + `401 access-removed` remote wipe, and two-phase Wake-Only push coordinator (immediate generic notification -> authoritative pull update). |
 | `:app` | Android Jetpack Compose UI shell (`MainActivity`), Custom Tabs PKCE callback entry, and `LumenBoxMessagingService` background wake handler. |
 
+## The contract package
+
+`contracts/lumenbox-contract/` is the server's `clients/contract/` (`docs/110 §6.1`), vendored whole and
+pinned at the version its `manifest.json` names (`VendoredContract.PACKAGE_VERSION`): the OpenAPI
+document, a real answer of every JSON operation, a refusal for every documented code, the live stream
+events, each of those as a newer server would send it, and the crypto vectors. `:core`'s models are
+generated from the document's own names (`Meta`, `Me`, `Agent`, `Work`, `Error`, …), so nothing in the
+app is written from a draft of the contract.
+
+`ContractPackageTest` holds the package to what it says about itself: every file matches the
+manifest's digest, every example decodes with the generated models, and what the app sends carries
+only the fields the document names. `ContractVectorsTest` replays the vectors through this app's own
+Noise, framing and multiplexer code — including a whole multiplexed exchange whose 16-byte window runs
+out, compared with the transcript byte for byte — and the Noise and framing vectors run on a device as
+well.
+
+Moving to a newer server is a pull request that replaces the directory:
+
+```bash
+scripts/sync-contract.sh <tag-or-commit-of-fakechris/lumenbox> [path-to-that-checkout]
+```
+
+It takes `clients/contract/` at that tag, checks it against its own manifest, and reports the version
+to pin. Operations the server has promised and not built yet (INV-2264) are kept in
+`conversation/PlannedOperations.kt`, apart from the package, and every call of them takes a `404`
+cleanly until the package names them.
+
 ## Verification
 
 ```bash

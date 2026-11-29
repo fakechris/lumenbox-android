@@ -498,17 +498,18 @@ private fun ConversationDirectoryScreen(
                                     )
                                 }
                             }
-                            val collabTag = if (conv.participantAgentIds.size > 1) {
-                                "${conv.agentName ?: conv.agentId} 等 ${conv.participantAgentIds.size} 人协同"
-                            } else {
-                                conv.agentName ?: conv.agentId
+                            // `Conversation.kind`: `main` is the agent's own chat, `chat` an outside chat's, `other` another thread.
+                            val kindTag = when (conv.kind) {
+                                "chat" -> "外部会话"
+                                "other" -> "其他线程"
+                                else -> null
                             }
                             Text(
-                                listOfNotNull(collabTag, conv.updatedAt).joinToString(" · "),
+                                listOfNotNull(conv.agentName ?: conv.agentId, kindTag, conv.updatedAt).joinToString(" · "),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                            conv.lastMessagePreview?.takeIf { it.isNotBlank() }?.let { preview ->
+                            conv.title.takeIf { it.isNotBlank() }?.let { preview ->
                                 Text(
                                     preview,
                                     style = MaterialTheme.typography.bodySmall,
@@ -2068,13 +2069,14 @@ private fun WorkCardRow(
     onPreviewDeliverable: (String) -> Unit,
 ) {
     val stateLabel = when (val st = item.state) {
+        // The board's states (`Work.state`); `waitsOnMe` says whether the person is what it waits on.
         is OpenEnum.Known -> when (st.value) {
-            WorkStateKind.READY -> "待启动"
-            WorkStateKind.IN_PROGRESS -> "进行中"
-            WorkStateKind.NEEDS_YOU -> "待你确认"
-            WorkStateKind.IN_REVIEW -> "待验收"
+            WorkStateKind.OPEN -> "待启动"
+            WorkStateKind.DOING -> "进行中"
+            WorkStateKind.BLOCKED -> if (item.waitsOnMe) "待你处理" else "受阻"
+            WorkStateKind.REVIEW -> "待验收"
             WorkStateKind.DONE -> "已完成"
-            WorkStateKind.BLOCKED -> "受阻"
+            WorkStateKind.DROPPED -> "已放弃"
         }
         is OpenEnum.Other -> st.rawValue
     }
