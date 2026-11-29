@@ -10,6 +10,10 @@ import com.lumenopen.lumenbox.auth.PkceOAuthClient
 import com.lumenopen.lumenbox.contract.ApiEnvelopeException
 import com.lumenopen.lumenbox.contract.InboxDecisionItem
 import com.lumenopen.lumenbox.contract.LumenBoxJson
+import com.lumenopen.lumenbox.conversation.isoInstant
+import com.lumenopen.lumenbox.generated.models.DevicePage
+import com.lumenopen.lumenbox.generated.models.InboxPage
+import com.lumenopen.lumenbox.inbox.InboxCache
 import com.lumenopen.lumenbox.security.StepUpSigner
 import com.lumenopen.lumenbox.storage.InstallationConnection
 import com.lumenopen.lumenbox.storage.InstallationPresence
@@ -18,6 +22,11 @@ import com.lumenopen.lumenbox.storage.KeyStoreVault
 import com.lumenopen.lumenbox.transport.ApiTransport
 import com.lumenopen.lumenbox.transport.TransportRequest
 import com.lumenopen.lumenbox.transport.TransportResponse
+import java.net.HttpURLConnection
+import java.net.URI
+import java.nio.charset.StandardCharsets
+import java.security.MessageDigest
+import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -29,11 +38,6 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import java.net.HttpURLConnection
-import java.net.URI
-import java.nio.charset.StandardCharsets
-import java.security.MessageDigest
-import java.util.UUID
 
 sealed interface OrganisationOnboardingState {
     data object Idle : OrganisationOnboardingState
@@ -81,8 +85,6 @@ class OrganisationSessionCoordinator(
         private const val PENDING_IDEMPOTENCY_KEY = "exchangeIdempotencyKey"
         private const val META_TABLE = "orgMeta"
         private const val DEVICE_ID_ROW = "selfDeviceId"
-        private const val INBOX_TABLE = "inboxSnapshot"
-        private const val INBOX_ROW = "items"
         private const val DEVICES_TABLE = "orgDevices"
         private const val DEVICES_ROW = "items"
 
@@ -278,8 +280,7 @@ class OrganisationSessionCoordinator(
 
     fun readCachedInboxItems(connectionId: String): List<InboxDecisionItem> {
         val offline = runCatching { store.openOfflineStore(connectionId) }.getOrNull() ?: return emptyList()
-        return offline.getJson(INBOX_TABLE, INBOX_ROW, ListSerializer(InboxDecisionItem.serializer()))
-            ?: emptyList()
+        return InboxCache.views(offline)
     }
 
     suspend fun refreshInbox(connectionId: String): List<InboxDecisionItem> {
@@ -292,21 +293,13 @@ class OrganisationSessionCoordinator(
             )
         )
         if (res.statusCode !in 200..299) return readCachedInboxItems(connectionId)
-        val raw = String(res.body, StandardCharsets.UTF_8)
-        val elem = runCatching { LumenBoxJson.default.parseToJsonElement(raw) }.getOrNull()
-            ?: return readCachedInboxItems(connectionId)
-        val itemsArray = when {
-            elem is JsonObject && "items" in elem -> elem["items"]?.jsonArray
-            else -> runCatching { elem.jsonArray }.getOrNull()
-        } ?: return emptyList()
-        val decoded = itemsArray.map {
-            LumenBoxJson.default.decodeFromJsonElement(InboxDecisionItem.serializer(), it)
-        }
+        // `InboxPage { items: [InboxItem], nextCursor? }`, kept as the server sent it.
+        val page = LumenBoxJson.default.decodeFromString(InboxPage.serializer(), String(res.body, StandardCharsets.UTF_8))
         val offline = store.openOfflineStore(connectionId)
-        offline.putJson(INBOX_TABLE, INBOX_ROW, ListSerializer(InboxDecisionItem.serializer()), decoded)
-        store.updateNeedsYouCount(connectionId, decoded.size)
+        InboxCache.write(offline, page.items)
+        store.updateNeedsYouCount(connectionId, page.items.size)
         store.updatePresence(connectionId, InstallationPresence.OnlineDirect)
-        return decoded
+        return page.items.map { InboxDecisionItem.from(it) }
     }
 
     suspend fun listDevices(connectionId: String): List<PairedDeviceSummary> {
@@ -326,7 +319,16 @@ class OrganisationSessionCoordinator(
             null
         }
         if (res != null && res.statusCode in 200..299) {
-            val parsed = parseDevicesJson(String(res.body, StandardCharsets.UTF_8), selfDeviceId)
+            val parsed = LumenBoxJson.default.decodeFromString(DevicePage.serializer(), String(res.body, StandardCharsets.UTF_8)).items.map {
+            // `Device { id, name, platform, lastUsedAt?, current, … }`: `current` is the server's word for this device.
+            PairedDeviceSummary(
+                id = it.id,
+                name = it.name,
+                platform = it.platform,
+                lastSeenAt = it.lastUsedAt?.isoInstant(),
+                isCurrentDevice = it.current || it.id == selfDeviceId,
+            )
+        }
             offline.putJson(DEVICES_TABLE, DEVICES_ROW, ListSerializer(PairedDeviceSummary.serializer()), parsed)
             return parsed
         }
@@ -373,23 +375,6 @@ class OrganisationSessionCoordinator(
             .take(8)
             .joinToString("") { "%02x".format(it.toInt() and 0xff) }
         return "org-$digest"
-    }
-
-    private fun parseDevicesJson(raw: String, selfDeviceId: String?): List<PairedDeviceSummary> {
-        val root = runCatching { LumenBoxJson.default.parseToJsonElement(raw).jsonObject }.getOrNull()
-            ?: return emptyList()
-        val items = root["items"]?.jsonArray ?: return emptyList()
-        return items.mapNotNull { item ->
-            val obj = runCatching { item.jsonObject }.getOrNull() ?: return@mapNotNull null
-            val id = obj["id"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
-            PairedDeviceSummary(
-                id = id,
-                name = obj["name"]?.jsonPrimitive?.contentOrNull ?: id,
-                platform = obj["platform"]?.jsonPrimitive?.contentOrNull ?: "unknown",
-                lastSeenAt = obj["lastSeenAt"]?.jsonPrimitive?.contentOrNull,
-                isCurrentDevice = id == selfDeviceId,
-            )
-        }
     }
 
     private fun savePendingPkce(pending: PendingPkceSession) {

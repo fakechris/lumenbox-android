@@ -60,18 +60,23 @@ object ToolRunStatusOpenSerializer : KSerializer<OpenEnum<ToolRunStatus>> {
     }
 }
 
+/** The board's states, as the contract names them (`Work.state`, `Board.columns`). */
 enum class WorkStateKind(val wireName: String) {
-    READY("ready"),
-    IN_PROGRESS("in_progress"),
-    NEEDS_YOU("needs_you"),
-    IN_REVIEW("in_review"),
+    /** Asked for, not started. */
+    OPEN("open"),
+    /** Being worked on. */
+    DOING("doing"),
+    /** Waiting on something or somebody; `waitsOnMe` says whether that is the person. */
+    BLOCKED("blocked"),
+    /** Done, waiting to be accepted. */
+    REVIEW("review"),
     DONE("done"),
-    BLOCKED("blocked");
+    /** Given up. */
+    DROPPED("dropped");
 
     companion object {
         fun fromWire(raw: String): OpenEnum<WorkStateKind> {
-            val normalized = raw.trim().lowercase().replace('-', '_').replace(' ', '_')
-            val match = entries.firstOrNull { it.wireName == normalized }
+            val match = entries.firstOrNull { it.wireName == raw }
             return if (match != null) OpenEnum.Known(match, raw) else OpenEnum.Other(raw)
         }
     }
@@ -150,12 +155,19 @@ data class ConversationSummary(
     val title: String,
     val agentId: String,
     val agentName: String? = null,
-    val participantAgentIds: List<String> = emptyList(),
     val updatedAt: String,
     val running: Boolean = false,
-    val lastMessagePreview: String? = null,
+    /** `main`: the agent's own chat. `chat`: an outside chat's. `other`: another thread. */
+    val kind: String? = null,
+    /** Whether this credential may send in it. */
+    val canWrite: Boolean = true,
 )
 
+/**
+ * A message as the app draws it, from the contract's `Message`. `role` is derived from `kind`:
+ * a person's words, an agent's (a teammate's too), or a notice. An agent's words beside its steps
+ * (`aside`) are shown as thinking; a turn that ended (`status`) is a system line.
+ */
 @Serializable
 data class CommittedMessage(
     val id: String,
@@ -171,6 +183,14 @@ data class CommittedMessage(
     val cards: List<ShowUiCard> = emptyList(),
     val deliverableIds: List<String> = emptyList(),
     val pendingSend: Boolean = false,
+    /** The contract's `kind`, as sent: a client built without it still draws the message. */
+    val kind: String? = null,
+    /** A `notice`: what started the turn. */
+    val label: String? = null,
+    /** Who it is from: a teammate's name, or the chat a person wrote in. */
+    val from: String? = null,
+    /** A `question` the agent asked. */
+    val question: String? = null,
 )
 
 data class LiveTurnDraft(
@@ -192,9 +212,15 @@ data class WorkItemSummary(
     val agentId: String? = null,
     val agentName: String? = null,
     val conversationId: String? = null,
+    /** Whether the person owes something on it now: an answer, a review, a decision. */
     val waitsOnMe: Boolean = false,
+    /** What the person owes, when `waitsOnMe`: `question`, `review`, `close-proposal`, ... */
+    val waitKind: String? = null,
     val summary: String? = null,
+    val description: String? = null,
     val deliverableIds: List<String> = emptyList(),
+    val deliverables: List<DeliverableMetadata> = emptyList(),
+    val createdAt: String? = null,
     val updatedAt: String,
 )
 
@@ -202,6 +228,8 @@ data class WorkItemSummary(
 data class BoardColumnSnapshot(
     val id: String,
     val title: String,
+    /** How much work is in the column; `cards` holds the first of it. The rest: `GET /work?state=`. */
+    val total: Int = 0,
     val cards: List<WorkItemSummary> = emptyList(),
 )
 
@@ -222,6 +250,7 @@ data class DeliverableMetadata(
     val createdAt: String,
 )
 
+/** A deliverable and where its bytes are: the answer of `GET /api/v1/deliverables/{id}`. */
 @Serializable
 data class DeliverablePreviewTicket(
     val id: String,
@@ -231,6 +260,9 @@ data class DeliverablePreviewTicket(
     val url: String,
     val expiresAt: String,
     val inlinePreviewText: String? = null,
+    /** Hex; the link's answer carries the same in `X-Content-SHA256`. */
+    val sha256: String? = null,
+    val note: String? = null,
 )
 
 /**

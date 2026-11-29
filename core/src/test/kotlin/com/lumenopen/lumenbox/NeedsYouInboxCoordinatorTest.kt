@@ -4,8 +4,11 @@ import com.lumenopen.lumenbox.contract.ApprovalGrantScope
 import com.lumenopen.lumenbox.contract.InboxDecisionItem
 import com.lumenopen.lumenbox.contract.LumenBoxJson
 import com.lumenopen.lumenbox.contract.StepUpProof
-import com.lumenopen.lumenbox.generated.models.GeneratedApprovalDecisionRequest
-import com.lumenopen.lumenbox.generated.models.GeneratedInboxAnswerRequest
+import com.lumenopen.lumenbox.generated.models.ApprovalDecision
+import com.lumenopen.lumenbox.generated.models.DecisionAck
+import com.lumenopen.lumenbox.generated.models.InboxAnswer
+import com.lumenopen.lumenbox.generated.models.InboxPage
+import com.lumenopen.lumenbox.generated.models.WorkDecision
 import com.lumenopen.lumenbox.inbox.NeedsYouInboxCoordinator
 import com.lumenopen.lumenbox.inbox.ToolApprovalDecision
 import com.lumenopen.lumenbox.inbox.WorkResolutionKind
@@ -21,29 +24,46 @@ import com.lumenopen.lumenbox.transport.ApiTransport
 import com.lumenopen.lumenbox.transport.TransportRequest
 import com.lumenopen.lumenbox.transport.TransportResponse
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
-import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.io.File
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
-import java.util.Base64
+import java.time.OffsetDateTime
 
+/**
+ * The inbox as the contract says it is answered (`src/web/client-api/inbox.ts`): an approval at
+ * `POST /approvals/{approval.id}`, the rest at `POST /inbox/{id}/answer`, only the actions an item
+ * offers, and a proof from the device's key over the server's own text where the answer has an
+ * outside effect.
+ */
 class NeedsYouInboxCoordinatorTest {
+    private val deviceId = "dev_sec_1"
+    private val askedAt = OffsetDateTime.parse("2026-11-28T10:00:00Z")
+
+    private fun ack(id: String, outcome: String): ByteArray =
+        LumenBoxJson.default.encodeToString(DecisionAck.serializer(), DecisionAck(id = id, outcome = outcome, at = askedAt))
+            .toByteArray(StandardCharsets.UTF_8)
 
     @Test
-    fun `OpenAPI generated models restrict tool approval scopes to once and session only`() {
-        val allowedScopes = GeneratedApprovalDecisionRequest.Scope.entries.map { it.value }.toSet()
-        assertEquals(setOf("once", "session"), allowedScopes)
-        assertFalse("always" in allowedScopes)
+    fun `a device credential is asked for once or session, never always`() {
         assertEquals(setOf("once", "session"), ApprovalGrantScope.entries.map { it.wireName }.toSet())
+        // The contract's own list for `ApprovalDecision.scope`.
+        val document = LumenBoxJson.default.parseToJsonElement(
+            File(System.getProperty("lumenbox.contract.dir") ?: "../contracts/lumenbox-contract", "openapi/v1.openapi.json").readText()
+        ).jsonObject
+        val scope = document["components"]!!.jsonObject["schemas"]!!.jsonObject["ApprovalDecision"]!!.jsonObject["properties"]!!.jsonObject["scope"]!!
+        assertEquals(setOf("once", "session"), (scope.jsonObject["x-extensible-enum"] as kotlinx.serialization.json.JsonArray).map { it.toString().trim('"') }.toSet())
     }
 
     @Test
-    fun `polymorphic inbox refresh with ETag 304, stepUpRequired P-256 verification, AskSecret zero-disk vault write, Other fallback, and offline idempotent replay`() = runTest {
+    fun `the inbox is read with an ETag, answered as each kind is, and the rest waits for the network`() = runTest {
         val tmpDir = Files.createTempDirectory("lumenbox-inv2256-inbox").toFile()
         try {
             val vault = InMemoryKeyStoreVault()
@@ -60,73 +80,43 @@ class NeedsYouInboxCoordinatorTest {
 
             val (signer, serverVerifyPubKey) = JcaP256StepUpSigner.generate("key_hw_p256_1")
             val recordedRequests = mutableListOf<TransportRequest>()
+            val bodies = mutableListOf<JsonObject>()
             var lastWireSecretBodySnapshot: ByteArray? = null
             var isOnline = true
 
+            val inbox = listOf(
+                approvalItem(id = "approval:apr_high", approvalId = "apr_high", title = "Execute terraform apply", description = "terraform apply in prod", action = "terraform"),
+                approvalItem(id = "approval:apr_low", approvalId = "apr_low", title = "Read README.md", description = "read README.md", action = "read_file", stepUpRequired = false, scopes = listOf("once")),
+                secretItem(id = "secret:STRIPE_WEBHOOK_SECRET", name = "STRIPE_WEBHOOK_SECRET", title = "Nova asks for a secret: STRIPE_WEBHOOK_SECRET"),
+                outboxItem(id = "outbox:out_1", title = "Nova: message to #team", target = "#team", body = "2.3 is out"),
+                questionItem(id = "question:q_1", title = "Which region?", options = listOf("ap-east-1", "eu-central-1")),
+                closeProposalItem(id = "close-proposal:cls_1", workId = "wrk_10", title = "All tests passed"),
+                otherItem(id = "exception:exc_1", kind = "exception", title = "Docker rate limit hit", actions = listOf("put-off", "stop")).copy(workId = "wrk_11", decision = true),
+                otherItem(id = "oth_1", kind = "future_2028_gate", title = "Approve multi-cluster federation", actions = listOf("open-on-page")),
+            )
+
             val transport = ApiTransport { req ->
                 recordedRequests.add(req)
-                if (req.path == "/api/v1/inbox/sec_1/answer" && req.body != null) {
-                    lastWireSecretBodySnapshot = req.body!!.copyOf()
-                }
+                req.body?.let { bodies.add(LumenBoxJson.default.parseToJsonElement(it.toString(StandardCharsets.UTF_8)).jsonObject) }
                 when {
-                    req.method == "GET" && req.path == "/api/v1/inbox" -> {
+                    req.method == "GET" && req.path.startsWith("/api/v1/inbox") -> {
                         if (req.headers["If-None-Match"] == "\"etag-inbox-v1\"") {
                             TransportResponse(304, mapOf("etag" to "\"etag-inbox-v1\""))
                         } else {
-                            val body = """
-                                {
-                                  "items": [
-                                    {"id":"apr_high","kind":"tool_approval","summary":"Execute terraform apply","toolName":"bash","stepUpRequired":true},
-                                    {"id":"apr_low","kind":"tool_approval","summary":"Read README.md","toolName":"read_file","stepUpRequired":false},
-                                    {"id":"sec_1","kind":"ask_secret","summary":"Provide STRIPE_WEBHOOK_SECRET","secretName":"STRIPE_WEBHOOK_SECRET"},
-                                    {"id":"out_1","kind":"outbox_draft","summary":"Send release note to Slack","channel":"slack"},
-                                    {"id":"q_1","kind":"question","summary":"Which region?","options":["ap-east-1","eu-central-1"]},
-                                    {"id":"cls_1","kind":"close_proposal","summary":"All tests passed","workId":"wrk_10"},
-                                    {"id":"exc_1","kind":"pause","summary":"Docker rate limit hit","workId":"wrk_11","errorCode":"rate_limit"},
-                                    {"id":"oth_1","kind":"future_2028_gate","summary":"Approve multi-cluster federation"}
-                                  ]
-                                }
-                            """.trimIndent().toByteArray(StandardCharsets.UTF_8)
-                            TransportResponse(200, mapOf("etag" to "\"etag-inbox-v1\""), body)
+                            val body = LumenBoxJson.default.encodeToString(InboxPage.serializer(), InboxPage(items = inbox))
+                            TransportResponse(200, mapOf("etag" to "\"etag-inbox-v1\""), body.toByteArray(StandardCharsets.UTF_8))
                         }
                     }
-                    req.method == "POST" && req.path == "/api/v1/approvals/apr_high" -> {
-                        val decoded = LumenBoxJson.default.decodeFromString(
-                            GeneratedApprovalDecisionRequest.serializer(),
-                            String(req.body!!, StandardCharsets.UTF_8),
-                        )
-                        assertEquals(GeneratedApprovalDecisionRequest.Action.ALLOW, decoded.action)
-                        assertEquals(GeneratedApprovalDecisionRequest.Scope.ONCE, decoded.scope)
-                        val proof = decoded.stepUpProof
-                        assertNotNull(proof)
-                        // Reconstruct server-side StepUpChallenge and cryptographically verify P-256 signature!
-                        val serverChallenge = StepUpChallenge(
-                            approvalId = "apr_high",
-                            decision = "allow:once",
-                            timestampEpochSeconds = proof!!.timestampEpochSeconds!!,
-                            nonce = Base64.getUrlDecoder().decode(proof.nonceBase64Url!!),
-                        )
-                        val verified = StepUpVerifier.verify(
-                            publicKey = serverVerifyPubKey,
-                            challenge = serverChallenge,
-                            proof = StepUpProof(
-                                keyId = proof.keyId,
-                                approvalId = proof.approvalId,
-                                decision = proof.decision,
-                                signatureBase64Url = proof.signatureBase64Url,
-                            ),
-                        )
-                        assertTrue(verified, "Server must verify hardware P-256 StepUpProof")
-                        TransportResponse(200, emptyMap(), """{"ok":true,"durableSeq":41}""".toByteArray(StandardCharsets.UTF_8))
+                    req.method == "POST" && req.path == "/api/v1/inbox/secret%3ASTRIPE_WEBHOOK_SECRET/answer" -> {
+                        lastWireSecretBodySnapshot = req.body!!.copyOf()
+                        TransportResponse(200, emptyMap(), ack("secret:STRIPE_WEBHOOK_SECRET", "saved"))
                     }
-                    req.method == "POST" -> {
-                        TransportResponse(200, emptyMap(), """{"ok":true,"durableSeq":42}""".toByteArray(StandardCharsets.UTF_8))
-                    }
+                    req.method == "POST" && req.path == "/api/v1/approvals/apr_high" -> TransportResponse(200, emptyMap(), ack("apr_high", "allowed"))
+                    req.method == "POST" -> TransportResponse(200, emptyMap(), ack("x", "answered"))
                     else -> TransportResponse(404)
                 }
             }
 
-            // 1. Refresh polymorphic inbox + verify ETag 304 hit + unknown `Other` preservation
             var userCancelsBiometrics = false
             val coordinator = NeedsYouInboxCoordinator(
                 connectionId = "org-sec",
@@ -139,21 +129,26 @@ class NeedsYouInboxCoordinatorTest {
                     signer.sign(challenge)
                 },
                 clockEpochSeconds = { 1_795_800_123L },
+                deviceIdProvider = { deviceId },
             )
 
+            // 1. The inbox is read; a kind this client does not know is kept as itself, by its title.
             val items = coordinator.refreshInbox()
             assertEquals(8, items.size)
             assertEquals(8, store.findById("org-sec")!!.needsYouCount)
             assertTrue(items.last() is InboxDecisionItem.Other)
             assertEquals("Approve multi-cluster federation", (items.last() as InboxDecisionItem.Other).summary)
+            assertEquals("future_2028_gate", (items.last() as InboxDecisionItem.Other).rawKind)
+            assertTrue(items[6] is InboxDecisionItem.ExceptionRecovery)
 
-            // Second refresh sends If-None-Match and receives 304 Not Modified cleanly
-            val cached304 = coordinator.refreshInbox()
-            assertEquals(8, cached304.size)
+            // A second read sends what it was given, and 304 leaves the cache as it is.
+            assertEquals(8, coordinator.refreshInbox().size)
+            assertTrue(recordedRequests.last().headers["If-None-Match"] == "\"etag-inbox-v1\"")
 
             val highRiskItem = items[0] as InboxDecisionItem.ToolApproval
+            assertEquals("apr_high", highRiskItem.approvalId, "an approval is answered by the approval's id, not the inbox item's")
 
-            // 2. Cancelling BiometricPrompt aborts BEFORE sending any network request!
+            // 2. Cancelling the unlock aborts BEFORE any request is made.
             val reqCountBeforeCancel = recordedRequests.size
             userCancelsBiometrics = true
             assertThrows(StepUpCancelledException::class.java) {
@@ -163,26 +158,74 @@ class NeedsYouInboxCoordinatorTest {
             }
             assertEquals(reqCountBeforeCancel, recordedRequests.size)
 
-            // Missing authenticator on stepUpRequired == true also refuses!
+            // No key to sign with on a stepUpRequired item: refused, nothing sent.
             val noBiometricCoordinator = NeedsYouInboxCoordinator(
                 connectionId = "org-sec",
                 store = store,
                 transportProvider = { transport },
                 stepUpAuthenticator = null,
+                deviceIdProvider = { deviceId },
             )
             assertThrows(StepUpAuthenticationException::class.java) {
                 kotlinx.coroutines.runBlocking {
                     noBiometricCoordinator.submitToolApproval(highRiskItem, ToolApprovalDecision.Allow(ApprovalGrantScope.SESSION))
                 }
             }
+            assertEquals(reqCountBeforeCancel, recordedRequests.size)
 
-            // 3. Valid BiometricPrompt signature succeeds, updates durableSeq, and decrements NeedsYouCount
+            // Without the device's credential id there is no text to sign.
+            val noDeviceId = NeedsYouInboxCoordinator(
+                connectionId = "org-sec",
+                store = store,
+                transportProvider = { transport },
+                stepUpAuthenticator = { challenge, _ -> signer.sign(challenge) },
+            )
+            assertThrows(StepUpAuthenticationException::class.java) {
+                kotlinx.coroutines.runBlocking {
+                    noDeviceId.submitToolApproval(highRiskItem, ToolApprovalDecision.Allow(ApprovalGrantScope.ONCE))
+                }
+            }
+
+            // 3. Allowing with the key's signature: `ApprovalDecision { decision, scope, stepUp }` to the approval's operation.
             userCancelsBiometrics = false
             coordinator.submitToolApproval(highRiskItem, ToolApprovalDecision.Allow(ApprovalGrantScope.ONCE))
             assertEquals(7, store.findById("org-sec")!!.needsYouCount)
-            assertEquals(41L, store.openOfflineStore("org-sec").durableSeq())
+            val allowed = recordedRequests.last()
+            assertEquals("/api/v1/approvals/apr_high", allowed.path)
+            val allowBody = bodies.last()
+            assertEquals(setOf("decision", "scope", "stepUp"), allowBody.keys, "nothing else is sent: the server refuses what it does not name")
+            assertEquals("allow", allowBody["decision"].toString().trim('"'))
+            assertEquals("once", allowBody["scope"].toString().trim('"'))
+            val proof = LumenBoxJson.default.decodeFromString(
+                com.lumenopen.lumenbox.generated.models.StepUpProof.serializer(),
+                allowBody["stepUp"].toString(),
+            )
+            assertEquals("key_hw_p256_1", proof.keyId)
+            // What the server checks: the registered key's signature over its own text for this device, approval and answer.
+            assertTrue(
+                StepUpVerifier.verify(
+                    serverVerifyPubKey,
+                    StepUpChallenge(deviceId = deviceId, itemId = "apr_high", decision = "allow:once"),
+                    StepUpProof(proof.keyId, proof.signature),
+                ),
+            )
+            assertFalse(StepUpVerifier.verify(serverVerifyPubKey, StepUpChallenge(deviceId = "dev_other", itemId = "apr_high", decision = "allow:once"), StepUpProof(proof.keyId, proof.signature)))
 
-            // 4. AskSecret write-only vault submission: zeroes CharArray, refuses offline queueing, never touches disk!
+            // Refusing carries no proof: refusing has no effect to guard.
+            coordinator.submitToolApproval(items[1] as InboxDecisionItem.ToolApproval, ToolApprovalDecision.Deny("Not now"))
+            assertEquals("/api/v1/approvals/apr_low", recordedRequests.last().path)
+            assertEquals(setOf("decision", "reason"), bodies.last().keys)
+
+            // Only what the item offers: this one may be allowed once only.
+            val before = recordedRequests.size
+            assertThrows(IllegalArgumentException::class.java) {
+                kotlinx.coroutines.runBlocking {
+                    coordinator.submitToolApproval(items[1] as InboxDecisionItem.ToolApproval, ToolApprovalDecision.Allow(ApprovalGrantScope.SESSION))
+                }
+            }
+            assertEquals(before, recordedRequests.size)
+
+            // 4. A secret goes straight to the vault, and the proof covers the value itself.
             val secretItem = items[2] as InboxDecisionItem.SecretPrompt
             isOnline = false
             val offlineSecret = "whsec_do_not_persist_offline".toCharArray()
@@ -199,29 +242,92 @@ class NeedsYouInboxCoordinatorTest {
             coordinator.submitSecretDirectToVault(secretItem, liveSecret)
             assertTrue(liveSecret.all { it == '\u0000' }, "Secret chars must be zeroed immediately after vault send")
             val secretPost = recordedRequests.last()
-            assertEquals("/api/v1/inbox/sec_1/answer", secretPost.path)
+            assertEquals("/api/v1/inbox/secret%3ASTRIPE_WEBHOOK_SECRET/answer", secretPost.path, "an id is written into the path encoded, as the server's own tests write it")
             assertTrue(secretPost.body!!.all { it == 0.toByte() }, "Client request buffer must also be zeroed in finally")
             val parsedSecretReq = LumenBoxJson.default.decodeFromString(
-                GeneratedInboxAnswerRequest.serializer(),
+                InboxAnswer.serializer(),
                 String(lastWireSecretBodySnapshot!!, StandardCharsets.UTF_8),
             )
-            assertEquals("STRIPE_WEBHOOK_SECRET", parsedSecretReq.secretName)
-            assertEquals("whsec_live_vault_only_999", parsedSecretReq.secretValue)
+            assertEquals("save", parsedSecretReq.action)
+            assertEquals("whsec_live_vault_only_999", parsedSecretReq.value)
+            assertEquals(setOf("action", "value", "stepUp"), bodies.last().keys)
+            val secretProof = StepUpProof(parsedSecretReq.stepUp!!.keyId, parsedSecretReq.stepUp!!.signature)
+            assertTrue(
+                StepUpVerifier.verify(
+                    serverVerifyPubKey,
+                    StepUpChallenge(deviceId = deviceId, itemId = "secret:STRIPE_WEBHOOK_SECRET", decision = "save", detail = StepUpChallenge.wordsDigest("whsec_live_vault_only_999")),
+                    secretProof,
+                ),
+                "a planted value is an effect: the proof covers the value",
+            )
+            assertFalse(
+                StepUpVerifier.verify(
+                    serverVerifyPubKey,
+                    StepUpChallenge(deviceId = deviceId, itemId = "secret:STRIPE_WEBHOOK_SECRET", decision = "save", detail = StepUpChallenge.wordsDigest("another value")),
+                    secretProof,
+                ),
+            )
             assertEquals(0, store.openOfflineStore("org-sec").pendingOutboundCount())
 
-            // 5. Offline durable decisions (Question, OutboxDraft, CloseProposal, ExceptionRecovery) queue offline & flush idempotently
+            // 5. The other answers wait for the network, then go once each under the key they were given.
             isOnline = false
-            coordinator.answerQuestion(items[4] as InboxDecisionItem.Question, "ap-east-1")
-            coordinator.decideOutboxDraft(items[3] as InboxDecisionItem.OutboxDraft, approveSend = true)
-            coordinator.resolveWorkItem("cls_1", "wrk_10", WorkResolutionKind.COUNT_AS_DONE)
-            coordinator.resolveWorkItem("exc_1", "wrk_11", WorkResolutionKind.RETRY)
+            val question = items[4] as InboxDecisionItem.Question
+            val draft = items[3] as InboxDecisionItem.OutboxDraft
+            coordinator.answerQuestion(question, "ap-east-1")
+            coordinator.decideOutboxDraft(draft, approveSend = true)
+            coordinator.resolveWorkItem("close-proposal:cls_1", "wrk_10", WorkResolutionKind.COUNT_AS_DONE)
+            coordinator.resolveWorkItem("exception:exc_1", "wrk_11", WorkResolutionKind.PUT_OFF, until = "2026-11-29T09:00:00Z")
             assertEquals(4, store.openOfflineStore("org-sec").pendingOutboundCount())
+            // An action the item does not offer is not sent at all.
+            assertThrows(IllegalArgumentException::class.java) {
+                kotlinx.coroutines.runBlocking { coordinator.answerQuestion(question, "  ") }
+            }
 
             isOnline = true
+            val sentBefore = recordedRequests.size
             val flushed = coordinator.flushPendingDecisions()
             assertEquals(4, flushed)
             assertEquals(0, store.openOfflineStore("org-sec").pendingOutboundCount())
-            assertEquals(42L, store.openOfflineStore("org-sec").durableSeq())
+            val sent = recordedRequests.drop(sentBefore)
+            assertEquals(
+                listOf("/api/v1/inbox/question%3Aq_1/answer", "/api/v1/inbox/outbox%3Aout_1/answer", "/api/v1/work/wrk_10/decisions", "/api/v1/work/wrk_11/decisions"),
+                sent.map { it.path },
+            )
+            assertTrue(sent.all { !it.idempotencyKey.isNullOrBlank() && it.idempotencyKey.length in 8..128 })
+            assertTrue(sent.map { it.idempotencyKey }.toSet().size == 4)
+
+            val answer = LumenBoxJson.default.decodeFromString(InboxAnswer.serializer(), sent[0].body!!.toString(StandardCharsets.UTF_8))
+            assertEquals("answer", answer.action)
+            assertEquals("ap-east-1", answer.text)
+            assertNull(answer.stepUp)
+
+            // Approving a draft sends something outside the box: stepped up over `approve`.
+            val approve = LumenBoxJson.default.decodeFromString(InboxAnswer.serializer(), sent[1].body!!.toString(StandardCharsets.UTF_8))
+            assertEquals("approve", approve.action)
+            assertTrue(StepUpVerifier.verify(serverVerifyPubKey, StepUpChallenge(deviceId, "outbox:out_1", "approve"), StepUpProof(approve.stepUp!!.keyId, approve.stepUp!!.signature)))
+
+            assertEquals("done", LumenBoxJson.default.decodeFromString(WorkDecision.serializer(), sent[2].body!!.toString(StandardCharsets.UTF_8)).decision)
+            val putOff = LumenBoxJson.default.decodeFromString(WorkDecision.serializer(), sent[3].body!!.toString(StandardCharsets.UTF_8))
+            assertEquals("put-off", putOff.decision)
+            assertEquals(OffsetDateTime.parse("2026-11-29T09:00:00Z"), putOff.until)
+
+            // 6. Rejecting a draft needs a reason and no proof; editing one is stepped up over the new words.
+            coordinator.decideOutboxDraft(draft, approveSend = false, rejectionReason = "Not this week")
+            assertEquals(setOf("action", "reason"), bodies.last().keys)
+            assertNull(LumenBoxJson.default.decodeFromString(InboxAnswer.serializer(), recordedRequests.last().body!!.toString(StandardCharsets.UTF_8)).stepUp)
+            assertEquals("Not this week", LumenBoxJson.default.decodeFromString(InboxAnswer.serializer(), recordedRequests.last().body!!.toString(StandardCharsets.UTF_8)).reason)
+
+            coordinator.editOutboxDraft(draft, "2.3.1 is out instead")
+            val edit = LumenBoxJson.default.decodeFromString(InboxAnswer.serializer(), recordedRequests.last().body!!.toString(StandardCharsets.UTF_8))
+            assertEquals("edit", edit.action)
+            assertEquals("2.3.1 is out instead", edit.body)
+            assertTrue(
+                StepUpVerifier.verify(
+                    serverVerifyPubKey,
+                    StepUpChallenge(deviceId, "outbox:out_1", "edit", StepUpChallenge.wordsDigest("2.3.1 is out instead")),
+                    StepUpProof(edit.stepUp!!.keyId, edit.stepUp!!.signature),
+                ),
+            )
         } finally {
             tmpDir.deleteRecursively()
         }

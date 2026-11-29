@@ -203,17 +203,8 @@ class PersonalPairingAndShellTest {
             // 2. Cache Needs You decisions on the Personal Mac installation and verify top-level projection isolation
             coordinator.cacheInboxItems(
                 listOf(
-                    InboxDecisionItem.ToolApproval(
-                        id = "inb_mac_1",
-                        summary = "Allow git push to origin",
-                        toolName = "bash",
-                        stepUpRequired = true,
-                    ),
-                    InboxDecisionItem.Question(
-                        id = "inb_mac_2",
-                        summary = "Target staging or prod?",
-                        options = listOf("staging", "prod"),
-                    ),
+                    InboxDecisionItem.from(approvalItem(id = "approval:inb_mac_1", title = "Allow git push to origin")),
+                    InboxDecisionItem.from(questionItem(id = "question:inb_mac_2", title = "Target staging or prod?")),
                 )
             )
             val projections = store.topLevelNeedsYouProjection()

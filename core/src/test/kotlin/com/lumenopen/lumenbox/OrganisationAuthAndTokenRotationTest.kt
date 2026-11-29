@@ -87,14 +87,11 @@ class OrganisationAuthAndTokenRotationTest {
                             emptyMap(),
                             """
                             {
-                              "api": "1.0",
-                              "server": "0.4.12",
-                              "installation": {
-                                "mode": "organisation",
-                                "name": "Nebula Robotics",
-                                "redactLockScreenNotifications": true
-                              },
-                              "capabilities": ["auth:dingtalk", "auth:feishu"]
+                              "api": "1.7",
+                              "server": "0.4.13",
+                              "installation": {"mode": "organisation"},
+                              "capabilities": ["getMeta", "listAuthProviders", "startOAuth", "exchangeOAuthCode"],
+                              "preview": []
                             }
                             """.trimIndent().toByteArray(StandardCharsets.UTF_8),
                         )
@@ -106,8 +103,8 @@ class OrganisationAuthAndTokenRotationTest {
                             """
                             {
                               "items": [
-                                {"id": "dingtalk", "displayName": "钉钉企业自建登录", "enabled": true},
-                                {"id": "feishu", "displayName": "飞书企业登录", "enabled": true}
+                                {"id": "dingtalk", "type": "dingtalk", "displayName": "钉钉企业自建登录"},
+                                {"id": "feishu", "type": "feishu", "displayName": "飞书企业登录"}
                               ]
                             }
                             """.trimIndent().toByteArray(StandardCharsets.UTF_8),
@@ -122,7 +119,7 @@ class OrganisationAuthAndTokenRotationTest {
                         TransportResponse(
                             200,
                             emptyMap(),
-                            """{"authorizationUrl":"https://login.dingtalk.example/oauth2/auth?provider=$provider&state=$state","state":"$state"}"""
+                            """{"authorizationUrl":"https://login.dingtalk.example/oauth2/auth?provider=$provider&state=$state","state":"$state","expiresAt":"2026-11-28T10:10:00Z"}"""
                                 .toByteArray(StandardCharsets.UTF_8),
                         )
                     }
@@ -132,28 +129,42 @@ class OrganisationAuthAndTokenRotationTest {
                         // Verify PKCE S256 matches the challenge committed during oauth/start!
                         assertEquals(lastChallengeSent, PkceGenerator.computeS256Challenge(verifier))
                         registeredStepUpKeyId = obj["stepUpKeyId"]?.jsonPrimitive?.contentOrNull
-                        registeredStepUpSpki = obj["stepUpPublicKeySpkiBase64Url"]?.jsonPrimitive?.contentOrNull
+                        // The contract's name for the key's public half: `stepUpPublicKey`.
+                        registeredStepUpSpki = obj["stepUpPublicKey"]?.jsonPrimitive?.contentOrNull
+                        assertEquals(setOf("provider", "code", "codeVerifier", "redirectUri", "deviceName", "platform", "stepUpKeyId", "stepUpPublicKey"), obj.keys)
 
                         if (returnAskedToJoin) {
+                            // `DeviceSignIn { status: asked_to_join, message }`: no credential is issued.
                             TransportResponse(
-                                202,
+                                200,
                                 emptyMap(),
-                                """{"status":"asked_to_join","organisationName":"Nebula Robotics","message":"已通知组织管理员审批你的账号","requestId":"req_join_99"}"""
+                                """{"status":"asked_to_join","message":"已通知组织管理员审批你的账号"}"""
                                     .toByteArray(StandardCharsets.UTF_8),
                             )
                         } else {
+                            // `DeviceSignIn { status: authenticated, tokens, me }`.
                             TransportResponse(
                                 200,
                                 emptyMap(),
                                 """
                                 {
                                   "status": "authenticated",
-                                  "connId": "conn_nebula_1",
-                                  "deviceId": "dev_android_7",
-                                  "accessToken": "lbxd_access_initial",
-                                  "expiresInSeconds": 900,
-                                  "refreshToken": "lbxr_refresh_1",
-                                  "scopes": ["work:read", "work:decide", "devices:manage"]
+                                  "tokens": {
+                                    "deviceId": "dev_android_7",
+                                    "tokenType": "Bearer",
+                                    "accessToken": "lbxd_access_initial",
+                                    "expiresInSeconds": 900,
+                                    "accessTokenExpiresAt": "2026-11-28T10:15:00Z",
+                                    "refreshToken": "lbxr_refresh_1",
+                                    "refreshTokenExpiresAt": "2026-12-28T10:00:00Z",
+                                    "scopes": ["work:read", "work:decide", "devices:manage"]
+                                  },
+                                  "me": {
+                                    "id": "p_dee",
+                                    "name": "Dee",
+                                    "role": "driver",
+                                    "credential": {"id": "cred_1", "kind": "device", "label": "Pixel 9", "scopes": ["work:read"], "createdAt": "2026-11-28T10:00:00Z", "expiresAt": "2027-11-28T10:00:00Z"}
+                                  }
                                 }
                                 """.trimIndent().toByteArray(StandardCharsets.UTF_8),
                             )
@@ -186,8 +197,12 @@ class OrganisationAuthAndTokenRotationTest {
 
             val providers = coordinator.discoverProviders("corp.lumenbox.example")
             assertEquals(2, providers.size)
-            assertEquals(OpenEnum.Known(OAuthProviderKind.DINGTALK, "dingtalk"), providers[0].id)
-            assertEquals(OpenEnum.Known(OAuthProviderKind.FEISHU, "feishu"), providers[1].id)
+            // `AuthProvider { id, type, displayName }`: the id is what the sign-in names, the type is the vendor.
+            assertEquals("dingtalk", providers[0].id)
+            assertEquals(OpenEnum.Known(OAuthProviderKind.DINGTALK, "dingtalk"), providers[0].type)
+            assertEquals("feishu", providers[1].id)
+            assertEquals(OpenEnum.Known(OAuthProviderKind.FEISHU, "feishu"), providers[1].type)
+            assertEquals("钉钉企业自建登录", providers[0].label)
 
             val ready = coordinator.onboardingState.value as OrganisationOnboardingState.ProvidersReady
 
@@ -227,7 +242,7 @@ class OrganisationAuthAndTokenRotationTest {
             val connId = coordinator.deriveOrganisationConnectionId("https://corp.lumenbox.example")
             val savedConn = store.findById(connId)
             assertNotNull(savedConn)
-            assertTrue(savedConn!!.redactLockScreenNotifications)
+            assertEquals("corp.lumenbox.example", savedConn!!.displayName, "the contract names no organisation: the origin's host is the name")
             assertEquals("lbxd_access_initial", tokenManager.peekAccessTokenInMemory(connId))
             assertEquals("lbxr_refresh_1", store.readRefreshToken(connId))
             // Access token is NEVER stored in the persistent vault!

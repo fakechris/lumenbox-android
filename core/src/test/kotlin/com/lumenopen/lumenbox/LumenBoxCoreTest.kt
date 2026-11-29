@@ -3,7 +3,9 @@ package com.lumenopen.lumenbox
 import com.lumenopen.lumenbox.contract.ApiEnvelopeException
 import com.lumenopen.lumenbox.contract.InboxDecisionItem
 import com.lumenopen.lumenbox.contract.LumenBoxJson
-import com.lumenopen.lumenbox.contract.NotificationSummary
+import com.lumenopen.lumenbox.generated.models.InboxItem
+import com.lumenopen.lumenbox.generated.models.Notification
+import java.time.OffsetDateTime
 import com.lumenopen.lumenbox.contract.WakePayload
 import com.lumenopen.lumenbox.push.DisplayedNotification
 import com.lumenopen.lumenbox.push.LumenPushToken
@@ -159,25 +161,22 @@ class LumenBoxCoreTest {
 
     @Test
     fun `forward-compatible decoders preserve unknown inbox kinds as Other`() {
+        // `InboxItem` as the server sends it, with a field this client does not know and a kind it does not know.
         val json = """
             [
-              {"id":"inb_1","kind":"tool_approval","summary":"Run deploy.sh","toolName":"bash","stepUpRequired":true,"unknownField":99},
-              {"id":"inb_2","kind":"quantum_gate_2027","summary":"Approve circuit","nested":{"a":1}}
+              {"id":"approval:inb_1","kind":"approval","title":"Run deploy.sh","detail":"bash deploy.sh in ~/app","decision":true,"actions":["allow","deny"],"stepUpRequired":true,"nested":{"a":1},"approval":{"id":"ap_1","description":"bash deploy.sh","scopes":["once"],"requestedAt":"2026-11-28T10:00:00Z","action":"bash","unknownField":99}},
+              {"id":"inb_2","kind":"quantum_gate_2027","title":"Approve circuit","detail":"Open it on the page","decision":false,"actions":[],"stepUpRequired":false}
             ]
         """.trimIndent()
-        val items = LumenBoxJson.default.decodeFromString(
-            ListSerializer(InboxDecisionItem.serializer()),
-            json
-        )
+        val items = LumenBoxJson.default.decodeFromString(ListSerializer(InboxItem.serializer()), json).map { InboxDecisionItem.from(it) }
         assertEquals(2, items.size)
-        assertEquals(
-            InboxDecisionItem.ToolApproval("inb_1", "Run deploy.sh", "bash", true),
-            items[0]
-        )
-        assertEquals(
-            InboxDecisionItem.Other("inb_2", "quantum_gate_2027", "Approve circuit"),
-            items[1]
-        )
+        val approval = items[0] as InboxDecisionItem.ToolApproval
+        assertEquals("bash", approval.toolName)
+        assertEquals("ap_1", approval.approvalId)
+        assertTrue(approval.stepUpRequired)
+        val unknown = items[1] as InboxDecisionItem.Other
+        assertEquals("quantum_gate_2027", unknown.rawKind)
+        assertEquals("Approve circuit", unknown.summary)
     }
 
     @Test
@@ -236,14 +235,16 @@ class LumenBoxCoreTest {
                         // Assert generic fallback is ALREADY visible while network call is in flight!
                         assertEquals(1, posted.size)
                         assertTrue(posted.first().isGenericFallback)
+                        // `Notification { seq, itemId, kind, title, body, at }`
                         val body = LumenBoxJson.default.encodeToString(
-                            NotificationSummary.serializer(),
-                            NotificationSummary(
+                            Notification.serializer(),
+                            Notification(
                                 seq = 9L,
-                                kind = "inbox",
+                                itemId = "approval:inb_1",
+                                kind = "approval",
                                 title = "Approval Requested",
                                 body = "Deploy v0.5.0 to staging",
-                                createdAt = "2026-11-27T12:00:00Z",
+                                at = OffsetDateTime.parse("2026-11-27T12:00:00Z"),
                             )
                         ).toByteArray(StandardCharsets.UTF_8)
                         TransportResponse(200, emptyMap(), body)

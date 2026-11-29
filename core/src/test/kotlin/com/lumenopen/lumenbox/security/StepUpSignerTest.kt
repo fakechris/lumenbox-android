@@ -5,6 +5,7 @@ import com.lumenopen.lumenbox.contract.OpenEnum
 import com.lumenopen.lumenbox.contract.StepUpAssuranceLevel
 import com.lumenopen.lumenbox.contract.StepUpProof
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -15,19 +16,12 @@ import java.nio.charset.StandardCharsets
 import java.util.Base64
 
 class StepUpSignerTest {
-    private val fixedNonce = ByteArray(16) { idx -> (idx + 1).toByte() }
-
     private fun challenge(
-        approvalId: String = "apr_prod_deploy",
+        deviceId: String = "dev_1",
+        itemId: String = "ap-1",
         decision: String = "allow:once",
-        timestamp: Long = 1_700_000_000L,
-        nonce: ByteArray = fixedNonce,
-    ) = StepUpChallenge(
-        approvalId = approvalId,
-        decision = decision,
-        timestampEpochSeconds = timestamp,
-        nonce = nonce,
-    )
+        detail: String = StepUpChallenge.DEFAULT_DETAIL,
+    ) = StepUpChallenge(deviceId = deviceId, itemId = itemId, decision = decision, detail = detail)
 
     @Test
     fun `valid ECDSA P-256 signature verifies against exported SPKI public key`() {
@@ -39,39 +33,42 @@ class StepUpSignerTest {
         val proof = signer.sign(ch)
 
         assertEquals("key-1", proof.keyId)
-        assertEquals("apr_prod_deploy", proof.approvalId)
-        assertEquals("allow:once", proof.decision)
+        assertTrue(proof.signatureBase64Url.isNotBlank())
         assertTrue(StepUpVerifier.verify(serverSidePublic, ch, proof))
     }
 
     @Test
-    fun `canonical payload layout is deterministic and newline-delimited`() {
-        val ch = challenge(nonce = ByteArray(16) { 0 })
-        val text = String(ch.canonicalPayload(), StandardCharsets.UTF_8)
-        assertEquals(
-            "lumenbox-stepup/1\napr_prod_deploy\nallow:once\n1700000000\nAAAAAAAAAAAAAAAAAAAAAA",
-            text,
-        )
+    fun `the signed text is the server's, line for line`() {
+        // `stepUpText("dev_1", "ap-1", "allow:once")` in src/web/client-api/inbox.test.ts.
+        val text = String(challenge().canonicalPayload(), StandardCharsets.UTF_8)
+        assertEquals("lumenbox-stepup/1\ndev_1\nap-1\nallow:once\n-", text)
+
+        // A saved secret binds the SHA-256 of its value (inbox.test.ts: stepUpText(device, "secret:…", "save", sha256(words))).
+        val secret = challenge(itemId = "secret:GITHUB_TOKEN", decision = "save", detail = StepUpChallenge.wordsDigest("hello"))
+        assertEquals("lumenbox-stepup/1\ndev_1\nsecret:GITHUB_TOKEN\nsave\nLPJNul-wow4m6DsqxbninhsWHlwfp0JecwQzYpOLmCQ", String(secret.canonicalPayload(), StandardCharsets.UTF_8))
+
+        // An edited draft binds the words sent instead.
+        val edit = challenge(itemId = "outbox:dr-1", decision = "edit", detail = StepUpChallenge.wordsDigest("Deploy v2.3 to production"))
+        assertEquals("lumenbox-stepup/1\ndev_1\noutbox:dr-1\nedit\nC2VLgEE3aUn7D-6lIJ6dUuTVxbVdOB9lRxske-EzJGM", String(edit.canonicalPayload(), StandardCharsets.UTF_8))
+
+        // `wordsDigest` is Node's `createHash("sha256").update(words, "utf8").digest("base64url")`: unpadded.
+        assertEquals("HHybaMLisgr9MDSy17kyK67hMqUA2sJVqj8w4oUWMYw", StepUpChallenge.wordsDigest("sk-live-0000"))
+        assertFalse(StepUpChallenge.wordsDigest("x").endsWith("="))
     }
 
     @Test
-    fun `tampering with approvalId, decision, timestamp, nonce, or signature fails verification`() {
+    fun `a proof for one decision is no proof for another device, item, decision or words`() {
         val (signer, pub) = JcaP256StepUpSigner.generate("key-1")
         val original = challenge()
         val proof = signer.sign(original)
 
-        // Replay against another approvalId (cross-approval replay rejected)
-        val otherApproval = challenge(approvalId = "apr_rm_rf")
-        assertFalse(StepUpVerifier.verify(pub, otherApproval, proof))
-        assertFalse(StepUpVerifier.verify(pub, otherApproval, proof.copy(approvalId = "apr_rm_rf")))
-
-        // Decision flipped after signing (`allow:once` -> `allow:session`)
-        val otherDecision = challenge(decision = "allow:session")
-        assertFalse(StepUpVerifier.verify(pub, otherDecision, proof.copy(decision = "allow:session")))
-
-        // Timestamp or nonce altered
-        assertFalse(StepUpVerifier.verify(pub, challenge(timestamp = 1_700_000_001L), proof))
-        assertFalse(StepUpVerifier.verify(pub, challenge(nonce = ByteArray(16) { 99 }), proof))
+        assertFalse(StepUpVerifier.verify(pub, challenge(deviceId = "dev_2"), proof), "another device")
+        assertFalse(StepUpVerifier.verify(pub, challenge(itemId = "ap-2"), proof), "another item")
+        assertFalse(StepUpVerifier.verify(pub, challenge(decision = "allow:session"), proof), "allow:once is not allow:session")
+        assertFalse(
+            StepUpVerifier.verify(pub, challenge(decision = "edit", detail = StepUpChallenge.wordsDigest("other words")), proof),
+            "other words",
+        )
 
         // Corrupted signature bytes and malformed base64url
         val rawSig = Base64.getUrlDecoder().decode(proof.signatureBase64Url)
@@ -85,6 +82,16 @@ class StepUpSignerTest {
         // Signature from a different keypair fails against the registered SPKI
         val (rogueSigner, _) = JcaP256StepUpSigner.generate("key-1")
         assertFalse(StepUpVerifier.verify(pub, original, rogueSigner.sign(original)))
+    }
+
+    @Test
+    fun `what goes on the wire is keyId and signature, and nothing about how the key was unlocked`() {
+        val (signer, _) = JcaP256StepUpSigner.generate("key-wire")
+        val proof = signer.signWithMetadata(challenge(), StepUpAssuranceLevel.DEVICE_CREDENTIAL, confirmationCode = "42")
+        val wire = proof.toWire()
+        val encoded = LumenBoxJson.default.encodeToString(com.lumenopen.lumenbox.generated.models.StepUpProof.serializer(), wire)
+        assertEquals(setOf("keyId", "signature"), LumenBoxJson.default.parseToJsonElement(encoded).jsonObject.keys)
+        assertEquals(proof.signatureBase64Url, wire.signature)
     }
 
     @Test
@@ -102,28 +109,26 @@ class StepUpSignerTest {
     }
 
     @Test
-    fun `challenge rejects short nonces and empty identifiers, and StepUpProof round-trips JSON`() {
-        assertThrows(IllegalArgumentException::class.java) {
-            challenge(nonce = ByteArray(8))
-        }
-        assertThrows(IllegalArgumentException::class.java) {
-            challenge(approvalId = "")
-        }
-        assertThrows(IllegalArgumentException::class.java) {
-            challenge(decision = "")
-        }
+    fun `a challenge refuses empty identifiers and a line break in any of them, and StepUpProof round-trips JSON`() {
+        assertThrows(IllegalArgumentException::class.java) { challenge(deviceId = "") }
+        assertThrows(IllegalArgumentException::class.java) { challenge(itemId = "") }
+        assertThrows(IllegalArgumentException::class.java) { challenge(decision = "") }
+        // A line break would let a value pass for two lines of the server's text.
+        assertThrows(IllegalArgumentException::class.java) { challenge(itemId = "ap-1\nallow:session") }
+        assertThrows(IllegalArgumentException::class.java) { challenge(detail = "-\nx") }
 
         val (signer, pub) = JcaP256StepUpSigner.generate("key-json")
         val ch = challenge()
         val wire = LumenBoxJson.default.encodeToString(StepUpProof.serializer(), signer.sign(ch))
         val decoded = LumenBoxJson.default.decodeFromString(StepUpProof.serializer(), wire)
+        assertEquals(setOf("keyId", "signatureBase64Url"), LumenBoxJson.default.parseToJsonElement(wire).jsonObject.keys)
         assertTrue(StepUpVerifier.verify(pub, ch, decoded))
     }
 
     @Test
     fun `three-tier StepUpPolicyCoordinator covers biometric, DEVICE_CREDENTIAL fallback, cancellation non-fallback, and unsecured policy`() = runTest {
         val (signer, pub) = JcaP256StepUpSigner.generate("key-tier")
-        val ch = challenge(approvalId = "apr_stepup_2273")
+        val ch = challenge(itemId = "ap_2273")
 
         var bioCalls = 0
         var credCalls = 0

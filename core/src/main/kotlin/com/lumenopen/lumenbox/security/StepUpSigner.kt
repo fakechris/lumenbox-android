@@ -57,34 +57,40 @@ data class StepUpSecurityPolicy(
 }
 
 /**
- * One high-risk approval challenge (`docs/106 §4.2`, `docs/110 §4.4`): a `stepUpRequired: true`
- * approval must be signed by a hardware-protected key after a fresh user unlock.
- * The signature binds `(approvalId, decision)` plus a timestamp and nonce to defeat replays.
+ * One decision with an outside effect, answered from this phone (`docs/106 §4.2`, `docs/110 §4.4`):
+ * a `stepUpRequired: true` item must be signed by a hardware-protected key after a fresh user
+ * unlock. What is signed is the server's own text (`src/web/client-api/step-up.ts`):
+ *
+ *     lumenbox-step-up/1\n<deviceId>\n<item id>\n<decision>\n<detail>
+ *
+ * — this device, this item, this answer, and for an edited draft or a secret the SHA-256 of the
+ * words ([wordsDigest]). An item is answered once on the server, so a proof cannot be used twice;
+ * the binding is to the answer itself, not to a clock or a nonce.
  */
 data class StepUpChallenge(
-    val approvalId: String,
+    /** The device credential's id: the `deviceId` the sign-in or the pairing answered with. */
+    val deviceId: String,
+    /** The approval's id for `POST /approvals/{id}`; the inbox item's id for `POST /inbox/{id}/answer`. */
+    val itemId: String,
+    /** `allow:once`, `allow:session`, `deny`; or the inbox `action`: `approve`, `edit`, `save`. */
     val decision: String,
-    val timestampEpochSeconds: Long,
-    val nonce: ByteArray,
+    /** `-`, or the SHA-256 of the words an edit sends or a secret saves. */
+    val detail: String = DEFAULT_DETAIL,
 ) {
     init {
-        require(approvalId.isNotEmpty()) { "approvalId must not be empty" }
+        require(deviceId.isNotEmpty()) { "deviceId must not be empty" }
+        require(itemId.isNotEmpty()) { "itemId must not be empty" }
         require(decision.isNotEmpty()) { "decision must not be empty" }
-        require(nonce.size >= 16) { "nonce must carry at least 128 bits of entropy" }
+        require('\n' !in deviceId && '\n' !in itemId && '\n' !in decision && '\n' !in detail) {
+            "a line of the step-up text must not contain a line break"
+        }
     }
 
     /**
-     * Canonical signing payload, byte-identical on iOS and Android (mirror
-     * `Sources/LumenBoxSecurity` in fakechris/lumenbox-ios): five lines joined by `\n`,
-     * UTF-8, nonce in unpadded base64url. Neither platform may deviate from this wire order.
+     * Canonical signing payload, byte for byte the server's `stepUpText`: five lines joined by `\n`,
+     * UTF-8. Mirror of `StepUpChallenge.canonicalPayload` in fakechris/lumenbox-ios.
      */
-    fun canonicalPayload(): ByteArray = listOf(
-        CANONICAL_PREFIX,
-        approvalId,
-        decision,
-        timestampEpochSeconds.toString(),
-        Base64.getUrlEncoder().withoutPadding().encodeToString(nonce),
-    ).joinToString("\n").toByteArray(StandardCharsets.UTF_8)
+    fun canonicalPayload(): ByteArray = stepUpText(deviceId, itemId, decision, detail).toByteArray(StandardCharsets.UTF_8)
 
     /**
      * Deterministic 2-digit (`10`–`99`) anti-mis-tap confirmation code derived from SHA-256 of
@@ -99,15 +105,33 @@ data class StepUpChallenge(
     }
 
     override fun equals(other: Any?): Boolean = other is StepUpChallenge &&
-        approvalId == other.approvalId &&
+        deviceId == other.deviceId &&
+        itemId == other.itemId &&
         decision == other.decision &&
-        timestampEpochSeconds == other.timestampEpochSeconds &&
-        nonce.contentEquals(other.nonce)
+        detail == other.detail
 
-    override fun hashCode(): Int = arrayOf(approvalId, decision, timestampEpochSeconds, nonce).contentHashCode()
+    override fun hashCode(): Int = listOf(deviceId, itemId, decision, detail).hashCode()
 
     companion object {
         const val CANONICAL_PREFIX = "lumenbox-stepup/1"
+
+        /** `detail` when the answer has no words of its own to bind. */
+        const val DEFAULT_DETAIL = "-"
+
+        /** The server's text, as `stepUpText` in `src/web/client-api/step-up.ts` writes it. */
+        fun stepUpText(deviceId: String, itemId: String, decision: String, detail: String = DEFAULT_DETAIL): String =
+            listOf(CANONICAL_PREFIX, deviceId, itemId, decision, detail).joinToString("\n")
+
+        /**
+         * The SHA-256 of some words, base64url without padding: the server's `wordsDigest`, and the
+         * `detail` of an edited draft's or a saved secret's proof.
+         */
+        fun wordsDigest(words: String): String =
+            Base64.getUrlEncoder().withoutPadding()
+                .encodeToString(MessageDigest.getInstance("SHA-256").digest(words.toByteArray(StandardCharsets.UTF_8)))
+
+        /** `decision` for allowing an approval: `allow:<scope>`. */
+        fun allowDecision(scope: com.lumenopen.lumenbox.contract.ApprovalGrantScope): String = "allow:${scope.wireName}"
     }
 }
 
@@ -141,8 +165,7 @@ class JcaP256StepUpSigner(
 
     override fun publicKeySpki(): ByteArray = publicKey.encoded
 
-    override fun sign(challenge: StepUpChallenge): StepUpProof =
-        signWithMetadata(challenge, assuranceLevel = null, confirmationCode = null)
+    override fun sign(challenge: StepUpChallenge): StepUpProof = signWithMetadata(challenge, assuranceLevel = null)
 
     fun signWithMetadata(
         challenge: StepUpChallenge,
@@ -154,10 +177,7 @@ class JcaP256StepUpSigner(
         signature.update(challenge.canonicalPayload())
         return StepUpProof(
             keyId = keyId,
-            approvalId = challenge.approvalId,
-            decision = challenge.decision,
-            signatureBase64Url = Base64.getUrlEncoder().withoutPadding()
-                .encodeToString(signature.sign()),
+            signatureBase64Url = Base64.getUrlEncoder().withoutPadding().encodeToString(signature.sign()),
             assuranceLevel = assuranceLevel?.let { OpenEnum.Known(it, it.wireName) },
             challengeConfirmationCode = confirmationCode,
         )
@@ -306,16 +326,12 @@ object StepUpVerifier {
         KeyFactory.getInstance("EC").generatePrivate(PKCS8EncodedKeySpec(pkcs8Der))
 
     /**
-     * True when the proof's fields match the challenge (including explicit confirmation code when
-     * `assuranceLevel == app_explicit_challenge`) and the base64url DER ECDSA signature verifies
-     * against the SPKI public key over the canonical payload.
+     * True when the proof is the key's signature over the challenge's text, as the server's
+     * `verifyStepUp` sees it, and the explicit confirmation code is the challenge's when the key was
+     * unlocked that way (the server is not told how the key was unlocked; this is the app's own check).
      */
     fun verify(publicKey: PublicKey, challenge: StepUpChallenge, proof: StepUpProof): Boolean {
-        if (proof.keyId.isEmpty() || proof.approvalId != challenge.approvalId ||
-            proof.decision != challenge.decision
-        ) {
-            return false
-        }
+        if (proof.keyId.isEmpty() || proof.signatureBase64Url.isBlank()) return false
         if (proof.assuranceLevel?.rawValue == StepUpAssuranceLevel.APP_EXPLICIT_CHALLENGE.wireName &&
             proof.challengeConfirmationCode != challenge.expectedExplicitConfirmationCode()
         ) {

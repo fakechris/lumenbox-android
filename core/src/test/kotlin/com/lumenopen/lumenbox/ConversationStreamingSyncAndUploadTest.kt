@@ -8,10 +8,29 @@ import com.lumenopen.lumenbox.conversation.LiveSseConnector
 import com.lumenopen.lumenbox.conversation.LocalUploadAttachment
 import com.lumenopen.lumenbox.conversation.MarkdownBlock
 import com.lumenopen.lumenbox.conversation.MarkdownBlockParser
-import com.lumenopen.lumenbox.conversation.ToolRunStatus
+import com.lumenopen.lumenbox.conversation.SseFrame
+import com.lumenopen.lumenbox.conversation.toDomain
 import com.lumenopen.lumenbox.conversation.WorkStateKind
-import com.lumenopen.lumenbox.generated.models.GeneratedCardActionRequest
-import com.lumenopen.lumenbox.generated.models.GeneratedSendMessageRequest
+import com.lumenopen.lumenbox.generated.models.CardAction
+import com.lumenopen.lumenbox.generated.models.ChangeRecord
+import com.lumenopen.lumenbox.generated.models.Changes
+import com.lumenopen.lumenbox.generated.models.Conversation
+import com.lumenopen.lumenbox.generated.models.ConversationPage
+import com.lumenopen.lumenbox.generated.models.Deliverable
+import com.lumenopen.lumenbox.generated.models.InboxPage
+import com.lumenopen.lumenbox.generated.models.Message
+import com.lumenopen.lumenbox.generated.models.MessagePage
+import com.lumenopen.lumenbox.generated.models.MessageSent
+import com.lumenopen.lumenbox.generated.models.Board
+import com.lumenopen.lumenbox.generated.models.BoardColumn
+import com.lumenopen.lumenbox.generated.models.SendMessage
+import com.lumenopen.lumenbox.generated.models.TurnStop
+import com.lumenopen.lumenbox.generated.models.Upload
+import com.lumenopen.lumenbox.generated.models.WorkChange
+import com.lumenopen.lumenbox.generated.models.WorkChangePage
+import com.lumenopen.lumenbox.generated.models.WorkPage
+import com.lumenopen.lumenbox.generated.models.Agent
+import com.lumenopen.lumenbox.generated.models.Work
 import com.lumenopen.lumenbox.inbox.NeedsYouInboxCoordinator
 import com.lumenopen.lumenbox.relay.DuplexRelayStream
 import com.lumenopen.lumenbox.relay.HostMuxHandlers
@@ -31,73 +50,130 @@ import com.lumenopen.lumenbox.transport.TransportRequest
 import com.lumenopen.lumenbox.transport.TransportResponse
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.KSerializer
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
-import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.io.File
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.time.Instant
+import java.time.OffsetDateTime
+import java.time.ZoneOffset
 
+/**
+ * Conversations, the change ledger, uploads and the board, as the contract says they go
+ * (`docs/110 §2`): the ledger names what changed and the content is read separately; the words
+ * shown live are replaced by the record's once the turn is over.
+ */
 class ConversationStreamingSyncAndUploadTest {
+    private val json = LumenBoxJson.default
+    private fun at(seconds: Long): OffsetDateTime = OffsetDateTime.ofInstant(Instant.ofEpochSecond(seconds), ZoneOffset.UTC)
+    private fun <T> ok(serializer: KSerializer<T>, value: T): TransportResponse =
+        TransportResponse(200, mapOf("content-type" to "application/json"), json.encodeToString(serializer, value).toByteArray(StandardCharsets.UTF_8))
+
+    /** The same answer from a host behind the relay. */
+    private fun <T> virtual(serializer: KSerializer<T>, value: T): VirtualHttpResponse =
+        VirtualHttpResponse(status = 200, headers = mapOf("content-type" to "application/json"), body = ok(serializer, value).body)
+
+    private fun connection(id: String, kind: InstallationConnection.Kind, origin: String) = InstallationConnection(
+        id = id,
+        connId = "c_$id",
+        kind = kind,
+        displayName = id,
+        serverOriginOrRelayUrl = origin,
+    )
+
+    private fun agentMessage(id: String, conversationId: String, text: String, at: Long): Message =
+        Message(id = id, conversationId = conversationId, kind = "agent", at = at(at), text = text)
+
+    private fun work(
+        id: String,
+        title: String,
+        state: String,
+        waitsOnMe: Boolean = false,
+        deliverableIds: List<String> = emptyList(),
+        updatedAt: Long = 1_764_276_000L,
+    ): Work = Work(
+        id = id,
+        title = title,
+        state = state,
+        topLevelId = id,
+        waitsOnMe = waitsOnMe,
+        deliverableIds = deliverableIds,
+        createdAt = at(updatedAt - 60),
+        updatedAt = at(updatedAt),
+        agentId = "ag_1",
+        agentName = "Builder",
+    )
+
+    private fun deliverable(id: String, workId: String, name: String, link: String, expiresAt: OffsetDateTime): Deliverable = Deliverable(
+        id = id,
+        workId = workId,
+        name = name,
+        mimeType = "application/pdf",
+        sizeBytes = 24_576,
+        sha256 = "a".repeat(64),
+        at = at(1_764_276_000L),
+        url = "/api/v1/deliverables/$id/content?link=$link",
+        urlExpiresAt = expiresAt,
+    )
+
+    private fun change(seq: Long, type: String, id: String, op: String = "upsert", conversationId: String? = null, workId: String? = null): ChangeRecord =
+        ChangeRecord(seq = seq, at = at(seq), type = type, id = id, op = op, conversationId = conversationId, workId = workId)
+
+    // ---- 1. A conversation's live stream ----
 
     @Test
-    fun `streaming conversation over Noise_IK RelayMux merges thinking, text, tool timeline, ShowUI card, and commits cleanly without duplicate turns`() = runTest {
+    fun `a conversation's live stream shows steps and words as they come, and the record's words once the turn is over`() = runTest {
         val tmpDir = Files.createTempDirectory("lumenbox-inv2257-stream").toFile()
         try {
             val vault = InMemoryKeyStoreVault()
             val store = InstallationStore(vault, File(tmpDir, "store"))
-            store.addConnection(
-                InstallationConnection(
-                    id = "personal-mac",
-                    connId = "c_mac_1",
-                    kind = InstallationConnection.Kind.PERSONAL_MAC,
-                    displayName = "Personal Mac",
-                    serverOriginOrRelayUrl = "wss://relay.lumenbox.example/ws",
-                )
-            )
+            store.addConnection(connection("personal-mac", InstallationConnection.Kind.PERSONAL_MAC, "wss://relay.lumenbox.example/ws"))
 
             val keyClientToHost = ByteArray(32) { (it + 1).toByte() }
             val keyHostToClient = ByteArray(32) { (it + 65).toByte() }
-            val phoneSession = NoiseTransportSession(
-                send = NoiseCipherState(keyClientToHost),
-                receive = NoiseCipherState(keyHostToClient),
-            )
-            val hostSession = NoiseTransportSession(
-                send = NoiseCipherState(keyHostToClient),
-                receive = NoiseCipherState(keyClientToHost),
-            )
+            val phoneSession = NoiseTransportSession(send = NoiseCipherState(keyClientToHost), receive = NoiseCipherState(keyHostToClient))
+            val hostSession = NoiseTransportSession(send = NoiseCipherState(keyHostToClient), receive = NoiseCipherState(keyClientToHost))
 
             val stopRequests = mutableListOf<String>()
-            val cardActionRequests = mutableListOf<GeneratedCardActionRequest>()
+            val cardActionRequests = mutableListOf<CardAction>()
+            val messageReads = mutableListOf<String>()
 
             lateinit var clientMux: RelayMux
             lateinit var hostMux: RelayMux
 
+            val words = "## Diagnosis\n```kotlin\nval ok = true\n```"
             val hostHandlers = object : HostMuxHandlers {
                 override suspend fun onHttpRequest(req: VirtualHttpRequest, deviceId: String?): VirtualHttpResponse {
                     return when {
-                        req.method == "POST" && req.path == "/api/v1/conversations/conv_alpha/stop" -> {
-                            stopRequests.add(req.path)
-                            VirtualHttpResponse(
-                                status = 200,
-                                headers = mapOf("content-type" to "application/json"),
-                                body = """{"ok":true,"durableSeq":42}""".toByteArray(StandardCharsets.UTF_8),
+                        req.method == "GET" && req.path.startsWith("/api/v1/conversations/conv_alpha/messages") -> {
+                            messageReads.add(req.path)
+                            virtual(
+                                MessagePage.serializer(),
+                                MessagePage(
+                                    items = listOf(
+                                        Message(id = "msg_steps_1", conversationId = "conv_alpha", kind = "steps", at = at(1_764_279_604L), steps = listOf("Searching error codes")),
+                                        agentMessage("msg_assistant_1", "conv_alpha", words, 1_764_279_605L),
+                                    )
+                                ),
                             )
                         }
+                        req.method == "POST" && req.path == "/api/v1/conversations/conv_alpha/stop" -> {
+                            stopRequests.add(req.path)
+                            virtual(TurnStop.serializer(), TurnStop(conversationId = "conv_alpha", stopped = true, at = at(1_764_279_610L)))
+                        }
                         req.method == "POST" && req.path == "/api/v1/conversations/conv_alpha/card-actions" -> {
-                            val parsed = LumenBoxJson.default.decodeFromString(
-                                GeneratedCardActionRequest.serializer(),
-                                String(req.body ?: ByteArray(0), StandardCharsets.UTF_8),
-                            )
-                            cardActionRequests.add(parsed)
-                            VirtualHttpResponse(
-                                status = 200,
-                                headers = mapOf("content-type" to "application/json"),
-                                body = """{"ok":true,"durableSeq":43}""".toByteArray(StandardCharsets.UTF_8),
+                            cardActionRequests.add(json.decodeFromString(CardAction.serializer(), String(req.body ?: ByteArray(0), StandardCharsets.UTF_8)))
+                            virtual(
+                                MessageSent.serializer(),
+                                MessageSent(messageId = "m_card_1", clientMessageId = "c", conversationId = "conv_alpha", acceptedAt = at(1_764_279_611L)),
                             )
                         }
                         else -> VirtualHttpResponse(404)
@@ -111,25 +187,16 @@ class ConversationStreamingSyncAndUploadTest {
                 ) {
                     assertEquals(StreamTarget.CONVERSATION_STREAM, req.target)
                     assertEquals("/api/v1/conversations/conv_alpha/stream", req.path)
-                    // Intentionally split UTF-8 SSE chunks mid-line to verify incremental SseFrameParser!
+                    // Each event's name is its `kind` and its data a `ConversationEvent`; split mid-line and mid-UTF-8 on purpose.
                     val rawSse = buildString {
                         append(": keep-alive\n\n")
-                        append("event: thinking_delta\ndata: {\"type\":\"thinking_delta\",\"turnId\":\"t_1\",\"delta\":\"Inspecting \"}\n\n")
-                        append("event: thinking_delta\ndata: {\"type\":\"thinking_delta\",\"turnId\":\"t_1\",\"delta\":\"logs...\"}\r\n\r\n")
-                        append("data: {\"type\":\"tool_progress\",\"turnId\":\"t_1\",\"toolCallId\":\"tc_1\",\"name\":\"rg\",\"status\":\"running\",\"summary\":\"Searching error codes\"}\n\n")
-                        append("data: {\"type\":\"tool_progress\",\"turnId\":\"t_1\",\"toolCallId\":\"tc_1\",\"name\":\"rg\",\"status\":\"completed\",\"summary\":\"3 matches\"}\n\n")
-                        append("data: {\"type\":\"text_delta\",\"turnId\":\"t_1\",\"delta\":\"## Diagnosis\\n\"}\n\n")
-                        append("data: {\"type\":\"text_delta\",\"turnId\":\"t_1\",\"delta\":\"```kotlin\\nval ok = true\\n```\"}\n\n")
-                        append("data: {\"type\":\"show_ui\",\"turnId\":\"t_1\",\"card\":{\"cardId\":\"card_deploy\",\"title\":\"Deploy patch?\",\"actions\":[{\"actionId\":\"ship_canary\",\"label\":\"Ship Canary\"}]}}\n\n")
-                        append(
-                            "data: {\"type\":\"message_committed\",\"turnId\":\"t_1\",\"durableSeq\":41,\"message\":{" +
-                                "\"id\":\"msg_assistant_1\",\"conversationId\":\"conv_alpha\",\"role\":\"assistant\"," +
-                                "\"text\":\"## Diagnosis\\n```kotlin\\nval ok = true\\n```\",\"thinking\":\"Inspecting logs...\"," +
-                                "\"createdAt\":\"2026-11-27T21:00:05Z\"," +
-                                "\"toolCalls\":[{\"id\":\"tc_1\",\"name\":\"rg\",\"status\":\"completed\",\"summary\":\"3 matches\"}]," +
-                                "\"cards\":[{\"cardId\":\"card_deploy\",\"title\":\"Deploy patch?\",\"actions\":[{\"actionId\":\"ship_canary\",\"label\":\"Ship Canary\"}]}]," +
-                                "\"deliverableIds\":[\"deliv_report_1\"]}}\n\n"
-                        )
+                        append("event: step\ndata: {\"kind\":\"step\",\"step\":{\"phrase\":\"Searching error codes\",\"state\":\"started\"}}\n\n")
+                        append("event: step\ndata: {\"kind\":\"step\",\"step\":{\"phrase\":\"Searching error codes\",\"state\":\"ended\",\"ok\":true}}\r\n\r\n")
+                        append("event: text\ndata: {\"kind\":\"text\",\"text\":{\"delta\":\"## Diagnosis\\n\"}}\n\n")
+                        append("event: text\ndata: {\"kind\":\"text\",\"text\":{\"delta\":\"```kotlin\\nval ok = true\\n```\"}}\n\n")
+                        append("event: message\ndata: {\"kind\":\"message\",\"message\":{\"id\":\"msg_assistant_1\"}}\n\n")
+                        append("event: added-later\ndata: {\"kind\":\"added-later\"}\n\n")
+                        append("event: turn\ndata: {\"kind\":\"turn\",\"turn\":{\"state\":\"ended\"}}\n\n")
                     }
                     val bytes = rawSse.toByteArray(StandardCharsets.UTF_8)
                     var off = 0
@@ -142,11 +209,7 @@ class ConversationStreamingSyncAndUploadTest {
                 }
             }
 
-            clientMux = RelayMux(
-                role = RelayMux.Role.CLIENT,
-                session = phoneSession,
-                sendWire = { wire -> hostMux.receiveWire(wire) },
-            )
+            clientMux = RelayMux(role = RelayMux.Role.CLIENT, session = phoneSession, sendWire = { wire -> hostMux.receiveWire(wire) })
             hostMux = RelayMux(
                 role = RelayMux.Role.HOST,
                 session = hostSession,
@@ -165,45 +228,44 @@ class ConversationStreamingSyncAndUploadTest {
             val observedDraftSnapshots = mutableListOf<String>()
             val job = launch {
                 coordinator.collectConversationStream("conv_alpha") { draft ->
-                    if (draft != null) {
-                        observedDraftSnapshots.add("${draft.thinkingText}|${draft.toolCalls.size}|${draft.responseText}")
-                    }
+                    // `(none)`: the live draft is gone, the record's words are in its place.
+                    observedDraftSnapshots.add(draft?.let { "${it.toolCalls.size}|${it.responseText}|${it.isRunning}" } ?: "(none)")
                 }
             }
             job.join()
 
-            assertTrue(observedDraftSnapshots.any { it.startsWith("Inspecting logs...|1|## Diagnosis") })
-            // Once message_committed arrived, live draft was cleared and committed message stored exactly once:
+            // A step started and ended is one entry in the timeline; the words accumulate as they come.
+            assertTrue(observedDraftSnapshots.any { it.startsWith("1|## Diagnosis") }, observedDraftSnapshots.toString())
+            assertTrue(observedDraftSnapshots.last() == "(none)", "the live draft is gone once the turn is over and the record is read")
+            // Nothing is replayed by the stream: the kept messages are read from `/messages`, once for the
+            // message the stream named and once when the turn was over.
+            assertEquals(2, messageReads.size)
             assertNull(coordinator.liveTurns.value["conv_alpha"])
             val cachedMsgs = coordinator.readCachedMessages("conv_alpha")
-            assertEquals(1, cachedMsgs.size)
-            val msg = cachedMsgs.single()
-            assertEquals("msg_assistant_1", msg.id)
-            assertEquals("Inspecting logs...", msg.thinking)
-            assertEquals(1, msg.toolCalls.size)
-            assertEquals(OpenEnum.Known(ToolRunStatus.COMPLETED, "completed"), msg.toolCalls.single().status)
-            assertEquals(listOf("deliv_report_1"), msg.deliverableIds)
-            assertEquals(41L, coordinator.currentDurableSeq())
+            assertEquals(listOf("msg_steps_1", "msg_assistant_1"), cachedMsgs.map { it.id })
+            val msg = cachedMsgs.last()
+            assertEquals(words, msg.text)
+            assertEquals("assistant", msg.role.rawValue)
+            assertEquals("agent", msg.kind)
+            assertEquals(1, cachedMsgs.first().toolCalls.size, "a steps message is drawn as what the agent did")
+            assertEquals(0L, coordinator.currentDurableSeq(), "an answer of the stream moves no watermark: the ledger does")
 
             // Verify Markdown block splitting on the committed code-fence message
             val mdBlocks = MarkdownBlockParser.parse(msg.text)
             assertEquals(
-                listOf(
-                    MarkdownBlock.Heading(2, "Diagnosis"),
-                    MarkdownBlock.CodeFence("kotlin", "val ok = true"),
-                ),
+                listOf(MarkdownBlock.Heading(2, "Diagnosis"), MarkdownBlock.CodeFence("kotlin", "val ok = true")),
                 mdBlocks,
             )
 
-            // Verify ShowUI card action & POST /stop over the same multiplexed transport
+            // A card action names the card by its surfaceId and the action as its A2UI does.
             coordinator.submitShowUiCardAction("conv_alpha", "card_deploy", "ship_canary")
             assertEquals(1, cardActionRequests.size)
-            assertEquals("card_deploy", cardActionRequests.single().cardId)
-            assertEquals("ship_canary", cardActionRequests.single().actionId)
+            assertEquals("card_deploy", cardActionRequests.single().surfaceId)
+            assertEquals("ship_canary", cardActionRequests.single().action)
+            assertTrue(cardActionRequests.single().clientMessageId.isNotBlank())
 
             coordinator.stopConversationTurn("conv_alpha")
             assertEquals(listOf("/api/v1/conversations/conv_alpha/stop"), stopRequests)
-            assertEquals(43L, coordinator.currentDurableSeq())
 
             clientMux.close(authenticated = true)
             hostMux.close(authenticated = true)
@@ -212,111 +274,269 @@ class ConversationStreamingSyncAndUploadTest {
         }
     }
 
+    // ---- 2. The change ledger ----
+
     @Test
-    fun `multi-page changes catch-up after wake advances durableSeq monotonically and updates conversations, messages, inbox, work, and deliverables`() = runTest {
+    fun `catch-up follows each change record to its content before the watermark moves`() = runTest {
         val tmpDir = Files.createTempDirectory("lumenbox-inv2257-changes").toFile()
         try {
             val vault = InMemoryKeyStoreVault()
             val store = InstallationStore(vault, File(tmpDir, "store"))
-            store.addConnection(
-                InstallationConnection(
-                    id = "org-main",
-                    connId = "c_org_1",
-                    kind = InstallationConnection.Kind.ORGANISATION,
-                    displayName = "Acme Engineering",
-                    serverOriginOrRelayUrl = "https://acme.lumenbox.example",
-                )
-            )
+            store.addConnection(connection("org-main", InstallationConnection.Kind.ORGANISATION, "https://acme.lumenbox.example"))
             store.openOfflineStore("org-main").advanceDurableSeq(100L)
 
             val seenPaths = mutableListOf<String>()
             val transport = ApiTransport { req ->
                 seenPaths.add("${req.method} ${req.path}")
-                when (req.path) {
-                    "/api/v1/changes?since=100" -> TransportResponse(
-                        statusCode = 200,
-                        body = """
-                            {
-                              "durableSeq": 105,
-                              "hasMore": true,
-                              "conversations": [
-                                {"id":"conv_1","title":"Release 0.5","agentId":"ag_1","agentName":"Builder","updatedAt":"2026-11-27T20:00:00Z","running":true}
-                              ],
-                              "messages": [
-                                {"id":"m_1","conversationId":"conv_1","role":"user","text":"Ship release","createdAt":"2026-11-27T20:00:01Z"}
-                              ],
-                              "inbox": [
-                                {"id":"inb_1","kind":"question","summary":"Target staging first?","options":["Yes","No"]}
-                              ]
-                            }
-                        """.trimIndent().toByteArray(StandardCharsets.UTF_8),
+                when {
+                    req.path == "/api/v1/changes?since=100" -> ok(
+                        Changes.serializer(),
+                        Changes(
+                            items = listOf(
+                                change(101, "conversation", "conv_1"),
+                                change(102, "message", "m_1", conversationId = "conv_1"),
+                                change(103, "inbox", "question:inb_1"),
+                            ),
+                            durableSeq = 105,
+                            hasMore = true,
+                            reset = false,
+                        ),
                     )
-                    "/api/v1/changes?since=105" -> TransportResponse(
-                        statusCode = 200,
-                        body = """
-                            {
-                              "durableSeq": 112,
-                              "hasMore": false,
-                              "conversations": [
-                                {"id":"conv_1","title":"Release 0.5","agentId":"ag_1","agentName":"Builder","updatedAt":"2026-11-27T20:02:00Z","running":false,"lastMessagePreview":"Staging green"}
-                              ],
-                              "messages": [
-                                {"id":"m_2","conversationId":"conv_1","role":"assistant","text":"Staging green","createdAt":"2026-11-27T20:02:00Z"}
-                              ],
-                              "work": [
-                                {"id":"wrk_1","title":"Deploy staging","state":"future_custom_stage","waitsOnMe":true,"deliverableIds":["deliv_1"],"updatedAt":"2026-11-27T20:02:00Z"}
-                              ],
-                              "deliverables": [
-                                {"id":"deliv_1","title":"staging-smoke.pdf","mimeType":"application/pdf","sizeBytes":24576,"createdAt":"2026-11-27T20:01:55Z"}
-                              ]
-                            }
-                        """.trimIndent().toByteArray(StandardCharsets.UTF_8),
+                    req.path == "/api/v1/changes?since=105" -> ok(
+                        Changes.serializer(),
+                        Changes(
+                            items = listOf(
+                                change(106, "message", "m_2", conversationId = "conv_1"),
+                                change(107, "work", "wrk_1"),
+                                change(108, "work", "wrk_2"),
+                                change(109, "deliverable", "deliv_1", workId = "wrk_1"),
+                                change(110, "agent", "ag_1"),
+                            ),
+                            durableSeq = 112,
+                            hasMore = false,
+                            reset = false,
+                        ),
                     )
-                    else -> TransportResponse(404)
+                    req.path.startsWith("/api/v1/conversations?") -> ok(
+                        ConversationPage.serializer(),
+                        ConversationPage(
+                            items = listOf(
+                                Conversation(id = "conv_1", agentId = "ag_1", agentName = "Builder", kind = "main", title = "Release 0.5", updatedAt = at(1_764_276_120L), running = false, canWrite = true)
+                            )
+                        ),
+                    )
+                    req.path.startsWith("/api/v1/conversations/conv_1/messages") -> ok(
+                        MessagePage.serializer(),
+                        MessagePage(
+                            items = listOf(
+                                Message(id = "m_1", conversationId = "conv_1", kind = "person", at = at(1_764_276_001L), text = "Ship release"),
+                                agentMessage("m_2", "conv_1", "Staging green", 1_764_276_120L),
+                            )
+                        ),
+                    )
+                    req.path.startsWith("/api/v1/inbox") -> ok(
+                        InboxPage.serializer(),
+                        InboxPage(items = listOf(questionItem(id = "question:inb_1", title = "Target staging first?", options = listOf("Yes", "No")))),
+                    )
+                    req.path == "/api/v1/work/wrk_1" -> ok(Work.serializer(), work("wrk_1", "Deploy staging", "review", waitsOnMe = true, deliverableIds = listOf("deliv_1")))
+                    req.path == "/api/v1/work/wrk_2" -> ok(Work.serializer(), work("wrk_2", "Audit report", "future_custom_stage", waitsOnMe = true))
+                    req.path == "/api/v1/deliverables/deliv_1" -> ok(Deliverable.serializer(), deliverable("deliv_1", "wrk_1", "staging-smoke.pdf", "l1", at(1_764_280_000L)))
+                    else -> TransportResponse(404, emptyMap(), """{"code":"api-not-found","error":"no such thing","requestId":"r"}""".toByteArray(StandardCharsets.UTF_8))
                 }
             }
 
-            val coordinator = ConversationAndBoardCoordinator(
-                connectionId = "org-main",
-                store = store,
-                transportProvider = { transport },
-            )
-            val inboxCoordinator = NeedsYouInboxCoordinator(
-                connectionId = "org-main",
-                store = store,
-                transportProvider = { transport },
-            )
+            val coordinator = ConversationAndBoardCoordinator(connectionId = "org-main", store = store, transportProvider = { transport })
+            val inboxCoordinator = NeedsYouInboxCoordinator(connectionId = "org-main", store = store, transportProvider = { transport })
 
             val finalSeq = coordinator.syncDurableChanges()
             assertEquals(112L, finalSeq)
-            assertEquals(
-                listOf("GET /api/v1/changes?since=100", "GET /api/v1/changes?since=105"),
-                seenPaths,
-            )
+
+            // Each record was followed to its content: the work, the deliverable and the inbox were read one by one.
+            assertTrue("/api/v1/work/wrk_1" in seenPaths.map { it.removePrefix("GET ") }, seenPaths.toString())
+            assertTrue("/api/v1/work/wrk_2" in seenPaths.map { it.removePrefix("GET ") })
+            assertTrue("/api/v1/deliverables/deliv_1" in seenPaths.map { it.removePrefix("GET ") })
+            assertEquals(2, seenPaths.count { it.startsWith("GET /api/v1/conversations/conv_1/messages") }, "a message's record names the conversation it is in")
+            assertEquals(2, seenPaths.count { it.startsWith("GET /api/v1/conversations?") })
+            assertFalse(seenPaths.any { "GET /api/v1/agents/" in it }, "agents are read where they are listed")
 
             val convs = coordinator.readCachedConversations()
-            assertEquals(1, convs.size)
+            assertEquals(listOf("conv_1"), convs.map { it.id })
             assertFalse(convs.single().running)
-            assertEquals("Staging green", convs.single().lastMessagePreview)
+            assertTrue(convs.single().canWrite)
 
             val msgs = coordinator.readCachedMessages("conv_1")
             assertEquals(listOf("m_1", "m_2"), msgs.map { it.id })
+            assertEquals("user", msgs.first().role.rawValue)
 
-            // Top-level Needs you count and encrypted inbox snapshot updated from /changes
+            // Top-level Needs you count and the encrypted inbox snapshot came from `GET /inbox`.
             assertEquals(1, store.topLevelNeedsYouProjection().single().needsYouCount)
             assertEquals(1, inboxCoordinator.readCachedItems().size)
 
-            // Forward-compatible unknown work state decoded as OpenEnum.Other without failing
-            val work = coordinator.readCachedWorkItems().single()
-            assertEquals(OpenEnum.Other("future_custom_stage"), work.state)
-            assertTrue(work.waitsOnMe)
+            val workItems = coordinator.readCachedWorkItems().associateBy { it.id }
+            assertEquals(OpenEnum.Known(WorkStateKind.REVIEW, "review"), workItems.getValue("wrk_1").state)
+            assertTrue(workItems.getValue("wrk_1").waitsOnMe)
+            assertEquals(listOf("deliv_1"), workItems.getValue("wrk_1").deliverableIds)
+            assertEquals(OpenEnum.Other("future_custom_stage"), workItems.getValue("wrk_2").state, "a state this client does not know arrives as itself")
 
             val deliverables = coordinator.readCachedDeliverables()
             assertEquals("staging-smoke.pdf", deliverables.single().title)
+            assertEquals("wrk_1", deliverables.single().workId)
         } finally {
             tmpDir.deleteRecursively()
         }
     }
+
+    @Test
+    fun `a page whose content cannot be read is asked for again, and a reset reloads everything`() = runTest {
+        val tmpDir = Files.createTempDirectory("lumenbox-inv2257-changes-fail").toFile()
+        try {
+            val vault = InMemoryKeyStoreVault()
+            val store = InstallationStore(vault, File(tmpDir, "store"))
+            store.addConnection(connection("org-fail", InstallationConnection.Kind.ORGANISATION, "https://acme.lumenbox.example"))
+            store.openOfflineStore("org-fail").advanceDurableSeq(100L)
+
+            var workReachable = false
+            var reset = false
+            val seenPaths = mutableListOf<String>()
+            val transport = ApiTransport { req ->
+                seenPaths.add("${req.method} ${req.path}")
+                when {
+                    req.path.startsWith("/api/v1/changes") -> ok(
+                        Changes.serializer(),
+                        Changes(items = listOf(change(101, "work", "wrk_1")), durableSeq = 101, hasMore = false, reset = reset),
+                    )
+                    req.path == "/api/v1/work/wrk_1" -> if (workReachable) ok(Work.serializer(), work("wrk_1", "Deploy staging", "doing")) else TransportResponse(503)
+                    req.path.startsWith("/api/v1/board") -> ok(
+                        Board.serializer(),
+                        Board(columns = listOf(BoardColumn(id = "doing", title = "进行中", total = 1, cards = listOf(work("wrk_1", "Deploy staging", "doing"))))),
+                    )
+                    req.path.startsWith("/api/v1/work?") -> ok(WorkPage.serializer(), WorkPage(items = listOf(work("wrk_1", "Deploy staging", "doing"))))
+                    req.path.startsWith("/api/v1/conversations?") -> ok(ConversationPage.serializer(), ConversationPage(items = emptyList()))
+                    req.path.startsWith("/api/v1/inbox") -> ok(InboxPage.serializer(), InboxPage(items = emptyList()))
+                    else -> TransportResponse(404)
+                }
+            }
+            val coordinator = ConversationAndBoardCoordinator(connectionId = "org-fail", store = store, transportProvider = { transport })
+
+            // The work cannot be read: the page is not dealt with, and the watermark stays where it was.
+            assertThrows(java.lang.IllegalStateException::class.java) {
+                kotlinx.coroutines.runBlocking { coordinator.syncDurableChanges() }
+            }
+            assertEquals(100L, coordinator.currentDurableSeq())
+            assertTrue(coordinator.readCachedWorkItems().isEmpty())
+
+            workReachable = true
+            assertEquals(101L, coordinator.syncDurableChanges())
+            assertEquals("GET /api/v1/changes?since=100", seenPaths.filter { it.startsWith("GET /api/v1/changes") }.last(), "the same page is asked for again")
+            assertEquals("doing", coordinator.readCachedWorkItems().single().state.rawValue)
+
+            // Too far behind to be told change by change: everything is read again, then the watermark moves.
+            reset = true
+            seenPaths.clear()
+            assertEquals(101L, coordinator.syncDurableChanges())
+            assertTrue(seenPaths.any { it.startsWith("GET /api/v1/board") })
+            assertTrue(seenPaths.any { it.startsWith("GET /api/v1/work?") })
+            assertTrue(seenPaths.any { it.startsWith("GET /api/v1/conversations?") })
+            assertTrue(seenPaths.any { it.startsWith("GET /api/v1/inbox") })
+        } finally {
+            tmpDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `a deleted thing is removed, and the new operations reach it`() = runTest {
+        val tmpDir = Files.createTempDirectory("lumenbox-inv2257-changes-delete").toFile()
+        try {
+            val vault = InMemoryKeyStoreVault()
+            val store = InstallationStore(vault, File(tmpDir, "store"))
+            store.addConnection(connection("org-del", InstallationConnection.Kind.ORGANISATION, "https://acme.lumenbox.example"))
+
+            var conv2Deleted = false
+            val transport = ApiTransport { req ->
+                when {
+                    req.path.startsWith("/api/v1/conversations?") -> ok(
+                        ConversationPage.serializer(),
+                        ConversationPage(
+                            items = listOfNotNull(
+                                Conversation(id = "conv_1", agentId = "ag_1", agentName = "Builder", kind = "main", title = "One", running = false, canWrite = true),
+                                if (conv2Deleted) null else Conversation(id = "conv_2", agentId = "ag_1", agentName = "Builder", kind = "chat", title = "Two", running = false, canWrite = false),
+                            )
+                        ),
+                    )
+                    req.path.startsWith("/api/v1/conversations/conv_1/messages") -> ok(MessagePage.serializer(), MessagePage(items = listOf(agentMessage("m_1", "conv_1", "Kept", 1))))
+                    req.path.startsWith("/api/v1/conversations/conv_2/messages") -> ok(MessagePage.serializer(), MessagePage(items = listOf(agentMessage("m_2", "conv_2", "Gone", 2))))
+                    req.path.startsWith("/api/v1/changes") -> {
+                        conv2Deleted = true
+                        ok(
+                            Changes.serializer(),
+                            Changes(items = listOf(change(5, "conversation", "conv_2", op = "delete"), change(6, "work", "wrk_gone", op = "delete")), durableSeq = 6, hasMore = false, reset = false),
+                        )
+                    }
+                    req.path.startsWith("/api/v1/work/wrk_1/history") -> ok(
+                        WorkChangePage.serializer(),
+                        WorkChangePage(
+                            items = listOf(
+                                WorkChange(at = at(3), byKind = "person", byId = "p_1", byName = "Dee", state = "review", note = "Have a look")
+                            )
+                        ),
+                    )
+                    req.path == "/api/v1/work/wrk_1" -> ok(Work.serializer(), work("wrk_1", "Deploy staging", "review", waitsOnMe = true, updatedAt = 9))
+                    req.path == "/api/v1/agents/ag_1" -> ok(
+                        Agent.serializer(),
+                        Agent(
+                            id = "ag_1", name = "Builder", title = "release manager", boxId = "box_1", boxName = "Home", teams = listOf("eng"), status = "working", isHome = false, hasDesktop = true
+                        ),
+                    )
+                    req.path == "/api/v1/deliverables/deliv_1/content?link=l1" -> TransportResponse(200, emptyMap(), byteArrayOf(1, 2, 3))
+                    else -> TransportResponse(404)
+                }
+            }
+            val coordinator = ConversationAndBoardCoordinator(
+                connectionId = "org-del",
+                store = store,
+                transportProvider = { transport },
+                serverOriginProvider = { "https://acme.lumenbox.example/" },
+            )
+
+            coordinator.refreshConversations()
+            coordinator.refreshConversationMessages("conv_1")
+            coordinator.refreshConversationMessages("conv_2")
+            store.openOfflineStore("org-del").putJson(
+                "workSnapshot", "items",
+                kotlinx.serialization.builtins.ListSerializer(com.lumenopen.lumenbox.conversation.WorkItemSummary.serializer()),
+                listOf(work("wrk_gone", "Gone", "doing").toDomain()),
+            )
+            assertEquals(2, coordinator.readCachedConversations().size)
+
+            assertEquals(6L, coordinator.syncDurableChanges())
+
+            assertEquals(listOf("conv_1"), coordinator.readCachedConversations().map { it.id })
+            assertTrue(coordinator.readCachedMessages("conv_2").isEmpty(), "a conversation's messages go with it")
+            assertEquals(listOf("m_1"), coordinator.readCachedMessages("conv_1").map { it.id })
+            assertTrue(coordinator.readCachedWorkItems().isEmpty())
+
+            // The operations the draft contract did not have.
+            assertEquals("review", coordinator.getWork("wrk_1")?.state?.rawValue)
+            assertEquals("release manager", coordinator.getAgent("ag_1")?.title, "an agent's title is not its role")
+            val history = coordinator.getWorkHistory("wrk_1")
+            assertEquals("Have a look", history.single().note)
+            assertEquals("Dee", history.single().byName)
+
+            // The link is a path on the server: the bytes are fetched as that path, through the installation.
+            val ticket = com.lumenopen.lumenbox.conversation.DeliverablePreviewTicket(
+                id = "deliv_1",
+                title = "staging-smoke.pdf",
+                mimeType = "application/pdf",
+                url = "https://acme.lumenbox.example/api/v1/deliverables/deliv_1/content?link=l1",
+                expiresAt = "2026-11-28T21:00:00Z",
+            )
+            assertTrue(coordinator.downloadDeliverable(ticket).contentEquals(byteArrayOf(1, 2, 3)))
+        } finally {
+            tmpDir.deleteRecursively()
+        }
+    }
+
+    // ---- 3. Uploads and the prompt queue ----
 
     @Test
     fun `idempotent multimedia uploads and clientMessageId prompt queue survive mid-flight drops without re-uploading completed attachments or duplicating turns`() = runTest {
@@ -324,15 +544,7 @@ class ConversationStreamingSyncAndUploadTest {
         try {
             val vault = InMemoryKeyStoreVault()
             val store = InstallationStore(vault, File(tmpDir, "store"))
-            store.addConnection(
-                InstallationConnection(
-                    id = "org-upload",
-                    connId = "c_up_1",
-                    kind = InstallationConnection.Kind.ORGANISATION,
-                    displayName = "Upload Org",
-                    serverOriginOrRelayUrl = "https://up.lumenbox.example",
-                )
-            )
+            store.addConnection(connection("org-upload", InstallationConnection.Kind.ORGANISATION, "https://up.lumenbox.example"))
 
             val uploadCalls = mutableListOf<TransportRequest>()
             val sendMessageCalls = mutableListOf<TransportRequest>()
@@ -343,22 +555,19 @@ class ConversationStreamingSyncAndUploadTest {
 
             val transport = ApiTransport { req ->
                 when {
-                    req.method == "POST" && req.path == "/api/v1/uploads" -> {
+                    req.method == "POST" && req.path.startsWith("/api/v1/uploads?") -> {
                         uploadCalls.add(req)
-                        val kind = req.headers["X-Upload-Kind"]
-                        if (kind == "image") {
-                            TransportResponse(
-                                statusCode = 200,
-                                body = """{"attachmentId":"att_srv_img_1","name":"screen.png","mimeType":"image/png","sizeBytes":4,"durableSeq":10}"""
-                                    .toByteArray(StandardCharsets.UTF_8),
+                        if (req.path.contains("name=screen.png")) {
+                            ok(
+                                Upload.serializer(),
+                                Upload(id = "att_srv_img_1", conversationId = "conv_media", name = "screen.png", mimeType = "image/png", kind = "image", sizeBytes = 4, expiresAt = at(1_764_280_000L)),
                             )
                         } else if (attemptPhase == 1) {
                             TransportResponse(statusCode = 503)
                         } else {
-                            TransportResponse(
-                                statusCode = 200,
-                                body = """{"attachmentId":"att_srv_voice_2","name":"note.m4a","mimeType":"audio/mp4","sizeBytes":5,"durableSeq":11}"""
-                                    .toByteArray(StandardCharsets.UTF_8),
+                            ok(
+                                Upload.serializer(),
+                                Upload(id = "att_srv_voice_2", conversationId = "conv_media", name = "note.m4a", mimeType = "audio/mp4", kind = "voice", sizeBytes = 5, expiresAt = at(1_764_280_000L)),
                             )
                         }
                     }
@@ -368,14 +577,10 @@ class ConversationStreamingSyncAndUploadTest {
                         if (attemptPhase == 2) {
                             throw java.io.IOException("Subway tunnel handover dropped response")
                         }
-                        val decoded = LumenBoxJson.default.decodeFromString(
-                            GeneratedSendMessageRequest.serializer(),
-                            String(req.body!!, StandardCharsets.UTF_8),
-                        )
-                        TransportResponse(
-                            statusCode = 200,
-                            body = """{"ok":true,"messageId":"srv_msg_99","clientMessageId":"${decoded.clientMessageId}","durableSeq":12}"""
-                                .toByteArray(StandardCharsets.UTF_8),
+                        val decoded = json.decodeFromString(SendMessage.serializer(), String(req.body!!, StandardCharsets.UTF_8))
+                        ok(
+                            MessageSent.serializer(),
+                            MessageSent(messageId = "srv_msg_99", clientMessageId = decoded.clientMessageId, conversationId = "conv_media", acceptedAt = at(1_764_279_660L)),
                         )
                     }
 
@@ -413,17 +618,23 @@ class ConversationStreamingSyncAndUploadTest {
                 explicitClientMessageId = "cmsg_fixed_1",
             )
             assertTrue(firstMsg.pendingSend)
+            assertEquals("person", firstMsg.kind)
             assertEquals(1, coordinator.pendingPromptCount())
             assertEquals(2, uploadCalls.size) // image (200) + voice (503)
             assertEquals(0, sendMessageCalls.size)
             val voiceFirstIdemKey = uploadCalls[1].idempotencyKey
+
+            // `POST /uploads?conversationId=…&name=…`: the body is the bytes and `Content-Type` the type.
+            assertEquals("/api/v1/uploads?conversationId=conv_media&name=screen.png", uploadCalls[0].path)
+            assertEquals("image/png", uploadCalls[0].headers["Content-Type"])
+            assertTrue(uploadCalls[0].body!!.contentEquals(byteArrayOf(1, 2, 3, 4)))
 
             // Phase 2: retry uploads ONLY the remaining voice attachment (with same Idempotency-Key!), then drops on message POST
             attemptPhase = 2
             val deliveredInPhase2 = coordinator.flushPendingConversationsQueue()
             assertEquals(0, deliveredInPhase2)
             assertEquals(3, uploadCalls.size) // only voice retried!
-            assertEquals("voice", uploadCalls[2].headers["X-Upload-Kind"])
+            assertEquals("/api/v1/uploads?conversationId=conv_media&name=note.m4a", uploadCalls[2].path)
             assertEquals(voiceFirstIdemKey, uploadCalls[2].idempotencyKey)
             assertEquals(1, sendMessageCalls.size)
             val msgFirstIdemKey = sendMessageCalls[0].idempotencyKey
@@ -437,79 +648,54 @@ class ConversationStreamingSyncAndUploadTest {
             assertEquals(2, sendMessageCalls.size)
             assertEquals(msgFirstIdemKey, sendMessageCalls[1].idempotencyKey)
 
-            val sentPayload = LumenBoxJson.default.decodeFromString(
-                GeneratedSendMessageRequest.serializer(),
-                String(sendMessageCalls[1].body!!, StandardCharsets.UTF_8),
-            )
+            val sentPayload = json.decodeFromString(SendMessage.serializer(), String(sendMessageCalls[1].body!!, StandardCharsets.UTF_8))
             assertEquals("cmsg_fixed_1", sentPayload.clientMessageId)
             assertEquals(listOf("att_srv_img_1", "att_srv_voice_2"), sentPayload.attachmentIds)
+            assertEquals(setOf("clientMessageId", "text", "attachmentIds"), json.parseToJsonElement(String(sendMessageCalls[1].body!!, StandardCharsets.UTF_8)).jsonObject.keys)
 
             // Timeline deduplicated optimistic pending message into the committed server message
             val timeline = coordinator.readCachedMessages("conv_media")
             assertEquals(1, timeline.size)
             assertFalse(timeline.single().pendingSend)
             assertEquals("srv_msg_99", timeline.single().id)
-            assertEquals(12L, coordinator.currentDurableSeq())
+            assertEquals(0L, coordinator.currentDurableSeq(), "the answer names the message, not a position in the ledger")
         } finally {
             tmpDir.deleteRecursively()
         }
     }
 
+    // ---- 4. Board and deliverables ----
+
     @Test
-    fun `board projection and short-lived deliverable preview link auto-refresh on expiry`() = runTest {
+    fun `the board has the contract's columns and a deliverable's link is refreshed on expiry and fetched through the installation`() = runTest {
         val tmpDir = Files.createTempDirectory("lumenbox-inv2257-deliverable").toFile()
         try {
             val vault = InMemoryKeyStoreVault()
             val store = InstallationStore(vault, File(tmpDir, "store"))
-            store.addConnection(
-                InstallationConnection(
-                    id = "org-board",
-                    connId = "c_brd_1",
-                    kind = InstallationConnection.Kind.ORGANISATION,
-                    displayName = "Board Org",
-                    serverOriginOrRelayUrl = "https://board.lumenbox.example",
-                )
-            )
+            store.addConnection(connection("org-board", InstallationConnection.Kind.ORGANISATION, "https://board.lumenbox.example"))
 
             var now = Instant.parse("2026-11-27T21:00:00Z")
             var ticketCounter = 0
+            val fetched = mutableListOf<String>()
 
             val transport = ApiTransport { req ->
-                when (req.path) {
-                    "/api/v1/board" -> TransportResponse(
-                        statusCode = 200,
-                        body = """
-                            {
-                              "columns": [
-                                {
-                                  "id": "col_review",
-                                  "title": "In Review",
-                                  "cards": [
-                                    {"id":"wrk_9","title":"Audit report","state":"in_review","waitsOnMe":true,"deliverableIds":["dlv_42"],"updatedAt":"2026-11-27T20:59:00Z"}
-                                  ]
-                                }
-                              ],
-                              "updatedAt": "2026-11-27T21:00:00Z"
-                            }
-                        """.trimIndent().toByteArray(StandardCharsets.UTF_8),
+                when {
+                    req.path.startsWith("/api/v1/board") -> ok(
+                        Board.serializer(),
+                        Board(
+                            columns = listOf(
+                                BoardColumn(id = "review", title = "待验收", total = 2, cards = listOf(work("wrk_9", "Audit report", "review", waitsOnMe = true, deliverableIds = listOf("dlv_42")))),
+                                BoardColumn(id = "dropped", title = "已放弃", total = 0, cards = emptyList()),
+                            )
+                        ),
                     )
-                    "/api/v1/deliverables/dlv_42" -> {
+                    req.path == "/api/v1/deliverables/dlv_42" -> {
                         ticketCounter += 1
-                        val expiresAt = now.plusSeconds(120).toString()
-                        TransportResponse(
-                            statusCode = 200,
-                            body = """
-                                {
-                                  "id": "dlv_42",
-                                  "title": "audit-summary.md",
-                                  "mimeType": "text/markdown",
-                                  "sizeBytes": 1024,
-                                  "url": "https://board.lumenbox.example/dl/dlv_42?sig=tok_$ticketCounter",
-                                  "expiresAt": "$expiresAt",
-                                  "inlinePreviewText": "# Summary\n- All checks green"
-                                }
-                            """.trimIndent().toByteArray(StandardCharsets.UTF_8),
-                        )
+                        ok(Deliverable.serializer(), deliverable("dlv_42", "wrk_9", "audit-summary.md", "tok_$ticketCounter", now.plusSeconds(120).atOffset(ZoneOffset.UTC)))
+                    }
+                    req.path.startsWith("/api/v1/deliverables/dlv_42/content") -> {
+                        fetched.add(req.path)
+                        TransportResponse(200, emptyMap(), "# Summary\n- All checks green".toByteArray(StandardCharsets.UTF_8))
                     }
                     else -> TransportResponse(404)
                 }
@@ -520,75 +706,83 @@ class ConversationStreamingSyncAndUploadTest {
                 store = store,
                 transportProvider = { transport },
                 clock = { now },
+                serverOriginProvider = { "https://board.lumenbox.example" },
             )
 
             val board = coordinator.refreshBoard()
-            assertEquals(1, board.columns.size)
-            assertEquals(
-                OpenEnum.Known(WorkStateKind.IN_REVIEW, "in_review"),
-                board.columns.single().cards.single().state,
-            )
+            assertEquals(listOf("review", "dropped"), board.columns.map { it.id })
+            assertEquals(2, board.columns.first().total)
+            assertEquals(OpenEnum.Known(WorkStateKind.REVIEW, "review"), board.columns.first().cards.single().state)
+            assertTrue(board.columns.first().cards.single().waitsOnMe)
 
+            // `Deliverable.url` is a path on the server; with the origin known it is made absolute for the browser.
             val firstTicket = coordinator.resolveDeliverablePreview("dlv_42")
-            assertEquals("https://board.lumenbox.example/dl/dlv_42?sig=tok_1", firstTicket.url)
+            assertEquals("https://board.lumenbox.example/api/v1/deliverables/dlv_42/content?link=tok_1", firstTicket.url)
+            assertEquals("audit-summary.md", firstTicket.title)
             assertEquals(1, ticketCounter)
 
-            // Within validity window (30s later): reuses cached short-lived ticket without network call
+            // Within validity window (30s later): reuses the ticket without a network call
             now = now.plusSeconds(30)
             val cachedTicket = coordinator.resolveDeliverablePreview("dlv_42")
             assertEquals(firstTicket.url, cachedTicket.url)
             assertEquals(1, ticketCounter)
 
-            // Past expiry (110s later, within 15s safety skew of 120s TTL): automatically mints fresh link!
+            // Past expiry (110s later, within 15s safety skew of 120s TTL): a fresh link is asked for.
             now = now.plusSeconds(80)
             val refreshedTicket = coordinator.resolveDeliverablePreview("dlv_42")
-            assertEquals("https://board.lumenbox.example/dl/dlv_42?sig=tok_2", refreshedTicket.url)
+            assertEquals("https://board.lumenbox.example/api/v1/deliverables/dlv_42/content?link=tok_2", refreshedTicket.url)
             assertEquals(2, ticketCounter)
+
+            // The bytes come through this installation's own transport, as a path.
+            assertEquals("# Summary\n- All checks green", String(coordinator.downloadDeliverable(refreshedTicket), StandardCharsets.UTF_8))
+            assertEquals(listOf("/api/v1/deliverables/dlv_42/content?link=tok_2"), fetched)
         } finally {
             tmpDir.deleteRecursively()
         }
     }
 
+    // ---- 5. The global event stream ----
+
     @Test
-    fun `global events SSE stream resumes with Last-Event-ID and updates cached inbox, work, and deliverables`() = runTest {
+    fun `the global event stream follows change events with Last-Event-ID, takes ready, and reloads on reset`() = runTest {
         val tmpDir = Files.createTempDirectory("lumenbox-inv2257-events").toFile()
         try {
             val vault = InMemoryKeyStoreVault()
             val store = InstallationStore(vault, File(tmpDir, "store"))
-            store.addConnection(
-                InstallationConnection(
-                    id = "org-events",
-                    connId = "c_ev_1",
-                    kind = InstallationConnection.Kind.ORGANISATION,
-                    displayName = "Events Org",
-                    serverOriginOrRelayUrl = "https://events.lumenbox.example",
-                )
-            )
+            store.addConnection(connection("org-events", InstallationConnection.Kind.ORGANISATION, "https://events.lumenbox.example"))
 
             val seenLastEventIds = mutableListOf<String?>()
+            val seenPaths = mutableListOf<String>()
             var streamRound = 0
+            val transport = ApiTransport { req ->
+                seenPaths.add(req.path)
+                when {
+                    req.path.startsWith("/api/v1/inbox") -> ok(InboxPage.serializer(), InboxPage(items = listOf(approvalItem(id = "approval:inb_live_1", title = "Run migration"))))
+                    req.path == "/api/v1/deliverables/deliv_live_9" -> ok(Deliverable.serializer(), deliverable("deliv_live_9", "wrk_5", "migration.sql", "l9", at(1_764_280_000L)))
+                    req.path.startsWith("/api/v1/board") -> ok(Board.serializer(), Board(columns = emptyList()))
+                    req.path.startsWith("/api/v1/work?") -> ok(WorkPage.serializer(), WorkPage(items = emptyList()))
+                    req.path.startsWith("/api/v1/conversations?") -> ok(ConversationPage.serializer(), ConversationPage(items = emptyList()))
+                    else -> TransportResponse(404)
+                }
+            }
             val sseConnector = LiveSseConnector { target, path, lastEventId ->
                 assertEquals(StreamTarget.EVENTS, target)
                 assertEquals("/api/v1/events", path)
                 seenLastEventIds.add(lastEventId)
                 streamRound += 1
                 kotlinx.coroutines.flow.flow {
-                    if (streamRound == 1) {
-                        emit(
-                            com.lumenopen.lumenbox.conversation.SseFrame(
-                                id = "evt_500",
-                                event = "inbox_updated",
-                                data = """{"type":"inbox_updated","durableSeq":500,"items":[{"id":"inb_live_1","kind":"tool_approval","summary":"Run migration","toolName":"sql","stepUpRequired":true}]}""",
-                            )
-                        )
-                    } else {
-                        emit(
-                            com.lumenopen.lumenbox.conversation.SseFrame(
-                                id = "evt_501",
-                                event = "deliverable_created",
-                                data = """{"type":"deliverable_created","durableSeq":501,"deliverable":{"id":"deliv_live_9","title":"migration.sql","mimeType":"text/plain","createdAt":"2026-11-27T21:20:00Z"}}""",
-                            )
-                        )
+                    when (streamRound) {
+                        1 -> {
+                            emit(SseFrame(id = "103", event = "change", data = json.encodeToString(ChangeRecord.serializer(), change(103, "inbox", "approval:inb_live_1"))))
+                            emit(SseFrame(id = "104", event = "added-later", data = """{"kind":"added-later"}"""))
+                        }
+                        2 -> {
+                            emit(SseFrame(id = "107", event = "change", data = json.encodeToString(ChangeRecord.serializer(), change(107, "deliverable", "deliv_live_9", workId = "wrk_5"))))
+                            emit(SseFrame(id = "200", event = "ready", data = ""))
+                        }
+                        else -> {
+                            emit(SseFrame(id = "300", event = "reset", data = """{"durableSeq":300}"""))
+                        }
                     }
                 }
             }
@@ -596,20 +790,27 @@ class ConversationStreamingSyncAndUploadTest {
             val coordinator = ConversationAndBoardCoordinator(
                 connectionId = "org-events",
                 store = store,
-                transportProvider = { null },
+                transportProvider = { transport },
                 sseConnectorProvider = { sseConnector },
             )
 
+            // A `change` event is a `ChangeRecord`: its content is read, then the watermark is its seq.
             coordinator.collectGlobalEventsStream()
             assertEquals(listOf<String?>(null), seenLastEventIds)
-            assertEquals(500L, coordinator.currentDurableSeq())
+            assertEquals(103L, coordinator.currentDurableSeq(), "an event this client does not know changes nothing")
             assertEquals(1, store.topLevelNeedsYouProjection().single().needsYouCount)
 
-            // Reconnects sending Last-Event-ID = evt_500
+            // Reconnects with Last-Event-ID: the last position, kept from the events' ids.
             coordinator.collectGlobalEventsStream()
-            assertEquals(listOf<String?>(null, "evt_500"), seenLastEventIds)
-            assertEquals(501L, coordinator.currentDurableSeq())
+            assertEquals(listOf<String?>(null, "104"), seenLastEventIds)
             assertEquals("migration.sql", coordinator.readCachedDeliverables().single().title)
+            assertEquals(200L, coordinator.currentDurableSeq(), "`ready` names the newest position")
+
+            coordinator.collectGlobalEventsStream()
+            assertEquals(listOf<String?>(null, "104", "200"), seenLastEventIds)
+            assertEquals(300L, coordinator.currentDurableSeq())
+            assertTrue(seenPaths.any { it.startsWith("/api/v1/board") }, "a `reset` reads everything again")
+            assertTrue(seenPaths.any { it.startsWith("/api/v1/conversations?") })
         } finally {
             tmpDir.deleteRecursively()
         }

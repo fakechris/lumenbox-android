@@ -5,7 +5,13 @@ import com.lumenopen.lumenbox.contract.ApiErrorEnvelope
 import com.lumenopen.lumenbox.contract.InstallationMode
 import com.lumenopen.lumenbox.contract.LumenBoxJson
 import com.lumenopen.lumenbox.contract.OpenEnum
-import com.lumenopen.lumenbox.contract.ServerMeta
+import com.lumenopen.lumenbox.contract.installationMode
+import com.lumenopen.lumenbox.generated.models.AuthProviderList
+import com.lumenopen.lumenbox.generated.models.DeviceSignIn
+import com.lumenopen.lumenbox.generated.models.Meta
+import com.lumenopen.lumenbox.generated.models.OAuthExchange
+import com.lumenopen.lumenbox.generated.models.OAuthStart
+import com.lumenopen.lumenbox.generated.models.OAuthStarted
 import com.lumenopen.lumenbox.transport.TransportRequest
 import com.lumenopen.lumenbox.transport.TransportResponse
 import kotlinx.serialization.KSerializer
@@ -15,18 +21,12 @@ import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
 import kotlinx.serialization.descriptors.SerialDescriptor
 import kotlinx.serialization.encoding.Decoder
 import kotlinx.serialization.encoding.Encoder
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.booleanOrNull
-import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.longOrNull
 import java.net.URI
 import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.security.SecureRandom
+import java.time.Instant
 import java.util.Base64
 
 class OrganisationAuthException(val code: String, message: String, cause: Throwable? = null) :
@@ -56,28 +56,27 @@ object OAuthProviderKindOpenSerializer : KSerializer<OpenEnum<OAuthProviderKind>
     }
 }
 
+/** A sign-in channel (`AuthProvider`): what the server names, which vendor it is, and its name for a person. */
 @Serializable
 data class OAuthProviderDescriptor(
+    /** What `POST /api/v1/auth/oauth/start` names as `provider`. */
+    val id: String,
+    /** Which vendor; one this client does not know arrives as itself. */
     @Serializable(with = OAuthProviderKindOpenSerializer::class)
-    val id: OpenEnum<OAuthProviderKind>,
+    val type: OpenEnum<OAuthProviderKind>,
     val displayName: String? = null,
-    val enabled: Boolean = true,
 ) {
     val label: String
-        get() = displayName?.takeIf { it.isNotBlank() } ?: when (val k = id) {
+        get() = displayName?.takeIf { it.isNotBlank() } ?: when (val k = type) {
             is OpenEnum.Known -> k.value.displayLabel
             is OpenEnum.Other -> k.rawValue
         }
 }
 
-@Serializable
-private data class OAuthProvidersEnvelope(
-    val items: List<OAuthProviderDescriptor> = emptyList(),
-)
-
+/** An organisation's server as a phone sees it before signing in. */
 data class OrganisationServerDiscovery(
     val normalizedOrigin: String,
-    val meta: ServerMeta,
+    val meta: Meta,
     val providers: List<OAuthProviderDescriptor>,
 )
 
@@ -87,6 +86,7 @@ data class PendingPkceSession(
     val organisationDisplayName: String,
     val redactLockScreenNotifications: Boolean,
     val providerId: String,
+    val providerLabel: String,
     val redirectUri: String,
     val codeVerifier: String,
     val codeChallenge: String,
@@ -94,33 +94,6 @@ data class PendingPkceSession(
     val authorizationUrl: String,
     val createdAtEpochMillis: Long,
     val expiresAtEpochMillis: Long,
-)
-
-@Serializable
-private data class OAuthStartRequest(
-    val provider: String,
-    val redirectUri: String,
-    val codeChallenge: String,
-    val codeChallengeMethod: String = "S256",
-    val state: String,
-)
-
-@Serializable
-private data class OAuthStartResponse(
-    val authorizationUrl: String,
-    val state: String? = null,
-)
-
-@Serializable
-private data class OAuthExchangeRequest(
-    val provider: String,
-    val code: String,
-    val codeVerifier: String,
-    val redirectUri: String,
-    val deviceName: String,
-    val platform: String = "android",
-    val stepUpKeyId: String? = null,
-    val stepUpPublicKeySpkiBase64Url: String? = null,
 )
 
 sealed interface OAuthExchangeOutcome {
@@ -234,10 +207,10 @@ class PkceOAuthClient(
         )
         throwIfErrorResponse(metaRes)
         val meta = LumenBoxJson.default.decodeFromString(
-            ServerMeta.serializer(),
+            Meta.serializer(),
             String(metaRes.body, StandardCharsets.UTF_8),
         )
-        val mode = meta.installation.mode
+        val mode = meta.installationMode
         if (mode is OpenEnum.Known && mode.value != InstallationMode.ORGANISATION) {
             throw OrganisationAuthException(
                 "not_organisation_server",
@@ -253,13 +226,20 @@ class PkceOAuthClient(
                 headers = mapOf("Accept" to "application/json"),
             ),
         )
-        val providers = if (providersRes.statusCode in 200..299 && providersRes.body.isNotEmpty()) {
-            parseProviders(String(providersRes.body, StandardCharsets.UTF_8))
-        } else {
-            deriveProvidersFromCapabilities(meta.capabilities)
+        throwIfErrorResponse(providersRes)
+        // `AuthProviderList { items: [{ id, type, displayName }] }`: the channel's id is what the
+        // sign-in names, its type is the vendor. The two are not the same thing.
+        val providers = LumenBoxJson.default.decodeFromString(
+            AuthProviderList.serializer(),
+            String(providersRes.body, StandardCharsets.UTF_8),
+        ).items.map { channel ->
+            OAuthProviderDescriptor(
+                id = channel.id,
+                type = OAuthProviderKind.fromWire(channel.type),
+                displayName = channel.displayName,
+            )
         }
-        val enabledProviders = providers.filter { it.enabled }
-        if (enabledProviders.isEmpty()) {
+        if (providers.isEmpty()) {
             throw OrganisationAuthException(
                 "no_oauth_providers",
                 "该组织服务器尚未启用钉钉或飞书登录渠道。",
@@ -268,7 +248,7 @@ class PkceOAuthClient(
         return OrganisationServerDiscovery(
             normalizedOrigin = origin,
             meta = meta,
-            providers = enabledProviders,
+            providers = providers,
         )
     }
 
@@ -282,8 +262,8 @@ class PkceOAuthClient(
         val challenge = PkceGenerator.computeS256Challenge(verifier)
         val state = PkceGenerator.generateStateNonce()
         val bodyBytes = LumenBoxJson.default.encodeToString(
-            OAuthStartRequest.serializer(),
-            OAuthStartRequest(
+            OAuthStart.serializer(),
+            OAuthStart(
                 provider = providerId,
                 redirectUri = redirectUri,
                 codeChallenge = challenge,
@@ -303,7 +283,7 @@ class PkceOAuthClient(
         )
         throwIfErrorResponse(res)
         val start = LumenBoxJson.default.decodeFromString(
-            OAuthStartResponse.serializer(),
+            OAuthStarted.serializer(),
             String(res.body, StandardCharsets.UTF_8),
         )
         val authUri = runCatching { URI(start.authorizationUrl) }.getOrNull()
@@ -313,21 +293,25 @@ class PkceOAuthClient(
             throw OrganisationAuthException("invalid_auth_url", "OAuth 授权地址必须使用 HTTPS")
         }
         val effectiveState = start.state?.takeIf { it.isNotBlank() } ?: state
-        val displayName = discovery.meta.installation.name?.takeIf { it.isNotBlank() }
-            ?: URI(discovery.normalizedOrigin).host
+        // The contract's `Installation` names the mode and nothing else; the origin's host is the name.
+        val displayName = URI(discovery.normalizedOrigin).host ?: discovery.normalizedOrigin
+        // `OAuthStarted.expiresAt`: when this sign-in can no longer be finished (ten minutes).
+        val expiresAt = runCatching { start.expiresAt.toInstant().toEpochMilli() }.getOrNull()
+            ?: (nowEpochMillis + PKCE_SESSION_TTL_MILLIS)
 
         return PendingPkceSession(
             normalizedOrigin = discovery.normalizedOrigin,
             organisationDisplayName = displayName,
-            redactLockScreenNotifications = discovery.meta.installation.redactLockScreenNotifications ?: false,
+            redactLockScreenNotifications = false,
             providerId = providerId,
+            providerLabel = discovery.providers.firstOrNull { it.id == providerId }?.label ?: providerId,
             redirectUri = redirectUri,
             codeVerifier = verifier,
             codeChallenge = challenge,
             state = effectiveState,
             authorizationUrl = start.authorizationUrl,
             createdAtEpochMillis = nowEpochMillis,
-            expiresAtEpochMillis = nowEpochMillis + PKCE_SESSION_TTL_MILLIS,
+            expiresAtEpochMillis = expiresAt,
         )
     }
 
@@ -387,17 +371,18 @@ class PkceOAuthClient(
         val code = callback.code?.takeIf { it.isNotBlank() }
             ?: throw OrganisationAuthException("oauth_missing_code", "OAuth 回调缺少授权码 code")
 
-        val reqPayload = OAuthExchangeRequest(
+        val reqPayload = OAuthExchange(
             provider = pending.providerId,
             code = code,
             codeVerifier = pending.codeVerifier,
             redirectUri = pending.redirectUri,
             deviceName = deviceName,
             platform = "android",
+            // The device's step-up key, registered with the credential (docs/110 §4.4): SPKI DER, base64url.
             stepUpKeyId = stepUpKeyId,
-            stepUpPublicKeySpkiBase64Url = stepUpPublicKeySpki?.let { b64UrlEncoder.encodeToString(it) },
+            stepUpPublicKey = stepUpPublicKeySpki?.let { b64UrlEncoder.encodeToString(it) },
         )
-        val bodyBytes = LumenBoxJson.default.encodeToString(OAuthExchangeRequest.serializer(), reqPayload)
+        val bodyBytes = LumenBoxJson.default.encodeToString(OAuthExchange.serializer(), reqPayload)
             .toByteArray(StandardCharsets.UTF_8)
 
         val res = unauthenticatedRoundTrip(
@@ -410,92 +395,35 @@ class PkceOAuthClient(
                 idempotencyKey = idempotencyKey,
             ),
         )
-        // Handle 202 / 403 asked_to_join envelopes cleanly as well as 200 status="asked_to_join"
-        val rawBody = String(res.body, StandardCharsets.UTF_8)
-        if (res.statusCode == 202 || res.statusCode == 403) {
-            val obj = runCatching { LumenBoxJson.default.parseToJsonElement(rawBody).jsonObject }.getOrNull()
-            val codeField = obj?.get("code")?.jsonPrimitive?.contentOrNull
-                ?: obj?.get("status")?.jsonPrimitive?.contentOrNull
-            if (obj != null && (codeField == "asked_to_join" || codeField == "asked-to-join")) {
-                return OAuthExchangeOutcome.AskedToJoin(
-                    organisationName = obj["organisationName"]?.jsonPrimitive?.contentOrNull
-                        ?: pending.organisationDisplayName,
-                    message = obj["message"]?.jsonPrimitive?.contentOrNull
-                        ?: obj["error"]?.jsonPrimitive?.contentOrNull
-                        ?: "已向组织管理员提交激活申请，审批通过后即可使用。",
-                    requestId = obj["requestId"]?.jsonPrimitive?.contentOrNull,
-                )
-            }
-        }
         throwIfErrorResponse(res)
 
-        val obj = LumenBoxJson.default.parseToJsonElement(rawBody).jsonObject
-        val status = obj["status"]?.jsonPrimitive?.contentOrNull ?: "authenticated"
-        if (status == "asked_to_join" || status == "asked-to-join") {
-            return OAuthExchangeOutcome.AskedToJoin(
-                organisationName = obj["organisationName"]?.jsonPrimitive?.contentOrNull
-                    ?: pending.organisationDisplayName,
-                message = obj["message"]?.jsonPrimitive?.contentOrNull
-                    ?: "已向组织管理员提交激活申请，审批通过后即可使用。",
-                requestId = obj["requestId"]?.jsonPrimitive?.contentOrNull,
-            )
-        }
-
-        val accessToken = obj["accessToken"]?.jsonPrimitive?.contentOrNull
-            ?: throw OrganisationAuthException("invalid_exchange_response", "缺少 accessToken")
-        val refreshToken = obj["refreshToken"]?.jsonPrimitive?.contentOrNull
-            ?: throw OrganisationAuthException("invalid_exchange_response", "缺少 refreshToken")
-        val deviceId = obj["deviceId"]?.jsonPrimitive?.contentOrNull
-            ?: throw OrganisationAuthException("invalid_exchange_response", "缺少 deviceId")
-        val connId = obj["connId"]?.jsonPrimitive?.contentOrNull ?: "conn_$deviceId"
-        val expiresIn = obj["expiresInSeconds"]?.jsonPrimitive?.longOrNull
-            ?: obj["expiresIn"]?.jsonPrimitive?.longOrNull
-            ?: 900L
-        val scopes = obj["scopes"]?.jsonArray
-            ?.mapNotNull { it.jsonPrimitive.contentOrNull }
-            ?: emptyList()
-        val principalName = (obj["principal"] as? JsonObject)?.get("name")?.jsonPrimitive?.contentOrNull
-
-        return OAuthExchangeOutcome.Authenticated(
-            connId = connId,
-            deviceId = deviceId,
-            accessToken = accessToken,
-            expiresInSeconds = expiresIn,
-            refreshToken = refreshToken,
-            scopes = scopes,
-            principalName = principalName,
+        // `DeviceSignIn`: `authenticated` carries `tokens` and `me`; `asked_to_join` carries `message` and no credential.
+        val signIn = LumenBoxJson.default.decodeFromString(
+            DeviceSignIn.serializer(),
+            String(res.body, StandardCharsets.UTF_8),
         )
-    }
-
-    private fun parseProviders(rawJson: String): List<OAuthProviderDescriptor> {
-        val elem = LumenBoxJson.default.parseToJsonElement(rawJson)
-        if (elem is JsonObject && "items" in elem) {
-            return LumenBoxJson.default.decodeFromJsonElement(OAuthProvidersEnvelope.serializer(), elem).items
-        }
-        val arr = runCatching { elem.jsonArray }.getOrNull() ?: return emptyList()
-        return arr.mapNotNull { item ->
-            val obj = runCatching { item.jsonObject }.getOrNull() ?: return@mapNotNull null
-            val rawId = obj["id"]?.jsonPrimitive?.contentOrNull
-                ?: obj["provider"]?.jsonPrimitive?.contentOrNull
-                ?: return@mapNotNull null
-            OAuthProviderDescriptor(
-                id = OAuthProviderKind.fromWire(rawId),
-                displayName = obj["displayName"]?.jsonPrimitive?.contentOrNull
-                    ?: obj["name"]?.jsonPrimitive?.contentOrNull,
-                enabled = obj["enabled"]?.jsonPrimitive?.booleanOrNull ?: true,
+        when (signIn.status) {
+            "asked_to_join" -> return OAuthExchangeOutcome.AskedToJoin(
+                organisationName = pending.organisationDisplayName,
+                message = signIn.message ?: "已向组织管理员提交激活申请，审批通过后即可使用。",
+            )
+            "authenticated" -> Unit
+            else -> throw OrganisationAuthException(
+                "unheard_of_sign_in_status",
+                "服务端返回了本客户端不认识的登录状态（${signIn.status}），请更新 App。",
             )
         }
-    }
-
-    private fun deriveProvidersFromCapabilities(capabilities: List<String>): List<OAuthProviderDescriptor> {
-        val result = ArrayList<OAuthProviderDescriptor>()
-        if (capabilities.any { it == "auth:dingtalk" || it == "oauth:dingtalk" }) {
-            result.add(OAuthProviderDescriptor(id = OAuthProviderKind.fromWire("dingtalk")))
-        }
-        if (capabilities.any { it == "auth:feishu" || it == "oauth:feishu" }) {
-            result.add(OAuthProviderDescriptor(id = OAuthProviderKind.fromWire("feishu")))
-        }
-        return result
+        val tokens = signIn.tokens
+            ?: throw OrganisationAuthException("invalid_exchange_response", "登录应答缺少 tokens")
+        return OAuthExchangeOutcome.Authenticated(
+            connId = "conn_${tokens.deviceId}",
+            deviceId = tokens.deviceId,
+            accessToken = tokens.accessToken,
+            expiresInSeconds = tokens.expiresInSeconds.toLong(),
+            refreshToken = tokens.refreshToken,
+            scopes = tokens.scopes,
+            principalName = signIn.me?.name,
+        )
     }
 
     private fun throwIfErrorResponse(res: TransportResponse) {
