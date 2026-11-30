@@ -161,7 +161,9 @@ class PersonalPairingAndShellTest {
             )
 
             val hostStatic = X25519Keypair.generate()
-            val pairSecret = ByteArray(32) { (0x33 + it).toByte() }
+            // Minted the way the Mac does (`mintOffer`): the offer's id, a colon, the 32-byte secret.
+            val pairSecret = b64Encoder.encodeToString(ByteArray(8) { (0x30 + it).toByte() }).toByteArray() +
+                ':'.code.toByte() + ByteArray(32) { (0x33 + it).toByte() }
             val pairHandshakesSeen = AtomicInteger(0)
             val registeredDevices = LinkedHashMap<String, ByteArray>()
             var latestHostMux: RelayMux? = null

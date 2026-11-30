@@ -22,12 +22,14 @@ class UriParsingOnDeviceTest {
     @Test
     fun pairingUriWithPercentEncodedRelayParses() {
         val hostPub = X25519Keypair.fromPrivateSeed(ByteArray(32) { 0x11 }).publicKey
-        val secret = ByteArray(32) { 0x22 }
+        // As the Mac mints it (`mintOffer`): the offer's id, a colon, the 32-byte secret.
+        val secret = b64.encodeToString(ByteArray(8) { 0x11 }).toByteArray() + ':'.code.toByte() + ByteArray(32) { 0x22 }
         val uri = "lumenbox://pair#hostPub=${b64.encodeToString(hostPub)}" +
             "&relay=wss%3A%2F%2Frelay.example.com%2Fv1&route=rt%20one&pairSecret=${b64.encodeToString(secret)}" +
             "&direct=wss%3A%2F%2Fmac.example.com%3A8443%2Cws%3A%2F%2Fstudio-mac.local%3A8412%2Fdirect"
         val offer = ParsedPairingOffer.parse(uri)
         assertArrayEquals(hostPub, offer.hostPublicKey)
+        assertArrayEquals(secret, offer.pairSecret)
         assertEquals("wss://relay.example.com/v1", offer.relayUrl)
         assertEquals("rt one", offer.routeId)
         assertEquals(
