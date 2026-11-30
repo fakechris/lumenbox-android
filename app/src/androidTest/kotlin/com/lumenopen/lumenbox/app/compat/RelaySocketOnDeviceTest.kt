@@ -4,9 +4,11 @@ import android.os.StrictMode
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.lumenopen.lumenbox.relay.SocketRelayWebSocketFactory
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -23,6 +25,7 @@ class RelaySocketOnDeviceTest {
     fun mainThreadCanSendHandshakeBinaryAndCloseWithoutWritingToSocket() = runBlocking {
         ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { server ->
             server.soTimeout = 5_000
+            val pongReceived = CompletableDeferred<Unit>()
             val received = async(Dispatchers.IO) {
                 server.accept().use { peer ->
                     peer.soTimeout = 5_000
@@ -36,12 +39,17 @@ class RelaySocketOnDeviceTest {
                         write(("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n" +
                             "Connection: Upgrade\r\nSec-WebSocket-Accept: $accept\r\n\r\n").toByteArray(Charsets.US_ASCII))
                         flush()
+                        write(byteArrayOf(0x89.toByte(), 1, 42))
+                        flush()
                     }
+                    assertEquals(0x8A to listOf<Byte>(42), readFrame(input))
+                    pongReceived.complete(Unit)
                     List(3) { readFrame(input) }
                 }
             }
 
             val client = SocketRelayWebSocketFactory().connect("ws://127.0.0.1:${server.localPort}/ws", 5_000)
+            withTimeout(5_000) { pongReceived.await() }
             InstrumentationRegistry.getInstrumentation().runOnMainSync {
                 val previous = StrictMode.getThreadPolicy()
                 StrictMode.setThreadPolicy(StrictMode.ThreadPolicy.Builder().detectNetwork().penaltyDeathOnNetwork().build())

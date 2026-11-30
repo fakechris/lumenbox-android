@@ -37,6 +37,7 @@ import java.util.Base64
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import javax.net.ssl.SNIHostName
 import javax.net.ssl.SSLParameters
 import javax.net.ssl.SSLSocket
@@ -201,11 +202,14 @@ class SocketRelayWebSocketFactory(
         val binaryListeners = CopyOnWriteArrayList<(ByteArray) -> Unit>()
         val closeListeners = CopyOnWriteArrayList<(Int, String) -> Unit>()
         val outbound = Channel<OutboundFrame>(Channel.UNLIMITED)
+        val pendingPong = AtomicReference<ByteArray?>(null)
+        val pongReady = OutboundFrame(0xA, byteArrayOf())
         val closedNotified = AtomicBoolean(false)
 
         fun notifyCloseOnce(code: Int, reason: String) {
             if (closedNotified.compareAndSet(false, true)) {
                 outbound.cancel()
+                pendingPong.set(null)
                 runCatching { socket.close() }
                 closeListeners.forEach { runCatching { it(code, reason) } }
             }
@@ -247,8 +251,9 @@ class SocketRelayWebSocketFactory(
 
         CoroutineScope(Dispatchers.IO).launch {
             for (frame in outbound) {
+                val payload = if (frame === pongReady) pendingPong.getAndSet(null) ?: continue else frame.payload
                 try {
-                    writeMaskedFrame(frame.opcode, frame.payload)
+                    writeMaskedFrame(frame.opcode, payload)
                 } catch (err: Exception) {
                     notifyCloseOnce(1006, err.message ?: "Write failed")
                     break
@@ -276,6 +281,10 @@ class SocketRelayWebSocketFactory(
                     val opcode = b0 and 0x0f
                     val isMasked = (b1 and 0x80) != 0
                     var len = (b1 and 0x7f).toLong()
+                    if (opcode >= 0x8 && (!fin || len > 125)) {
+                        notifyCloseOnce(1002, "Invalid WebSocket control frame")
+                        break
+                    }
                     if (len == 126L) {
                         val ext = readExactBytes(input, 2)
                         len = (((ext[0].toInt() and 0xff) shl 8) or (ext[1].toInt() and 0xff)).toLong()
@@ -349,7 +358,9 @@ class SocketRelayWebSocketFactory(
                             break
                         }
                         0x9 -> { // Ping -> Pong
-                            outbound.trySend(OutboundFrame(0xA, payload))
+                            if (pendingPong.getAndSet(payload) == null && outbound.trySend(pongReady).isFailure) {
+                                pendingPong.set(null)
+                            }
                         }
                         0xA -> Unit // Pong
                     }
