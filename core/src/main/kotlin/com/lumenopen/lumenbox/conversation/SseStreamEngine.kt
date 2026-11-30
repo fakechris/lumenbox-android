@@ -22,6 +22,11 @@ import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.URI
+import java.nio.Buffer
+import java.nio.ByteBuffer
+import java.nio.CharBuffer
+import java.nio.charset.CharsetDecoder
+import java.nio.charset.CodingErrorAction
 import java.nio.charset.StandardCharsets
 import kotlin.coroutines.coroutineContext
 
@@ -182,7 +187,9 @@ fun interface LiveSseConnector {
                         if (!lastEventId.isNullOrBlank()) put("Last-Event-ID", lastEventId)
                         if (token != null) put("Authorization", "Bearer $token")
                     }
-                    val stream = mux.openStream(VirtualStreamRequest(target = target, path = path, headers = headers))
+                    // Credit for this stream is returned as the collector takes each chunk, not as it is
+                    // parked here: a collector stopped in `emit` stops the Mac too (INV-2392).
+                    val stream = mux.openStream(VirtualStreamRequest(target = target, path = path, headers = headers, manualWindow = true))
                     try {
                         val chunks = Channel<ByteArray>(Channel.UNLIMITED)
                         stream.onData { chunk, _ -> chunks.trySend(chunk) }
@@ -190,9 +197,14 @@ fun interface LiveSseConnector {
 
                         val frames = ArrayDeque<SseFrame>()
                         val parser = SseFrameParser { frame -> frames.addLast(frame) }
-                        suspend fun feed(piece: ByteArray) {
-                            parser.feed(String(piece, StandardCharsets.UTF_8))
+                        // One decoder for the whole body: a record can end inside a multi-byte character
+                        // (the sender slices at its credit, or at the record cap), and a character split
+                        // across two records is one character, not two replacement ones.
+                        val utf8 = RelayBodyDecoder()
+                        suspend fun feed(piece: ByteArray, acknowledge: Boolean) {
+                            parser.feed(utf8.decode(piece))
                             while (frames.isNotEmpty()) emit(frames.removeFirst())
+                            if (acknowledge) stream.acknowledgeRead(piece.size)
                         }
 
                         val answer = RelayStreamAnswer()
@@ -200,6 +212,7 @@ fun interface LiveSseConnector {
                             // The stream ended before saying what it is: what came is read as the body.
                             val piece = chunks.receiveCatching().getOrNull() ?: break
                             answer.absorb(piece)
+                            stream.acknowledgeRead(piece.size)
                         }
                         if (answer.isHttp && answer.status !in 200..299) {
                             // The rest of the stream is the refusal's body: small and soon ended, or the
@@ -210,6 +223,7 @@ fun interface LiveSseConnector {
                             val body = answer.afterHead + chunks.drain(
                                 limitBytes = REFUSAL_BODY_LIMIT_BYTES - answer.afterHead.size,
                                 timeoutMillis = REFUSAL_TIMEOUT_MILLIS,
+                                consumed = { piece -> stream.acknowledgeRead(piece.size) },
                             )
                             val envelope = ApiErrorEnvelope.inBody(body)
                             if (envelope != null && envelope.isAccessRemoved) throw ApiEnvelopeException(answer.status, envelope)
@@ -220,8 +234,11 @@ fun interface LiveSseConnector {
                             val code = envelope?.let { " (${it.code})" } ?: ""
                             throw IllegalStateException("SSE stream refused with HTTP ${answer.status}$code")
                         }
-                        if (answer.afterHead.isNotEmpty()) feed(answer.afterHead)
-                        for (chunk in chunks) feed(chunk)
+                        // What came after the head was credited with the pieces it arrived in.
+                        if (answer.afterHead.isNotEmpty()) feed(answer.afterHead, acknowledge = false)
+                        for (chunk in chunks) feed(chunk, acknowledge = true)
+                        // The stream's end: what the decoder still holds, if the stream cut a character.
+                        parser.feed(utf8.end())
                         parser.finish()
                         while (frames.isNotEmpty()) emit(frames.removeFirst())
                         return@flow
@@ -369,14 +386,79 @@ private const val REFUSAL_TIMEOUT_MILLIS = 5_000L
 /** The most an answer's head can be: the server's own headers are a few hundred bytes. */
 private const val HEAD_LIMIT_BYTES = 16 * 1024
 
-/** Everything a closed channel still holds, as one array; no more than `limitBytes` in all, and ended within `timeoutMillis`. */
-private suspend fun ReceiveChannel<ByteArray>.drain(limitBytes: Int, timeoutMillis: Long): ByteArray {
+/**
+ * UTF-8 across the records of one relay stream, holding the bytes of a character that a record cut
+ * for the next one. A decoder leaves an incomplete character unconsumed in its input, as the direct
+ * HTTPS reader's `InputStreamReader` keeps it in its own buffer; those bytes are kept here and put
+ * before the next record. Malformed bytes become replacement characters, as they do there.
+ */
+private class RelayBodyDecoder {
+    private val decoder: CharsetDecoder = StandardCharsets.UTF_8.newDecoder()
+        .onMalformedInput(CodingErrorAction.REPLACE)
+        .onUnmappableCharacter(CodingErrorAction.REPLACE)
+    private val out = CharBuffer.allocate(4096)
+    /** The bytes of a character a record cut, to go before the next record. */
+    private var pending = ByteArray(0)
+
+    /** The record's text, less the bytes of a character it cut, which the next record completes. */
+    fun decode(piece: ByteArray): String {
+        val bytes = if (pending.isEmpty()) piece else pending + piece
+        pending = ByteArray(0)
+        val text = StringBuilder()
+        val input = ByteBuffer.wrap(bytes)
+        // Not the end of the input: a character the record cuts is left for the next one.
+        while (true) {
+            val result = decoder.decode(input, out, false)
+            drain(text)
+            if (result.isUnderflow) break
+        }
+        if (input.hasRemaining()) {
+            pending = bytes.copyOfRange(input.position(), bytes.size)
+        }
+        return text.toString()
+    }
+
+    /** The stream's end: what is still held, a whole character or a replacement one.
+     */
+    fun end(): String {
+        val text = StringBuilder()
+        val input = ByteBuffer.wrap(pending)
+        pending = ByteArray(0)
+        while (true) {
+            val result = decoder.decode(input, out, true)
+            drain(text)
+            if (result.isUnderflow) break
+        }
+        while (true) {
+            val result = decoder.flush(out)
+            drain(text)
+            if (result.isUnderflow) break
+        }
+        return text.toString()
+    }
+
+    private fun drain(text: StringBuilder) {
+        // Through `Buffer`: the `CharBuffer` overrides of these are newer than the oldest Android
+        // this app runs on, and the check for such calls (INV-2293) refuses them.
+        (out as Buffer).flip()
+        text.append(out)
+        (out as Buffer).clear()
+    }
+}
+
+/**
+ * Everything a closed channel still holds, as one array; no more than `limitBytes` in all, and ended
+ * within `timeoutMillis`. Each piece is handed to `consumed` once taken, so its credit can go back
+ * while more is still to come: a refusal's body can be longer than the window.
+ */
+private suspend fun ReceiveChannel<ByteArray>.drain(limitBytes: Int, timeoutMillis: Long, consumed: (ByteArray) -> Unit): ByteArray {
     val out = java.io.ByteArrayOutputStream()
     val channel = this
     val read = withTimeoutOrNull(timeoutMillis) {
         for (piece in channel) {
             if (out.size() + piece.size > limitBytes) throw IllegalStateException("SSE stream refusal body exceeds $limitBytes bytes")
             out.write(piece)
+            consumed(piece)
         }
     }
     if (read == null) throw IllegalStateException("SSE stream refusal did not end within $timeoutMillis ms")
