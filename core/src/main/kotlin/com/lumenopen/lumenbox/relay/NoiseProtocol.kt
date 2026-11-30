@@ -549,7 +549,7 @@ data class ParsedPairingOffer(
             } catch (e: IllegalArgumentException) {
                 throw NoiseRelayException("invalid_pairing_uri", "Malformed base64url pairSecret", e)
             }
-            if (secret.size != 32 || !X25519Curve.isCanonicalPublicKey(hostPub)) {
+            if (!isWellFormedPairSecret(secret) || !X25519Curve.isCanonicalPublicKey(hostPub)) {
                 throw NoiseRelayException("invalid_pairing_uri", "Invalid hostPub or pairSecret")
             }
             return ParsedPairingOffer(
@@ -564,6 +564,17 @@ data class ParsedPairingOffer(
                     .filter { it.startsWith("ws://", ignoreCase = true) || it.startsWith("wss://", ignoreCase = true) },
                 expiresAtEpochMillis = expiresAtMillis,
             )
+        }
+
+        /**
+         * What the Mac puts in `pairSecret` (`mintOffer`, `src/mobile-relay/pairing.ts`): the offer's id, a
+         * colon and the 32-byte secret, so it can tell offers apart when the code is spent (`redeem`). A bare
+         * 32-byte secret is taken too, from a Mac that named no offer. Either travels back in `pair_hello` as it came.
+         */
+        private fun isWellFormedPairSecret(secret: ByteArray): Boolean {
+            if (secret.size == 32) return true
+            val colon = secret.indexOf(':'.code.toByte())
+            return colon > 0 && secret.size - colon - 1 == 32
         }
     }
 }
