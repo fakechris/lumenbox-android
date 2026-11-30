@@ -557,7 +557,11 @@ data class ParsedPairingOffer(
                 relayUrl = relay,
                 routeId = route,
                 pairSecret = secret,
-                directUrls = params["direct"] ?: emptyList(),
+                // The Mac joins the addresses with commas (`parsePairingOfferUri` splits them so); only sockets count.
+                directUrls = params["direct"].orEmpty()
+                    .flatMap { it.split(",") }
+                    .map { it.trim() }
+                    .filter { it.startsWith("ws://", ignoreCase = true) || it.startsWith("wss://", ignoreCase = true) },
                 expiresAtEpochMillis = expiresAtMillis,
             )
         }

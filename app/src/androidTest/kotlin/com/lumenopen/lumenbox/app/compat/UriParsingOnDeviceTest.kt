@@ -25,12 +25,15 @@ class UriParsingOnDeviceTest {
         val secret = ByteArray(32) { 0x22 }
         val uri = "lumenbox://pair#hostPub=${b64.encodeToString(hostPub)}" +
             "&relay=wss%3A%2F%2Frelay.example.com%2Fv1&route=rt%20one&pairSecret=${b64.encodeToString(secret)}" +
-            "&direct=https%3A%2F%2Fmac.example.com%3A8443"
+            "&direct=wss%3A%2F%2Fmac.example.com%3A8443%2Cws%3A%2F%2Fstudio-mac.local%3A8412%2Fdirect"
         val offer = ParsedPairingOffer.parse(uri)
         assertArrayEquals(hostPub, offer.hostPublicKey)
         assertEquals("wss://relay.example.com/v1", offer.relayUrl)
         assertEquals("rt one", offer.routeId)
-        assertEquals(listOf("https://mac.example.com:8443"), offer.directUrls)
+        assertEquals(
+            listOf("wss://mac.example.com:8443", "ws://studio-mac.local:8412/direct"),
+            offer.directUrls,
+        )
     }
 
     @Test
