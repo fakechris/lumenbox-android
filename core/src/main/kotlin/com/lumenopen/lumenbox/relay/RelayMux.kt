@@ -52,6 +52,13 @@ data class VirtualStreamRequest(
     val target: StreamTarget,
     val path: String,
     val headers: Map<String, String> = emptyMap(),
+    /**
+     * The caller returns this stream's receive-window credit itself, through `acknowledgeRead`, as it
+     * consumes each chunk: a slow reader then slows the peer, which cannot send past the window
+     * (`docs/110 §3.2`). Off, credit returns as soon as each chunk is handed to the listener, and a
+     * listener that only parks the chunk lets the peer send on without bound.
+     */
+    val manualWindow: Boolean = false,
 )
 
 sealed interface StreamCloseOutcome {
@@ -140,7 +147,7 @@ class RelayMux(
         val bodyBuffer = ByteArrayOutputStream()
     }
 
-    private class ActiveStreamState {
+    private class ActiveStreamState(val manualWindow: Boolean = false) {
         val opened = CompletableDeferred<Unit>()
         val dataListeners = mutableListOf<(ByteArray, Boolean) -> Unit>()
         val closeListeners = mutableListOf<(StreamCloseOutcome) -> Unit>()
@@ -328,7 +335,7 @@ class RelayMux(
     suspend fun openStream(req: VirtualStreamRequest): DuplexRelayStream {
         if (closed) throw NoiseRelayException("mux_closed", "RelayMux is closed")
         val streamId = allocateStreamId()
-        val state = ActiveStreamState()
+        val state = ActiveStreamState(manualWindow = req.manualWindow)
         synchronized(stateLock) {
             if (closed) throw NoiseRelayException("mux_closed", "RelayMux is closed")
             ensureCreditLocked(streamId)
@@ -411,7 +418,7 @@ class RelayMux(
                 for (fn in listenersSnapshot) {
                     runCatching { fn(chunk, binary) }
                 }
-                if (autoReplenishStreamWindow && chunk.isNotEmpty()) {
+                if (autoReplenishStreamWindow && !state.manualWindow && chunk.isNotEmpty()) {
                     replenishedBytes += chunk.size
                 }
             }
