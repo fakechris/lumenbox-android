@@ -51,8 +51,8 @@ out of what the server writes. `serverCommit` in the file is the pin. To follow 
 scripts/sync-pairing-vectors.sh <tag-or-commit> [path-to-lumenbox-checkout]
 ```
 
-It needs Node 22.18 or later and nothing else: the two server files use Node's built-ins only and are
-exported with `git archive`, so the server is not built. The Mac's randomness is replaced by a fixed
+It needs Node 22.18 or later and Git: the two server files use Node's built-ins only and are exported
+with `git archive`, so the server is not built. The Mac's randomness is replaced by a fixed
 stream, so the same commit gives the same file; when the server changes the link, the difference in
 the file is what `ParsedPairingOffer.parse` has to follow.
 
