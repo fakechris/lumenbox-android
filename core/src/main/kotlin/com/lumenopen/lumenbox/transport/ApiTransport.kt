@@ -38,11 +38,20 @@ fun interface ApiTransport {
 }
 
 object CrossProcessFileLock {
+    /**
+     * Within one process, two holders of the same file would overlap, and Java refuses an overlapping
+     * lock instead of waiting for it; so the file coordinates processes, and this coordinates threads.
+     */
+    private val inProcess = java.util.concurrent.ConcurrentHashMap<String, Any>()
+
     fun <T> withLock(lockFile: File, block: () -> T): T {
         lockFile.parentFile?.mkdirs()
-        RandomAccessFile(lockFile, "rw").use { raf ->
-            raf.channel.lock().use {
-                return block()
+        val monitor = inProcess.computeIfAbsent(lockFile.absolutePath) { Any() }
+        return synchronized(monitor) {
+            RandomAccessFile(lockFile, "rw").use { raf ->
+                raf.channel.lock().use {
+                    return block()
+                }
             }
         }
     }

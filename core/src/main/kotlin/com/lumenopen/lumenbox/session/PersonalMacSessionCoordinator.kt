@@ -1,24 +1,34 @@
 package com.lumenopen.lumenbox.session
 
+import com.lumenopen.lumenbox.auth.OrganisationAuthException
+import com.lumenopen.lumenbox.auth.OrganisationTokenManager
+import com.lumenopen.lumenbox.contract.ApiEnvelopeException
 import com.lumenopen.lumenbox.contract.InboxDecisionItem
 import com.lumenopen.lumenbox.contract.LumenBoxJson
+import com.lumenopen.lumenbox.conversation.LiveSseConnector
+import com.lumenopen.lumenbox.conversation.RelayAccessToken
 import com.lumenopen.lumenbox.inbox.InboxCache
 import com.lumenopen.lumenbox.relay.ConnectedPhoneSession
 import com.lumenopen.lumenbox.relay.HostSleepingInfo
 import com.lumenopen.lumenbox.relay.NoiseRelayException
 import com.lumenopen.lumenbox.relay.ParsedPairingOffer
 import com.lumenopen.lumenbox.relay.TransportPathMode
+import com.lumenopen.lumenbox.relay.VirtualHttpRequest
 import com.lumenopen.lumenbox.relay.WebSocketRelayConnector
 import com.lumenopen.lumenbox.relay.X25519Keypair
 import com.lumenopen.lumenbox.storage.InstallationConnection
 import com.lumenopen.lumenbox.storage.InstallationPresence
 import com.lumenopen.lumenbox.storage.InstallationStore
 import com.lumenopen.lumenbox.storage.PersonalInstallationAlreadyExistsException
+import com.lumenopen.lumenbox.storage.KeyStoreVault
 import com.lumenopen.lumenbox.storage.PersonalMacPairingMetadata
+import com.lumenopen.lumenbox.security.StepUpSigner
 import com.lumenopen.lumenbox.transport.ApiTransport
 import com.lumenopen.lumenbox.transport.EncryptedRelayTransport
 import com.lumenopen.lumenbox.transport.TransportRequest
+import com.lumenopen.lumenbox.transport.TransportResponse
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.Serializable
@@ -28,6 +38,7 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import java.io.File
 import java.nio.charset.StandardCharsets
 import java.time.Instant
 import java.util.Base64
@@ -90,11 +101,21 @@ sealed interface PersonalMacSessionState {
 /**
  * Coordinates Personal Mac `#fragment` QR pairing (`Noise_NK`), persistent `Noise_IK` sessions,
  * `host_sleeping` banner transitions, offline cache snapshots, and paired-device management (`INV-2254`).
+ *
+ * Pairing is the sign-in (`docs/110 §3.2.1`, INV-2345): the token pair the pairing answers is this
+ * device's credential for the Mac, kept as an organisation's is — the access token in memory only,
+ * the refresh token in the installation's own vault namespace, rotated under the cross-process lock —
+ * and every `/api/v1` request and stream of the sessions that follow carries it as a bearer. A
+ * refresh goes through the session itself: away from home, the Mac is reachable no other way.
  */
 class PersonalMacSessionCoordinator(
     private val store: InstallationStore,
     private val connector: WebSocketRelayConnector,
+    private val vault: KeyStoreVault,
+    private val lockDirectory: File,
+    private val stepUpSigner: StepUpSigner? = null,
     private val clock: () -> Instant = { Instant.now() },
+    clockMillis: () -> Long = { System.currentTimeMillis() },
 ) {
     companion object {
         const val PERSONAL_INSTALLATION_ID = "personal-mac"
@@ -107,6 +128,16 @@ class PersonalMacSessionCoordinator(
     private val b64Encoder = Base64.getUrlEncoder().withoutPadding()
     private val b64Decoder = Base64.getUrlDecoder()
     private val sessionLock = Any()
+    private var pairingGeneration = 0
+
+    /** The paired Mac's device credentials (`docs/110 §3.2.1`), with their refresh carried by the relay session. */
+    private val tokenManager = OrganisationTokenManager(
+        store = store,
+        vault = vault,
+        lockDirectory = lockDirectory,
+        refreshRoundTrip = { _, request -> relayRoundTrip(request) },
+        clockMillis = clockMillis,
+    )
 
     @Volatile
     private var activeSession: ConnectedPhoneSession? = null
@@ -165,20 +196,27 @@ class PersonalMacSessionCoordinator(
         displayName: String = "Personal Mac",
         deviceName: String = "Android Phone",
     ): ConnectedPhoneSession {
-        if (store.hasPersonalInstallation()) {
-            throw PersonalInstallationAlreadyExistsException()
-        }
+        // The offer is read first: a bad or expired QR code changes nothing, whatever stands.
         val nowMillis = clock().toEpochMilli()
         val offer = ParsedPairingOffer.parse(qrUri, nowMillis)
+        store.findPersonalInstallation()?.let { standing ->
+            // A pairing whose credential is gone is paired over; any other stands until it is unpaired.
+            if (credential() != Credential.LOST) throw PersonalInstallationAlreadyExistsException()
+            retirePairing(standing)
+        }
 
         _state.value = PersonalMacSessionState.Pairing(displayName)
         val deviceKeypair = X25519Keypair.generate()
+        // The step-up key goes with the pairing, so the device the Mac signs in can be asked for a proof.
+        val stepUpSpki = runCatching { stepUpSigner?.publicKeySpki() }.getOrNull()
         val pairResult = try {
             connector.pairPhoneWithOffer(
                 offer = offer,
                 deviceKeypair = deviceKeypair,
                 deviceName = deviceName,
                 platform = "android",
+                stepUpKeyId = stepUpSpki?.let { stepUpSigner?.keyId },
+                stepUpPublicKey = stepUpSpki?.let { b64Encoder.encodeToString(it) },
             )
         } catch (err: Throwable) {
             _state.value = PersonalMacSessionState.Unpaired
@@ -191,6 +229,7 @@ class PersonalMacSessionCoordinator(
             directUrls = offer.directUrls,
             deviceId = pairResult.deviceId,
             scopes = pairResult.scopes,
+            signedIn = pairResult.tokens != null,
         )
         val connection = InstallationConnection(
             id = PERSONAL_INSTALLATION_ID,
@@ -202,10 +241,28 @@ class PersonalMacSessionCoordinator(
             personalMetadata = metadata,
             presence = InstallationPresence.Disconnected(),
         )
-        store.addConnection(connection)
-        store.savePersonalDeviceKeypair(connection.id, deviceKeypair)
-        store.selectActiveInstallation(connection.id)
+        try {
+            store.addConnection(connection)
+            store.savePersonalDeviceKeypair(connection.id, deviceKeypair)
+            store.selectActiveInstallation(connection.id)
+            // The pairing answer's token pair is the device's credential; a server before INV-2327 sends none.
+            pairResult.tokens?.let { tokens ->
+                tokenManager.seedAuthenticatedSession(
+                    connectionId = connection.id,
+                    accessToken = tokens.accessToken,
+                    expiresInSeconds = tokens.expiresInSeconds.toLong(),
+                    refreshToken = tokens.refreshToken,
+                )
+            }
+        } catch (err: Throwable) {
+            // Nothing half-paired is left for the next QR code to trip over.
+            tokenManager.clearMemoryToken(connection.id)
+            store.wipeConnection(connection.id)
+            _state.value = PersonalMacSessionState.Unpaired
+            throw err
+        }
 
+        synchronized(sessionLock) { pairingGeneration += 1 }
         return reconnect()
     }
 
@@ -288,13 +345,139 @@ class PersonalMacSessionCoordinator(
         }
     }
 
+    /**
+     * The active session as an [ApiTransport]. When the Mac signed this device in by the pairing, every
+     * request carries its bearer, refreshed through the session when it stops working and retried once
+     * (`OrganisationTokenManager`, the organisation's rules); a Mac that ends the device, or loses its
+     * credential, is forgotten here and the session with it. A server from before the pairing was a
+     * sign-in is talked to without a bearer, as before. Null with no session, or nothing to ask with.
+     */
     fun activeApiTransport(): ApiTransport? {
-        val mux = activeSession?.mux ?: return null
-        return EncryptedRelayTransport.overMux(mux)
+        val mux = activeRelayMux() ?: return null
+        // With no installation there is nothing a session is for.
+        val generation = pairingGeneration()
+        return when (credential()) {
+            Credential.NONE -> EncryptedRelayTransport.overMux(mux)
+            Credential.LOST -> {
+                onPairingLost(generation)
+                null
+            }
+            Credential.BEARER -> {
+                val authenticated = tokenManager.createAuthenticatedTransport(PERSONAL_INSTALLATION_ID) { _, request, headers ->
+                    relayRoundTrip(request, headers)
+                }
+                ApiTransport { request ->
+                    try {
+                        authenticated.send(request)
+                    } catch (err: ApiEnvelopeException) {
+                        // The token manager wiped the installation, or its credential: the session it was for goes too.
+                        if (err.envelope.isAccessRemoved || credential() == Credential.LOST) onPairingLost(generation)
+                        throw err
+                    } catch (err: OrganisationAuthException) {
+                        if (err.code == "missing_refresh_token") onPairingLost(generation)
+                        throw err
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * The `events` and conversation streams of the session, opened with the device's bearer as the
+     * requests are. A stream the Mac refuses for `access-removed` ends the pairing as a request does.
+     */
+    fun sseConnector(): LiveSseConnector {
+        val generation = pairingGeneration()
+        val streams = LiveSseConnector.overRelayMux(
+            authorization = RelayAccessToken { forceRefresh -> accessTokenForStreams(forceRefresh, generation) },
+            muxProvider = ::activeRelayMux,
+        )
+        return LiveSseConnector { target, path, lastEventId ->
+            streams.openSseStream(target, path, lastEventId).catch { err ->
+                if (err is ApiEnvelopeException && err.envelope.isAccessRemoved) onPairingLost(generation)
+                throw err
+            }
+        }
     }
 
     /** Exposes the active authenticated [com.lumenopen.lumenbox.relay.RelayMux] for multiplexed streams. */
     fun activeRelayMux(): com.lumenopen.lumenbox.relay.RelayMux? = activeSession?.mux
+
+    /** How this Mac is talked to, by what the phone holds for it. */
+    private enum class Credential { BEARER, NONE, LOST }
+
+    private fun credential(): Credential {
+        val personal = store.findPersonalInstallation() ?: return Credential.NONE
+        return when {
+            store.readRefreshToken(personal.id) != null -> Credential.BEARER
+            // It signed this device in, and the credential is gone: nothing can be asked of it until it is paired again.
+            personal.personalMetadata?.signedIn == true -> Credential.LOST
+            // A Mac from before the pairing was a sign-in, which asks for no bearer.
+            else -> Credential.NONE
+        }
+    }
+
+    private suspend fun accessTokenForStreams(forceRefresh: Boolean, generation: Int): String? {
+        val personal = store.findPersonalInstallation() ?: return null
+        return when (credential()) {
+            Credential.NONE -> null
+            Credential.LOST -> {
+                onPairingLost(generation)
+                throw OrganisationAuthException("sign_in_required", "这台 Mac 配对时登录了本机，但凭据已不在，请重新配对")
+            }
+            Credential.BEARER -> try {
+                tokenManager.validAccessToken(personal.id, forceRefresh = forceRefresh)
+            } catch (err: ApiEnvelopeException) {
+                if (err.envelope.isAccessRemoved || credential() == Credential.LOST) onPairingLost(generation)
+                throw err
+            } catch (err: OrganisationAuthException) {
+                if (err.code == "missing_refresh_token") onPairingLost(generation)
+                throw err
+            }
+        }
+    }
+
+    /** One `/api/v1` call over the live session, as the phone relay carries it (`src/web/phone-relay.ts`). */
+    private suspend fun relayRoundTrip(
+        request: TransportRequest,
+        headers: Map<String, String> = request.headers,
+    ): TransportResponse {
+        val mux = activeRelayMux()
+            ?: throw NoiseRelayException("relay_offline", "The Mac's relay session is not connected")
+        val merged = LinkedHashMap<String, String>(headers)
+        request.idempotencyKey?.let { merged["Idempotency-Key"] = it }
+        val response = mux.request(
+            VirtualHttpRequest(method = request.method, path = request.path, headers = merged, body = request.body),
+        )
+        return TransportResponse(statusCode = response.status, headers = response.headers, body = response.body)
+    }
+
+    /**
+     * This phone can no longer be signed in to the Mac: the person removed it (`401 access-removed`), or
+     * its credential is gone. Nothing of the pairing is left to reconnect or ask with, so it is forgotten
+     * here, and pairing again is the way back.
+     */
+    private fun onPairingLost(expectedGeneration: Int? = null) {
+        // A refusal decoded for a pairing that was since unpaired or replaced is not this one's.
+        if (expectedGeneration != null && expectedGeneration != pairingGeneration()) return
+        closeActiveSession()
+        tokenManager.clearMemoryToken(PERSONAL_INSTALLATION_ID)
+        // For a removal the token manager wiped it already; for a lost credential it stands until here.
+        store.findPersonalInstallation()?.let { store.wipeConnection(it.id) }
+        synchronized(sessionLock) { pairingGeneration += 1 }
+        _state.value = PersonalMacSessionState.Unpaired
+    }
+
+    /** Which pairing stands: it changes with every pairing and unpairing. */
+    private fun pairingGeneration(): Int = synchronized(sessionLock) { pairingGeneration }
+
+    /** Ends the session, the held token and the installation of a pairing that no longer stands. */
+    private fun retirePairing(installation: InstallationConnection) {
+        closeActiveSession()
+        tokenManager.clearMemoryToken(installation.id)
+        store.wipeConnection(installation.id)
+        synchronized(sessionLock) { pairingGeneration += 1 }
+    }
 
     /** Saves the latest `Needs you` items into the encrypted offline cache and updates the top-level count. */
     fun cacheInboxItems(items: List<InboxDecisionItem>) {
@@ -372,11 +555,10 @@ class PersonalMacSessionCoordinator(
 
     /** Removes the Personal Mac pairing locally, wiping its keystore vault entries and encrypted cache. */
     fun unpairLocalMac() {
+        store.findPersonalInstallation()?.let { retirePairing(it) }
         closeActiveSession()
-        val personal = store.findPersonalInstallation()
-        if (personal != null) {
-            store.wipeConnection(personal.id)
-        }
+        tokenManager.clearMemoryToken(PERSONAL_INSTALLATION_ID)
+        synchronized(sessionLock) { pairingGeneration += 1 }
         _state.value = PersonalMacSessionState.Unpaired
     }
 

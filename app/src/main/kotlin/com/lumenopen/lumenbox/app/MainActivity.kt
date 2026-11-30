@@ -46,9 +46,14 @@ class MainActivity : ComponentActivity() {
         val connector = WebSocketRelayConnector(
             lanDiscovery = NsdLanDiscoveryProvider(applicationContext),
         )
+        // Made before the coordinators: the step-up key is registered with the device at its pairing or sign-in.
+        val stepUpSigner = runCatching { AndroidKeystoreStepUpSigner() }.getOrNull()
         personalCoordinator = PersonalMacSessionCoordinator(
             store = installationStore,
             connector = connector,
+            vault = vault,
+            lockDirectory = lockDir,
+            stepUpSigner = stepUpSigner,
         )
 
         val oauthClient = PkceOAuthClient(
@@ -68,7 +73,6 @@ class MainActivity : ComponentActivity() {
                 OrganisationSessionCoordinator.defaultHttpsRoundTrip(baseOrigin, req, headers)
             },
         )
-        val stepUpSigner = runCatching { AndroidKeystoreStepUpSigner() }.getOrNull()
         val stepUpGateway = stepUpSigner?.let { StepUpBiometricGateway(it) }
         organisationCoordinator = OrganisationSessionCoordinator(
             store = installationStore,

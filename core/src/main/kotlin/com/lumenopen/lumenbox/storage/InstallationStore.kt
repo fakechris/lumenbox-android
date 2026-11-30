@@ -43,6 +43,8 @@ data class PersonalMacPairingMetadata(
     val directUrls: List<String> = emptyList(),
     val deviceId: String,
     val scopes: List<String> = emptyList(),
+    /** Whether the Mac signed this device in by the pairing (`docs/110 §3.2.1`); false from one before INV-2327. */
+    val signedIn: Boolean = false,
 )
 
 /**
@@ -197,8 +199,9 @@ class InstallationStore(
         vault.write("conn.$connectionId", "refreshToken", refreshToken.toByteArray(StandardCharsets.UTF_8))
     }
 
+    /** The device's refresh token, or null when it has none: an emptied entry is none. */
     fun readRefreshToken(connectionId: String): String? =
-        vault.read("conn.$connectionId", "refreshToken")?.toString(StandardCharsets.UTF_8)
+        vault.read("conn.$connectionId", "refreshToken")?.toString(StandardCharsets.UTF_8)?.takeIf { it.isNotEmpty() }
 
     fun getOrCreatePushInstallationDeviceId(): String = synchronized(lock) {
         val existing = vault.read("push.gateway", "deviceId")?.toString(StandardCharsets.UTF_8)

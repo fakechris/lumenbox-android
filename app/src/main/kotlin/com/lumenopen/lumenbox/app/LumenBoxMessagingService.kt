@@ -25,7 +25,6 @@ import com.lumenopen.lumenbox.session.PersonalMacSessionCoordinator
 import com.lumenopen.lumenbox.storage.InstallationConnection
 import com.lumenopen.lumenbox.storage.InstallationStore
 import com.lumenopen.lumenbox.transport.ApiTransport
-import com.lumenopen.lumenbox.transport.EncryptedRelayTransport
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -263,10 +262,13 @@ class LumenBoxMessagingService : Service() {
                 val personal = PersonalMacSessionCoordinator(
                     store = store,
                     connector = connector,
+                    // With the device's bearer on every request, as in the foreground (INV-2345).
+                    vault = AndroidKeyStoreVault(appCtx),
+                    lockDirectory = File(appCtx.noBackupFilesDir, "locks"),
                 )
                 onPersonalCoordinatorCreated(personal)
-                val session = runCatching { personal.reconnect() }.getOrNull() ?: return null
-                EncryptedRelayTransport.overMux(session.mux)
+                runCatching { personal.reconnect() }.getOrNull() ?: return null
+                personal.activeApiTransport()
             }
         }
     }

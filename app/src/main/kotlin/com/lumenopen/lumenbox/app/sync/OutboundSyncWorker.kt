@@ -84,6 +84,8 @@ class OutboundSyncWorker(
                     connector = WebSocketRelayConnector(
                         lanDiscovery = NsdLanDiscoveryProvider(applicationContext),
                     ),
+                    vault = vault,
+                    lockDirectory = lockDir,
                 )
             } else {
                 null

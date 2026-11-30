@@ -1,6 +1,7 @@
 package com.lumenopen.lumenbox.relay
 
 import com.lumenopen.lumenbox.contract.LumenBoxJson
+import com.lumenopen.lumenbox.generated.models.DeviceTokens
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -14,6 +15,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
@@ -417,6 +419,13 @@ data class PairingResult(
     val scopes: List<String>,
     val mode: TransportPathMode,
     val selectedUrl: String,
+    /**
+     * The device's first token pair, as the pairing answer carries it (`src/web/phone-relay.ts`,
+     * `reply.tokens`; `docs/110 §3.2.1`): pairing is the sign-in, and every request in the sessions
+     * that follow carries its access token as a bearer. Null from a server before INV-2327, which
+     * asked for none.
+     */
+    val tokens: DeviceTokens? = null,
 )
 
 data class ConnectedPhoneSession(
@@ -503,12 +512,22 @@ class WebSocketRelayConnector(
      * Only falls back across candidates when connection fails BEFORE `pair_hello` is transmitted,
      * never replaying a potentially consumed one-time `pairSecret` after an ambiguous reply drop.
      */
+    /**
+     * @param stepUpKeyId with [stepUpPublicKey], the device's step-up signing key, registered with the
+     * device as the pairing signs it in (`deviceOf` in `src/web/phone-relay.ts`); the server refuses
+     * the pairing (`invalid_pair_request`) when the two do not go together.
+     */
     suspend fun pairPhoneWithOffer(
         offer: ParsedPairingOffer,
         deviceKeypair: X25519Keypair,
         deviceName: String,
         platform: String = "android",
+        stepUpKeyId: String? = null,
+        stepUpPublicKey: String? = null,
     ): PairingResult {
+        if ((stepUpKeyId == null) != (stepUpPublicKey == null)) {
+            throw NoiseRelayException("invalid_pair_request", "stepUpKeyId and stepUpPublicKey go together")
+        }
         var ws: RelayWebSocket? = null
         var selectedMode = TransportPathMode.RELAY
         var selectedUrl = offer.relayUrl
@@ -539,6 +558,8 @@ class WebSocketRelayConnector(
                     put("deviceStaticPub", b64Encoder.encodeToString(deviceKeypair.publicKey))
                     put("deviceName", deviceName)
                     put("platform", platform)
+                    stepUpKeyId?.let { put("stepUpKeyId", it) }
+                    stepUpPublicKey?.let { put("stepUpPublicKey", it) }
                 }
             ).toByteArray(StandardCharsets.UTF_8)
 
@@ -564,7 +585,12 @@ class WebSocketRelayConnector(
                     val scopes = (replyObj["scopes"] as? JsonArray)
                         ?.mapNotNull { it.jsonPrimitive.contentOrNull }
                         ?: emptyList()
-                    replyDeferred.complete(PairingResult(deviceId, connId, scopes, selectedMode, selectedUrl))
+                    // The pairing answer is where the device's first token pair comes from; a malformed
+                    // one is a failed pairing, never a device signed in with no tokens to show.
+                    val tokens = replyObj["tokens"]?.let { element ->
+                        LumenBoxJson.default.decodeFromJsonElement(DeviceTokens.serializer(), element.jsonObject)
+                    }
+                    replyDeferred.complete(PairingResult(deviceId, connId, scopes, selectedMode, selectedUrl, tokens))
                 } catch (err: Throwable) {
                     replyDeferred.completeExceptionally(err)
                 }
