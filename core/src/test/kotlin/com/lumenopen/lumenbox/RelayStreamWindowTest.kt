@@ -135,6 +135,46 @@ class RelayStreamWindowTest {
     }
 
     @Test
+    fun `a character a record cuts in two is one character`() = runBlocking {
+        // Every multi-byte character of the event is sent as two or three records, cut one and two
+        // bytes in, as a sender slicing at its credit would.
+        val text = "data: é 你好 🛰\n\n"
+        val bytes = text.toByteArray(Charsets.UTF_8)
+        val cuts = mutableListOf(0)
+        var at = 0
+        while (at < bytes.size) {
+            val length = when (bytes[at].toInt() and 0xFF) {
+                in 0x00..0x7F -> 1
+                in 0xC0..0xDF -> 2
+                in 0xE0..0xEF -> 3
+                else -> 4
+            }
+            if (length > 1) {
+                cuts += at + 1
+                if (length > 2) cuts += at + 2
+            }
+            cuts += at + length
+            at += length
+        }
+        val pieces = cuts.zipWithNext { from, to -> bytes.copyOfRange(from, to) }
+        assertTrue(pieces.size > 10, "cut into ${pieces.size} records")
+        val hostHandlers = object : HostMuxHandlers {
+            override suspend fun onOpenStream(req: VirtualStreamRequest, stream: com.lumenopen.lumenbox.relay.DuplexRelayStream, deviceId: String?) {
+                pieces.forEach { stream.send(it, binary = false) }
+                stream.close()
+            }
+        }
+        val pair = pair(window, hostHandlers)
+        try {
+            val connector = LiveSseConnector.overRelayMux { pair.client }
+            val frames = connector.openSseStream(StreamTarget.EVENTS, "/api/v1/events", null).toList()
+            assertEquals(listOf("é 你好 🛰"), frames.map { it.data })
+        } finally {
+            pair.close()
+        }
+    }
+
+    @Test
     fun `the credit goes back along a refusal body longer than the window, so the refusal is read whole`() {
         runBlocking {
         // 70 KiB of refusal body with a 4 KiB window: read past the window up to the connector's
