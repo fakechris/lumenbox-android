@@ -38,6 +38,24 @@ to pin. Operations the server has promised and not built yet (INV-2264) are kept
 `conversation/PlannedOperations.kt`, apart from the package, and every call of them takes a `404`
 cleanly until the package names them.
 
+## The pairing link
+
+`core/src/test/resources/pairing-offer-vectors.json` holds pairing links (`lumenbox://pair#…`) minted
+by the server's own `PairingOfferManager.mintOffer` and read by its own `parsePairingOfferUri`
+(`src/mobile-relay/pairing.ts`); `PairingOfferVectorTest` reads each one with this app and expects
+what the server read. The link is not part of the contract package, and the hand-written links in
+`PairingOfferLinkTest` only show what this app makes of each part; these show it makes the same thing
+out of what the server writes. `serverCommit` in the file is the pin. To follow a newer server:
+
+```bash
+scripts/sync-pairing-vectors.sh <tag-or-commit> [path-to-lumenbox-checkout]
+```
+
+It needs Node 22.18 or later and nothing else: the two server files use Node's built-ins only and are
+exported with `git archive`, so the server is not built. The Mac's randomness is replaced by a fixed
+stream, so the same commit gives the same file; when the server changes the link, the difference in
+the file is what `ParsedPairingOffer.parse` has to follow.
+
 ## Verification
 
 ```bash
