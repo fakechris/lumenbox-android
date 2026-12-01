@@ -37,6 +37,8 @@ data class SseFrame(
     val retryMillis: Long? = null,
 )
 
+internal class SseHttpStatusException(val statusCode: Int) : RuntimeException("SSE stream failed with HTTP $statusCode")
+
 /**
  * Stateful incremental Server-Sent Events (WHATWG SSE) line decoder (`docs/106 §4.2`, `docs/110 §2`).
  *
@@ -282,7 +284,7 @@ fun interface LiveSseConnector {
                             }
                             throw ApiEnvelopeException(code, env)
                         }
-                        throw IllegalStateException("SSE stream failed with HTTP $code")
+                        throw SseHttpStatusException(code)
                     }
                     val buffered = ArrayDeque<SseFrame>()
                     val parser = SseFrameParser { frame -> buffered.addLast(frame) }

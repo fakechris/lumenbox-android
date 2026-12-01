@@ -12,6 +12,7 @@ import com.lumenopen.lumenbox.conversation.LocalUploadAttachment
 import com.lumenopen.lumenbox.conversation.MarkdownBlock
 import com.lumenopen.lumenbox.conversation.MarkdownBlockParser
 import com.lumenopen.lumenbox.conversation.SseFrame
+import com.lumenopen.lumenbox.conversation.SseHttpStatusException
 import com.lumenopen.lumenbox.conversation.toDomain
 import com.lumenopen.lumenbox.conversation.WorkStateKind
 import com.lumenopen.lumenbox.generated.models.CardAction
@@ -1241,6 +1242,86 @@ class ConversationStreamingSyncAndUploadTest {
             val failure = runCatching { coordinator.collectOrganisationGlobalEventsStreamWithRecovery() }.exceptionOrNull()
             assertTrue(failure === terminalError)
             assertEquals(1, streamAttempts)
+        } finally {
+            tmpDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `organisation SSE HTTP 503 opens again after transient proxy refusal`() = runTest {
+        val tmpDir = Files.createTempDirectory("lumenbox-org-events-http-retry").toFile()
+        try {
+            val store = InstallationStore(InMemoryKeyStoreVault(), File(tmpDir, "store"))
+            store.addConnection(connection("org-events-http-retry", InstallationConnection.Kind.ORGANISATION, "https://events.lumenbox.example"))
+            var streamAttempts = 0
+            val connector = LiveSseConnector { _, _, _ ->
+                streamAttempts += 1
+                if (streamAttempts == 1) {
+                    kotlinx.coroutines.flow.flow<SseFrame> { throw SseHttpStatusException(503) }
+                } else {
+                    kotlinx.coroutines.flow.flow { awaitCancellation() }
+                }
+            }
+            val transport = ApiTransport {
+                ok(Changes.serializer(), Changes(items = emptyList(), durableSeq = 0, hasMore = false, reset = false))
+            }
+            val coordinator = ConversationAndBoardCoordinator(
+                connectionId = "org-events-http-retry",
+                store = store,
+                transportProvider = { transport },
+                sseConnectorProvider = { connector },
+            )
+            var collectorError: Throwable? = null
+            val job = launch {
+                try {
+                    coordinator.collectOrganisationGlobalEventsStreamWithRecovery()
+                } catch (err: Throwable) {
+                    collectorError = err
+                }
+            }
+
+            runCurrent()
+            assertEquals(1, streamAttempts)
+            testScheduler.advanceTimeBy(1_000)
+            runCurrent()
+            assertEquals(2, streamAttempts, "a transient 503 must not terminate the collector")
+            assertNull(collectorError)
+            job.cancelAndJoin()
+        } finally {
+            tmpDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `organisation SSE terminal HTTP status propagates without retrying`() = runTest {
+        val tmpDir = Files.createTempDirectory("lumenbox-org-events-terminal-sse").toFile()
+        try {
+            val store = InstallationStore(InMemoryKeyStoreVault(), File(tmpDir, "store"))
+            store.addConnection(connection("org-events-terminal-sse", InstallationConnection.Kind.ORGANISATION, "https://events.lumenbox.example"))
+            var streamAttempts = 0
+            val connector = LiveSseConnector { _, _, _ ->
+                streamAttempts += 1
+                kotlinx.coroutines.flow.flow<SseFrame> { throw SseHttpStatusException(404) }
+            }
+            val coordinator = ConversationAndBoardCoordinator(
+                connectionId = "org-events-terminal-sse",
+                store = store,
+                transportProvider = { ApiTransport { TransportResponse(404) } },
+                sseConnectorProvider = { connector },
+            )
+            var collectorError: Throwable? = null
+            val job = launch {
+                try {
+                    coordinator.collectOrganisationGlobalEventsStreamWithRecovery()
+                } catch (err: Throwable) {
+                    collectorError = err
+                }
+            }
+            runCurrent()
+            assertTrue(collectorError is SseHttpStatusException)
+            assertEquals(404, (collectorError as SseHttpStatusException).statusCode)
+            assertEquals(1, streamAttempts)
+            job.cancelAndJoin()
         } finally {
             tmpDir.deleteRecursively()
         }

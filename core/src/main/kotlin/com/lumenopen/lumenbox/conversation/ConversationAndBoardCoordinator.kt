@@ -483,6 +483,8 @@ class ConversationAndBoardCoordinator(
                 throw err
             } catch (err: ApiEnvelopeException) {
                 if (err.envelope.isAccessRemoved || !isRetryableHttpStatus(err.statusCode)) throw err
+            } catch (err: SseHttpStatusException) {
+                if (!isRetryableHttpStatus(err.statusCode)) throw err
             } catch (err: javax.net.ssl.SSLException) {
                 throw err
             } catch (_: java.io.IOException) {
@@ -572,6 +574,8 @@ class ConversationAndBoardCoordinator(
                 throw err
             } catch (err: ApiEnvelopeException) {
                 if (err.envelope.isAccessRemoved || !isRetryableHttpStatus(err.statusCode)) throw err
+            } catch (err: SseHttpStatusException) {
+                if (!isRetryableHttpStatus(err.statusCode)) throw err
             } catch (err: javax.net.ssl.SSLException) {
                 throw err
             } catch (_: java.io.IOException) {
