@@ -140,6 +140,15 @@ class ConnectionOfflineStore private constructor(
         }
     }
 
+    internal fun resetTable(tableName: String) {
+        synchronized(lock) {
+            check(!closed)
+            writeTable(tableName, emptyMap())
+            tables[tableName] = HashMap()
+            loadedTables.add(tableName)
+        }
+    }
+
     fun rowKeys(tableName: String): List<String> = synchronized(lock) {
         ensureLoaded(tableName)
         return tables[tableName]?.keys?.sorted()?.toList() ?: emptyList()

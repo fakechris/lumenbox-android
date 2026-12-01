@@ -56,6 +56,33 @@ class PersonalPairingAndShellTest {
     private val b64Decoder = Base64.getUrlDecoder()
 
     @Test
+    fun `cold startup discards corrupted host status without removing the installation`() {
+        val root = Files.createTempDirectory("lumenbox-corrupt-host-status").toFile()
+        try {
+            for (damage in listOf("frame", "tag", "json")) {
+                val dir = File(root, damage)
+                val vault = InMemoryKeyStoreVault()
+                val store = InstallationStore(vault, dir)
+                val id = PersonalMacSessionCoordinator.PERSONAL_INSTALLATION_ID
+                store.addConnection(InstallationConnection(id, "conn_mac", InstallationConnection.Kind.PERSONAL_MAC, "Mac", "wss://relay.example.com"))
+                store.openOfflineStore(id).putText("hostStatus", "latest", if (damage == "json") "not JSON" else """{"sleeping":false,"lastSeenAt":"2026-11-26T00:00:00Z"}""")
+                val table = File(dir, "$id/hostStatus.bin")
+                when (damage) {
+                    "frame" -> table.writeBytes(table.readBytes().copyOf(7))
+                    "tag" -> table.writeBytes(table.readBytes().apply { this[lastIndex] = (last().toInt() xor 1).toByte() })
+                }
+                val reloaded = InstallationStore(vault, dir)
+                val coordinator = PersonalMacSessionCoordinator(reloaded, WebSocketRelayConnector(), vault, File(dir, "locks"))
+                assertTrue(coordinator.state.value is PersonalMacSessionState.Disconnected, damage)
+                assertTrue(reloaded.hasPersonalInstallation(), damage)
+                assertTrue(reloaded.openOfflineStore(id).rowKeys("hostStatus").isEmpty(), damage)
+            }
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
     fun `PairingQrDecoder decodes padded CameraX Y-plane QR and rejects query leaks and expired codes`() {
         val hostKp = X25519Keypair.generate()
         val pairSecret = ByteArray(32) { (0x10 + it).toByte() }

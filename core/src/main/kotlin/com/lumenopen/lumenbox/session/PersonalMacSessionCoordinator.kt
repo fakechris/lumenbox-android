@@ -17,8 +17,10 @@ import com.lumenopen.lumenbox.relay.VirtualHttpRequest
 import com.lumenopen.lumenbox.relay.WebSocketRelayConnector
 import com.lumenopen.lumenbox.relay.X25519Keypair
 import com.lumenopen.lumenbox.storage.InstallationConnection
+import com.lumenopen.lumenbox.storage.ConnectionOfflineStore
 import com.lumenopen.lumenbox.storage.InstallationPresence
 import com.lumenopen.lumenbox.storage.InstallationStore
+import com.lumenopen.lumenbox.storage.OfflineCacheCorruptedException
 import com.lumenopen.lumenbox.storage.PersonalInstallationAlreadyExistsException
 import com.lumenopen.lumenbox.storage.KeyStoreVault
 import com.lumenopen.lumenbox.storage.PersonalMacPairingMetadata
@@ -39,9 +41,11 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import java.io.File
+import java.io.EOFException
 import java.nio.charset.StandardCharsets
 import java.time.Instant
 import java.util.Base64
+import java.util.logging.Logger
 
 @Serializable
 data class PairedDeviceSummary(
@@ -156,7 +160,7 @@ class PersonalMacSessionCoordinator(
             return
         }
         val offline = runCatching { store.openOfflineStore(personal.id) }.getOrNull()
-        val hostStatus = offline?.getJson(HOST_STATUS_TABLE, HOST_STATUS_ROW, PersistedHostStatus.serializer())
+        val hostStatus = offline?.let { readHostStatus(it) }
         _state.value = when {
             hostStatus != null && hostStatus.sleeping -> {
                 store.updatePresence(personal.id, InstallationPresence.HostSleeping(hostStatus.lastSeenAt, hostStatus.reason))
@@ -184,6 +188,20 @@ class PersonalMacSessionCoordinator(
                     lastSeenAt = hostStatus?.lastSeenAt,
                 )
             }
+        }
+    }
+
+    private fun readHostStatus(offline: ConnectionOfflineStore): PersistedHostStatus? {
+        try {
+            return offline.getJson(HOST_STATUS_TABLE, HOST_STATUS_ROW, PersistedHostStatus.serializer())
+        } catch (err: Exception) {
+            when (err) {
+                is OfflineCacheCorruptedException, is EOFException -> runCatching { offline.resetTable(HOST_STATUS_TABLE) }
+                is IllegalArgumentException -> runCatching { offline.deleteRow(HOST_STATUS_TABLE, HOST_STATUS_ROW) }
+                else -> throw err
+            }
+            Logger.getLogger(PersonalMacSessionCoordinator::class.java.name).warning("Invalid cached Mac status; ignoring it")
+            return null
         }
     }
 
@@ -279,7 +297,7 @@ class PersonalMacSessionCoordinator(
             ?: throw IllegalStateException("Missing device static X25519 key in vault")
 
         val offline = store.openOfflineStore(personal.id)
-        val previousLastSeen = offline.getJson(HOST_STATUS_TABLE, HOST_STATUS_ROW, PersistedHostStatus.serializer())?.lastSeenAt
+        val previousLastSeen = readHostStatus(offline)?.lastSeenAt
         _state.value = PersonalMacSessionState.Connecting(personal.id, personal.displayName, previousLastSeen)
 
         closeActiveSession()
@@ -322,7 +340,7 @@ class PersonalMacSessionCoordinator(
         } catch (err: Throwable) {
             val code = (err as? NoiseRelayException)?.code ?: "connect_failed"
             // Preserve HostSleeping banner if the Mac was known to have suspended and is still asleep!
-            val status = offline.getJson(HOST_STATUS_TABLE, HOST_STATUS_ROW, PersistedHostStatus.serializer())
+            val status = readHostStatus(offline)
             if (status != null && status.sleeping && (code == "host_offline" || code == "relay_closed" || code == "ws_connect_failed")) {
                 store.updatePresence(personal.id, InstallationPresence.HostSleeping(status.lastSeenAt, status.reason))
                 _state.value = PersonalMacSessionState.HostSleeping(
