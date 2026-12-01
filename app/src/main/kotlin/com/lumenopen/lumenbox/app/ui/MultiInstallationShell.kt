@@ -863,9 +863,10 @@ private fun OrganisationInstallationPane(
 
     LaunchedEffect(connectionId) {
         runCatching {
-            conversationCoordinator.collectGlobalEventsStream {
-                inboxItems = inboxCoordinator.readCachedItems()
-            }
+            conversationCoordinator.collectOrganisationGlobalEventsStreamWithRecovery(
+                onDurableEvent = { inboxItems = inboxCoordinator.readCachedItems() },
+                onDurableCatchUp = { inboxItems = inboxCoordinator.readCachedItems() },
+            )
         }.onFailure { err ->
             if (err is ApiEnvelopeException && err.envelope.isAccessRemoved) {
                 onAccessRemoved(projection.displayName)
@@ -930,6 +931,7 @@ private fun OrganisationInstallationPane(
                         isOnline = isHostReachable,
                         coordinator = conversationCoordinator,
                         lightManagementCoordinator = lightManagementCoordinator,
+                        enableOrganisationStreamRecovery = true,
                         selectedConversationId = selectedConversationId,
                         onSelectConversationId = { selectedConversationId = it },
                         onOpenDeliverableId = { delivId ->

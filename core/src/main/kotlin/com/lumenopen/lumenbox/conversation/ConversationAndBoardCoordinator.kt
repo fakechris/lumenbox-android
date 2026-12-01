@@ -29,6 +29,8 @@ import com.lumenopen.lumenbox.storage.InstallationStore
 import com.lumenopen.lumenbox.storage.OutboundActionDraft
 import com.lumenopen.lumenbox.transport.ApiTransport
 import com.lumenopen.lumenbox.transport.TransportRequest
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -133,10 +135,24 @@ class ConversationAndBoardCoordinator(
         private const val STAGED_BUNDLES_TABLE = "stagedPromptBundles"
         private const val STAGED_BLOBS_TABLE = "stagedUploadBlobs"
         private const val MAX_CHANGES_PAGES_PER_SYNC = 32
+        private const val STREAM_RECONNECT_BASE_DELAY_MILLIS = 1_000L
+        private const val STREAM_RECONNECT_MAX_DELAY_MILLIS = 30_000L
+        private const val STREAM_RECONNECT_MAX_EXPONENT = 5
 
         /** Past this many changed things of one kind in one page, the list is read again instead of each thing. */
         private const val MAX_FETCHED_PER_KIND = 25
         private const val INBOX_PAGE = 100
+
+        private fun streamReconnectDelayMillis(attempt: Int): Long {
+            var delayMillis = STREAM_RECONNECT_BASE_DELAY_MILLIS
+            repeat(attempt.coerceAtMost(STREAM_RECONNECT_MAX_EXPONENT)) {
+                delayMillis = (delayMillis * 2).coerceAtMost(STREAM_RECONNECT_MAX_DELAY_MILLIS)
+            }
+            return delayMillis
+        }
+
+        private fun isRetryableHttpStatus(statusCode: Int): Boolean =
+            statusCode == 408 || statusCode == 429 || statusCode in 500..599
 
         internal fun migrateLegacyPendingMessages(
             offline: ConnectionOfflineStore,
@@ -446,6 +462,39 @@ class ConversationAndBoardCoordinator(
         }
     }
 
+    suspend fun collectOrganisationGlobalEventsStreamWithRecovery(
+        onDurableEvent: (SseFrame) -> Unit = {},
+        onDurableCatchUp: () -> Unit = {},
+    ) {
+        var retryAttempt = 0
+        var catchUpBeforeReconnect = false
+        while (true) {
+            var receivedFrame = false
+            try {
+                if (catchUpBeforeReconnect) {
+                    syncDurableChanges()
+                    onDurableCatchUp()
+                }
+                collectGlobalEventsStream { frame ->
+                    receivedFrame = true
+                    onDurableEvent(frame)
+                }
+            } catch (err: CancellationException) {
+                throw err
+            } catch (err: ApiEnvelopeException) {
+                if (err.envelope.isAccessRemoved || !isRetryableHttpStatus(err.statusCode)) throw err
+            } catch (err: javax.net.ssl.SSLException) {
+                throw err
+            } catch (_: java.io.IOException) {
+                Unit
+            }
+            catchUpBeforeReconnect = true
+            if (receivedFrame) retryAttempt = 0
+            delay(streamReconnectDelayMillis(retryAttempt))
+            retryAttempt = (retryAttempt + 1).coerceAtMost(STREAM_RECONNECT_MAX_EXPONENT)
+        }
+    }
+
     private suspend fun handleGlobalEvent(offline: ConnectionOfflineStore, transport: ApiTransport, frame: SseFrame) {
         when (frame.event) {
             "change" -> {
@@ -497,6 +546,41 @@ class ConversationAndBoardCoordinator(
             // The screen closed with a finished turn still showing: the record has its words now.
             val current = _liveTurns.value[conversationId]
             if (current != null && !current.isRunning) clearLiveTurn(conversationId)
+        }
+    }
+
+    suspend fun collectOrganisationConversationStreamWithRecovery(
+        conversationId: String,
+        onDraftUpdated: (LiveTurnDraft?) -> Unit = {},
+    ) {
+        var retryAttempt = 0
+        var catchUpBeforeReconnect = false
+        while (true) {
+            var receivedFrame = false
+            try {
+                if (catchUpBeforeReconnect) {
+                    refreshConversationMessages(conversationId, requireConnection = true)
+                    onDraftUpdated(_liveTurns.value[conversationId])
+                }
+                collectConversationStream(conversationId) { draft ->
+                    receivedFrame = true
+                    onDraftUpdated(draft)
+                }
+            } catch (err: CancellationException) {
+                throw err
+            } catch (err: ConversationNotFoundException) {
+                throw err
+            } catch (err: ApiEnvelopeException) {
+                if (err.envelope.isAccessRemoved || !isRetryableHttpStatus(err.statusCode)) throw err
+            } catch (err: javax.net.ssl.SSLException) {
+                throw err
+            } catch (_: java.io.IOException) {
+                Unit
+            }
+            catchUpBeforeReconnect = true
+            if (receivedFrame) retryAttempt = 0
+            delay(streamReconnectDelayMillis(retryAttempt))
+            retryAttempt = (retryAttempt + 1).coerceAtMost(STREAM_RECONNECT_MAX_EXPONENT)
         }
     }
 
