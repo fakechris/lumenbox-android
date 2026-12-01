@@ -320,8 +320,8 @@ class LightManagementCoordinator(
         val offline = store.openOfflineStore(connectionId)
         val record = offline.getJson(PENDING_CREATE_CONV_TABLE, key, PendingCreateConversationRecord.serializer())
             ?: return@withLock
-        clearLegacyPlaceholder(offline, record)
         offline.deleteRow(PENDING_CREATE_CONV_TABLE, key)
+        clearLegacyPlaceholder(offline, record)
     }
 
     suspend fun retryUndeliveredConversation(key: String): ConversationSummary? = mutex.withLock {
@@ -497,11 +497,12 @@ class LightManagementCoordinator(
             clearLegacyPlaceholder(offline, rec)
             if (!canCreateConversation()) continue
             val res = try {
-                deliverPendingConversationRecord(offline, rec) ?: break
+                deliverPendingConversationRecord(offline, rec)
             } catch (_: ConversationCreationUnavailable) {
                 break
             }
-            created.add(res)
+            if (res != null) created.add(res)
+            else if (offline.containsRow(PENDING_CREATE_CONV_TABLE, key)) break
         }
         created
     }
@@ -525,6 +526,7 @@ class LightManagementCoordinator(
         ).toByteArray(StandardCharsets.UTF_8)
 
         val res = try {
+            if (!offline.containsRow(PENDING_CREATE_CONV_TABLE, record.clientConversationKey)) return null
             transport.send(
                 TransportRequest(
                     method = "POST",

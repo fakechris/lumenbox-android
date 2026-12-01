@@ -122,6 +122,18 @@ class ConnectionOfflineStore private constructor(
     fun <T> putJson(tableName: String, primaryKey: String, serializer: KSerializer<T>, value: T) =
         putText(tableName, primaryKey, json.encodeToString(serializer, value))
 
+    internal fun <T> putJsonIfPresent(tableName: String, primaryKey: String, serializer: KSerializer<T>, value: T): Boolean =
+        synchronized(lock) {
+            if (!containsRow(tableName, primaryKey)) return@synchronized false
+            putJson(tableName, primaryKey, serializer, value)
+            true
+        }
+
+    internal fun containsRow(tableName: String, primaryKey: String): Boolean = synchronized(lock) {
+        ensureLoaded(tableName)
+        tables[tableName]?.containsKey(primaryKey) == true
+    }
+
     fun <T> getJson(tableName: String, primaryKey: String, serializer: KSerializer<T>): T? {
         val text = getText(tableName, primaryKey) ?: return null
         return json.decodeFromString(serializer, text)

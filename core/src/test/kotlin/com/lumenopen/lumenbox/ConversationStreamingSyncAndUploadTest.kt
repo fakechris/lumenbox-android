@@ -677,6 +677,38 @@ class ConversationStreamingSyncAndUploadTest {
     }
 
     @Test
+    fun `deleting a prompt during background upload prevents its send and does not restore it`() = runTest {
+        val directory = Files.createTempDirectory("lumenbox-delete-draft").toFile()
+        try {
+            val store = InstallationStore(InMemoryKeyStoreVault(), directory)
+            store.addConnection(connection("org", InstallationConnection.Kind.ORGANISATION, "https://example.org"))
+            val foreground = ConversationAndBoardCoordinator("org", store, { null })
+            foreground.sendMessageWithAttachments(
+                conversationId = "conv",
+                text = "Discard me",
+                attachments = listOf(LocalUploadAttachment("local", "image.png", "image/png", AttachmentMediaKind.IMAGE, byteArrayOf(1))),
+                explicitClientMessageId = "draft",
+            )
+            val requests = mutableListOf<String>()
+            val background = ConversationAndBoardCoordinator("org", store, {
+                ApiTransport { request ->
+                    requests += request.path
+                    foreground.deleteUndeliveredMessage("conv", "draft")
+                    ok(Upload.serializer(), Upload(id = "remote", conversationId = "conv", name = "image.png",
+                        mimeType = "image/png", kind = "image", sizeBytes = 1, expiresAt = at(100)))
+                }
+            })
+
+            assertEquals(0, background.flushPendingConversationsQueue())
+            assertTrue(requests.single().startsWith("/api/v1/uploads?"))
+            assertEquals(0, foreground.pendingPromptCount())
+            assertTrue(foreground.readCachedMessages("conv").isEmpty())
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
     fun `sent acknowledgement and transcript merge in either order`() = runTest {
         val tmpDir = Files.createTempDirectory("lumenbox-sent-message").toFile()
         try {

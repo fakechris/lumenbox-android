@@ -36,13 +36,9 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val vault = AndroidKeyStoreVault(applicationContext)
-        val rootDir = File(applicationContext.noBackupFilesDir, "installations")
         val lockDir = File(applicationContext.noBackupFilesDir, "locks")
 
-        installationStore = InstallationStore(
-            vault = vault,
-            rootDirectory = rootDir,
-        )
+        installationStore = AppInstallationStore.get(applicationContext)
         val connector = WebSocketRelayConnector(
             lanDiscovery = NsdLanDiscoveryProvider(applicationContext),
         )

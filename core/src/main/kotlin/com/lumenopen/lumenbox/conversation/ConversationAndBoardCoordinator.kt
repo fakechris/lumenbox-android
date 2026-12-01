@@ -158,11 +158,11 @@ class ConversationAndBoardCoordinator(
         val bundle = offline.getJson(STAGED_BUNDLES_TABLE, clientMessageId, StagedPromptBundle.serializer())
             ?: return@withLock
         if (bundle.conversationId != conversationId) return@withLock
+        offline.deleteRow(STAGED_BUNDLES_TABLE, clientMessageId)
         offline.putJson(
             MESSAGES_TABLE, conversationId, ListSerializer(CommittedMessage.serializer()),
             readCachedMessages(conversationId).filterNot { it.pendingSend && it.clientMessageId == clientMessageId },
         )
-        offline.deleteRow(STAGED_BUNDLES_TABLE, clientMessageId)
         bundle.uploads.forEach { offline.deleteRow(STAGED_BLOBS_TABLE, "${clientMessageId}_${it.localId}") }
     }
 
@@ -647,8 +647,10 @@ class ConversationAndBoardCoordinator(
             .mapNotNull { key -> offline.getJson(STAGED_BUNDLES_TABLE, key, StagedPromptBundle.serializer()) }
             .sortedBy { it.createdAt }
 
-        for (initialBundle in bundles) {
-            var currentBundle = initialBundle
+        bundleLoop@ for (initialBundle in bundles) {
+            val key = initialBundle.clientMessageId
+            var currentBundle = offline.getJson(STAGED_BUNDLES_TABLE, key, StagedPromptBundle.serializer())
+                ?: continue
             var uploadFailed = false
 
             // Step A: Upload any attachment that does not yet have an uploadedAttachmentId
@@ -658,7 +660,8 @@ class ConversationAndBoardCoordinator(
                 if (spec.uploadedAttachmentId != null) continue
                 val blobKey = "${currentBundle.clientMessageId}_${spec.localId}"
                 val bytes = offline.get(STAGED_BLOBS_TABLE, blobKey)
-                    ?: throw IllegalStateException("Staged attachment bytes missing for ${spec.fileName}")
+                if (!offline.containsRow(STAGED_BUNDLES_TABLE, key)) continue@bundleLoop
+                checkNotNull(bytes) { "Staged attachment bytes missing for ${spec.fileName}" }
 
                 // `POST /uploads?conversationId=…&name=…`: the body is the file's bytes, `Content-Type` its type.
                 val uploadRes = try {
@@ -692,7 +695,9 @@ class ConversationAndBoardCoordinator(
                 updatedSpecs[idx] = spec.copy(uploadedAttachmentId = upload.id)
                 currentBundle = currentBundle.copy(uploads = updatedSpecs)
                 // Persist progress immediately so a drop on attachment #2 never re-uploads attachment #1!
-                offline.putJson(STAGED_BUNDLES_TABLE, currentBundle.clientMessageId, StagedPromptBundle.serializer(), currentBundle)
+                if (!offline.putJsonIfPresent(STAGED_BUNDLES_TABLE, key, StagedPromptBundle.serializer(), currentBundle)) {
+                    continue@bundleLoop
+                }
                 offline.deleteRow(STAGED_BLOBS_TABLE, blobKey)
             }
 
@@ -706,6 +711,7 @@ class ConversationAndBoardCoordinator(
             ).toByteArray(StandardCharsets.UTF_8)
 
             val msgRes = try {
+                if (!offline.containsRow(STAGED_BUNDLES_TABLE, key)) continue
                 transport.send(
                     TransportRequest(
                         method = "POST",

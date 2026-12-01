@@ -178,7 +178,7 @@ class LumenBoxMessagingService : Service() {
 
     private suspend fun handleWakeIntent(intent: Intent) {
         val appCtx = applicationContext
-        val store = openInstallationStore(appCtx)
+        val store = AppInstallationStore.get(appCtx)
         val orgCoordinator = buildOrganisationCoordinator(appCtx, store)
         var transientPersonalCoordinator: PersonalMacSessionCoordinator? = null
 
@@ -218,7 +218,7 @@ class LumenBoxMessagingService : Service() {
         val channel = PushChannelKind.fromWire(channelRaw)
 
         val appCtx = applicationContext
-        val store = openInstallationStore(appCtx)
+        val store = AppInstallationStore.get(appCtx)
         val orgCoordinator = buildOrganisationCoordinator(appCtx, store)
         val gatewayClient = PushGatewayClient(store = store)
         val syncCoordinator = DevicePushSyncCoordinator(
@@ -288,12 +288,6 @@ class LumenBoxMessagingService : Service() {
             }
         }
         return out
-    }
-
-    private fun openInstallationStore(appCtx: Context): InstallationStore {
-        val vault = AndroidKeyStoreVault(appCtx)
-        val rootDir = File(appCtx.noBackupFilesDir, "installations")
-        return InstallationStore(vault = vault, rootDirectory = rootDir)
     }
 
     private fun buildOrganisationCoordinator(
