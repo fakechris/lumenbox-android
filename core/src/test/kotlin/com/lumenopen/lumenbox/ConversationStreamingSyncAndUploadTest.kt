@@ -664,6 +664,53 @@ class ConversationStreamingSyncAndUploadTest {
         }
     }
 
+    @Test
+    fun `sent acknowledgement and transcript merge in either order`() = runTest {
+        val tmpDir = Files.createTempDirectory("lumenbox-sent-message").toFile()
+        try {
+            for (transcriptFirst in listOf(false, true)) {
+                val connectionId = "org-sent-$transcriptFirst"
+                val store = InstallationStore(InMemoryKeyStoreVault(), File(tmpDir, connectionId))
+                store.addConnection(connection(connectionId, InstallationConnection.Kind.ORGANISATION, "https://acme.lumenbox.example"))
+                val transcript = Message(
+                    id = "m_transcript", conversationId = "conv_1", kind = "person",
+                    at = at(2), text = "Hello", sentIds = listOf("v1_ack"),
+                )
+                val unrelated = transcript.copy(id = "m_other", at = at(1), sentIds = listOf("v1_other"))
+                lateinit var coordinator: ConversationAndBoardCoordinator
+                val transport = ApiTransport { req ->
+                    when (req.method) {
+                        "GET" -> ok(MessagePage.serializer(), MessagePage(items = listOf(unrelated, transcript)))
+                        "POST" -> {
+                            if (transcriptFirst) {
+                                val beforeAck = coordinator.refreshConversationMessages("conv_1")
+                                assertTrue(beforeAck.any { it.pendingSend })
+                                assertTrue(beforeAck.any { it.id == transcript.id })
+                            }
+                            ok(
+                                MessageSent.serializer(),
+                                MessageSent(messageId = "v1_ack", clientMessageId = "cmsg_fixed", conversationId = "conv_1", acceptedAt = at(3)),
+                            )
+                        }
+                        else -> error("Unexpected request: ${req.method} ${req.path}")
+                    }
+                }
+                coordinator = ConversationAndBoardCoordinator(connectionId, store, transportProvider = { transport })
+
+                val sent = coordinator.sendMessageWithAttachments("conv_1", "Hello", emptyList(), "cmsg_fixed")
+                assertEquals(if (transcriptFirst) transcript.id else "v1_ack", sent.id)
+                val merged = if (transcriptFirst) coordinator.readCachedMessages("conv_1") else coordinator.refreshConversationMessages("conv_1")
+                assertEquals(listOf(unrelated.id, transcript.id), merged.map { it.id })
+                assertEquals(listOf("v1_ack"), merged.last().sentIds)
+                assertEquals("cmsg_fixed", merged.last().clientMessageId)
+                assertFalse(merged.last().pendingSend)
+                assertEquals(merged, coordinator.refreshConversationMessages("conv_1"))
+            }
+        } finally {
+            tmpDir.deleteRecursively()
+        }
+    }
+
     // ---- 4. Board and deliverables ----
 
     @Test
