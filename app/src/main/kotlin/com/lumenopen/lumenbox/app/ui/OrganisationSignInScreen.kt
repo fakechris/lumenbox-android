@@ -43,11 +43,11 @@ fun OrganisationSignInScreen(
     state: OrganisationOnboardingState,
     coordinator: OrganisationSessionCoordinator,
     onClose: () -> Unit,
-    showOrganisationOfferNotice: Boolean = false,
+    initialServerUrl: String? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var serverUrlInput by remember { mutableStateOf("") }
+    var serverUrlInput by remember { mutableStateOf(initialServerUrl.orEmpty()) }
     var launchError by remember { mutableStateOf<String?>(null) }
 
     val isBusy = state is OrganisationOnboardingState.Discovering ||
@@ -74,8 +74,8 @@ fun OrganisationSignInScreen(
             style = MaterialTheme.typography.bodyMedium,
         )
 
-        if (showOrganisationOfferNotice) {
-            Text("此组织配对码暂不支持直接登录。请在下方输入组织服务器地址，继续企业登录。")
+        if (initialServerUrl != null) {
+            Text("此组织配对码暂不支持直接登录。请确认下方的组织服务器地址，继续企业登录。")
         }
 
         OutlinedTextField(

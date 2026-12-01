@@ -64,7 +64,7 @@ fun CameraQrPairingScreen(
     isBusy: Boolean,
     externalError: String?,
     onPairRequested: (qrUri: String, macDisplayName: String, deviceName: String) -> Unit,
-    onOrganisationOffer: () -> Unit,
+    onOrganisationOffer: (String) -> Unit,
     onCancel: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -115,7 +115,7 @@ fun CameraQrPairingScreen(
                     scanError = null
                     confirmation = outcome
                 }
-                QrScanOutcome.OrganisationOffer -> onOrganisationOffer()
+                is QrScanOutcome.OrganisationOffer -> onOrganisationOffer(outcome.serverUrl)
                 is QrScanOutcome.RejectedOffer -> {
                     scanGate.release()
                     scanError = scanErrorMessage(outcome.code)
@@ -234,7 +234,7 @@ fun CameraQrPairingScreen(
                         is QrScanOutcome.RejectedOffer -> {
                             scanError = scanErrorMessage(outcome.code)
                         }
-                        QrScanOutcome.OrganisationOffer -> onOrganisationOffer()
+                        is QrScanOutcome.OrganisationOffer -> onOrganisationOffer(outcome.serverUrl)
                         is QrScanOutcome.IgnoredNonLumenBox, QrScanOutcome.NoQrFound -> Unit
                     }
                 },
@@ -276,7 +276,7 @@ fun CameraQrPairingScreen(
                         is QrScanOutcome.RejectedOffer -> {
                             scanError = scanErrorMessage(outcome.code)
                         }
-                        QrScanOutcome.OrganisationOffer -> onOrganisationOffer()
+                        is QrScanOutcome.OrganisationOffer -> onOrganisationOffer(outcome.serverUrl)
                         else -> {
                             scanError = scanErrorMessage("")
                         }
@@ -325,7 +325,7 @@ private fun CameraPreviewBox(
                                     height = imageProxy.height,
                                     rowStride = plane.rowStride,
                                 )
-                                if (outcome is QrScanOutcome.ValidOffer || outcome is QrScanOutcome.RejectedOffer || outcome == QrScanOutcome.OrganisationOffer) {
+                                if (outcome is QrScanOutcome.ValidOffer || outcome is QrScanOutcome.RejectedOffer || outcome is QrScanOutcome.OrganisationOffer) {
                                     mainExecutor.execute { onQrOutcome(outcome) }
                                 }
                             }

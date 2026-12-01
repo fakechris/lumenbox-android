@@ -38,6 +38,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -75,6 +76,7 @@ import com.lumenopen.lumenbox.push.OpenDeepLinkTarget
 import com.lumenopen.lumenbox.relay.TransportPathMode
 import com.lumenopen.lumenbox.security.StepUpCancelledException
 import com.lumenopen.lumenbox.security.StepUpSecurityPolicy
+import com.lumenopen.lumenbox.session.OrganisationOnboardingState
 import com.lumenopen.lumenbox.session.OrganisationSessionCoordinator
 import com.lumenopen.lumenbox.session.PairedDeviceSummary
 import com.lumenopen.lumenbox.session.PersonalMacSessionCoordinator
@@ -136,9 +138,14 @@ fun MultiInstallationShell(
     var startPairingWithCamera by remember { mutableStateOf(false) }
     var pairingBusy by remember { mutableStateOf(false) }
     var pairingError by remember { mutableStateOf<String?>(null) }
-    var orgOfferNotice by remember { mutableStateOf(false) }
-    val openOrganisationOffer = {
-        orgOfferNotice = true
+    var orgOfferServer by remember { mutableStateOf<String?>(null) }
+    var orgOfferGeneration by remember { mutableIntStateOf(0) }
+    val openOrganisationOffer: (String) -> Unit = { serverUrl ->
+        if (orgOnboardingState !is OrganisationOnboardingState.ExchangingCode) {
+            organisationCoordinator.resetOnboarding()
+        }
+        orgOfferServer = serverUrl
+        orgOfferGeneration++
         activeModal = ActiveModal.ADD_ORGANISATION
     }
     var pairedDevices by remember { mutableStateOf<List<PairedDeviceSummary>>(emptyList()) }
@@ -215,8 +222,9 @@ fun MultiInstallationShell(
 
     LaunchedEffect(pendingDeepLinkPairUri) {
         if (!pendingDeepLinkPairUri.isNullOrBlank()) {
-            if (PairingQrDecoder.evaluateDecodedText(pendingDeepLinkPairUri) == QrScanOutcome.OrganisationOffer) {
-                openOrganisationOffer()
+            val outcome = PairingQrDecoder.evaluateDecodedText(pendingDeepLinkPairUri)
+            if (outcome is QrScanOutcome.OrganisationOffer) {
+                openOrganisationOffer(outcome.serverUrl)
             } else {
                 pairInitialUri = pendingDeepLinkPairUri
                 startPairingWithCamera = false
@@ -366,15 +374,17 @@ fun MultiInstallationShell(
                 }
 
                 ActiveModal.ADD_ORGANISATION -> {
-                    OrganisationSignInScreen(
-                        state = orgOnboardingState,
-                        coordinator = organisationCoordinator,
-                        onClose = {
-                            orgOfferNotice = false
-                            activeModal = ActiveModal.NONE
-                        },
-                        showOrganisationOfferNotice = orgOfferNotice,
-                    )
+                    key(orgOfferGeneration) {
+                        OrganisationSignInScreen(
+                            state = orgOnboardingState,
+                            coordinator = organisationCoordinator,
+                            onClose = {
+                                orgOfferServer = null
+                                activeModal = ActiveModal.NONE
+                            },
+                            initialServerUrl = orgOfferServer,
+                        )
+                    }
                 }
 
                 ActiveModal.NONE -> {

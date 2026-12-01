@@ -135,9 +135,12 @@ class PersonalPairingAndShellTest {
         assertTrue(decoded is QrScanOutcome.ValidOffer)
         val offer = (decoded as QrScanOutcome.ValidOffer).offer
         assertEquals("rt_cam_1", offer.routeId)
-        assertEquals(QrScanOutcome.OrganisationOffer, PairingQrDecoder.evaluateDecodedText(
-            "lumenbox://pair#server=https%3A%2F%2Forg.example&code=fixture-code",
+        assertEquals(QrScanOutcome.OrganisationOffer("https://org.example:8443"), PairingQrDecoder.evaluateDecodedText(
+            "lumenbox://pair#server=https%3A%2F%2Forg.example%3A8443&code=fixture-code",
         ))
+        assertTrue(PairingQrDecoder.evaluateDecodedText(
+             "lumenbox://pair#server=https%3A%2F%2Forg.example%3Fx%3Dunsafe&code=fixture-code",
+        ) is QrScanOutcome.RejectedOffer)
 
         // Same QR scanned after expiration is rejected with expired_pairing_offer
         val expired = PairingQrDecoder.decodeYPlane(
