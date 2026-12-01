@@ -12,11 +12,13 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -28,6 +30,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -60,7 +63,7 @@ import com.lumenopen.lumenbox.desktop.AgentDesktopSummary
 import kotlinx.coroutines.launch
 
 /**
- * Half-screen `ModalBottomSheet` for creating a single-Agent direct conversation or multi-`@Agent`
+ * Bottom sheet for creating a single-Agent direct conversation or multi-`@Agent`
  * collaborative room (`INV-2270`), with optional starter template quick-fill.
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -90,12 +93,17 @@ fun NewConversationRosterSheet(
     var customTitle by rememberSaveable { mutableStateOf("") }
     var initialPrompt by rememberSaveable { mutableStateOf("") }
 
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        modifier = Modifier.imePadding(),
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp)
-                .padding(bottom = 24.dp),
+                .weight(1f, fill = false)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Row(
@@ -296,37 +304,40 @@ fun NewConversationRosterSheet(
                 modifier = Modifier.fillMaxWidth(),
             )
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .padding(top = 12.dp, bottom = 24.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            OutlinedButton(
+                onClick = onDismiss,
+                modifier = Modifier.weight(1f),
             ) {
-                OutlinedButton(
-                    onClick = onDismiss,
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Text("取消")
-                }
-                Button(
-                    onClick = {
-                        val primaryAgent = agents.firstOrNull { it.id == selectedPrimaryId }
-                        val allIds = buildList {
-                            add(selectedPrimaryId.trim())
-                            if (multiAgentMode) addAll(extraParticipantIds)
-                        }.distinct()
-                        onCreateRequested(
-                            selectedPrimaryId.trim(),
-                            primaryAgent?.name,
-                            allIds,
-                            customTitle.trim().takeIf { it.isNotEmpty() },
-                            selectedTemplateId,
-                            initialPrompt.trim().takeIf { it.isNotEmpty() },
-                        )
-                    },
-                    enabled = selectedPrimaryId.isNotBlank() && !isSubmitting,
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Text(if (isHostReachable) "立即创建" else "离线创建并入队")
-                }
+                Text("取消")
+            }
+            Button(
+                onClick = {
+                    val primaryAgent = agents.firstOrNull { it.id == selectedPrimaryId }
+                    val allIds = buildList {
+                        add(selectedPrimaryId.trim())
+                        if (multiAgentMode) addAll(extraParticipantIds)
+                    }.distinct()
+                    onCreateRequested(
+                        selectedPrimaryId.trim(),
+                        primaryAgent?.name,
+                        allIds,
+                        customTitle.trim().takeIf { it.isNotEmpty() },
+                        selectedTemplateId,
+                        initialPrompt.trim().takeIf { it.isNotEmpty() },
+                    )
+                },
+                enabled = selectedPrimaryId.isNotBlank() && !isSubmitting,
+                modifier = Modifier.weight(1f),
+            ) {
+                Text(if (isHostReachable) "立即创建" else "离线创建并入队")
             }
         }
     }
