@@ -20,6 +20,8 @@ jobs:
         run: yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
       - name: Run Kotlin core unit tests, debug compile, and R8 release APK/AAB verification
         run: bash scripts/verify-release-build.sh
+      - name: Run Android lint
+        run: ./gradlew :app:lintDebug
 
   instrumented:
     # The crypto runs on Android's providers, not OpenJDK's: an algorithm name or a JDK API that
