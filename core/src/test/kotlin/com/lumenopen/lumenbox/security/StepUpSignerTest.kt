@@ -41,15 +41,15 @@ class StepUpSignerTest {
     fun `the signed text is the server's, line for line`() {
         // `stepUpText("dev_1", "ap-1", "allow:once")` in src/web/client-api/inbox.test.ts.
         val text = String(challenge().canonicalPayload(), StandardCharsets.UTF_8)
-        assertEquals("lumenbox-stepup/1\ndev_1\nap-1\nallow:once\n-", text)
+        assertEquals("lumenbox-step-up/1\ndev_1\nap-1\nallow:once\n-", text)
 
         // A saved secret binds the SHA-256 of its value (inbox.test.ts: stepUpText(device, "secret:…", "save", sha256(words))).
         val secret = challenge(itemId = "secret:GITHUB_TOKEN", decision = "save", detail = StepUpChallenge.wordsDigest("hello"))
-        assertEquals("lumenbox-stepup/1\ndev_1\nsecret:GITHUB_TOKEN\nsave\nLPJNul-wow4m6DsqxbninhsWHlwfp0JecwQzYpOLmCQ", String(secret.canonicalPayload(), StandardCharsets.UTF_8))
+        assertEquals("lumenbox-step-up/1\ndev_1\nsecret:GITHUB_TOKEN\nsave\nLPJNul-wow4m6DsqxbninhsWHlwfp0JecwQzYpOLmCQ", String(secret.canonicalPayload(), StandardCharsets.UTF_8))
 
         // An edited draft binds the words sent instead.
         val edit = challenge(itemId = "outbox:dr-1", decision = "edit", detail = StepUpChallenge.wordsDigest("Deploy v2.3 to production"))
-        assertEquals("lumenbox-stepup/1\ndev_1\noutbox:dr-1\nedit\nC2VLgEE3aUn7D-6lIJ6dUuTVxbVdOB9lRxske-EzJGM", String(edit.canonicalPayload(), StandardCharsets.UTF_8))
+        assertEquals("lumenbox-step-up/1\ndev_1\noutbox:dr-1\nedit\nC2VLgEE3aUn7D-6lIJ6dUuTVxbVdOB9lRxske-EzJGM", String(edit.canonicalPayload(), StandardCharsets.UTF_8))
 
         // `wordsDigest` is Node's `createHash("sha256").update(words, "utf8").digest("base64url")`: unpadded.
         assertEquals("HHybaMLisgr9MDSy17kyK67hMqUA2sJVqj8w4oUWMYw", StepUpChallenge.wordsDigest("sk-live-0000"))

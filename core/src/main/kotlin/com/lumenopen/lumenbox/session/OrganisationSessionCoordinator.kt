@@ -22,22 +22,46 @@ import com.lumenopen.lumenbox.storage.KeyStoreVault
 import com.lumenopen.lumenbox.transport.ApiTransport
 import com.lumenopen.lumenbox.transport.TransportRequest
 import com.lumenopen.lumenbox.transport.TransportResponse
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URI
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.util.UUID
+import javax.net.ssl.SSLException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+
+enum class OrganisationDiscoveryError { Address, Server, Providers, Certificate, Network, Other }
+
+internal fun organisationDiscoveryError(error: Throwable): OrganisationDiscoveryError = when (error) {
+    is OrganisationAuthException -> when (error.code) {
+        "invalid_origin", "https_required" -> OrganisationDiscoveryError.Address
+        "not_organisation_server" -> OrganisationDiscoveryError.Server
+        "no_oauth_providers" -> OrganisationDiscoveryError.Providers
+        else -> OrganisationDiscoveryError.Other
+    }
+    is SSLException -> OrganisationDiscoveryError.Certificate
+    is IOException -> OrganisationDiscoveryError.Network
+    is SerializationException -> OrganisationDiscoveryError.Server
+    is ApiEnvelopeException -> if (error.statusCode == 404 || error.statusCode == 405) {
+        OrganisationDiscoveryError.Server
+    } else {
+        OrganisationDiscoveryError.Other
+    }
+    else -> OrganisationDiscoveryError.Other
+}
 
 sealed interface OrganisationOnboardingState {
     data object Idle : OrganisationOnboardingState
@@ -60,6 +84,8 @@ sealed interface OrganisationOnboardingState {
     ) : OrganisationOnboardingState
 
     data class Failed(val errorMessage: String) : OrganisationOnboardingState
+    data class DiscoveryFailed(val error: OrganisationDiscoveryError) : OrganisationOnboardingState
+    data object LoginRequestExpired : OrganisationOnboardingState
 }
 
 /**
@@ -137,7 +163,6 @@ class OrganisationSessionCoordinator(
     }
 
     fun resetOnboarding() {
-        clearPendingPkce()
         _onboardingState.value = OrganisationOnboardingState.Idle
     }
 
@@ -147,13 +172,10 @@ class OrganisationSessionCoordinator(
             val discovery = oauthClient.discoverServer(serverUrl)
             _onboardingState.value = OrganisationOnboardingState.ProvidersReady(discovery)
             discovery.providers
-        } catch (err: ApiEnvelopeException) {
-            val msg = "服务器返回错误（${err.envelope.code}）：${err.envelope.error}"
-            _onboardingState.value = OrganisationOnboardingState.Failed(msg)
+        } catch (err: CancellationException) {
             throw err
-        } catch (err: Throwable) {
-            val msg = err.message ?: "无法连接到该企业服务器"
-            _onboardingState.value = OrganisationOnboardingState.Failed(msg)
+        } catch (err: Exception) {
+            _onboardingState.value = OrganisationOnboardingState.DiscoveryFailed(organisationDiscoveryError(err))
             throw err
         }
     }
@@ -193,8 +215,10 @@ class OrganisationSessionCoordinator(
         callbackUriString: String,
         deviceName: String = "Android Phone",
     ): OAuthExchangeOutcome {
-        val pending = loadPendingPkce()
-            ?: throw OrganisationAuthException("no_pending_pkce", "未找到进行中的企业登录请求，请重新发起登录。")
+        val pending = loadPendingPkce() ?: run {
+            _onboardingState.value = OrganisationOnboardingState.LoginRequestExpired
+            throw OrganisationAuthException("no_pending_pkce", "登录请求已失效，请重新开始。")
+        }
         _onboardingState.value = OrganisationOnboardingState.ExchangingCode(pending.organisationDisplayName)
 
         val idempotencyKey = vault.read(PENDING_OAUTH_NAMESPACE, PENDING_IDEMPOTENCY_KEY)
@@ -219,7 +243,10 @@ class OrganisationSessionCoordinator(
             )
         } catch (err: Throwable) {
             clearPendingPkce()
-            _onboardingState.value = OrganisationOnboardingState.Failed(err.message ?: "企业登录授权码兑换失败")
+            _onboardingState.value = when ((err as? OrganisationAuthException)?.code) {
+                "pkce_expired", "oauth_state_mismatch" -> OrganisationOnboardingState.LoginRequestExpired
+                else -> OrganisationOnboardingState.Failed(err.message ?: "企业登录授权码兑换失败")
+            }
             throw err
         }
 

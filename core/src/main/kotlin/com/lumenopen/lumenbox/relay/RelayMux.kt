@@ -172,6 +172,17 @@ class RelayMux(
     private val streams = HashMap<Long, ActiveStreamState>()
 
     val isClosed: Boolean get() = closed
+    private val closeListeners = mutableListOf<() -> Unit>()
+
+    internal fun onClosed(listener: () -> Unit) {
+        synchronized(stateLock) {
+            if (!closed) {
+                closeListeners.add(listener)
+                return
+            }
+        }
+        listener()
+    }
 
     private fun allocateStreamId(): Long = synchronized(stateLock) {
         val id = nextStreamId
@@ -837,10 +848,13 @@ class RelayMux(
         val pendingCalls: List<PendingHttpCall>
         val openStreams: List<Pair<ActiveStreamState, List<(StreamCloseOutcome) -> Unit>>>
         val creditWaiters = mutableListOf<CompletableDeferred<Unit>>()
+        val muxListeners: List<() -> Unit>
 
         synchronized(stateLock) {
             if (closed) return
             closed = true
+            muxListeners = closeListeners.toList()
+            closeListeners.clear()
             pendingCalls = pendingHttp.values.toList()
             pendingHttp.clear()
 
@@ -883,6 +897,7 @@ class RelayMux(
         }
         creditWaiters.forEach { it.complete(Unit) }
         scope.cancel()
+        muxListeners.forEach { runCatching(it) }
 
         // 2. Notify user listeners independently outside locks
         for ((st, listeners) in openStreams) {

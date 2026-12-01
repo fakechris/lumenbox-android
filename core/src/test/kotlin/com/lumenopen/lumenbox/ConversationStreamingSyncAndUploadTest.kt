@@ -1,5 +1,8 @@
 package com.lumenopen.lumenbox
 
+import com.lumenopen.lumenbox.conversation.ConversationLoad
+import com.lumenopen.lumenbox.conversation.ConversationNotFoundException
+
 import com.lumenopen.lumenbox.contract.LumenBoxJson
 import com.lumenopen.lumenbox.contract.OpenEnum
 import com.lumenopen.lumenbox.conversation.AttachmentMediaKind
@@ -128,6 +131,40 @@ class ConversationStreamingSyncAndUploadTest {
         ChangeRecord(seq = seq, at = at(seq), type = type, id = id, op = op, conversationId = conversationId, workId = workId)
 
     // ---- 1. A conversation's live stream ----
+
+    @Test
+    fun `only a successful empty load shows a conversation empty state`() {
+        assertFalse(ConversationLoad.Loading.showsEmpty(0))
+        assertFalse(ConversationLoad.Failed.showsEmpty(0))
+        assertFalse(ConversationLoad.Offline.showsEmpty(0))
+        assertFalse(ConversationLoad.StreamDisconnected.showsEmpty(0))
+        assertFalse(ConversationLoad.Missing.showsEmpty(0))
+        assertTrue(ConversationLoad.Loaded.showsEmpty(0))
+        assertFalse(ConversationLoad.Loaded.showsEmpty(1))
+    }
+
+    @Test
+    fun `opening a missing conversation is distinct from an empty message page`() = runTest {
+        val directory = Files.createTempDirectory("lumenbox-missing-conversation").toFile()
+        try {
+            val store = InstallationStore(InMemoryKeyStoreVault(), directory)
+            store.addConnection(connection("org", InstallationConnection.Kind.ORGANISATION, "https://example.org"))
+            val coordinator = ConversationAndBoardCoordinator("org", store, {
+                ApiTransport { request ->
+                    if (request.path.startsWith("/api/v1/conversations/missing/messages?")) {
+                        TransportResponse(404, emptyMap(), """{"code":"api-not-found","error":"no such thing","requestId":"r"}""".toByteArray())
+                    } else {
+                        ok(MessagePage.serializer(), MessagePage(items = emptyList()))
+                    }
+                }
+            })
+            val missing = runCatching { coordinator.refreshConversationMessages("missing", requireConnection = true) }
+            assertTrue(missing.exceptionOrNull() is ConversationNotFoundException)
+            assertTrue(coordinator.refreshConversationMessages("empty", requireConnection = true).isEmpty())
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
 
     @Test
     fun `a conversation's live stream shows steps and words as they come, and the record's words once the turn is over`() = runTest {
@@ -661,6 +698,70 @@ class ConversationStreamingSyncAndUploadTest {
             assertEquals(0L, coordinator.currentDurableSeq(), "the answer names the message, not a position in the ledger")
         } finally {
             tmpDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `deleting a prompt during background upload prevents its send and does not restore it`() = runTest {
+        val directory = Files.createTempDirectory("lumenbox-delete-draft").toFile()
+        try {
+            val store = InstallationStore(InMemoryKeyStoreVault(), directory)
+            store.addConnection(connection("org", InstallationConnection.Kind.ORGANISATION, "https://example.org"))
+            val foreground = ConversationAndBoardCoordinator("org", store, { null })
+            foreground.sendMessageWithAttachments(
+                conversationId = "conv",
+                text = "Discard me",
+                attachments = listOf(LocalUploadAttachment("local", "image.png", "image/png", AttachmentMediaKind.IMAGE, byteArrayOf(1))),
+                explicitClientMessageId = "draft",
+            )
+            val requests = mutableListOf<String>()
+            val background = ConversationAndBoardCoordinator("org", store, {
+                ApiTransport { request ->
+                    requests += request.path
+                    foreground.deleteUndeliveredMessage("conv", "draft")
+                    ok(Upload.serializer(), Upload(id = "remote", conversationId = "conv", name = "image.png",
+                        mimeType = "image/png", kind = "image", sizeBytes = 1, expiresAt = at(100)))
+                }
+            })
+
+            assertEquals(0, background.flushPendingConversationsQueue())
+            assertTrue(requests.single().startsWith("/api/v1/uploads?"))
+            assertEquals(0, foreground.pendingPromptCount())
+            assertTrue(foreground.readCachedMessages("conv").isEmpty())
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `retrying a message skips other drafts and cannot send it from another conversation`() = runTest {
+        val directory = Files.createTempDirectory("lumenbox-retry-one").toFile()
+        try {
+            val store = InstallationStore(InMemoryKeyStoreVault(), directory)
+            store.addConnection(connection("org", InstallationConnection.Kind.ORGANISATION, "https://example.org"))
+            val sent = mutableListOf<String>()
+            var online = false
+            val coordinator = ConversationAndBoardCoordinator("org", store, {
+                if (!online) null else ApiTransport { request ->
+                    val message = json.decodeFromString(SendMessage.serializer(), String(request.body!!, StandardCharsets.UTF_8))
+                    sent += message.clientMessageId
+                    TransportResponse(if (message.clientMessageId == "b") 409 else 503)
+                }
+            })
+            for (id in listOf("a", "b")) {
+                coordinator.sendMessageWithAttachments("conv", id, emptyList(), explicitClientMessageId = id)
+            }
+            online = true
+
+            assertEquals(0, coordinator.retryUndeliveredMessage("other", "b"))
+            assertEquals(1, coordinator.retryUndeliveredMessage("conv", "b"))
+            assertEquals(listOf("b"), sent)
+            assertEquals("a", coordinator.readCachedMessages("conv").single { it.pendingSend }.clientMessageId)
+
+            assertEquals(0, coordinator.flushPendingConversationsQueue())
+            assertEquals(listOf("b", "a"), sent)
+        } finally {
+            directory.deleteRecursively()
         }
     }
 

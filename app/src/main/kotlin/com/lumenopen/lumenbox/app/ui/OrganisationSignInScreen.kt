@@ -26,7 +26,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import com.lumenopen.lumenbox.app.R
+import com.lumenopen.lumenbox.session.OrganisationDiscoveryError
 import com.lumenopen.lumenbox.session.OrganisationOnboardingState
 import com.lumenopen.lumenbox.session.OrganisationSessionCoordinator
 import kotlinx.coroutines.launch
@@ -40,10 +43,11 @@ fun OrganisationSignInScreen(
     state: OrganisationOnboardingState,
     coordinator: OrganisationSessionCoordinator,
     onClose: () -> Unit,
+    initialServerUrl: String? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var serverUrlInput by remember { mutableStateOf("") }
+    var serverUrlInput by remember { mutableStateOf(initialServerUrl.orEmpty()) }
     var launchError by remember { mutableStateOf<String?>(null) }
 
     val isBusy = state is OrganisationOnboardingState.Discovering ||
@@ -56,27 +60,23 @@ fun OrganisationSignInScreen(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text("连接企业组织服务器", style = MaterialTheme.typography.titleLarge)
-            OutlinedButton(
-                onClick = {
-                    coordinator.resetOnboarding()
-                    onClose()
-                },
-                enabled = !isBusy,
-            ) {
-                Text("返回")
-            }
-        }
+        OnboardingHeader(
+            title = "连接企业组织服务器",
+            onBack = {
+                coordinator.resetOnboarding()
+                onClose()
+            },
+            backEnabled = !isBusy,
+        )
 
         Text(
             "输入组织 LumenBox 服务器 HTTPS 地址（支持系统级企业自签 / MDM 根证书），使用钉钉或飞书单点登录获取硬件级轮换设备凭据。",
             style = MaterialTheme.typography.bodyMedium,
         )
+
+        if (initialServerUrl != null) {
+            Text("此组织配对码暂不支持直接登录。请确认下方的组织服务器地址，继续企业登录。")
+        }
 
         OutlinedTextField(
             value = serverUrlInput,
@@ -101,10 +101,24 @@ fun OrganisationSignInScreen(
             enabled = !isBusy && serverUrlInput.isNotBlank(),
             modifier = Modifier.fillMaxWidth(),
         ) {
-            Text("识别企业登录渠道 (/api/v1/meta)")
+            Text(stringResource(
+                if (state is OrganisationOnboardingState.DiscoveryFailed || state is OrganisationOnboardingState.Failed)
+                    R.string.organisation_discovery_retry else R.string.organisation_discovery_start
+            ))
         }
 
-        val errorText = launchError ?: (state as? OrganisationOnboardingState.Failed)?.errorMessage
+        val errorText = when (state) {
+            is OrganisationOnboardingState.DiscoveryFailed -> stringResource(when (state.error) {
+                OrganisationDiscoveryError.Address -> R.string.organisation_discovery_address
+                OrganisationDiscoveryError.Server -> R.string.organisation_discovery_server
+                OrganisationDiscoveryError.Providers -> R.string.organisation_discovery_providers
+                OrganisationDiscoveryError.Certificate -> R.string.organisation_discovery_certificate
+                OrganisationDiscoveryError.Network -> R.string.organisation_discovery_network
+                OrganisationDiscoveryError.Other -> R.string.organisation_discovery_other
+            })
+            OrganisationOnboardingState.LoginRequestExpired -> "登录请求已失效，请重新开始。"
+            else -> launchError ?: (state as? OrganisationOnboardingState.Failed)?.errorMessage
+        }
         if (!errorText.isNullOrBlank()) {
             Card(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
@@ -264,7 +278,15 @@ fun OrganisationSignInScreen(
                 }
             }
 
-            is OrganisationOnboardingState.Failed -> Unit
+            is OrganisationOnboardingState.Failed, is OrganisationOnboardingState.DiscoveryFailed -> Unit
+            OrganisationOnboardingState.LoginRequestExpired -> OutlinedButton(
+                onClick = {
+                    launchError = null
+                    coordinator.resetOnboarding()
+                },
+            ) {
+                Text("重新登录")
+            }
         }
     }
 }

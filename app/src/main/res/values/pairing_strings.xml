@@ -1,0 +1,26 @@
+<resources>
+    <string name="pairing_instructions">On your Mac, open LumenBox → Settings → My account → Phone → Connect a phone. Then scan the QR code or copy the pairing link.</string>
+    <string name="pairing_scan">Scan QR code</string>
+    <string name="pairing_paste">Paste link</string>
+    <string name="pairing_invalid">Copy a new pairing link from LumenBox on your Mac and try again.</string>
+    <string name="pairing_expired">This pairing code or link has expired. Generate a new one in LumenBox on your Mac.</string>
+    <string name="pairing_connect_mac">Connect a personal Mac</string>
+    <string name="pairing_connecting">Connecting to your Mac…</string>
+    <string name="pairing_back">Back</string>
+    <string name="pairing_mac_default">Personal Mac</string>
+    <string name="pairing_confirm">Confirm Mac connection</string>
+    <string name="pairing_fingerprint">%1$s\nPublic key fingerprint (SHA-256):\n%2$s</string>
+    <string name="pairing_connect">Connect</string>
+    <string name="pairing_cancel">Cancel</string>
+    <string name="pairing_mac_name">Mac display name</string>
+    <string name="pairing_phone_name">Phone name</string>
+    <string name="pairing_camera_needed">Allow camera access to scan the pairing QR code on your Mac.</string>
+    <string name="pairing_camera_allow">Allow camera access</string>
+    <string name="pairing_verify">Review pairing link</string>
+    <string name="pairing_already">Unpair your current Mac before connecting another one.</string>
+    <string name="pairing_failed">Could not connect to your Mac. Check that LumenBox is running on your Mac and try again with a new code.</string>
+    <string name="pairing_signed_out">No LumenBox installations connected</string>
+    <string name="pairing_organisation">Connect an organisation server</string>
+    <string name="pairing_add_organisation">+ Organisation</string>
+    <string name="pairing_add_installation">Add installation</string>
+</resources>

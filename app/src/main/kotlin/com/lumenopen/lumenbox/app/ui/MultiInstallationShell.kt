@@ -19,9 +19,12 @@ import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -35,6 +38,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -46,8 +50,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.lumenopen.lumenbox.app.security.ExplicitChallengeUiDialog
+import com.lumenopen.lumenbox.app.R
 import com.lumenopen.lumenbox.app.security.StepUpBiometricGateway
 import com.lumenopen.lumenbox.auth.OAuthExchangeOutcome
 import com.lumenopen.lumenbox.contract.ApiEnvelopeException
@@ -60,13 +68,15 @@ import com.lumenopen.lumenbox.desktop.DesktopBinaryStreamOpener
 import com.lumenopen.lumenbox.desktop.ReadOnlyDesktopSessionCoordinator
 import com.lumenopen.lumenbox.inbox.NeedsYouInboxCoordinator
 import com.lumenopen.lumenbox.inbox.StepUpChallengeAuthenticator
+import com.lumenopen.lumenbox.pairing.PairingQrDecoder
+import com.lumenopen.lumenbox.pairing.QrScanOutcome
 import com.lumenopen.lumenbox.push.DevicePushSyncCoordinator
 import com.lumenopen.lumenbox.push.LumenBoxDeepLinkRouter
 import com.lumenopen.lumenbox.push.OpenDeepLinkTarget
-import com.lumenopen.lumenbox.relay.NoiseRelayException
 import com.lumenopen.lumenbox.relay.TransportPathMode
 import com.lumenopen.lumenbox.security.StepUpCancelledException
 import com.lumenopen.lumenbox.security.StepUpSecurityPolicy
+import com.lumenopen.lumenbox.session.OrganisationOnboardingState
 import com.lumenopen.lumenbox.session.OrganisationSessionCoordinator
 import com.lumenopen.lumenbox.session.PairedDeviceSummary
 import com.lumenopen.lumenbox.session.PersonalMacSessionCoordinator
@@ -79,7 +89,11 @@ import com.lumenopen.lumenbox.storage.PersonalInstallationAlreadyExistsException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.launch
 
-private enum class ActiveModal { NONE, PAIR_PERSONAL_MAC, ADD_ORGANISATION }
+private sealed interface ActiveModal {
+    data object None : ActiveModal
+    data object PairPersonalMac : ActiveModal
+    class AddOrganisation(val offerServerUrl: String? = null) : ActiveModal
+}
 
 /**
  * Primary consumer-grade bottom navigation destinations (`INV-2271`):
@@ -123,10 +137,17 @@ fun MultiInstallationShell(
     val orgOnboardingState by organisationCoordinator.onboardingState.collectAsState()
     val scope = rememberCoroutineScope()
 
-    var activeModal by remember { mutableStateOf(ActiveModal.NONE) }
+    var activeModal by remember { mutableStateOf<ActiveModal>(ActiveModal.None) }
     var pairInitialUri by remember { mutableStateOf<String?>(null) }
+    var startPairingWithCamera by remember { mutableStateOf(false) }
     var pairingBusy by remember { mutableStateOf(false) }
     var pairingError by remember { mutableStateOf<String?>(null) }
+    val openOrganisationOffer: (String) -> Unit = { serverUrl ->
+        if (orgOnboardingState !is OrganisationOnboardingState.ExchangingCode) {
+            organisationCoordinator.resetOnboarding()
+        }
+        activeModal = ActiveModal.AddOrganisation(serverUrl)
+    }
     var pairedDevices by remember { mutableStateOf<List<PairedDeviceSummary>>(emptyList()) }
     var globalBannerMessage by remember { mutableStateOf<String?>(null) }
     var routedOpenTarget by remember { mutableStateOf<OpenDeepLinkTarget?>(null) }
@@ -156,12 +177,11 @@ fun MultiInstallationShell(
 
     val personalStepUpAuthenticator: StepUpChallengeAuthenticator? = remember(stepUpGateway, context) {
         stepUpGateway?.let { gw ->
-            StepUpChallengeAuthenticator { challenge, item ->
+            StepUpChallengeAuthenticator { challenge, _ ->
                 gw.signWithStepUp(
                     context = context,
-                    title = "高危操作验证",
-                    // An approval, a draft about to be sent, or a secret about to be saved.
-                    subtitle = item?.let { "${it.summary}：${it.detail}" } ?: challenge.decision,
+                    title = context.getString(R.string.step_up_prompt_title),
+                    subtitle = context.getString(R.string.step_up_prompt_subtitle),
                     challenge = challenge,
                     policy = StepUpSecurityPolicy.PERSONAL_DEFAULT,
                     explicitDialog = explicitChallengeDialog,
@@ -172,11 +192,11 @@ fun MultiInstallationShell(
 
     val organisationStepUpAuthenticator: StepUpChallengeAuthenticator? = remember(stepUpGateway, context) {
         stepUpGateway?.let { gw ->
-            StepUpChallengeAuthenticator { challenge, item ->
+            StepUpChallengeAuthenticator { challenge, _ ->
                 gw.signWithStepUp(
                     context = context,
-                    title = "高危操作验证",
-                    subtitle = item?.let { "${it.summary}：${it.detail}" } ?: challenge.decision,
+                    title = context.getString(R.string.step_up_prompt_title),
+                    subtitle = context.getString(R.string.step_up_prompt_subtitle),
                     challenge = challenge,
                     policy = StepUpSecurityPolicy.ORGANISATION_DEFAULT,
                     explicitDialog = explicitChallengeDialog,
@@ -201,9 +221,15 @@ fun MultiInstallationShell(
 
     LaunchedEffect(pendingDeepLinkPairUri) {
         if (!pendingDeepLinkPairUri.isNullOrBlank()) {
-            pairInitialUri = pendingDeepLinkPairUri
-            pairingError = null
-            activeModal = ActiveModal.PAIR_PERSONAL_MAC
+            val outcome = PairingQrDecoder.evaluateDecodedText(pendingDeepLinkPairUri)
+            if (outcome is QrScanOutcome.OrganisationOffer) {
+                openOrganisationOffer(outcome.serverUrl)
+            } else {
+                pairInitialUri = pendingDeepLinkPairUri
+                startPairingWithCamera = false
+                pairingError = null
+                activeModal = ActiveModal.PairPersonalMac
+            }
             onConsumeDeepLinkPairUri()
         }
     }
@@ -211,7 +237,7 @@ fun MultiInstallationShell(
     LaunchedEffect(pendingOAuthCallbackUri) {
         val callbackUri = pendingOAuthCallbackUri
         if (!callbackUri.isNullOrBlank()) {
-            activeModal = ActiveModal.ADD_ORGANISATION
+            if (activeModal !is ActiveModal.AddOrganisation) activeModal = ActiveModal.AddOrganisation()
             onConsumeOAuthCallbackUri()
             runCatching {
                 organisationCoordinator.handleOAuthCallback(
@@ -220,7 +246,7 @@ fun MultiInstallationShell(
                 )
             }.onSuccess { outcome ->
                 if (outcome is OAuthExchangeOutcome.Authenticated) {
-                    activeModal = ActiveModal.NONE
+                    activeModal = ActiveModal.None
                 }
             }
         }
@@ -229,7 +255,7 @@ fun MultiInstallationShell(
     LaunchedEffect(pendingOpenDeepLinkTarget, projections) {
         val openTarget = pendingOpenDeepLinkTarget ?: return@LaunchedEffect
         onConsumeOpenDeepLinkTarget()
-        activeModal = ActiveModal.NONE
+        activeModal = ActiveModal.None
         val matched = LumenBoxDeepLinkRouter.resolveTargetConnection(store, openTarget)
         if (matched != null) {
             store.selectActiveInstallation(matched.id)
@@ -249,31 +275,52 @@ fun MultiInstallationShell(
 
     Scaffold(
         topBar = {
-            if (!isImmersiveConversationOpen || activeModal != ActiveModal.NONE) {
+            if (!isImmersiveConversationOpen || activeModal != ActiveModal.None) {
                 TopAppBar(
                     title = { Text("LumenBox") },
                     actions = {
-                        if (activeModal == ActiveModal.NONE) {
-                            if (!hasPersonalMac) {
-                                OutlinedButton(
-                                    onClick = {
-                                        pairInitialUri = null
-                                        pairingError = null
-                                        activeModal = ActiveModal.PAIR_PERSONAL_MAC
-                                    },
-                                    modifier = Modifier.padding(end = 6.dp),
-                                ) {
-                                    Text("配对 Mac")
-                                }
+                        if (activeModal == ActiveModal.None && selectedProjection != null) {
+                            val openOrganisation = {
+                                organisationCoordinator.resetOnboarding()
+                                activeModal = ActiveModal.AddOrganisation()
                             }
-                            OutlinedButton(
-                                onClick = {
-                                    organisationCoordinator.resetOnboarding()
-                                    activeModal = ActiveModal.ADD_ORGANISATION
-                                },
-                                modifier = Modifier.padding(end = 8.dp),
-                            ) {
-                                Text("+ 组织")
+                            if (!hasPersonalMac) {
+                                var addMenuOpen by remember { mutableStateOf(false) }
+                                val addLabel = stringResource(R.string.pairing_add_installation)
+                                Box {
+                                    IconButton(
+                                        onClick = { addMenuOpen = true },
+                                        modifier = Modifier.semantics { contentDescription = addLabel },
+                                    ) {
+                                        Text("⋮", style = MaterialTheme.typography.titleLarge)
+                                    }
+                                    DropdownMenu(expanded = addMenuOpen, onDismissRequest = { addMenuOpen = false }) {
+                                        DropdownMenuItem(
+                                            text = { Text(stringResource(R.string.pairing_connect_mac)) },
+                                            onClick = {
+                                                addMenuOpen = false
+                                                pairInitialUri = null
+                                                startPairingWithCamera = false
+                                                pairingError = null
+                                                activeModal = ActiveModal.PairPersonalMac
+                                            },
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text(stringResource(R.string.pairing_add_organisation)) },
+                                            onClick = {
+                                                addMenuOpen = false
+                                                openOrganisation()
+                                            },
+                                        )
+                                    }
+                                }
+                            } else {
+                                OutlinedButton(
+                                    onClick = openOrganisation,
+                                    modifier = Modifier.padding(end = 8.dp),
+                                ) {
+                                    Text(stringResource(R.string.pairing_add_organisation))
+                                }
                             }
                         }
                     },
@@ -286,10 +333,11 @@ fun MultiInstallationShell(
                 .fillMaxSize()
                 .padding(innerPadding),
         ) {
-            when (activeModal) {
-                ActiveModal.PAIR_PERSONAL_MAC -> {
+            when (val modal = activeModal) {
+                ActiveModal.PairPersonalMac -> {
                     CameraQrPairingScreen(
                         initialPairingUri = pairInitialUri,
+                        startWithCamera = startPairingWithCamera,
                         isBusy = pairingBusy,
                         externalError = pairingError,
                         onPairRequested = { qrUri, macName, devName ->
@@ -302,36 +350,40 @@ fun MultiInstallationShell(
                                         displayName = macName,
                                         deviceName = devName,
                                     )
-                                    activeModal = ActiveModal.NONE
+                                    activeModal = ActiveModal.None
                                     pairInitialUri = null
                                 } catch (_: PersonalInstallationAlreadyExistsException) {
-                                    pairingError = "至多只能配对 1 台个人 Mac，请先解除当前个人 Mac 配对。"
-                                } catch (err: NoiseRelayException) {
-                                    pairingError = "配对失败（${err.code}）：${err.message}"
-                                } catch (err: Throwable) {
-                                    pairingError = "配对连接异常：${err.message}"
+                                    pairingError = context.getString(R.string.pairing_already)
+                                } catch (err: kotlinx.coroutines.CancellationException) {
+                                    throw err
+                                } catch (_: Exception) {
+                                    pairingError = context.getString(R.string.pairing_failed)
                                 } finally {
                                     pairingBusy = false
                                 }
                             }
                         },
                         onCancel = {
-                            activeModal = ActiveModal.NONE
+                            activeModal = ActiveModal.None
                             pairInitialUri = null
                             pairingError = null
                         },
+                        onOrganisationOffer = openOrganisationOffer,
                     )
                 }
 
-                ActiveModal.ADD_ORGANISATION -> {
-                    OrganisationSignInScreen(
-                        state = orgOnboardingState,
-                        coordinator = organisationCoordinator,
-                        onClose = { activeModal = ActiveModal.NONE },
-                    )
+                is ActiveModal.AddOrganisation -> {
+                    key(modal) {
+                        OrganisationSignInScreen(
+                            state = orgOnboardingState,
+                            coordinator = organisationCoordinator,
+                            onClose = { activeModal = ActiveModal.None },
+                            initialServerUrl = modal.offerServerUrl,
+                        )
+                    }
                 }
 
-                ActiveModal.NONE -> {
+                ActiveModal.None -> {
                     Column(modifier = Modifier.fillMaxSize()) {
                         globalBannerMessage?.let { notice ->
                             Card(
@@ -371,14 +423,15 @@ fun MultiInstallationShell(
 
                         if (selectedProjection == null) {
                             EmptyInstallationsPane(
-                                onStartPersonalPairing = {
+                                onStartPersonalPairing = { scan ->
                                     pairInitialUri = null
                                     pairingError = null
-                                    activeModal = ActiveModal.PAIR_PERSONAL_MAC
+                                    startPairingWithCamera = scan
+                                    activeModal = ActiveModal.PairPersonalMac
                                 },
                                 onStartOrganisationSignIn = {
                                     organisationCoordinator.resetOnboarding()
-                                    activeModal = ActiveModal.ADD_ORGANISATION
+                                    activeModal = ActiveModal.AddOrganisation()
                                 },
                             )
                         } else if (selectedProjection.kind == InstallationConnection.Kind.PERSONAL_MAC) {
@@ -388,6 +441,7 @@ fun MultiInstallationShell(
                                     store = store,
                                     transportProvider = { personalCoordinator.activeApiTransport() },
                                     stepUpAuthenticator = personalStepUpAuthenticator,
+                                    deviceIdProvider = { store.findById(selectedProjection.installationId)?.personalMetadata?.deviceId },
                                 )
                             }
                             val conversationCoordinator = remember(selectedProjection.installationId) {
@@ -423,6 +477,7 @@ fun MultiInstallationShell(
                             }
                             PersonalMacInstallationPane(
                                 installationId = selectedProjection.installationId,
+                                installationName = selectedProjection.displayName,
                                 store = store,
                                 state = personalState,
                                 inboxCoordinator = inboxCoordinator,
@@ -656,7 +711,7 @@ private fun WorkspaceBottomNavigationBar(
 
 @Composable
 private fun EmptyInstallationsPane(
-    onStartPersonalPairing: () -> Unit,
+    onStartPersonalPairing: (scan: Boolean) -> Unit,
     onStartOrganisationSignIn: () -> Unit,
 ) {
     Column(
@@ -666,24 +721,32 @@ private fun EmptyInstallationsPane(
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text("尚未连接任何 LumenBox 安装", style = MaterialTheme.typography.headlineSmall)
+        Text(stringResource(R.string.pairing_signed_out), style = MaterialTheme.typography.headlineSmall)
         Text(
-            "至多可配对 1 台个人 Mac（#fragment 零知识扫码），并可同时登录任意多个企业组织服务器，本地密钥与离线缓存严格隔离。",
+            stringResource(R.string.pairing_instructions),
             style = MaterialTheme.typography.bodyMedium,
             modifier = Modifier.padding(top = 8.dp, bottom = 20.dp),
         )
-        Button(
-            onClick = onStartPersonalPairing,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Text("扫描个人 Mac 配对二维码")
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(
+                onClick = { onStartPersonalPairing(true) },
+                modifier = Modifier.weight(1f),
+            ) {
+                Text(stringResource(R.string.pairing_scan))
+            }
+            OutlinedButton(
+                onClick = { onStartPersonalPairing(false) },
+                modifier = Modifier.weight(1f),
+            ) {
+                Text(stringResource(R.string.pairing_paste))
+            }
         }
         Spacer(modifier = Modifier.height(10.dp))
         OutlinedButton(
             onClick = onStartOrganisationSignIn,
             modifier = Modifier.fillMaxWidth(),
         ) {
-            Text("连接企业组织服务器（钉钉 / 飞书）")
+            Text(stringResource(R.string.pairing_organisation))
         }
     }
 }
@@ -873,6 +936,7 @@ private fun OrganisationInstallationPane(
                             activeDest = WorkspacePrimaryDestination.RUNTIME
                         },
                         onAccessRemoved = { onAccessRemoved(projection.displayName) },
+                        onReconnect = { scope.launch { refreshAll() } },
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
@@ -1059,6 +1123,7 @@ private fun OrganisationInstallationPane(
 @Composable
 private fun PersonalMacInstallationPane(
     installationId: String,
+    installationName: String,
     store: InstallationStore,
     state: PersonalMacSessionState,
     inboxCoordinator: NeedsYouInboxCoordinator,
@@ -1077,6 +1142,23 @@ private fun PersonalMacInstallationPane(
     onUnpairMac: () -> Unit,
 ) {
     val haptic = LocalHapticFeedback.current
+    var confirmUnpair by remember(installationId) { mutableStateOf(false) }
+    if (confirmUnpair) {
+        AlertDialog(
+            onDismissRequest = { confirmUnpair = false },
+            title = { Text("解除与 $installationName 的配对？") },
+            text = { Text("此操作会从本机删除该 Mac 的配对凭据、离线缓存和未同步操作。Mac 上的数据不会被删除。") },
+            confirmButton = {
+                Button(onClick = {
+                    confirmUnpair = false
+                    onUnpairMac()
+                }) { Text("解除配对") }
+            },
+            dismissButton = {
+                OutlinedButton(onClick = { confirmUnpair = false }) { Text("取消") }
+            },
+        )
+    }
     var activeDest by rememberSaveable(installationId) { mutableStateOf(WorkspacePrimaryDestination.CONVERSATIONS) }
     var runtimeSubMode by rememberSaveable(installationId) { mutableStateOf(RuntimeSubMode.DESKTOP) }
     var highlightedInboxId by remember(installationId) { mutableStateOf<String?>(null) }
@@ -1237,6 +1319,7 @@ private fun PersonalMacInstallationPane(
                         lightManagementCoordinator = lightManagementCoordinator,
                         selectedConversationId = selectedConversationId,
                         onSelectConversationId = { selectedConversationId = it },
+                        onReconnect = onReconnect,
                         onOpenDeliverableId = { delivId ->
                             selectedConversationId = null
                             requestedDeliverableId = delivId
@@ -1342,6 +1425,13 @@ private fun PersonalMacInstallationPane(
                             }
                         }
 
+                        OutlinedButton(
+                            onClick = { confirmUnpair = true },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text("解除本机与该个人 Mac 的配对并擦除本地缓存")
+                        }
+
                         PushPreferencesSectionCard(
                             connectionId = installationId,
                             isOnline = isOnline,
@@ -1384,13 +1474,6 @@ private fun PersonalMacInstallationPane(
                                             }
                                         }
                                     }
-                                }
-                                Spacer(modifier = Modifier.height(4.dp))
-                                OutlinedButton(
-                                    onClick = onUnpairMac,
-                                    modifier = Modifier.fillMaxWidth(),
-                                ) {
-                                    Text("解除本机与该个人 Mac 的配对并擦除本地缓存")
                                 }
                             }
                         }

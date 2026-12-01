@@ -11,9 +11,13 @@ import com.google.zxing.multi.qrcode.QRCodeMultiReader
 import com.google.zxing.qrcode.QRCodeReader
 import com.lumenopen.lumenbox.relay.NoiseRelayException
 import com.lumenopen.lumenbox.relay.ParsedPairingOffer
+import java.net.URI
+import java.net.URLDecoder
+import java.nio.charset.StandardCharsets
 
 sealed interface QrScanOutcome {
     data class ValidOffer(val rawUri: String, val offer: ParsedPairingOffer) : QrScanOutcome
+    data class OrganisationOffer(val serverUrl: String) : QrScanOutcome
     data class RejectedOffer(val code: String, val reason: String) : QrScanOutcome
     data class IgnoredNonLumenBox(val rawText: String) : QrScanOutcome
     data object NoQrFound : QrScanOutcome
@@ -51,6 +55,21 @@ object PairingQrDecoder {
             (lower.startsWith("http") && lower.contains("/pair") && lower.contains("hostpub="))
         if (!looksLikeLumenBoxPair && !lower.startsWith("lumenbox://")) {
             return QrScanOutcome.IgnoredNonLumenBox(trimmed)
+        }
+        val uri = runCatching { URI(trimmed) }.getOrNull()
+        if (uri?.scheme == "lumenbox" && uri.host == "pair" && uri.rawQuery == null) {
+            val fields = uri.rawFragment.orEmpty().split('&')
+            val server = fields.filter { it.startsWith("server=") }.singleOrNull()?.substringAfter('=')
+            if (server != null && fields.any { it.startsWith("code=") && it.substringAfter('=').isNotBlank() }) {
+                val origin = runCatching { URI(URLDecoder.decode(server, StandardCharsets.UTF_8.name())) }.getOrNull()
+                if (origin?.scheme.equals("https", ignoreCase = true) && origin?.host != null &&
+                    origin.rawUserInfo == null && origin.rawQuery == null && origin.rawFragment == null &&
+                    origin.rawPath in listOf("", "/")
+                ) {
+                    return QrScanOutcome.OrganisationOffer(origin.toASCIIString())
+                }
+                return QrScanOutcome.RejectedOffer("invalid_organisation_origin", "Invalid organisation server address")
+            }
         }
         return try {
             val offer = ParsedPairingOffer.parse(trimmed, nowEpochMillis)

@@ -3,6 +3,7 @@ package com.lumenopen.lumenbox.app.ui
 import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.widget.Toast
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -24,6 +25,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -49,6 +51,7 @@ import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -75,8 +78,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -86,6 +94,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.core.content.ContextCompat
+import com.lumenopen.lumenbox.app.R
 import com.lumenopen.lumenbox.app.sync.OutboundSyncWorker
 import com.lumenopen.lumenbox.contract.ApiEnvelopeException
 import com.lumenopen.lumenbox.contract.OpenEnum
@@ -97,10 +106,12 @@ import com.lumenopen.lumenbox.conversation.CodeTokenKind
 import com.lumenopen.lumenbox.conversation.CommittedMessage
 import com.lumenopen.lumenbox.conversation.ComposerLexicalTriggerParser
 import com.lumenopen.lumenbox.conversation.ConversationAndBoardCoordinator
+import com.lumenopen.lumenbox.conversation.ConversationLoad
 import com.lumenopen.lumenbox.conversation.ConversationHapticMoment
 import com.lumenopen.lumenbox.conversation.ConversationHapticTriggerDetector
 import com.lumenopen.lumenbox.conversation.ConversationKeywordSearch
 import com.lumenopen.lumenbox.conversation.ConversationNoiseReducer
+import com.lumenopen.lumenbox.conversation.ConversationNotFoundException
 import com.lumenopen.lumenbox.conversation.ConversationSummary
 import com.lumenopen.lumenbox.conversation.DeliverableMetadata
 import com.lumenopen.lumenbox.conversation.DeliverablePreviewTicket
@@ -115,6 +126,7 @@ import com.lumenopen.lumenbox.conversation.LocalUploadAttachment
 import com.lumenopen.lumenbox.conversation.MarkdownBlock
 import com.lumenopen.lumenbox.conversation.MarkdownBlockParser
 import com.lumenopen.lumenbox.conversation.MessageRole
+import com.lumenopen.lumenbox.conversation.UndeliveredConversation
 import com.lumenopen.lumenbox.conversation.ProcessDisclosurePill
 import com.lumenopen.lumenbox.conversation.ShowUiCard
 import com.lumenopen.lumenbox.conversation.SlashSkillSummary
@@ -126,6 +138,7 @@ import com.lumenopen.lumenbox.conversation.VirtualizedChatTimelineItem
 import com.lumenopen.lumenbox.conversation.WorkItemSummary
 import com.lumenopen.lumenbox.conversation.WorkStateKind
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -154,6 +167,7 @@ fun ConversationsSection(
     onSelectConversationId: (String?) -> Unit,
     onOpenDeliverableId: (String) -> Unit,
     onAccessRemoved: (() -> Unit)? = null,
+    onReconnect: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -182,8 +196,22 @@ fun ConversationsSection(
         )
     }
     var feedback by remember(connectionId, selectedConversationId) { mutableStateOf<String?>(null) }
+    var directoryLoad by remember(connectionId, isOnline) {
+        mutableStateOf(if (isOnline) ConversationLoad.Loading else ConversationLoad.Offline)
+    }
+    var timelineLoad by remember(connectionId, selectedConversationId, isOnline) {
+        mutableStateOf(if (isOnline) ConversationLoad.Loading else ConversationLoad.Offline)
+    }
+    var directoryAttempt by remember(connectionId) { mutableIntStateOf(0) }
+    var timelineAttempt by remember(connectionId, selectedConversationId) { mutableIntStateOf(0) }
+    var canCreate by remember(connectionId) {
+        mutableStateOf(lightManagementCoordinator?.canCreateConversation() == true)
+    }
+    var undeliveredConversations by remember(connectionId) {
+        mutableStateOf(lightManagementCoordinator?.undeliveredConversations().orEmpty())
+    }
 
-    LaunchedEffect(connectionId, isOnline) {
+    LaunchedEffect(connectionId, isOnline, directoryAttempt) {
         conversations = coordinator.readCachedConversations()
         lightManagementCoordinator?.let { lm ->
             agents = lm.readCachedAgents()
@@ -191,36 +219,59 @@ fun ConversationsSection(
             skills = lm.readCachedSkills()
         }
         if (isOnline) {
+            directoryLoad = ConversationLoad.Loading
             runCatching {
+                lightManagementCoordinator?.let { manager ->
+                    try {
+                        manager.refreshConversationCreationSupport()
+                    } catch (err: Exception) {
+                        if (err is CancellationException || err is ApiEnvelopeException && err.envelope.isAccessRemoved) throw err
+                    }
+                }
                 lightManagementCoordinator?.flushPendingConversationCreations()
                 coordinator.flushPendingConversationsQueue()
                 coordinator.syncDurableChanges()
-                conversations = coordinator.refreshConversations()
+                conversations = coordinator.refreshConversations(requireConnection = true)
+                directoryLoad = ConversationLoad.Loaded
                 lightManagementCoordinator?.let { lm ->
                     agents = runCatching { lm.refreshAgents() }.getOrDefault(agents)
                     templates = runCatching { lm.refreshTemplates() }.getOrDefault(templates)
                     skills = runCatching { lm.refreshSkills() }.getOrDefault(skills)
                 }
             }.onFailure { err ->
+                if (err is CancellationException) throw err
                 if (err is ApiEnvelopeException && err.envelope.isAccessRemoved) {
                     onAccessRemoved?.invoke()
+                } else {
+                    directoryLoad = ConversationLoad.Failed
                 }
             }
         }
+        canCreate = lightManagementCoordinator?.canCreateConversation() == true
+        undeliveredConversations = lightManagementCoordinator?.undeliveredConversations().orEmpty()
     }
 
-    LaunchedEffect(connectionId, selectedConversationId, isOnline) {
+    LaunchedEffect(connectionId, selectedConversationId, isOnline, timelineAttempt) {
         val convId = selectedConversationId ?: return@LaunchedEffect
         messages = coordinator.readCachedMessages(convId)
+        if (coordinator.isLegacyConversationPending(convId)) {
+            timelineLoad = ConversationLoad.Loaded
+            return@LaunchedEffect
+        }
         if (!isOnline) return@LaunchedEffect
+        timelineLoad = ConversationLoad.Loading
 
         runCatching {
-            messages = coordinator.refreshConversationMessages(convId)
+            messages = coordinator.refreshConversationMessages(convId, requireConnection = true)
+            timelineLoad = ConversationLoad.Loaded
         }.onFailure { err ->
+            if (err is CancellationException) throw err
             if (err is ApiEnvelopeException && err.envelope.isAccessRemoved) {
                 onAccessRemoved?.invoke()
-                return@LaunchedEffect
+            } else {
+                timelineLoad = if (err is ConversationNotFoundException) ConversationLoad.Missing else ConversationLoad.Failed
             }
+            return@LaunchedEffect
         }
 
         runCatching {
@@ -228,9 +279,13 @@ fun ConversationsSection(
                 messages = coordinator.readCachedMessages(convId)
                 conversations = coordinator.readCachedConversations()
             }
+            timelineLoad = ConversationLoad.StreamDisconnected
         }.onFailure { err ->
+            if (err is CancellationException) throw err
             if (err is ApiEnvelopeException && err.envelope.isAccessRemoved) {
                 onAccessRemoved?.invoke()
+            } else {
+                timelineLoad = ConversationLoad.StreamDisconnected
             }
         }
     }
@@ -242,27 +297,38 @@ fun ConversationsSection(
             pendingPromptCount = coordinator.pendingPromptCount() + (lightManagementCoordinator?.pendingCreateConversationCount() ?: 0),
             durableSeq = coordinator.currentDurableSeq(),
             feedback = feedback,
-            canCreateConversation = lightManagementCoordinator != null,
+            load = directoryLoad,
+            canCreateConversation = canCreate && isOnline,
+            undeliveredConversations = undeliveredConversations,
+            onUndeliveredAction = { key, retry ->
+                scope.launch {
+                    feedback = null
+                    try {
+                        if (retry) {
+                            lightManagementCoordinator?.retryUndeliveredConversation(key)?.let {
+                                conversations = coordinator.readCachedConversations()
+                                onSelectConversationId(it.id)
+                            }
+                        } else {
+                            lightManagementCoordinator?.deleteUndeliveredConversation(key)
+                        }
+                    } catch (err: Exception) {
+                        if (err is CancellationException) throw err
+                        if (err is ApiEnvelopeException && err.envelope.isAccessRemoved) onAccessRemoved?.invoke()
+                        else feedback = "未能完成操作。请检查连接后重试。"
+                    } finally {
+                        canCreate = lightManagementCoordinator?.canCreateConversation() == true
+                        undeliveredConversations = lightManagementCoordinator?.undeliveredConversations().orEmpty()
+                    }
+                }
+            },
             onStartNewConversation = {
                 createConversationError = null
                 showNewConversationSheet = true
             },
             onRefresh = {
-                scope.launch {
-                    feedback = null
-                    runCatching {
-                        lightManagementCoordinator?.flushPendingConversationCreations()
-                        coordinator.flushPendingConversationsQueue()
-                        coordinator.syncDurableChanges()
-                        conversations = coordinator.refreshConversations()
-                    }.onFailure { err ->
-                        if (err is ApiEnvelopeException && err.envelope.isAccessRemoved) {
-                            onAccessRemoved?.invoke()
-                        } else {
-                            feedback = err.message
-                        }
-                    }
-                }
+                feedback = null
+                if (isOnline) directoryAttempt++ else onReconnect()
             },
             onOpenConversation = { convId -> onSelectConversationId(convId) },
             modifier = modifier,
@@ -290,9 +356,6 @@ fun ConversationsSection(
                                 initialText = initialText,
                             )
                             conversations = coordinator.readCachedConversations()
-                            if (lightManagementCoordinator.pendingCreateConversationCount() > 0) {
-                                OutboundSyncWorker.enqueueForConnection(context, connectionId)
-                            }
                             showNewConversationSheet = false
                             onSelectConversationId(created.id)
                         } catch (err: ApiEnvelopeException) {
@@ -300,11 +363,16 @@ fun ConversationsSection(
                                 showNewConversationSheet = false
                                 onAccessRemoved?.invoke()
                             } else {
-                                createConversationError = "创建会话失败（${err.envelope.code}）：${err.envelope.error}"
+                                showNewConversationSheet = false
+                                feedback = "创建会话失败。草稿未送达。"
                             }
-                        } catch (err: Throwable) {
-                            createConversationError = err.message ?: "创建会话失败"
+                        } catch (err: Exception) {
+                            if (err is CancellationException) throw err
+                            showNewConversationSheet = false
+                            feedback = err.message ?: "创建会话失败"
                         } finally {
+                            canCreate = lightManagementCoordinator.canCreateConversation()
+                            undeliveredConversations = lightManagementCoordinator.undeliveredConversations()
                             creatingConversation = false
                         }
                     }
@@ -324,6 +392,22 @@ fun ConversationsSection(
             skills = skills,
             isHostReachable = isOnline,
             feedback = feedback,
+            load = timelineLoad,
+            onRetry = { if (isOnline) timelineAttempt++ else onReconnect() },
+            onUndeliveredAction = { clientMessageId, retry ->
+                scope.launch {
+                    try {
+                        if (retry) coordinator.retryUndeliveredMessage(selectedConversationId, clientMessageId)
+                        else coordinator.deleteUndeliveredMessage(selectedConversationId, clientMessageId)
+                    } catch (err: Exception) {
+                        if (err is CancellationException) throw err
+                        if (err is ApiEnvelopeException && err.envelope.isAccessRemoved) onAccessRemoved?.invoke()
+                        else feedback = "未能完成操作。请检查连接后重试。"
+                    } finally {
+                        messages = coordinator.readCachedMessages(selectedConversationId)
+                    }
+                }
+            },
             onBackToList = { onSelectConversationId(null) },
             onStopTurn = {
                 scope.launch {
@@ -376,6 +460,7 @@ fun ConversationsSection(
                         if (err.envelope.isAccessRemoved) {
                             onAccessRemoved?.invoke()
                         } else {
+                            messages = coordinator.readCachedMessages(selectedConversationId)
                             feedback = "发送失败（${err.envelope.code}）：${err.envelope.error}"
                         }
                     } catch (err: Throwable) {
@@ -392,18 +477,50 @@ fun ConversationsSection(
 }
 
 @Composable
-private fun ConversationDirectoryScreen(
+private fun ConversationLoadStatus(load: ConversationLoad, onRetry: () -> Unit) {
+    when (load) {
+        ConversationLoad.Loading -> CircularProgressIndicator(modifier = Modifier.padding(12.dp))
+        ConversationLoad.Loaded, ConversationLoad.Missing -> Unit
+        else -> Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                when (load) {
+                    ConversationLoad.Failed -> "无法加载会话。请检查连接后重试。"
+                    ConversationLoad.StreamDisconnected -> "实时连接已断开。"
+                    else -> "当前离线。重新连接后可加载会话。"
+                },
+                modifier = Modifier.weight(1f),
+                color = MaterialTheme.colorScheme.error,
+            )
+            OutlinedButton(onClick = onRetry) { Text("重试") }
+        }
+    }
+}
+
+@Composable
+internal fun ConversationDirectoryScreen(
     conversations: List<ConversationSummary>,
     isHostReachable: Boolean,
     pendingPromptCount: Int,
     durableSeq: Long,
     feedback: String?,
+    load: ConversationLoad,
     canCreateConversation: Boolean,
+    undeliveredConversations: List<UndeliveredConversation>,
+    onUndeliveredAction: (String, Boolean) -> Unit,
     onStartNewConversation: () -> Unit,
     onRefresh: () -> Unit,
     onOpenConversation: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val listState = rememberLazyListState()
+    val firstDraftKey = undeliveredConversations.firstOrNull()?.key
+    LaunchedEffect(firstDraftKey) {
+        if (firstDraftKey != null) listState.scrollToItem(0)
+    }
     Box(modifier = modifier.fillMaxSize()) {
     Column(
         modifier = Modifier
@@ -439,7 +556,8 @@ private fun ConversationDirectoryScreen(
             Text(msg, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
         }
 
-        if (conversations.isEmpty()) {
+        ConversationLoadStatus(load, onRefresh)
+        if (load.showsEmpty(conversations.size + undeliveredConversations.size)) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -454,12 +572,21 @@ private fun ConversationDirectoryScreen(
             }
         } else {
             LazyColumn(
+                state = listState,
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 contentPadding = PaddingValues(bottom = 16.dp),
             ) {
+                items(undeliveredConversations, key = { "undelivered:${it.key}" }) { draft ->
+                    Column {
+                        Text(draft.text, maxLines = 2)
+                        UndeliveredActions(isHostReachable && canCreateConversation) {
+                            onUndeliveredAction(draft.key, it)
+                        }
+                    }
+                }
                 items(
                     items = conversations,
                     key = { it.id },
@@ -549,6 +676,9 @@ private fun ImmersiveStreamingConversationScreen(
     skills: List<SlashSkillSummary>,
     isHostReachable: Boolean,
     feedback: String?,
+    load: ConversationLoad,
+    onRetry: () -> Unit,
+    onUndeliveredAction: (String, Boolean) -> Unit,
     onBackToList: () -> Unit,
     onStopTurn: () -> Unit,
     onCardAction: (cardId: String, actionId: String) -> Unit,
@@ -557,6 +687,18 @@ private fun ImmersiveStreamingConversationScreen(
     modifier: Modifier = Modifier,
 ) {
     BackHandler(onBack = onBackToList)
+
+    if (load == ConversationLoad.Missing) {
+        Column(
+            modifier = modifier.fillMaxSize().padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
+        ) {
+            Text(stringResource(R.string.conversation_no_longer_exists))
+            OutlinedButton(onClick = onBackToList) { Text(stringResource(R.string.conversation_back_to_list)) }
+        }
+        return
+    }
 
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
@@ -574,6 +716,10 @@ private fun ImmersiveStreamingConversationScreen(
 
     val searchMatches = remember(messages, searchQuery) {
         ConversationKeywordSearch.search(messages, searchQuery)
+    }
+    val matchCursor = ConversationKeywordSearch.clampCursor(activeMatchCursor, searchMatches.size)
+    LaunchedEffect(searchMatches.size, matchCursor) {
+        activeMatchCursor = matchCursor
     }
 
     // Honest working-state machine (gated on isHostReachable && isTurnRunning + 2.5s completion hold)
@@ -837,7 +983,7 @@ private fun ImmersiveStreamingConversationScreen(
                                     text = if (searchMatches.isEmpty()) {
                                         "未找到匹配项"
                                     } else {
-                                        "找到 ${searchMatches.size} 条匹配消息（当前 ${activeMatchCursor + 1}/${searchMatches.size}）"
+                                        "找到 ${searchMatches.size} 条匹配消息（当前 ${matchCursor + 1}/${searchMatches.size}）"
                                     },
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -846,7 +992,7 @@ private fun ImmersiveStreamingConversationScreen(
                                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                         TextButton(
                                             onClick = {
-                                                val prevIdx = if (activeMatchCursor > 0) activeMatchCursor - 1 else searchMatches.lastIndex
+                                                val prevIdx = if (matchCursor > 0) matchCursor - 1 else searchMatches.lastIndex
                                                 activeMatchCursor = prevIdx
                                                 scope.launch {
                                                     listState.animateScrollToItem(searchMatches[prevIdx].timelineIndex)
@@ -857,7 +1003,7 @@ private fun ImmersiveStreamingConversationScreen(
                                         }
                                         TextButton(
                                             onClick = {
-                                                val nextIdx = (activeMatchCursor + 1) % searchMatches.size
+                                                val nextIdx = (matchCursor + 1) % searchMatches.size
                                                 activeMatchCursor = nextIdx
                                                 scope.launch {
                                                     listState.animateScrollToItem(searchMatches[nextIdx].timelineIndex)
@@ -895,14 +1041,15 @@ private fun ImmersiveStreamingConversationScreen(
             }
         }
 
+        ConversationLoadStatus(load, onRetry)
         // 2. Virtualized LazyColumn Message Stream + Floating "Jump to Bottom" Pill
-        val highlightedMessageId = searchMatches.getOrNull(activeMatchCursor)?.messageId
+        val highlightedMessageId = searchMatches.getOrNull(matchCursor)?.messageId
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f),
         ) {
-            if (timelineItems.isEmpty()) {
+            if (load.showsEmpty(timelineItems.size)) {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(vertical = 12.dp),
@@ -944,6 +1091,10 @@ private fun ImmersiveStreamingConversationScreen(
                                         onCardAction(cardId, actionId)
                                     },
                                     onOpenDeliverableId = onOpenDeliverableId,
+                                    onUndeliveredAction = item.message.clientMessageId?.let { id ->
+                                        { retry -> onUndeliveredAction(id, retry) }
+                                    },
+                                    isHostReachable = isHostReachable,
                                 )
                             }
 
@@ -1349,6 +1500,8 @@ private fun CommittedMessageBubble(
     onCopyCode: (String) -> Unit,
     onCardAction: (String, String) -> Unit,
     onOpenDeliverableId: (String) -> Unit,
+    onUndeliveredAction: ((Boolean) -> Unit)?,
+    isHostReachable: Boolean,
 ) {
     val message = item.message
     val isUser = (message.role as? OpenEnum.Known)?.value == MessageRole.USER
@@ -1374,7 +1527,8 @@ private fun CommittedMessageBubble(
         Surface(
             color = bubbleContainer,
             shape = RoundedCornerShape(14.dp),
-            modifier = if (isUser) Modifier.widthIn(max = 320.dp) else Modifier.fillMaxWidth(),
+            modifier = (if (isUser) Modifier.widthIn(max = 320.dp) else Modifier.fillMaxWidth())
+                .copyMessageOnLongPress(message.text),
         ) {
             Column(
                 modifier = Modifier.padding(12.dp),
@@ -1390,13 +1544,9 @@ private fun CommittedMessageBubble(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    if (message.pendingSend) {
-                        Text(
-                            "待同步",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                    }
+                }
+                if (message.pendingSend && onUndeliveredAction != null) {
+                    UndeliveredActions(isHostReachable, onUndeliveredAction)
                 }
 
                 // Single-line collapsed pill for thinking + tool runs (noise reduction)
@@ -1446,6 +1596,15 @@ private fun CommittedMessageBubble(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun UndeliveredActions(canRetry: Boolean, onAction: (Boolean) -> Unit) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text("未送达", color = MaterialTheme.colorScheme.error)
+        TextButton(enabled = canRetry, onClick = { onAction(true) }) { Text("重试") }
+        TextButton(onClick = { onAction(false) }) { Text("删除") }
     }
 }
 
@@ -1542,7 +1701,7 @@ private fun LiveTurnStreamingBubble(
             containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
         ),
         shape = RoundedCornerShape(14.dp),
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().copyMessageOnLongPress(draft.responseText),
     ) {
         Column(
             modifier = Modifier.padding(12.dp),
@@ -1862,7 +2021,29 @@ private fun highlightMatchesAnnotated(
     }
 }
 
-private fun copyTextToClipboard(context: Context, text: String) {
+@Composable
+internal fun Modifier.copyMessageOnLongPress(text: String): Modifier {
+    if (text.isBlank()) return this
+    val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
+    val label = stringResource(R.string.conversation_copy_message)
+    val feedback = stringResource(R.string.conversation_message_copied)
+    val copy = {
+        copyTextToClipboard(context, text)
+        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+        Toast.makeText(context, feedback, Toast.LENGTH_SHORT).show()
+    }
+    return semantics(mergeDescendants = true) {
+        customActions = listOf(CustomAccessibilityAction(label) {
+            copy()
+            true
+        })
+    }.pointerInput(text, context, haptic, feedback) {
+        detectTapGestures(onLongPress = { copy() })
+    }
+}
+
+internal fun copyTextToClipboard(context: Context, text: String) {
     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
     cm.setPrimaryClip(ClipData.newPlainText("code", text))
 }

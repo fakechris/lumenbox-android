@@ -12,6 +12,8 @@ import com.lumenopen.lumenbox.contract.OpenEnum
 import com.lumenopen.lumenbox.security.JcaP256StepUpSigner
 import com.lumenopen.lumenbox.session.OrganisationOnboardingState
 import com.lumenopen.lumenbox.session.OrganisationSessionCoordinator
+import com.lumenopen.lumenbox.session.OrganisationDiscoveryError
+import com.lumenopen.lumenbox.session.organisationDiscoveryError
 import com.lumenopen.lumenbox.storage.InMemoryKeyStoreVault
 import com.lumenopen.lumenbox.storage.InstallationConnection
 import com.lumenopen.lumenbox.storage.InstallationStore
@@ -39,6 +41,19 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
 class OrganisationAuthAndTokenRotationTest {
+    @Test
+    fun `organisation discovery distinguishes address connectivity certificate and server errors`() {
+        val errors = listOf(
+            OrganisationAuthException("invalid_origin", "raw detail") to OrganisationDiscoveryError.Address,
+            java.net.UnknownHostException("raw detail") to OrganisationDiscoveryError.Network,
+            java.net.ConnectException("raw detail") to OrganisationDiscoveryError.Network,
+            javax.net.ssl.SSLHandshakeException("raw detail") to OrganisationDiscoveryError.Certificate,
+            OrganisationAuthException("not_organisation_server", "raw detail") to OrganisationDiscoveryError.Server,
+        )
+        errors.forEach { (error, expected) ->
+            assertEquals(expected, organisationDiscoveryError(error))
+        }
+    }
 
     @Test
     fun `RFC 7636 Appendix B S256 PKCE vector and strict HTTPS origin normalization`() {
@@ -195,6 +210,14 @@ class OrganisationAuthAndTokenRotationTest {
                 clockMillis = clock::get,
             )
 
+            val orphan = assertThrows(OrganisationAuthException::class.java) {
+                kotlinx.coroutines.runBlocking {
+                    coordinator.handleOAuthCallback("lumenbox://oauth/callback?state=stale&code=stale")
+                }
+            }
+            assertEquals("no_pending_pkce", orphan.code)
+            assertEquals(OrganisationOnboardingState.LoginRequestExpired, coordinator.onboardingState.value)
+
             val providers = coordinator.discoverProviders("corp.lumenbox.example")
             assertEquals(2, providers.size)
             // `AuthProvider { id, type, displayName }`: the id is what the sign-in names, the type is the vendor.
@@ -217,6 +240,7 @@ class OrganisationAuthAndTokenRotationTest {
 
             // 2. Unactivated directory user receives asked_to_join state cleanly without creating a connection
             val authUrl1 = coordinator.beginCustomTabsSignIn(ready.discovery, "dingtalk")
+            coordinator.resetOnboarding()
             val state1 = authUrl1.substringAfter("state=")
             val outcome1 = coordinator.handleOAuthCallback(
                 "lumenbox://oauth/callback?code=auth_code_pending&state=${URLEncoder.encode(state1, "UTF-8")}"

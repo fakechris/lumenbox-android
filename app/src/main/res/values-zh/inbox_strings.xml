@@ -1,0 +1,5 @@
+<resources>
+    <string name="step_up_prompt_title">高危操作验证</string>
+    <string name="step_up_prompt_subtitle">请验证你的身份</string>
+    <string name="inbox_approval_confirmed">已批准</string>
+</resources>

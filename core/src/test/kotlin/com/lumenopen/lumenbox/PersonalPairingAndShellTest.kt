@@ -6,6 +6,7 @@ import com.google.zxing.qrcode.QRCodeWriter
 import com.lumenopen.lumenbox.contract.InboxDecisionItem
 import com.lumenopen.lumenbox.contract.LumenBoxJson
 import com.lumenopen.lumenbox.pairing.PairingQrDecoder
+import com.lumenopen.lumenbox.pairing.PairingScanGate
 import com.lumenopen.lumenbox.pairing.QrScanOutcome
 import com.lumenopen.lumenbox.relay.HostMuxHandlers
 import com.lumenopen.lumenbox.relay.HostSleepingInfo
@@ -29,6 +30,7 @@ import com.lumenopen.lumenbox.storage.InstallationConnection
 import com.lumenopen.lumenbox.storage.InstallationPresence
 import com.lumenopen.lumenbox.storage.InstallationStore
 import com.lumenopen.lumenbox.storage.PersonalInstallationAlreadyExistsException
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -54,6 +56,44 @@ import java.util.concurrent.atomic.AtomicInteger
 class PersonalPairingAndShellTest {
     private val b64Encoder = Base64.getUrlEncoder().withoutPadding()
     private val b64Decoder = Base64.getUrlDecoder()
+
+    @Test
+    fun `scanner releases after pairing fails without reopening the camera screen`() {
+        val scans = PairingScanGate()
+        assertTrue(scans.accept("first", fromCamera = true))
+        assertFalse(scans.accept("second", fromCamera = true))
+        scans.release(failedOffer = "first")
+        assertFalse(scans.accept("first", fromCamera = true))
+        assertTrue(scans.accept("second", fromCamera = true))
+        assertFalse(scans.accept("second", fromCamera = true))
+    }
+
+    @Test
+    fun `cold startup discards corrupted host status without removing the installation`() {
+        val root = Files.createTempDirectory("lumenbox-corrupt-host-status").toFile()
+        try {
+            for (damage in listOf("frame", "tag", "json")) {
+                val dir = File(root, damage)
+                val vault = InMemoryKeyStoreVault()
+                val store = InstallationStore(vault, dir)
+                val id = PersonalMacSessionCoordinator.PERSONAL_INSTALLATION_ID
+                store.addConnection(InstallationConnection(id, "conn_mac", InstallationConnection.Kind.PERSONAL_MAC, "Mac", "wss://relay.example.com"))
+                store.openOfflineStore(id).putText("hostStatus", "latest", if (damage == "json") "not JSON" else """{"sleeping":false,"lastSeenAt":"2026-11-26T00:00:00Z"}""")
+                val table = File(dir, "$id/hostStatus.bin")
+                when (damage) {
+                    "frame" -> table.writeBytes(table.readBytes().copyOf(7))
+                    "tag" -> table.writeBytes(table.readBytes().apply { this[lastIndex] = (last().toInt() xor 1).toByte() })
+                }
+                val reloaded = InstallationStore(vault, dir)
+                val coordinator = PersonalMacSessionCoordinator(reloaded, WebSocketRelayConnector(), vault, File(dir, "locks"))
+                assertTrue(coordinator.state.value is PersonalMacSessionState.Disconnected, damage)
+                assertTrue(reloaded.hasPersonalInstallation(), damage)
+                assertTrue(reloaded.openOfflineStore(id).rowKeys("hostStatus").isEmpty(), damage)
+            }
+        } finally {
+            root.deleteRecursively()
+        }
+    }
 
     @Test
     fun `PairingQrDecoder decodes padded CameraX Y-plane QR and rejects query leaks and expired codes`() {
@@ -96,6 +136,12 @@ class PersonalPairingAndShellTest {
         assertTrue(decoded is QrScanOutcome.ValidOffer)
         val offer = (decoded as QrScanOutcome.ValidOffer).offer
         assertEquals("rt_cam_1", offer.routeId)
+        assertEquals(QrScanOutcome.OrganisationOffer("https://org.example:8443"), PairingQrDecoder.evaluateDecodedText(
+            "lumenbox://pair#server=https%3A%2F%2Forg.example%3A8443&code=fixture-code",
+        ))
+        assertTrue(PairingQrDecoder.evaluateDecodedText(
+             "lumenbox://pair#server=https%3A%2F%2Forg.example%3Fx%3Dunsafe&code=fixture-code",
+        ) is QrScanOutcome.RejectedOffer)
 
         // Same QR scanned after expiration is rejected with expired_pairing_offer
         val expired = PairingQrDecoder.decodeYPlane(
@@ -167,8 +213,14 @@ class PersonalPairingAndShellTest {
             val pairHandshakesSeen = AtomicInteger(0)
             val registeredDevices = LinkedHashMap<String, ByteArray>()
             var latestHostMux: RelayMux? = null
+            var unavailableAttempts = 0
+            var hostAvailable = true
 
             val fakeHostSocketFactory = RelayWebSocketFactory { _, _ ->
+                if (!hostAvailable) {
+                    unavailableAttempts++
+                    throw NoiseRelayException("host_offline", "Fixture host is offline")
+                }
                 InMemoryMacHostWebSocket(
                     hostStatic = hostStatic,
                     expectedPairSecret = pairSecret,
@@ -237,6 +289,33 @@ class PersonalPairingAndShellTest {
             assertTrue(devices.any { it.id == "dev_ipad_2" && !it.isCurrentDevice })
             assertTrue(coordinator.revokePairedDevice("dev_ipad_2"))
 
+            coordinator.activeRelayMux()!!.close()
+            assertTrue(coordinator.state.value is PersonalMacSessionState.Disconnected)
+            assertTrue(store.topLevelNeedsYouProjection()[0].presence is InstallationPresence.Disconnected)
+            assertEquals(null, coordinator.activeRelayMux())
+            coordinator.reconnect()
+            assertTrue(coordinator.state.value is PersonalMacSessionState.Online)
+            assertEquals(InstallationPresence.OnlineRelay, store.topLevelNeedsYouProjection()[0].presence)
+            assertEquals(2, coordinator.refreshPairedDevices().size)
+
+            hostAvailable = false
+            coordinator.activeRelayMux()!!.close()
+            val maintenance = backgroundScope.launch { coordinator.maintainConnection() }
+            testScheduler.runCurrent()
+            testScheduler.advanceTimeBy(2_000)
+            assertEquals(0, unavailableAttempts)
+            testScheduler.runCurrent()
+            assertEquals(1, unavailableAttempts)
+            testScheduler.advanceTimeBy(4_000)
+            assertEquals(1, unavailableAttempts)
+            testScheduler.runCurrent()
+            assertEquals(2, unavailableAttempts)
+            hostAvailable = true
+            testScheduler.advanceTimeBy(8_000)
+            testScheduler.runCurrent()
+            assertTrue(coordinator.state.value is PersonalMacSessionState.Online)
+            maintenance.cancel()
+
             // 5. Mac lid closes and sends authenticated host_sleeping control frame -> immediate banner state!
             val sleepAt = "2026-11-27T20:15:30Z"
             latestHostMux!!.notifyHostSleeping(reason = "lid-close", at = sleepAt)
@@ -269,11 +348,15 @@ class PersonalPairingAndShellTest {
             assertTrue(restoredState is PersonalMacSessionState.HostSleeping)
             assertEquals(sleepAt, (restoredState as PersonalMacSessionState.HostSleeping).lastSeenAt)
             assertEquals(2, reloadedCoordinator.readCachedInboxItems().size)
+            val personalCache = File(tmpDir, PersonalMacSessionCoordinator.PERSONAL_INSTALLATION_ID)
+            assertTrue(personalCache.isDirectory)
 
             // 7. Unpair local Mac wipes only Personal Mac, leaving Alpha Enterprise untouched
             reloadedCoordinator.unpairLocalMac()
             assertEquals(PersonalMacSessionState.Unpaired, reloadedCoordinator.state.value)
             assertFalse(reloadedStore.hasPersonalInstallation())
+            assertFalse(personalCache.exists())
+            assertFalse(InstallationStore(sharedVault, tmpDir).hasPersonalInstallation())
             assertEquals(1, reloadedStore.topLevelNeedsYouProjection().size)
             assertEquals("Alpha Enterprise", reloadedStore.topLevelNeedsYouProjection()[0].displayName)
         } finally {

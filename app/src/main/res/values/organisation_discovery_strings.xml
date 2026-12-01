@@ -1,0 +1,10 @@
+<resources>
+    <string name="organisation_discovery_address">Enter a valid HTTPS address for your organisation server and try again.</string>
+    <string name="organisation_discovery_server">This address is not a LumenBox organisation server. Check the address with your administrator and try again.</string>
+    <string name="organisation_discovery_providers">This organisation has no sign-in providers enabled. Ask your administrator to enable one and try again.</string>
+    <string name="organisation_discovery_certificate">The server certificate could not be verified. Ask your administrator to check it and try again.</string>
+    <string name="organisation_discovery_network">Could not reach the server. Check the address and your network connection, then try again.</string>
+    <string name="organisation_discovery_other">Could not check the server. Check the address and try again, or contact your administrator.</string>
+    <string name="organisation_discovery_retry">Retry</string>
+    <string name="organisation_discovery_start">Find organisation sign-in options</string>
+</resources>

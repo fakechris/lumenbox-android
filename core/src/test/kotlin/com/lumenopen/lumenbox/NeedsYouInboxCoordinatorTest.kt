@@ -188,7 +188,7 @@ class NeedsYouInboxCoordinatorTest {
 
             // 3. Allowing with the key's signature: `ApprovalDecision { decision, scope, stepUp }` to the approval's operation.
             userCancelsBiometrics = false
-            coordinator.submitToolApproval(highRiskItem, ToolApprovalDecision.Allow(ApprovalGrantScope.ONCE))
+            assertTrue(coordinator.submitToolApproval(highRiskItem, ToolApprovalDecision.Allow(ApprovalGrantScope.ONCE)))
             assertEquals(7, store.findById("org-sec")!!.needsYouCount)
             val allowed = recordedRequests.last()
             assertEquals("/api/v1/approvals/apr_high", allowed.path)
@@ -274,7 +274,7 @@ class NeedsYouInboxCoordinatorTest {
             val question = items[4] as InboxDecisionItem.Question
             val draft = items[3] as InboxDecisionItem.OutboxDraft
             coordinator.answerQuestion(question, "ap-east-1")
-            coordinator.decideOutboxDraft(draft, approveSend = true)
+            assertFalse(coordinator.decideOutboxDraft(draft, approveSend = true))
             coordinator.resolveWorkItem("close-proposal:cls_1", "wrk_10", WorkResolutionKind.COUNT_AS_DONE)
             coordinator.resolveWorkItem("exception:exc_1", "wrk_11", WorkResolutionKind.PUT_OFF, until = "2026-11-29T09:00:00Z")
             assertEquals(4, store.openOfflineStore("org-sec").pendingOutboundCount())

@@ -8,6 +8,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import com.lumenopen.lumenbox.app.security.AndroidKeyStoreVault
 import com.lumenopen.lumenbox.app.security.AndroidKeystoreStepUpSigner
 import com.lumenopen.lumenbox.app.security.StepUpBiometricGateway
@@ -23,6 +26,7 @@ import com.lumenopen.lumenbox.session.OrganisationSessionCoordinator
 import com.lumenopen.lumenbox.session.PersonalMacSessionCoordinator
 import com.lumenopen.lumenbox.storage.InstallationStore
 import java.io.File
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private lateinit var installationStore: InstallationStore
@@ -36,13 +40,9 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val vault = AndroidKeyStoreVault(applicationContext)
-        val rootDir = File(applicationContext.noBackupFilesDir, "installations")
         val lockDir = File(applicationContext.noBackupFilesDir, "locks")
 
-        installationStore = InstallationStore(
-            vault = vault,
-            rootDirectory = rootDir,
-        )
+        installationStore = AppInstallationStore.get(applicationContext)
         val connector = WebSocketRelayConnector(
             lanDiscovery = NsdLanDiscoveryProvider(applicationContext),
         )
@@ -100,6 +100,10 @@ class MainActivity : ComponentActivity() {
 
         routeIncomingDeepLink(intent)
 
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) { personalCoordinator.maintainConnection() }
+        }
+
         setContent {
             MaterialTheme {
                 MultiInstallationShell(
@@ -126,7 +130,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
-        if (isFinishing && ::personalCoordinator.isInitialized) {
+        if (::personalCoordinator.isInitialized) {
             personalCoordinator.closeActiveSession()
         }
         super.onDestroy()

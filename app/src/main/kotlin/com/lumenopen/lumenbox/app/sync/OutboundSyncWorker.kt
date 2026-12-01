@@ -9,6 +9,7 @@ import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import com.lumenopen.lumenbox.app.AppInstallationStore
 import androidx.work.workDataOf
 import com.lumenopen.lumenbox.app.NsdLanDiscoveryProvider
 import com.lumenopen.lumenbox.app.security.AndroidKeyStoreVault
@@ -22,7 +23,6 @@ import com.lumenopen.lumenbox.relay.WebSocketRelayConnector
 import com.lumenopen.lumenbox.session.OrganisationSessionCoordinator
 import com.lumenopen.lumenbox.session.PersonalMacSessionCoordinator
 import com.lumenopen.lumenbox.storage.InstallationConnection
-import com.lumenopen.lumenbox.storage.InstallationStore
 import java.io.File
 import java.util.concurrent.TimeUnit
 
@@ -41,10 +41,7 @@ class OutboundSyncWorker(
     override suspend fun doWork(): Result {
         val targetConnectionId = inputData.getString(KEY_CONNECTION_ID)
         val vault = AndroidKeyStoreVault(applicationContext)
-        val store = InstallationStore(
-            vault = vault,
-            rootDirectory = File(applicationContext.noBackupFilesDir, "installations"),
-        )
+        val store = AppInstallationStore.get(applicationContext)
         val lockDir = File(applicationContext.noBackupFilesDir, "locks")
         val tokenManager = OrganisationTokenManager(
             store = store,

@@ -152,7 +152,7 @@ class NeedsYouInboxCoordinator(
     suspend fun submitToolApproval(
         item: InboxDecisionItem.ToolApproval,
         decision: ToolApprovalDecision,
-    ) {
+    ): Boolean {
         val request = when (decision) {
             is ToolApprovalDecision.Allow -> {
                 require(item.may("allow")) { "该审批不接受「允许」：可在页面上处理。" }
@@ -172,7 +172,7 @@ class NeedsYouInboxCoordinator(
                 ApprovalDecision(decision = "deny", reason = decision.reason)
             }
         }
-        submitDurableAction(
+        return submitDurableAction(
             itemIdToRemove = item.id,
             kind = "tool_approval",
             path = "/api/v1/approvals/${urlEncodePath(item.approvalId)}",
@@ -204,7 +204,7 @@ class NeedsYouInboxCoordinator(
         item: InboxDecisionItem.OutboxDraft,
         approveSend: Boolean,
         rejectionReason: String? = null,
-    ) {
+    ): Boolean {
         val request = if (approveSend) {
             require(item.may("approve")) { "该草稿不在这里批准：可在页面上处理。" }
             InboxAnswer(
@@ -220,7 +220,7 @@ class NeedsYouInboxCoordinator(
             val reason = rejectionReason?.trim().orEmpty()
             InboxAnswer(action = "reject", reason = reason)
         }
-        submitDurableAction(
+        return submitDurableAction(
             itemIdToRemove = item.id,
             kind = "outbox_decision",
             path = "/api/v1/inbox/${urlEncodePath(item.id)}/answer",
@@ -383,7 +383,7 @@ class NeedsYouInboxCoordinator(
         kind: String,
         path: String,
         payloadJson: String,
-    ) {
+    ): Boolean {
         val offline = store.openOfflineStore(connectionId)
         val idempotencyKey = UUID.randomUUID().toString()
         val clientMessageId = "dec_${UUID.randomUUID()}"
@@ -401,7 +401,7 @@ class NeedsYouInboxCoordinator(
         val transport = transportProvider()
         if (transport == null) {
             removeItemFromCache(itemIdToRemove)
-            return
+            return false
         }
 
         val res = transport.send(
@@ -416,6 +416,7 @@ class NeedsYouInboxCoordinator(
         throwIfError(res.statusCode, res.body)
         offline.acknowledgeOutboundAction(clientMessageId)
         removeItemFromCache(itemIdToRemove)
+        return true
     }
 
     private fun removeItemFromCache(itemId: String) {

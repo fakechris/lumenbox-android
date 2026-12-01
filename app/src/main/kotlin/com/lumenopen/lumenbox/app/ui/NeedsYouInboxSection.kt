@@ -32,12 +32,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
+import com.lumenopen.lumenbox.app.R
 import com.lumenopen.lumenbox.contract.ApiEnvelopeException
 import com.lumenopen.lumenbox.contract.ApprovalGrantScope
 import com.lumenopen.lumenbox.contract.InboxDecisionItem
@@ -73,12 +78,14 @@ fun NeedsYouInboxSection(
     val context = LocalContext.current
     var activeSecretPrompt by remember { mutableStateOf<InboxDecisionItem.SecretPrompt?>(null) }
     var actionFeedback by remember { mutableStateOf<String?>(null) }
+    var approvalConfirmed by remember { mutableStateOf(false) }
     var showEnrollScreenLockCta by remember { mutableStateOf(false) }
     var busyItemId by remember { mutableStateOf<String?>(null) }
 
     fun executeDecision(itemId: String, block: suspend () -> Unit) {
         busyItemId = itemId
         actionFeedback = null
+        approvalConfirmed = false
         showEnrollScreenLockCta = false
         scope.launch {
             try {
@@ -175,6 +182,15 @@ fun NeedsYouInboxSection(
                 }
             }
 
+            if (approvalConfirmed) {
+                Text(
+                    stringResource(R.string.inbox_approval_confirmed),
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    color = MaterialTheme.colorScheme.primary,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+
             if (items.isEmpty()) {
                 Text("当前没有等待你处理的决策。", style = MaterialTheme.typography.bodyMedium)
             } else {
@@ -206,7 +222,8 @@ fun NeedsYouInboxSection(
                             busy = isItemBusy,
                             onDecision = { decision ->
                                 executeDecision(item.id) {
-                                    coordinator.submitToolApproval(item, decision)
+                                    val delivered = coordinator.submitToolApproval(item, decision)
+                                    approvalConfirmed = delivered && decision is ToolApprovalDecision.Allow
                                 }
                             },
                         )
@@ -223,7 +240,8 @@ fun NeedsYouInboxSection(
                             busy = isItemBusy,
                             onApprove = { approve ->
                                 executeDecision(item.id) {
-                                    coordinator.decideOutboxDraft(item, approve)
+                                    val delivered = coordinator.decideOutboxDraft(item, approve)
+                                    approvalConfirmed = delivered && approve
                                 }
                             },
                         )

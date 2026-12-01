@@ -348,6 +348,8 @@ data class ConversationSearchMatch(
 )
 
 object ConversationKeywordSearch {
+    fun clampCursor(cursor: Int, matchCount: Int): Int = cursor.coerceIn(0, (matchCount - 1).coerceAtLeast(0))
+
     fun search(
         messages: List<CommittedMessage>,
         query: String,

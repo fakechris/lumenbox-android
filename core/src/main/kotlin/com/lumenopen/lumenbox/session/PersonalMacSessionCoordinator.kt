@@ -17,8 +17,10 @@ import com.lumenopen.lumenbox.relay.VirtualHttpRequest
 import com.lumenopen.lumenbox.relay.WebSocketRelayConnector
 import com.lumenopen.lumenbox.relay.X25519Keypair
 import com.lumenopen.lumenbox.storage.InstallationConnection
+import com.lumenopen.lumenbox.storage.ConnectionOfflineStore
 import com.lumenopen.lumenbox.storage.InstallationPresence
 import com.lumenopen.lumenbox.storage.InstallationStore
+import com.lumenopen.lumenbox.storage.OfflineCacheCorruptedException
 import com.lumenopen.lumenbox.storage.PersonalInstallationAlreadyExistsException
 import com.lumenopen.lumenbox.storage.KeyStoreVault
 import com.lumenopen.lumenbox.storage.PersonalMacPairingMetadata
@@ -27,10 +29,16 @@ import com.lumenopen.lumenbox.transport.ApiTransport
 import com.lumenopen.lumenbox.transport.EncryptedRelayTransport
 import com.lumenopen.lumenbox.transport.TransportRequest
 import com.lumenopen.lumenbox.transport.TransportResponse
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.JsonObject
@@ -39,9 +47,11 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import java.io.File
+import java.io.EOFException
 import java.nio.charset.StandardCharsets
 import java.time.Instant
 import java.util.Base64
+import java.util.logging.Logger
 
 @Serializable
 data class PairedDeviceSummary(
@@ -144,6 +154,7 @@ class PersonalMacSessionCoordinator(
 
     private val _state = MutableStateFlow<PersonalMacSessionState>(PersonalMacSessionState.Unpaired)
     val state: StateFlow<PersonalMacSessionState> = _state.asStateFlow()
+    private val reconnectMutex = Mutex()
 
     init {
         restorePersistedState()
@@ -156,7 +167,7 @@ class PersonalMacSessionCoordinator(
             return
         }
         val offline = runCatching { store.openOfflineStore(personal.id) }.getOrNull()
-        val hostStatus = offline?.getJson(HOST_STATUS_TABLE, HOST_STATUS_ROW, PersistedHostStatus.serializer())
+        val hostStatus = offline?.let { readHostStatus(it) }
         _state.value = when {
             hostStatus != null && hostStatus.sleeping -> {
                 store.updatePresence(personal.id, InstallationPresence.HostSleeping(hostStatus.lastSeenAt, hostStatus.reason))
@@ -184,6 +195,20 @@ class PersonalMacSessionCoordinator(
                     lastSeenAt = hostStatus?.lastSeenAt,
                 )
             }
+        }
+    }
+
+    private fun readHostStatus(offline: ConnectionOfflineStore): PersistedHostStatus? {
+        try {
+            return offline.getJson(HOST_STATUS_TABLE, HOST_STATUS_ROW, PersistedHostStatus.serializer())
+        } catch (err: Exception) {
+            when (err) {
+                is OfflineCacheCorruptedException, is EOFException -> runCatching { offline.resetTable(HOST_STATUS_TABLE) }
+                is IllegalArgumentException -> runCatching { offline.deleteRow(HOST_STATUS_TABLE, HOST_STATUS_ROW) }
+                else -> throw err
+            }
+            Logger.getLogger(PersonalMacSessionCoordinator::class.java.name).warning("Invalid cached Mac status; ignoring it")
+            return null
         }
     }
 
@@ -270,7 +295,37 @@ class PersonalMacSessionCoordinator(
      * Reconnects the paired Personal Mac over `Noise_IK` (preferring `_lumenbox._tcp` / explicit direct
      * endpoints before falling back to the encrypted relay).
      */
-    suspend fun reconnect(): ConnectedPhoneSession {
+    suspend fun reconnect(): ConnectedPhoneSession = reconnectMutex.withLock {
+        activeSession?.takeIf { _state.value is PersonalMacSessionState.Online } ?: connectPairedMac()
+    }
+
+    suspend fun maintainConnection() {
+        val initialDelay = 2_000L
+        var delayMillis = initialDelay
+        while (true) {
+            state.first { it.needsReconnect() }
+            if (withTimeoutOrNull(delayMillis) { state.first { !it.needsReconnect() } } != null) {
+                delayMillis = initialDelay
+                continue
+            }
+            val stillOffline = reconnectMutex.withLock {
+                if (!_state.value.needsReconnect()) return@withLock false
+                try {
+                    connectPairedMac()
+                } catch (_: Exception) {
+                    currentCoroutineContext().ensureActive()
+                }
+                _state.value.needsReconnect()
+            }
+            delayMillis = if (stillOffline) (delayMillis * 2).coerceAtMost(30_000L) else initialDelay
+        }
+    }
+
+    private fun PersonalMacSessionState.needsReconnect(): Boolean =
+        this is PersonalMacSessionState.Disconnected || this is PersonalMacSessionState.HostSleeping
+
+    private suspend fun connectPairedMac(): ConnectedPhoneSession {
+        val generation = pairingGeneration()
         val personal = store.findPersonalInstallation()
             ?: throw IllegalStateException("No paired personal Mac installation")
         val metadata = personal.personalMetadata
@@ -279,10 +334,11 @@ class PersonalMacSessionCoordinator(
             ?: throw IllegalStateException("Missing device static X25519 key in vault")
 
         val offline = store.openOfflineStore(personal.id)
-        val previousLastSeen = offline.getJson(HOST_STATUS_TABLE, HOST_STATUS_ROW, PersistedHostStatus.serializer())?.lastSeenAt
+        val previousLastSeen = readHostStatus(offline)?.lastSeenAt
         _state.value = PersonalMacSessionState.Connecting(personal.id, personal.displayName, previousLastSeen)
 
         closeActiveSession()
+        store.updatePresence(personal.id, InstallationPresence.Disconnected(previousLastSeen))
 
         val hostPub = b64Decoder.decode(metadata.hostPublicKeyBase64Url)
         return try {
@@ -294,6 +350,10 @@ class PersonalMacSessionCoordinator(
                 directUrls = metadata.directUrls,
                 onHostSleeping = { info -> onHostSleepingReceived(personal.id, info) },
             )
+            if (generation != pairingGeneration()) {
+                session.close()
+                throw IllegalStateException("Personal Mac pairing changed during reconnect")
+            }
             synchronized(sessionLock) {
                 activeSession = session
             }
@@ -318,11 +378,26 @@ class PersonalMacSessionCoordinator(
                 scopes = session.scopes,
                 connectedAt = nowIso,
             )
+            session.mux.onClosed {
+                synchronized(sessionLock) {
+                    if (activeSession === session) {
+                        activeSession = null
+                        if (_state.value is PersonalMacSessionState.Online) {
+                            store.updatePresence(personal.id, InstallationPresence.Disconnected(nowIso))
+                            _state.value = PersonalMacSessionState.Disconnected(
+                                personal.id, personal.displayName, "relay_closed", "与 Mac 的连接已断开，请重新连接。", nowIso,
+                            )
+                        }
+                    }
+                }
+                session.close()
+            }
             session
         } catch (err: Throwable) {
+            if (generation != pairingGeneration()) throw err
             val code = (err as? NoiseRelayException)?.code ?: "connect_failed"
             // Preserve HostSleeping banner if the Mac was known to have suspended and is still asleep!
-            val status = offline.getJson(HOST_STATUS_TABLE, HOST_STATUS_ROW, PersistedHostStatus.serializer())
+            val status = readHostStatus(offline)
             if (status != null && status.sleeping && (code == "host_offline" || code == "relay_closed" || code == "ws_connect_failed")) {
                 store.updatePresence(personal.id, InstallationPresence.HostSleeping(status.lastSeenAt, status.reason))
                 _state.value = PersonalMacSessionState.HostSleeping(
@@ -401,7 +476,7 @@ class PersonalMacSessionCoordinator(
     }
 
     /** Exposes the active authenticated [com.lumenopen.lumenbox.relay.RelayMux] for multiplexed streams. */
-    fun activeRelayMux(): com.lumenopen.lumenbox.relay.RelayMux? = activeSession?.mux
+    fun activeRelayMux(): com.lumenopen.lumenbox.relay.RelayMux? = activeSession?.mux?.takeUnless { it.isClosed }
 
     /** How this Mac is talked to, by what the phone holds for it. */
     private enum class Credential { BEARER, NONE, LOST }
