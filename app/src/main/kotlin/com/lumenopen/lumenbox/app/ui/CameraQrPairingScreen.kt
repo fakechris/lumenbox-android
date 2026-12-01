@@ -251,7 +251,8 @@ fun CameraQrPairingScreen(
                                 scanError = null
                             }
                         }
-                        is QrScanOutcome.IgnoredNonLumenBox, QrScanOutcome.NoQrFound -> Unit
+                        is QrScanOutcome.IgnoredNonLumenBox -> Unit
+                        QrScanOutcome.NoQrFound -> scanGate.onNoQrFound()
                     }
                 },
             )
@@ -366,7 +367,13 @@ private fun CameraPreviewBox(
                                     height = imageProxy.height,
                                     rowStride = plane.rowStride,
                                 )
-                                if (outcome is QrScanOutcome.ValidOffer || outcome is QrScanOutcome.RejectedOffer || outcome is QrScanOutcome.OrganisationOffer || outcome is QrScanOutcome.OrganisationDiscoveryOffer) {
+                                if (
+                                    outcome is QrScanOutcome.ValidOffer ||
+                                    outcome is QrScanOutcome.RejectedOffer ||
+                                    outcome is QrScanOutcome.OrganisationOffer ||
+                                    outcome is QrScanOutcome.OrganisationDiscoveryOffer ||
+                                    outcome == QrScanOutcome.NoQrFound
+                                ) {
                                     mainExecutor.execute { onQrOutcome(outcome) }
                                 }
                             }
@@ -458,7 +465,8 @@ fun OrganisationDiscoveryQrScannerDialog(
                                 is QrScanOutcome.OrganisationOffer -> {
                                     scanError = context.getString(R.string.organisation_discovery_invalid_qr)
                                 }
-                                is QrScanOutcome.IgnoredNonLumenBox, QrScanOutcome.NoQrFound -> Unit
+                                is QrScanOutcome.IgnoredNonLumenBox -> Unit
+                                QrScanOutcome.NoQrFound -> scanGate.onNoQrFound()
                             }
                         }
                     } else {

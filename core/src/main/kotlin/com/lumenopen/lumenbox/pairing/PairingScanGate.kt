@@ -14,4 +14,8 @@ class PairingScanGate {
         consumed = false
         failedUri = failedOffer
     }
+
+    fun onNoQrFound() {
+        failedUri = null
+    }
 }

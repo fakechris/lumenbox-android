@@ -220,6 +220,13 @@ class PersonalPairingAndShellTest {
         gate.offer(serverUrl)
         gate.cancel(serverUrl)
         assertEquals(null, gate.continueToSignIn(serverUrl))
+
+        val scanGate = PairingScanGate()
+        assertTrue(scanGate.accept(serverUrl, fromCamera = true))
+        scanGate.release(failedOffer = serverUrl)
+        assertFalse(scanGate.accept(serverUrl, fromCamera = true))
+        scanGate.onNoQrFound()
+        assertTrue(scanGate.accept(serverUrl, fromCamera = true))
     }
 
     @Test
