@@ -35,6 +35,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -48,6 +50,9 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
+import java.security.MessageDigest
+import java.util.Base64
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.CopyOnWriteArrayList
 
 class ReadOnlyDesktopVncTest {
@@ -57,10 +62,21 @@ class ReadOnlyDesktopVncTest {
         // The contract's `mode` is open (`view`, and `control`, which v1 refuses): what is sent is the app's word.
         val encoded = LumenBoxJson.default.encodeToString(DesktopTicketRequest.serializer(), DesktopTicketRequest(mode = "view"))
         assertEquals("""{"mode":"view"}""", encoded)
-        val answered = LumenBoxJson.default.decodeFromString(DesktopTicket.serializer(), """{"ticket":"t","path":"/vnc-ro/1?ticket=t","relayPath":"/vnc-ro/1?ticket=t","mode":"view","expiresInSeconds":60,"expiresAt":"2026-11-28T10:00:00Z"}""")
+        val answered = LumenBoxJson.default.decodeFromString(DesktopTicket.serializer(), """{"ticket":"t","path":"/desktop/1/websockify?ticket=t","relayPath":"/vnc-ro/1/websockify?ticket=t","mode":"view","expiresInSeconds":60,"expiresAt":"2026-11-28T10:00:00Z"}""")
         assertEquals("view", answered.mode)
         assertEquals(60, answered.expiresInSeconds)
         assertTrue(answered.path.endsWith("ticket=t"), "the ticket is already in the path")
+        val validate = DesktopBinaryStreamOpener.Companion::validatedTicketPath
+        assertEquals(answered.path, validate(answered.path, "t", false))
+        assertEquals(answered.relayPath, validate(answered.relayPath, "t", true))
+        for (path in listOf(
+            "", "/vnc/1/websockify?ticket=t", "/vnc-ro/1/../websockify?ticket=t",
+            "//desktop/1/websockify?ticket=t", "/desktop/1/websockify?ticket=another",
+            "/desktop/1/websockify?ticket=t&ticket=another", "/desktop/1/websockify?ticket=t#fragment",
+        )) {
+            assertThrows(RfbProtocolException::class.java) { validate(path, "t", false) }
+        }
+        assertThrows(RfbProtocolException::class.java) { validate(answered.path, "t", true) }
     }
 
     @Test
@@ -213,7 +229,9 @@ class ReadOnlyDesktopVncTest {
             val capturedClipboard = CopyOnWriteArrayList<VirtualHttpRequest>()
             val capturedStreamTargets = CopyOnWriteArrayList<VirtualStreamRequest>()
             val capturedClientRfbBytes = CopyOnWriteArrayList<ByteArray>()
-            var serverStreamClosed = false
+            val serverStreamClosed = AtomicBoolean()
+            val pongReceived = AtomicBoolean()
+            val closeReceived = AtomicBoolean()
 
             lateinit var clientMux: RelayMux
             lateinit var hostMux: RelayMux
@@ -235,7 +253,7 @@ class ReadOnlyDesktopVncTest {
                                 status = 200,
                                 headers = mapOf("content-type" to "application/json"),
                                 // `DesktopTicket { ticket, path, relayPath, mode, expiresInSeconds, expiresAt }`
-                                body = """{"ticket":"tk_once_60s","path":"/vnc-ro/0/websockify?ticket=tk_once_60s","relayPath":"/vnc-ro/0/websockify?ticket=tk_once_60s","mode":"view","expiresInSeconds":60,"expiresAt":"2026-11-28T10:01:00Z"}"""
+                                body = """{"ticket":"tk_once_60s","path":"/desktop/0/websockify?ticket=tk_once_60s","relayPath":"/vnc-ro/0/websockify?ticket=tk_once_60s","mode":"view","expiresInSeconds":60,"expiresAt":"2026-11-28T10:01:00Z"}"""
                                     .toByteArray(StandardCharsets.UTF_8),
                             )
                         }
@@ -256,22 +274,38 @@ class ReadOnlyDesktopVncTest {
                 ) {
                     capturedStreamTargets.add(req)
                     var step = 0
-                    stream.onClose { serverStreamClosed = true }
-                    stream.onData { chunk, _ ->
-                        capturedClientRfbBytes.add(chunk.copyOf())
+                    stream.onClose { serverStreamClosed.set(true) }
+                    stream.onData { frame, _ ->
+                        assertTrue((frame[1].toInt() and 0x80) != 0, "client frames must be masked")
+                        assertEquals((frame[1].toInt() and 0x7f) + 6, frame.size)
+                        val chunk = ByteArray(frame.size - 6) {
+                            (frame[6 + it].toInt() xor frame[2 + (it and 3)].toInt()).toByte()
+                        }
+                        when (frame[0].toInt() and 0x0f) {
+                            0xA -> {
+                                pongReceived.set(chunk.contentEquals(byteArrayOf(42)))
+                                return@onData
+                            }
+                            0x8 -> {
+                                closeReceived.set(chunk.take(2) == listOf(3.toByte(), 0xe8.toByte()))
+                                return@onData
+                            }
+                            else -> assertEquals(0x82.toByte(), frame[0])
+                        }
+                        capturedClientRfbBytes.add(chunk)
                         when (step) {
                             0 -> {
                                 // Received client RFB 003.008\n -> send SecurityTypes [1 (None)]
                                 step = 1
                                 CoroutineScope(Dispatchers.Unconfined).launch {
-                                    stream.send(byteArrayOf(1, 1), binary = true)
+                                    stream.send(serverFrame(0x82, byteArrayOf(1, 1)), binary = true)
                                 }
                             }
                             1 -> {
                                 // Received SecurityType=1 -> send SecurityResult=0
                                 step = 2
                                 CoroutineScope(Dispatchers.Unconfined).launch {
-                                    stream.send(byteArrayOf(0, 0, 0, 0), binary = true)
+                                    stream.send(serverFrame(0x82, byteArrayOf(0, 0, 0, 0)), binary = true)
                                 }
                             }
                             2 -> {
@@ -285,13 +319,26 @@ class ReadOnlyDesktopVncTest {
                                     write(byteArrayOf(0xAB.toByte(), 0xCD.toByte(), 0xEF.toByte(), 0x00)) // pixel 1
                                 }.toByteArray()
                                 CoroutineScope(Dispatchers.Unconfined).launch {
-                                    stream.send(initAndFrame, binary = true)
+                                    stream.send(serverFrame(0x82, initAndFrame), binary = true)
                                 }
                             }
                         }
                     }
-                    // Kick off RFB 3.8 handshake from server
-                    stream.send(ReadOnlyRfb38Decoder.RFB_3_8_VERSION_BANNER, binary = true)
+                    val key = req.headers.entries.single { it.key.equals("Sec-WebSocket-Key", true) }.value
+                    assertEquals(16, Base64.getDecoder().decode(key).size)
+                    assertEquals("13", req.headers.entries.single { it.key.equals("Sec-WebSocket-Version", true) }.value)
+                    val accept = Base64.getEncoder().encodeToString(
+                        MessageDigest.getInstance("SHA-1")
+                            .digest((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").toByteArray())
+                    )
+                    val banner = ReadOnlyRfb38Decoder.RFB_3_8_VERSION_BANNER
+                    val response = ("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" +
+                        "Sec-WebSocket-Accept: $accept\r\n\r\n").toByteArray() +
+                        serverFrame(0x02, banner.copyOfRange(0, 5)) +
+                        serverFrame(0x89, byteArrayOf(42)) +
+                        serverFrame(0x80, banner.copyOfRange(5, banner.size))
+                    stream.send(response.copyOfRange(0, 20), binary = true)
+                    stream.send(response.copyOfRange(20, response.size), binary = true)
                 }
             }
 
@@ -312,7 +359,7 @@ class ReadOnlyDesktopVncTest {
                 connectionId = "personal-mac",
                 store = store,
                 transportProvider = { EncryptedRelayTransport.overMux(clientMux) },
-                streamOpenerProvider = { DesktopBinaryStreamOpener.overRelayMux(muxProvider = { clientMux }, scope = this) },
+                streamOpenerProvider = { DesktopBinaryStreamOpener.overRelayMux(muxProvider = { clientMux }) },
             )
 
             val agents = coordinator.refreshAgents()
@@ -333,10 +380,15 @@ class ReadOnlyDesktopVncTest {
 
             coordinator.startWatching("agent-coder")
             // Let async control packet launches settle
-            for (i in 0 until 20) {
-                val st = coordinator.state.value
-                if (st is DesktopViewerSessionState.WatchingReadOnly && st.snapshot.frameNumber >= 1L) break
-                delay(15)
+            withContext(Dispatchers.Default) {
+                withTimeout(3_000) {
+                    while (true) {
+                        val st = coordinator.state.value
+                        if (st is DesktopViewerSessionState.WatchingReadOnly && st.snapshot.frameNumber >= 1L &&
+                            pongReceived.get() && capturedClientRfbBytes.size >= 6) break
+                        delay(15)
+                    }
+                }
             }
 
             assertEquals(1, capturedTicketBodies.size)
@@ -354,8 +406,10 @@ class ReadOnlyDesktopVncTest {
             assertZeroInputMessages(capturedClientRfbBytes)
 
             coordinator.disconnect("Backgrounded")
-            delay(20)
-            assertTrue(serverStreamClosed)
+            withContext(Dispatchers.Default) {
+                withTimeout(3_000) { while (!serverStreamClosed.get()) delay(15) }
+            }
+            assertTrue(closeReceived.get())
             assertTrue(coordinator.state.value is DesktopViewerSessionState.Disconnected)
         } finally {
             tmpDir.deleteRecursively()
@@ -363,7 +417,7 @@ class ReadOnlyDesktopVncTest {
     }
 
     @Test
-    fun `Organisation WSS session verifies single-use vnc-ro URL, rejects control vnc path, and emits zero input frames`() = runTest {
+    fun `Organisation WSS session uses the attached-box ticket URL and emits zero input frames`() = runTest {
         val tmpDir = Files.createTempDirectory("lumenbox-inv2258-org").toFile()
         try {
             val vault = InMemoryKeyStoreVault()
@@ -378,7 +432,7 @@ class ReadOnlyDesktopVncTest {
                 )
             )
 
-            var nextTicketJson = """{"ticket":"tk_org_view","path":"/vnc-ro/2/websockify?ticket=tk_org_view","relayPath":"/vnc-ro/2/websockify?ticket=tk_org_view","mode":"view","expiresInSeconds":60,"expiresAt":"2026-11-28T10:01:00Z"}"""
+            var nextTicketJson = """{"ticket":"tk_org_view","path":"/desktop/b/attached_box-1/2/websockify?ticket=tk_org_view","relayPath":"/vnc-ro/2/websockify?ticket=tk_org_view","mode":"view","expiresInSeconds":60,"expiresAt":"2026-11-28T10:01:00Z"}"""
             var clipboardRefusal: Pair<Int, String>? = null
             val fakeTransport = ApiTransport { req: TransportRequest ->
                 when {
@@ -456,7 +510,7 @@ class ReadOnlyDesktopVncTest {
                 }
             }
             coordinator.startWatching("agent-ops")
-            assertEquals(listOf("wss://hq.lumenbox.example/vnc-ro/2/websockify?ticket=tk_org_view"), connectedWsUrls)
+            assertEquals(listOf("wss://hq.lumenbox.example/desktop/b/attached_box-1/2/websockify?ticket=tk_org_view"), connectedWsUrls)
 
             val deliver = requireNotNull(inboundCallback)
             deliver(ReadOnlyRfb38Decoder.RFB_3_8_VERSION_BANNER)
@@ -490,6 +544,9 @@ class ReadOnlyDesktopVncTest {
             tmpDir.deleteRecursively()
         }
     }
+
+    private fun serverFrame(header: Int, payload: ByteArray): ByteArray =
+        byteArrayOf(header.toByte(), payload.size.toByte()) + payload
 
     private fun assertZeroInputMessages(packets: List<ByteArray>) {
         assertTrue(packets.isNotEmpty(), "Expected handshake/control packets")
