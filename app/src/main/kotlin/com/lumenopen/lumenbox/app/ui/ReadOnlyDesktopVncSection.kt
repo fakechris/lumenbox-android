@@ -1,8 +1,10 @@
 package com.lumenopen.lumenbox.app.ui
 
 import android.content.ClipData
+import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.graphics.Bitmap
+import android.os.PersistableBundle
 import android.widget.Toast
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -434,7 +436,11 @@ private fun DesktopClipboardActions(
                 } else if (result.text.isEmpty()) {
                     notify(say("桌面剪贴板为空。", "The desktop clipboard is empty."))
                 } else {
-                    clipboard.setPrimaryClip(ClipData.newPlainText(say("桌面剪贴板", "Desktop clipboard"), result.text))
+                    val clip = ClipData.newPlainText(say("桌面剪贴板", "Desktop clipboard"), result.text)
+                    clip.description.extras = PersistableBundle().apply {
+                        putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+                    }
+                    clipboard.setPrimaryClip(clip)
                     notify(say("已复制", "Copied"))
                 }
             } catch (error: ApiEnvelopeException) {
