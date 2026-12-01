@@ -1293,6 +1293,61 @@ class ConversationStreamingSyncAndUploadTest {
     }
 
     @Test
+    fun `completed reply catch up clears a stale partial draft before the next turn`() = runTest {
+        val tmpDir = Files.createTempDirectory("lumenbox-org-conversation-draft-reconcile").toFile()
+        try {
+            val store = InstallationStore(InMemoryKeyStoreVault(), File(tmpDir, "store"))
+            store.addConnection(connection("org-draft-reconcile", InstallationConnection.Kind.ORGANISATION, "https://drafts.lumenbox.example"))
+            var remoteCompleted = false
+            val completedReply = agentMessage("m_completed", "c1", "complete answer", 2)
+            val transport = ApiTransport { req ->
+                if (req.path.startsWith("/api/v1/conversations/c1/messages")) {
+                    ok(MessagePage.serializer(), MessagePage(items = if (remoteCompleted) listOf(completedReply) else emptyList()))
+                } else {
+                    TransportResponse(404)
+                }
+            }
+            var streamAttempts = 0
+            val connector = LiveSseConnector { _, _, _ ->
+                streamAttempts += 1
+                if (streamAttempts == 1) {
+                    kotlinx.coroutines.flow.flow<SseFrame> { throw IOException("network lost during reply") }
+                } else {
+                    kotlinx.coroutines.flow.flow { awaitCancellation() }
+                }
+            }
+            val coordinator = ConversationAndBoardCoordinator(
+                connectionId = "org-draft-reconcile",
+                store = store,
+                transportProvider = { transport },
+                sseConnectorProvider = { connector },
+            )
+            coordinator.refreshConversationMessages("c1", requireConnection = true)
+            coordinator.applyConversationStreamFrame(
+                "c1",
+                SseFrame(event = "text", data = """{"kind":"text","text":{"delta":"partial reply"}}"""),
+            )
+            remoteCompleted = true
+
+            val job = launch { coordinator.collectOrganisationConversationStreamWithRecovery("c1") }
+            runCurrent()
+            testScheduler.advanceTimeBy(1_000)
+            runCurrent()
+
+            assertEquals(listOf("m_completed"), coordinator.readCachedMessages("c1").map { it.id })
+            assertNull(coordinator.liveTurns.value["c1"], "the committed reply replaces its pre-outage partial draft")
+            coordinator.applyConversationStreamFrame(
+                "c1",
+                SseFrame(event = "text", data = """{"kind":"text","text":{"delta":"next turn"}}"""),
+            )
+            assertEquals("next turn", coordinator.liveTurns.value["c1"]?.responseText)
+            job.cancelAndJoin()
+        } finally {
+            tmpDir.deleteRecursively()
+        }
+    }
+
+    @Test
     fun `organisation SSE terminal HTTP status propagates without retrying`() = runTest {
         val tmpDir = Files.createTempDirectory("lumenbox-org-events-terminal-sse").toFile()
         try {

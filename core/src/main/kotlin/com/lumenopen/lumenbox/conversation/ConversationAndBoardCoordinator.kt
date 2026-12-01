@@ -561,7 +561,15 @@ class ConversationAndBoardCoordinator(
             var receivedFrame = false
             try {
                 if (catchUpBeforeReconnect) {
-                    refreshConversationMessages(conversationId, requireConnection = true)
+                    val cachedAgentMessageIds = readCachedMessages(conversationId)
+                        .asSequence()
+                        .filter { it.kind == "agent" }
+                        .map { it.id }
+                        .toSet()
+                    val refreshedMessages = refreshConversationMessages(conversationId, requireConnection = true)
+                    if (refreshedMessages.any { it.kind == "agent" && it.id !in cachedAgentMessageIds }) {
+                        clearLiveTurn(conversationId)
+                    }
                     onDraftUpdated(_liveTurns.value[conversationId])
                 }
                 collectConversationStream(conversationId) { draft ->
