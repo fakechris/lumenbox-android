@@ -45,10 +45,10 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.lumenopen.lumenbox.app.R
 import com.lumenopen.lumenbox.pairing.PairingQrDecoder
+import com.lumenopen.lumenbox.pairing.PairingScanGate
 import com.lumenopen.lumenbox.pairing.QrScanOutcome
 import java.security.MessageDigest
 import java.util.concurrent.Executors
-import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * CameraX `#fragment` QR pairing screen (`docs/110 §3.2`, INV-2254).
@@ -91,11 +91,11 @@ fun CameraQrPairingScreen(
     var manualUri by remember(initialPairingUri) { mutableStateOf("") }
     var scanError by remember { mutableStateOf<String?>(null) }
     var confirmation by remember { mutableStateOf<QrScanOutcome.ValidOffer?>(null) }
-    var failedOfferUri by remember { mutableStateOf<String?>(null) }
-    val consumedQr = remember { AtomicBoolean(false) }
+    var attemptedOfferUri by remember { mutableStateOf<String?>(null) }
+    val scanGate = remember { PairingScanGate() }
 
     LaunchedEffect(isBusy, externalError) {
-        if (!isBusy && externalError != null) consumedQr.set(false)
+        if (!isBusy && externalError != null) scanGate.release(attemptedOfferUri)
     }
 
     var scanMode by remember { mutableStateOf(false) }
@@ -105,7 +105,7 @@ fun CameraQrPairingScreen(
 
     LaunchedEffect(initialPairingUri) {
         val uri = initialPairingUri?.trim().orEmpty()
-        if (uri.isNotEmpty() && consumedQr.compareAndSet(false, true)) {
+        if (uri.isNotEmpty() && scanGate.accept(uri, fromCamera = false)) {
             when (val outcome = PairingQrDecoder.evaluateDecodedText(uri)) {
                 is QrScanOutcome.ValidOffer -> {
                     scanError = null
@@ -113,11 +113,11 @@ fun CameraQrPairingScreen(
                 }
                 QrScanOutcome.OrganisationOffer -> onOrganisationOffer()
                 is QrScanOutcome.RejectedOffer -> {
-                    consumedQr.set(false)
+                    scanGate.release()
                     scanError = scanErrorMessage(outcome.code)
                 }
                 else -> {
-                    consumedQr.set(false)
+                    scanGate.release()
                     scanError = scanErrorMessage("")
                 }
             }
@@ -138,7 +138,7 @@ fun CameraQrPairingScreen(
             confirmButton = {
                 Button(onClick = {
                     confirmation = null
-                    failedOfferUri = offer.rawUri
+                    attemptedOfferUri = offer.rawUri
                     onPairRequested(offer.rawUri, macDisplayName.ifBlank { defaultMacName }, deviceName.ifBlank { "Android Phone" })
                 }) { Text(stringResource(R.string.pairing_connect)) }
             },
@@ -231,7 +231,7 @@ fun CameraQrPairingScreen(
                 onQrOutcome = { outcome ->
                     when (outcome) {
                         is QrScanOutcome.ValidOffer -> {
-                            if (outcome.rawUri != failedOfferUri && consumedQr.compareAndSet(false, true)) {
+                            if (scanGate.accept(outcome.rawUri, fromCamera = true)) {
                                 scanError = null
                                 confirmation = outcome
                             }
@@ -272,9 +272,11 @@ fun CameraQrPairingScreen(
                 onClick = {
                     when (val outcome = PairingQrDecoder.evaluateDecodedText(manualUri)) {
                         is QrScanOutcome.ValidOffer -> {
-                            scanError = null
-                            manualUri = ""
-                            confirmation = outcome
+                            if (scanGate.accept(outcome.rawUri, fromCamera = false)) {
+                                scanError = null
+                                manualUri = ""
+                                confirmation = outcome
+                            }
                         }
                         is QrScanOutcome.RejectedOffer -> {
                             scanError = scanErrorMessage(outcome.code)

@@ -6,6 +6,7 @@ import com.google.zxing.qrcode.QRCodeWriter
 import com.lumenopen.lumenbox.contract.InboxDecisionItem
 import com.lumenopen.lumenbox.contract.LumenBoxJson
 import com.lumenopen.lumenbox.pairing.PairingQrDecoder
+import com.lumenopen.lumenbox.pairing.PairingScanGate
 import com.lumenopen.lumenbox.pairing.QrScanOutcome
 import com.lumenopen.lumenbox.relay.HostMuxHandlers
 import com.lumenopen.lumenbox.relay.HostSleepingInfo
@@ -54,6 +55,17 @@ import java.util.concurrent.atomic.AtomicInteger
 class PersonalPairingAndShellTest {
     private val b64Encoder = Base64.getUrlEncoder().withoutPadding()
     private val b64Decoder = Base64.getUrlDecoder()
+
+    @Test
+    fun `scanner releases after pairing fails without reopening the camera screen`() {
+        val scans = PairingScanGate()
+        assertTrue(scans.accept("first", fromCamera = true))
+        assertFalse(scans.accept("second", fromCamera = true))
+        scans.release(failedOffer = "first")
+        assertFalse(scans.accept("first", fromCamera = true))
+        assertTrue(scans.accept("second", fromCamera = true))
+        assertFalse(scans.accept("second", fromCamera = true))
+    }
 
     @Test
     fun `cold startup discards corrupted host status without removing the installation`() {
