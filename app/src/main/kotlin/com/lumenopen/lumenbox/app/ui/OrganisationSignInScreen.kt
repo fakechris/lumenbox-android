@@ -40,6 +40,7 @@ fun OrganisationSignInScreen(
     state: OrganisationOnboardingState,
     coordinator: OrganisationSessionCoordinator,
     onClose: () -> Unit,
+    showOrganisationOfferNotice: Boolean = false,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -77,6 +78,10 @@ fun OrganisationSignInScreen(
             "输入组织 LumenBox 服务器 HTTPS 地址（支持系统级企业自签 / MDM 根证书），使用钉钉或飞书单点登录获取硬件级轮换设备凭据。",
             style = MaterialTheme.typography.bodyMedium,
         )
+
+        if (showOrganisationOfferNotice) {
+            Text("此组织配对码暂不支持直接登录。请在下方输入组织服务器地址，继续企业登录。")
+        }
 
         OutlinedTextField(
             value = serverUrlInput,

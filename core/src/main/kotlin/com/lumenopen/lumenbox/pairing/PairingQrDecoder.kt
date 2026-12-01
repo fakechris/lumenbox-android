@@ -11,9 +11,11 @@ import com.google.zxing.multi.qrcode.QRCodeMultiReader
 import com.google.zxing.qrcode.QRCodeReader
 import com.lumenopen.lumenbox.relay.NoiseRelayException
 import com.lumenopen.lumenbox.relay.ParsedPairingOffer
+import java.net.URI
 
 sealed interface QrScanOutcome {
     data class ValidOffer(val rawUri: String, val offer: ParsedPairingOffer) : QrScanOutcome
+    data object OrganisationOffer : QrScanOutcome
     data class RejectedOffer(val code: String, val reason: String) : QrScanOutcome
     data class IgnoredNonLumenBox(val rawText: String) : QrScanOutcome
     data object NoQrFound : QrScanOutcome
@@ -51,6 +53,13 @@ object PairingQrDecoder {
             (lower.startsWith("http") && lower.contains("/pair") && lower.contains("hostpub="))
         if (!looksLikeLumenBoxPair && !lower.startsWith("lumenbox://")) {
             return QrScanOutcome.IgnoredNonLumenBox(trimmed)
+        }
+        val uri = runCatching { URI(trimmed) }.getOrNull()
+        if (uri?.scheme == "lumenbox" && uri.host == "pair" && uri.rawQuery == null) {
+            val keys = uri.rawFragment.orEmpty().split('&')
+                .filter { it.substringAfter('=', "").isNotBlank() }
+                .map { it.substringBefore('=') }.toSet()
+            if ("server" in keys && "code" in keys) return QrScanOutcome.OrganisationOffer
         }
         return try {
             val offer = ParsedPairingOffer.parse(trimmed, nowEpochMillis)

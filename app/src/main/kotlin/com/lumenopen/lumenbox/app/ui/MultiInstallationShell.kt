@@ -60,6 +60,8 @@ import com.lumenopen.lumenbox.desktop.DesktopBinaryStreamOpener
 import com.lumenopen.lumenbox.desktop.ReadOnlyDesktopSessionCoordinator
 import com.lumenopen.lumenbox.inbox.NeedsYouInboxCoordinator
 import com.lumenopen.lumenbox.inbox.StepUpChallengeAuthenticator
+import com.lumenopen.lumenbox.pairing.PairingQrDecoder
+import com.lumenopen.lumenbox.pairing.QrScanOutcome
 import com.lumenopen.lumenbox.push.DevicePushSyncCoordinator
 import com.lumenopen.lumenbox.push.LumenBoxDeepLinkRouter
 import com.lumenopen.lumenbox.push.OpenDeepLinkTarget
@@ -127,6 +129,12 @@ fun MultiInstallationShell(
     var pairInitialUri by remember { mutableStateOf<String?>(null) }
     var pairingBusy by remember { mutableStateOf(false) }
     var pairingError by remember { mutableStateOf<String?>(null) }
+    var orgOfferNotice by remember { mutableStateOf(false) }
+    val openOrganisationOffer = {
+        organisationCoordinator.resetOnboarding()
+        orgOfferNotice = true
+        activeModal = ActiveModal.ADD_ORGANISATION
+    }
     var pairedDevices by remember { mutableStateOf<List<PairedDeviceSummary>>(emptyList()) }
     var globalBannerMessage by remember { mutableStateOf<String?>(null) }
     var routedOpenTarget by remember { mutableStateOf<OpenDeepLinkTarget?>(null) }
@@ -201,9 +209,13 @@ fun MultiInstallationShell(
 
     LaunchedEffect(pendingDeepLinkPairUri) {
         if (!pendingDeepLinkPairUri.isNullOrBlank()) {
-            pairInitialUri = pendingDeepLinkPairUri
-            pairingError = null
-            activeModal = ActiveModal.PAIR_PERSONAL_MAC
+            if (PairingQrDecoder.evaluateDecodedText(pendingDeepLinkPairUri) == QrScanOutcome.OrganisationOffer) {
+                openOrganisationOffer()
+            } else {
+                pairInitialUri = pendingDeepLinkPairUri
+                pairingError = null
+                activeModal = ActiveModal.PAIR_PERSONAL_MAC
+            }
             onConsumeDeepLinkPairUri()
         }
     }
@@ -320,6 +332,7 @@ fun MultiInstallationShell(
                             pairInitialUri = null
                             pairingError = null
                         },
+                        onOrganisationOffer = openOrganisationOffer,
                     )
                 }
 
@@ -327,7 +340,11 @@ fun MultiInstallationShell(
                     OrganisationSignInScreen(
                         state = orgOnboardingState,
                         coordinator = organisationCoordinator,
-                        onClose = { activeModal = ActiveModal.NONE },
+                        onClose = {
+                            orgOfferNotice = false
+                            activeModal = ActiveModal.NONE
+                        },
+                        showOrganisationOfferNotice = orgOfferNotice,
                     )
                 }
 

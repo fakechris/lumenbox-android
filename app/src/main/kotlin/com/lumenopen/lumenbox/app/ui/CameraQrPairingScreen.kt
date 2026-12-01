@@ -62,6 +62,7 @@ fun CameraQrPairingScreen(
     isBusy: Boolean,
     externalError: String?,
     onPairRequested: (qrUri: String, macDisplayName: String, deviceName: String) -> Unit,
+    onOrganisationOffer: () -> Unit,
     onCancel: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -104,6 +105,7 @@ fun CameraQrPairingScreen(
                     scanError = null
                     confirmation = outcome
                 }
+                QrScanOutcome.OrganisationOffer -> onOrganisationOffer()
                 is QrScanOutcome.RejectedOffer -> {
                     consumedQr.set(false)
                     scanError = mapScanError(outcome.code, outcome.reason)
@@ -220,6 +222,7 @@ fun CameraQrPairingScreen(
                         is QrScanOutcome.RejectedOffer -> {
                             scanError = mapScanError(outcome.code, outcome.reason)
                         }
+                        QrScanOutcome.OrganisationOffer -> onOrganisationOffer()
                         is QrScanOutcome.IgnoredNonLumenBox, QrScanOutcome.NoQrFound -> Unit
                     }
                 },
@@ -260,6 +263,7 @@ fun CameraQrPairingScreen(
                     is QrScanOutcome.RejectedOffer -> {
                         scanError = mapScanError(outcome.code, outcome.reason)
                     }
+                    QrScanOutcome.OrganisationOffer -> onOrganisationOffer()
                     else -> {
                         scanError = "请输入以 lumenbox://pair# 开头的配对 URI"
                     }
@@ -307,7 +311,7 @@ private fun CameraPreviewBox(
                                     height = imageProxy.height,
                                     rowStride = plane.rowStride,
                                 )
-                                if (outcome is QrScanOutcome.ValidOffer || outcome is QrScanOutcome.RejectedOffer) {
+                                if (outcome is QrScanOutcome.ValidOffer || outcome is QrScanOutcome.RejectedOffer || outcome == QrScanOutcome.OrganisationOffer) {
                                     mainExecutor.execute { onQrOutcome(outcome) }
                                 }
                             }
