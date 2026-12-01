@@ -113,7 +113,7 @@ data class StepUpChallenge(
     override fun hashCode(): Int = listOf(deviceId, itemId, decision, detail).hashCode()
 
     companion object {
-        const val CANONICAL_PREFIX = "lumenbox-stepup/1"
+        const val CANONICAL_PREFIX = "lumenbox-step-up/1"
 
         /** `detail` when the answer has no words of its own to bind. */
         const val DEFAULT_DETAIL = "-"
