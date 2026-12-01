@@ -106,7 +106,7 @@ fun OrganisationSignInScreen(
             enabled = !isBusy && serverUrlInput.isNotBlank(),
             modifier = Modifier.fillMaxWidth(),
         ) {
-            Text("识别企业登录渠道 (/api/v1/meta)")
+            Text(if (state is OrganisationOnboardingState.Failed) "重试" else "查找企业登录渠道")
         }
 
         val errorText = when (state) {

@@ -12,6 +12,7 @@ import com.lumenopen.lumenbox.contract.OpenEnum
 import com.lumenopen.lumenbox.security.JcaP256StepUpSigner
 import com.lumenopen.lumenbox.session.OrganisationOnboardingState
 import com.lumenopen.lumenbox.session.OrganisationSessionCoordinator
+import com.lumenopen.lumenbox.session.organisationDiscoveryMessage
 import com.lumenopen.lumenbox.storage.InMemoryKeyStoreVault
 import com.lumenopen.lumenbox.storage.InstallationConnection
 import com.lumenopen.lumenbox.storage.InstallationStore
@@ -39,6 +40,22 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
 class OrganisationAuthAndTokenRotationTest {
+    @Test
+    fun `organisation discovery distinguishes address connectivity certificate and server errors`() {
+        val errors = listOf(
+            OrganisationAuthException("invalid_origin", "raw detail") to "HTTPS",
+            java.net.UnknownHostException("raw detail") to "地址与网络",
+            java.net.ConnectException("raw detail") to "地址与网络",
+            javax.net.ssl.SSLHandshakeException("raw detail") to "证书",
+            OrganisationAuthException("not_organisation_server", "raw detail") to "企业组织服务器",
+        )
+        errors.forEach { (error, expected) ->
+            val message = organisationDiscoveryMessage(error)
+            assertTrue(message.contains(expected))
+            assertTrue(message.contains("重试"))
+            assertTrue(!message.contains("raw detail"))
+        }
+    }
 
     @Test
     fun `RFC 7636 Appendix B S256 PKCE vector and strict HTTPS origin normalization`() {

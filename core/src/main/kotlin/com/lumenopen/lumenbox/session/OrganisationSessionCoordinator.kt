@@ -22,22 +22,44 @@ import com.lumenopen.lumenbox.storage.KeyStoreVault
 import com.lumenopen.lumenbox.transport.ApiTransport
 import com.lumenopen.lumenbox.transport.TransportRequest
 import com.lumenopen.lumenbox.transport.TransportResponse
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URI
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.util.UUID
+import javax.net.ssl.SSLException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+
+internal fun organisationDiscoveryMessage(error: Throwable): String = when (error) {
+    is OrganisationAuthException -> when (error.code) {
+        "invalid_origin", "https_required" -> "请输入有效的组织服务器 HTTPS 地址，然后重试。"
+        "not_organisation_server" -> "此地址不是 LumenBox 企业组织服务器。请向管理员确认地址后重试。"
+        "no_oauth_providers" -> "此组织未启用登录渠道。请联系管理员启用后重试。"
+        else -> "暂时无法检查组织服务器。请检查地址后重试。"
+    }
+    is SSLException -> "无法验证服务器证书。请联系组织管理员检查证书后重试。"
+    is IOException -> "无法连接服务器。请检查服务器地址与网络后重试。"
+    is SerializationException -> "此地址未返回 LumenBox 组织服务。请向管理员确认地址后重试。"
+    is ApiEnvelopeException -> if (error.statusCode == 404 || error.statusCode == 405) {
+        "此地址未返回 LumenBox 组织服务。请向管理员确认地址后重试。"
+    } else {
+        "服务器暂时无法完成登录检查。请重试；若问题持续，请联系管理员。"
+    }
+    else -> "暂时无法检查组织服务器。请检查地址后重试。"
+}
 
 sealed interface OrganisationOnboardingState {
     data object Idle : OrganisationOnboardingState
@@ -148,13 +170,10 @@ class OrganisationSessionCoordinator(
             val discovery = oauthClient.discoverServer(serverUrl)
             _onboardingState.value = OrganisationOnboardingState.ProvidersReady(discovery)
             discovery.providers
-        } catch (err: ApiEnvelopeException) {
-            val msg = "服务器返回错误（${err.envelope.code}）：${err.envelope.error}"
-            _onboardingState.value = OrganisationOnboardingState.Failed(msg)
+        } catch (err: CancellationException) {
             throw err
-        } catch (err: Throwable) {
-            val msg = err.message ?: "无法连接到该企业服务器"
-            _onboardingState.value = OrganisationOnboardingState.Failed(msg)
+        } catch (err: Exception) {
+            _onboardingState.value = OrganisationOnboardingState.Failed(organisationDiscoveryMessage(err))
             throw err
         }
     }
