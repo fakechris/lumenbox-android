@@ -677,11 +677,34 @@ class ConversationStreamingSyncAndUploadTest {
                     at = at(2), text = "Hello", sentIds = listOf("v1_ack"),
                 )
                 val unrelated = transcript.copy(id = "m_other", at = at(1), sentIds = listOf("v1_other"))
+                val grouped = transcript.copy(sentIds = listOf("v1_ack", "v1_next"))
+                var serverRow = transcript
                 lateinit var coordinator: ConversationAndBoardCoordinator
                 val transport = ApiTransport { req ->
-                    when (req.method) {
-                        "GET" -> ok(MessagePage.serializer(), MessagePage(items = listOf(unrelated, transcript)))
-                        "POST" -> {
+                    when {
+                        req.method == "GET" -> ok(MessagePage.serializer(), MessagePage(items = listOf(unrelated, serverRow)))
+                        req.path.startsWith("/api/v1/uploads?") -> {
+                            val name = req.path.substringAfter("name=")
+                            if (name == "next.png") {
+                                coordinator.applyConversationStreamFrame(
+                                    "conv_1", SseFrame(event = "sent", data = """{"kind":"sent","sent":{"id":"v1_ack"}}"""),
+                                )
+                                val beforeNextAck = coordinator.refreshConversationMessages("conv_1")
+                                val earlier = beforeNextAck.single { it.id == transcript.id }
+                                assertEquals(listOf("att_first.png"), earlier.attachments.map { it.id })
+                                val later = beforeNextAck.single { it.clientMessageId == "cmsg_next" }
+                                assertTrue(later.pendingSend)
+                                assertEquals(listOf("local:next.png"), later.attachments.map { it.id })
+                            }
+                            ok(
+                                Upload.serializer(),
+                                Upload(id = "att_$name", conversationId = "conv_1", name = name, mimeType = "image/png", kind = "image", sizeBytes = 1, expiresAt = at(100)),
+                            )
+                        }
+                        req.method == "POST" -> {
+                            val request = json.decodeFromString(SendMessage.serializer(), String(req.body!!, StandardCharsets.UTF_8))
+                            val next = request.clientMessageId == "cmsg_next"
+                            if (next) serverRow = grouped
                             if (transcriptFirst) {
                                 val beforeAck = coordinator.refreshConversationMessages("conv_1")
                                 assertTrue(beforeAck.any { it.pendingSend })
@@ -689,7 +712,12 @@ class ConversationStreamingSyncAndUploadTest {
                             }
                             ok(
                                 MessageSent.serializer(),
-                                MessageSent(messageId = "v1_ack", clientMessageId = "cmsg_fixed", conversationId = "conv_1", acceptedAt = at(3)),
+                                MessageSent(
+                                    messageId = if (next) "v1_next" else "v1_ack",
+                                    clientMessageId = request.clientMessageId,
+                                    conversationId = "conv_1",
+                                    acceptedAt = at(3),
+                                ),
                             )
                         }
                         else -> error("Unexpected request: ${req.method} ${req.path}")
@@ -697,7 +725,8 @@ class ConversationStreamingSyncAndUploadTest {
                 }
                 coordinator = ConversationAndBoardCoordinator(connectionId, store, transportProvider = { transport })
 
-                val sent = coordinator.sendMessageWithAttachments("conv_1", "Hello", emptyList(), "cmsg_fixed")
+                fun file(name: String) = LocalUploadAttachment(name, name, "image/png", AttachmentMediaKind.IMAGE, byteArrayOf(1))
+                val sent = coordinator.sendMessageWithAttachments("conv_1", "Hello", listOf(file("first.png")), "cmsg_fixed")
                 assertEquals(if (transcriptFirst) transcript.id else "v1_ack", sent.id)
                 val merged = if (transcriptFirst) coordinator.readCachedMessages("conv_1") else coordinator.refreshConversationMessages("conv_1")
                 assertEquals(listOf(unrelated.id, transcript.id), merged.map { it.id })
@@ -705,6 +734,14 @@ class ConversationStreamingSyncAndUploadTest {
                 assertEquals("cmsg_fixed", merged.last().clientMessageId)
                 assertFalse(merged.last().pendingSend)
                 assertEquals(merged, coordinator.refreshConversationMessages("conv_1"))
+
+                val nextSent = coordinator.sendMessageWithAttachments("conv_1", "Again", listOf(file("next.png")), "cmsg_next")
+                assertFalse(nextSent.pendingSend)
+                val combined = coordinator.refreshConversationMessages("conv_1")
+                assertEquals(listOf(unrelated.id, transcript.id), combined.map { it.id })
+                assertEquals(grouped.sentIds, combined.last().sentIds)
+                assertEquals(listOf("att_first.png", "att_next.png"), combined.last().attachments.map { it.id })
+                assertEquals(combined, coordinator.refreshConversationMessages("conv_1"))
             }
         } finally {
             tmpDir.deleteRecursively()
