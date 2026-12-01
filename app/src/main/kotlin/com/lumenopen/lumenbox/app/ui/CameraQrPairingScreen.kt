@@ -79,7 +79,8 @@ fun CameraQrPairingScreen(
         hasCameraPermission = granted
     }
 
-    var macDisplayName by remember { mutableStateOf("个人 Mac") }
+    val defaultMacName = stringResource(R.string.pairing_mac_default)
+    var macDisplayName by remember(defaultMacName) { mutableStateOf(defaultMacName) }
     var deviceName by remember {
         mutableStateOf(
             listOfNotNull(Build.MANUFACTURER?.takeIf { it.isNotBlank() }, Build.MODEL?.takeIf { it.isNotBlank() })
@@ -130,19 +131,19 @@ fun CameraQrPairingScreen(
         }
         AlertDialog(
             onDismissRequest = onCancel,
-            title = { Text("确认连接 Mac") },
+            title = { Text(stringResource(R.string.pairing_confirm)) },
             text = {
-                Text("${macDisplayName.ifBlank { "个人 Mac" }}\n公钥指纹（SHA-256）：\n$fingerprint")
+                Text(stringResource(R.string.pairing_fingerprint, macDisplayName.ifBlank { defaultMacName }, fingerprint))
             },
             confirmButton = {
                 Button(onClick = {
                     confirmation = null
                     failedOfferUri = offer.rawUri
-                    onPairRequested(offer.rawUri, macDisplayName.ifBlank { "个人 Mac" }, deviceName.ifBlank { "Android Phone" })
-                }) { Text("连接") }
+                    onPairRequested(offer.rawUri, macDisplayName.ifBlank { defaultMacName }, deviceName.ifBlank { "Android Phone" })
+                }) { Text(stringResource(R.string.pairing_connect)) }
             },
             dismissButton = {
-                OutlinedButton(onClick = onCancel) { Text("取消") }
+                OutlinedButton(onClick = onCancel) { Text(stringResource(R.string.pairing_cancel)) }
             },
         )
     }
@@ -161,7 +162,7 @@ fun CameraQrPairingScreen(
         ) {
             Text(stringResource(R.string.pairing_connect_mac), style = MaterialTheme.typography.titleLarge)
             OutlinedButton(onClick = onCancel, enabled = !isBusy) {
-                Text("返回")
+                Text(stringResource(R.string.pairing_back))
             }
         }
 
@@ -183,7 +184,7 @@ fun CameraQrPairingScreen(
         OutlinedTextField(
             value = macDisplayName,
             onValueChange = { macDisplayName = it },
-            label = { Text("Mac 显示名称") },
+            label = { Text(stringResource(R.string.pairing_mac_name)) },
             singleLine = true,
             enabled = !isBusy,
             modifier = Modifier.fillMaxWidth(),
@@ -192,7 +193,7 @@ fun CameraQrPairingScreen(
         OutlinedTextField(
             value = deviceName,
             onValueChange = { deviceName = it },
-            label = { Text("本机设备名称") },
+            label = { Text(stringResource(R.string.pairing_phone_name)) },
             singleLine = true,
             enabled = !isBusy,
             modifier = Modifier.fillMaxWidth(),
@@ -249,9 +250,9 @@ fun CameraQrPairingScreen(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text("需要相机权限以扫描 Mac 屏幕上的配对二维码。")
+                    Text(stringResource(R.string.pairing_camera_needed))
                     Button(onClick = { permissionLauncher.launch(Manifest.permission.CAMERA) }) {
-                        Text("授予相机权限")
+                        Text(stringResource(R.string.pairing_camera_allow))
                     }
                 }
             }
@@ -287,7 +288,7 @@ fun CameraQrPairingScreen(
                 enabled = manualUri.isNotBlank(),
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Text("验证并配对")
+                Text(stringResource(R.string.pairing_verify))
             }
         }
     }

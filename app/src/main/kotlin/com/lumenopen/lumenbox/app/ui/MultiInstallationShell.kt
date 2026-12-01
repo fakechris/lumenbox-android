@@ -67,7 +67,6 @@ import com.lumenopen.lumenbox.pairing.QrScanOutcome
 import com.lumenopen.lumenbox.push.DevicePushSyncCoordinator
 import com.lumenopen.lumenbox.push.LumenBoxDeepLinkRouter
 import com.lumenopen.lumenbox.push.OpenDeepLinkTarget
-import com.lumenopen.lumenbox.relay.NoiseRelayException
 import com.lumenopen.lumenbox.relay.TransportPathMode
 import com.lumenopen.lumenbox.security.StepUpCancelledException
 import com.lumenopen.lumenbox.security.StepUpSecurityPolicy
@@ -277,7 +276,7 @@ fun MultiInstallationShell(
                                     },
                                     modifier = Modifier.padding(end = 6.dp),
                                 ) {
-                                    Text("配对 Mac")
+                                    Text(stringResource(R.string.pairing_connect_mac))
                                 }
                             }
                             OutlinedButton(
@@ -287,7 +286,7 @@ fun MultiInstallationShell(
                                 },
                                 modifier = Modifier.padding(end = 8.dp),
                             ) {
-                                Text("+ 组织")
+                                Text(stringResource(R.string.pairing_add_organisation))
                             }
                         }
                     },
@@ -319,11 +318,11 @@ fun MultiInstallationShell(
                                     activeModal = ActiveModal.NONE
                                     pairInitialUri = null
                                 } catch (_: PersonalInstallationAlreadyExistsException) {
-                                    pairingError = "至多只能配对 1 台个人 Mac，请先解除当前个人 Mac 配对。"
-                                } catch (err: NoiseRelayException) {
-                                    pairingError = "配对失败（${err.code}）：${err.message}"
-                                } catch (err: Throwable) {
-                                    pairingError = "配对连接异常：${err.message}"
+                                    pairingError = context.getString(R.string.pairing_already)
+                                } catch (err: kotlinx.coroutines.CancellationException) {
+                                    throw err
+                                } catch (_: Exception) {
+                                    pairingError = context.getString(R.string.pairing_failed)
                                 } finally {
                                     pairingBusy = false
                                 }
@@ -686,7 +685,7 @@ private fun EmptyInstallationsPane(
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text("尚未连接任何 LumenBox 安装", style = MaterialTheme.typography.headlineSmall)
+        Text(stringResource(R.string.pairing_signed_out), style = MaterialTheme.typography.headlineSmall)
         Text(
             stringResource(R.string.pairing_instructions),
             style = MaterialTheme.typography.bodyMedium,
@@ -703,7 +702,7 @@ private fun EmptyInstallationsPane(
             onClick = onStartOrganisationSignIn,
             modifier = Modifier.fillMaxWidth(),
         ) {
-            Text("连接企业组织服务器（钉钉 / 飞书）")
+            Text(stringResource(R.string.pairing_organisation))
         }
     }
 }
