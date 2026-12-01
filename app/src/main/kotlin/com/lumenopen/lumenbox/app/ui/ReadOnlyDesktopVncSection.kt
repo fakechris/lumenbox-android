@@ -52,6 +52,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -407,7 +408,7 @@ private fun DesktopClipboardActions(
     var busy by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf<String?>(null) }
 
-    val failed = say("无法使用桌面剪贴板。请检查连接后重试。", "Could not use the desktop clipboard. Check your connection and try again.")
+    val failed = say("无法使用桌面剪贴板。请检查连接后重试。", "Clipboard failed. Check your connection and retry.")
 
     fun runAction(paste: Boolean) {
         if (busy || clipboard == null) return
@@ -418,7 +419,7 @@ private fun DesktopClipboardActions(
                 val request = if (paste) {
                     val text = clipboard.primaryClip?.let { if (it.itemCount == 0) null else it.getItemAt(0).text?.toString() }
                     if (text.isNullOrEmpty()) {
-                        status = say("手机剪贴板没有文字。请先复制文字。", "Your phone clipboard has no text. Copy some text first.")
+                        status = say("手机剪贴板没有文字。请先复制文字。", "Phone clipboard is empty. Copy text first.")
                         return@launch
                     }
                     DesktopClipboardRequest(text = text, paste = true)
@@ -428,7 +429,7 @@ private fun DesktopClipboardActions(
                     status = if (result.pasted == true) say("已粘贴到桌面。", "Pasted into the desktop.")
                     else say(
                         "文字已放到桌面剪贴板。更新沙盒后即可直接粘贴。",
-                        "Text is on the desktop’s clipboard. Update the box to paste directly.",
+                        "Text is on the desktop clipboard. Update the box for direct paste.",
                     )
                 } else if (result.text.isEmpty()) {
                     status = say("桌面剪贴板为空。", "The desktop clipboard is empty.")
@@ -445,19 +446,19 @@ private fun DesktopClipboardActions(
                 else status = when (DesktopClipboardRefusal.from(error)) {
                     DesktopClipboardRefusal.Scope -> say(
                         "此设备没有剪贴板权限。请管理员更新服务器，然后重新配对手机。",
-                        "This device does not have clipboard access. Ask your administrator to update the server and pair the phone again.",
+                        "Ask your admin to update the server, then pair your phone again.",
                     )
                     DesktopClipboardRefusal.DriveRole -> say(
                         "请管理员授予可操作角色，以使用桌面剪贴板。",
-                        "Ask your administrator for a driver role to use the desktop clipboard.",
+                        "Ask your admin for a driver role to use the clipboard.",
                     )
                     DesktopClipboardRefusal.Unavailable -> say(
                         "桌面不可用。请启动沙盒或重新连接，然后重试。",
-                        "The desktop is unavailable. Start the box or reconnect, then try again.",
+                        "Desktop unavailable. Start the box or reconnect and retry.",
                     )
                     DesktopClipboardRefusal.NotFound -> say(
                         "你已无法访问此桌面。请选择其他桌面，或请管理员授予访问权限。",
-                        "You can no longer access this desktop. Choose another desktop or ask your administrator for access.",
+                        "Choose another desktop or ask your admin for access.",
                     )
                     DesktopClipboardRefusal.Unsupported -> say(
                         "请更新 LumenBox 服务器以使用桌面剪贴板。",
@@ -476,6 +477,16 @@ private fun DesktopClipboardActions(
     }
 
     val enabled = isOnline && !busy && clipboard != null
+    Text(
+        text = status.orEmpty(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .semantics { liveRegion = LiveRegionMode.Polite },
+        style = MaterialTheme.typography.bodySmall,
+        minLines = 2,
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis,
+    )
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -493,13 +504,6 @@ private fun DesktopClipboardActions(
             enabled = enabled,
             label = { Text(say("从桌面复制", "Copy from desktop")) },
             colors = AssistChipDefaults.assistChipColors(containerColor = MaterialTheme.colorScheme.surface),
-        )
-    }
-    status?.let {
-        Text(
-            text = it,
-            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-            style = MaterialTheme.typography.bodySmall,
         )
     }
 }
