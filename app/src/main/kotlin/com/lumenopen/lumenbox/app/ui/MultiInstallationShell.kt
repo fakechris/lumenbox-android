@@ -128,6 +128,7 @@ fun MultiInstallationShell(
 
     var activeModal by remember { mutableStateOf(ActiveModal.NONE) }
     var pairInitialUri by remember { mutableStateOf<String?>(null) }
+    var startPairingWithCamera by remember { mutableStateOf(false) }
     var pairingBusy by remember { mutableStateOf(false) }
     var pairingError by remember { mutableStateOf<String?>(null) }
     var orgOfferNotice by remember { mutableStateOf(false) }
@@ -213,6 +214,7 @@ fun MultiInstallationShell(
                 openOrganisationOffer()
             } else {
                 pairInitialUri = pendingDeepLinkPairUri
+                startPairingWithCamera = false
                 pairingError = null
                 activeModal = ActiveModal.PAIR_PERSONAL_MAC
             }
@@ -265,11 +267,12 @@ fun MultiInstallationShell(
                 TopAppBar(
                     title = { Text("LumenBox") },
                     actions = {
-                        if (activeModal == ActiveModal.NONE) {
+                        if (activeModal == ActiveModal.NONE && selectedProjection != null) {
                             if (!hasPersonalMac) {
                                 OutlinedButton(
                                     onClick = {
                                         pairInitialUri = null
+                                        startPairingWithCamera = false
                                         pairingError = null
                                         activeModal = ActiveModal.PAIR_PERSONAL_MAC
                                     },
@@ -302,6 +305,7 @@ fun MultiInstallationShell(
                 ActiveModal.PAIR_PERSONAL_MAC -> {
                     CameraQrPairingScreen(
                         initialPairingUri = pairInitialUri,
+                        startWithCamera = startPairingWithCamera,
                         isBusy = pairingBusy,
                         externalError = pairingError,
                         onPairRequested = { qrUri, macName, devName ->
@@ -388,9 +392,10 @@ fun MultiInstallationShell(
 
                         if (selectedProjection == null) {
                             EmptyInstallationsPane(
-                                onStartPersonalPairing = {
+                                onStartPersonalPairing = { scan ->
                                     pairInitialUri = null
                                     pairingError = null
+                                    startPairingWithCamera = scan
                                     activeModal = ActiveModal.PAIR_PERSONAL_MAC
                                 },
                                 onStartOrganisationSignIn = {
@@ -675,7 +680,7 @@ private fun WorkspaceBottomNavigationBar(
 
 @Composable
 private fun EmptyInstallationsPane(
-    onStartPersonalPairing: () -> Unit,
+    onStartPersonalPairing: (scan: Boolean) -> Unit,
     onStartOrganisationSignIn: () -> Unit,
 ) {
     Column(
@@ -691,11 +696,19 @@ private fun EmptyInstallationsPane(
             style = MaterialTheme.typography.bodyMedium,
             modifier = Modifier.padding(top = 8.dp, bottom = 20.dp),
         )
-        Button(
-            onClick = onStartPersonalPairing,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Text(stringResource(R.string.pairing_connect_mac))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(
+                onClick = { onStartPersonalPairing(true) },
+                modifier = Modifier.weight(1f),
+            ) {
+                Text(stringResource(R.string.pairing_scan))
+            }
+            OutlinedButton(
+                onClick = { onStartPersonalPairing(false) },
+                modifier = Modifier.weight(1f),
+            ) {
+                Text(stringResource(R.string.pairing_paste))
+            }
         }
         Spacer(modifier = Modifier.height(10.dp))
         OutlinedButton(

@@ -60,6 +60,7 @@ import java.util.concurrent.Executors
 @Composable
 fun CameraQrPairingScreen(
     initialPairingUri: String? = null,
+    startWithCamera: Boolean = false,
     isBusy: Boolean,
     externalError: String?,
     onPairRequested: (qrUri: String, macDisplayName: String, deviceName: String) -> Unit,
@@ -98,7 +99,10 @@ fun CameraQrPairingScreen(
         if (!isBusy && externalError != null) scanGate.release(attemptedOfferUri)
     }
 
-    var scanMode by remember { mutableStateOf(false) }
+    var scanMode by remember(startWithCamera) { mutableStateOf(startWithCamera) }
+    LaunchedEffect(startWithCamera) {
+        if (startWithCamera && !hasCameraPermission) permissionLauncher.launch(Manifest.permission.CAMERA)
+    }
     fun scanErrorMessage(code: String) = context.getString(
         if (code == "expired_pairing_offer") R.string.pairing_expired else R.string.pairing_invalid,
     )
