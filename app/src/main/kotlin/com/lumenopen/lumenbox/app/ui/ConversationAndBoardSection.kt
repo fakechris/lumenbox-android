@@ -82,6 +82,9 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -2013,16 +2016,24 @@ private fun highlightMatchesAnnotated(
 }
 
 @Composable
-private fun Modifier.copyMessageOnLongPress(text: String): Modifier {
+internal fun Modifier.copyMessageOnLongPress(text: String): Modifier {
     if (text.isBlank()) return this
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
-    return pointerInput(text, context, haptic) {
-        detectTapGestures(onLongPress = {
-            copyTextToClipboard(context, text)
-            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-            Toast.makeText(context, "已复制消息", Toast.LENGTH_SHORT).show()
+    val label = stringResource(R.string.conversation_copy_message)
+    val feedback = stringResource(R.string.conversation_message_copied)
+    val copy = {
+        copyTextToClipboard(context, text)
+        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+        Toast.makeText(context, feedback, Toast.LENGTH_SHORT).show()
+    }
+    return semantics(mergeDescendants = true) {
+        customActions = listOf(CustomAccessibilityAction(label) {
+            copy()
+            true
         })
+    }.pointerInput(text, context, haptic, feedback) {
+        detectTapGestures(onLongPress = { copy() })
     }
 }
 
