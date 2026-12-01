@@ -107,7 +107,7 @@ class LightManagementCoordinatorTest {
     }
 
     @Test
-    fun `single and multi-agent conversation creation stages optimistic state offline and migrates cleanly with stable Idempotency-Key when online`() = runTest {
+    fun `undelivered conversation drafts leave no placeholder and retry with a stable idempotency key`() = runTest {
         val tmpDir = Files.createTempDirectory("lumenbox-inv2270-conv").toFile()
         try {
             val store = newTestStore(tmpDir)
@@ -126,41 +126,30 @@ class LightManagementCoordinatorTest {
                 transportProvider = { onlineTransport },
             )
 
-            // 1. Offline multi-@Agent conversation creation stages optimistic placeholder + initial message
-            val offlineCreated = lightCoord.createConversation(
-                primaryAgentId = "coder",
-                primaryAgentName = "工程研发",
-                participantAgentIds = listOf("coder", "reviewer", "qa"),
-                templateId = "tpl_code_diagnose",
-                initialText = "@reviewer @qa 请一起排查构建超时根因",
-                explicitClientConversationKey = "cconv_fixed_01",
-            )
-            assertTrue(offlineCreated.id.startsWith("local_conv_"))
-            assertEquals("coder", offlineCreated.agentId)
-            assertEquals(1, lightCoord.pendingCreateConversationCount())
-
-            val cachedConvsOffline = convCoord.readCachedConversations()
-            assertEquals(1, cachedConvsOffline.size)
-            assertEquals(offlineCreated.id, cachedConvsOffline.single().id)
-            val cachedMsgsOffline = convCoord.readCachedMessages(offlineCreated.id)
-            assertEquals(1, cachedMsgsOffline.size)
-            assertTrue(cachedMsgsOffline.single().pendingSend)
-
-            // 2. Retry while still offline with same explicitClientConversationKey preserves single pending record
-            val retryOffline = lightCoord.createConversation(
-                primaryAgentId = "coder",
-                primaryAgentName = "工程研发",
-                participantAgentIds = listOf("coder", "reviewer", "qa"),
-                templateId = "tpl_code_diagnose",
-                initialText = "@reviewer @qa 请一起排查构建超时根因",
-                explicitClientConversationKey = "cconv_fixed_01",
-            )
-            assertEquals(offlineCreated.id, retryOffline.id)
-            assertEquals(1, lightCoord.pendingCreateConversationCount())
-
-            // 3. Bring transport online (first simulate transient network failure to prove Idempotency-Key stays identical)
+            fun meta(supported: Boolean) = TransportResponse(200, emptyMap(), """
+                {"api":"1.7","server":"0.4","installation":{"mode":"organisation"},
+                 "capabilities":[${if (supported) "\"createConversation\"" else ""}],"preview":[]}
+            """.trimIndent().toByteArray())
+            for (status in listOf(404, 405)) {
+                onlineTransport = ApiTransport { request ->
+                    if (request.path == "/api/v1/meta") meta(true) else TransportResponse(status, emptyMap(), byteArrayOf())
+                }
+                assertTrue(lightCoord.refreshConversationCreationSupport())
+                try {
+                    lightCoord.createConversation(primaryAgentId = "coder", initialText = "draft")
+                    error("An unsupported endpoint cannot create a conversation")
+                } catch (_: ConversationCreationUnavailable) {
+                    assertFalse(lightCoord.canCreateConversation())
+                    assertTrue(convCoord.readCachedConversations().isEmpty())
+                    val draft = lightCoord.undeliveredConversations().single()
+                    assertEquals("draft", draft.text)
+                    lightCoord.deleteUndeliveredConversation(draft.key)
+                    assertEquals(0, lightCoord.pendingCreateConversationCount())
+                }
+            }
             var failFirstAttempt = true
-            onlineTransport = ApiTransport { req: TransportRequest ->
+            onlineTransport = ApiTransport transport@{ req: TransportRequest ->
+                if (req.path == "/api/v1/meta") return@transport meta(true)
                 val parsed = LumenBoxJson.default.decodeFromString(
                     PlannedCreateConversationRequest.serializer(),
                     String(req.body ?: ByteArray(0), StandardCharsets.UTF_8),
@@ -199,9 +188,23 @@ class LightManagementCoordinatorTest {
                 )
             }
 
-            // First flush hits transient socket reset -> stays queued
-            assertTrue(lightCoord.flushPendingConversationCreations().isEmpty())
+            assertTrue(lightCoord.refreshConversationCreationSupport())
+            try {
+                lightCoord.createConversation(
+                    primaryAgentId = "coder",
+                    primaryAgentName = "工程研发",
+                    participantAgentIds = listOf("coder", "reviewer", "qa"),
+                    templateId = "tpl_code_diagnose",
+                    initialText = "@reviewer @qa 请一起排查构建超时根因",
+                    explicitClientConversationKey = "cconv_fixed_01",
+                )
+                error("A network failure must not appear successful")
+            } catch (_: ConversationCreationUndelivered) {
+                assertTrue(convCoord.readCachedConversations().isEmpty())
+            }
             assertEquals(1, lightCoord.pendingCreateConversationCount())
+            val restored = LightManagementCoordinator("conn_alpha", store, { onlineTransport })
+            assertEquals("cconv_fixed_01", restored.undeliveredConversations().single().key)
 
             // Second flush succeeds -> migrates placeholder ID to server ID & clears pending queue
             val flushed = lightCoord.flushPendingConversationCreations()
@@ -219,7 +222,7 @@ class LightManagementCoordinatorTest {
             val cachedAfterFlush = convCoord.readCachedConversations()
             assertEquals(listOf("conv_srv_9001"), cachedAfterFlush.map { it.id })
             assertEquals("工程研发", cachedAfterFlush.single().agentName)
-            assertTrue(convCoord.readCachedMessages(offlineCreated.id).isEmpty())
+            assertTrue(convCoord.readCachedMessages("local_conv_cconv_fixed_01").isEmpty())
             val serverMsgs = convCoord.readCachedMessages("conv_srv_9001")
             assertEquals(1, serverMsgs.size)
             assertFalse(serverMsgs.single().pendingSend)

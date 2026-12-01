@@ -153,6 +153,19 @@ class ConversationAndBoardCoordinator(
 
     fun pendingPromptCount(): Int = openStoreOrNull()?.rowKeys(STAGED_BUNDLES_TABLE)?.size ?: 0
 
+    suspend fun deleteUndeliveredMessage(conversationId: String, clientMessageId: String) = flushMutex.withLock {
+        val offline = store.openOfflineStore(connectionId)
+        val bundle = offline.getJson(STAGED_BUNDLES_TABLE, clientMessageId, StagedPromptBundle.serializer())
+            ?: return@withLock
+        if (bundle.conversationId != conversationId) return@withLock
+        offline.putJson(
+            MESSAGES_TABLE, conversationId, ListSerializer(CommittedMessage.serializer()),
+            readCachedMessages(conversationId).filterNot { it.pendingSend && it.clientMessageId == clientMessageId },
+        )
+        offline.deleteRow(STAGED_BUNDLES_TABLE, clientMessageId)
+        bundle.uploads.forEach { offline.deleteRow(STAGED_BLOBS_TABLE, "${clientMessageId}_${it.localId}") }
+    }
+
     // ---- 1. Durable Ledger Catch-Up (`GET /api/v1/changes?since=<durableSeq>`) ----
 
     /**

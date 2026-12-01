@@ -3,12 +3,13 @@ package com.lumenopen.lumenbox.conversation
 import com.lumenopen.lumenbox.contract.ApiEnvelopeException
 import com.lumenopen.lumenbox.contract.ApiErrorEnvelope
 import com.lumenopen.lumenbox.contract.LumenBoxJson
-import com.lumenopen.lumenbox.contract.OpenEnum
 import com.lumenopen.lumenbox.desktop.AgentDesktopSummary
 import com.lumenopen.lumenbox.generated.models.AgentPage
+import com.lumenopen.lumenbox.generated.models.Meta
 import com.lumenopen.lumenbox.storage.InstallationStore
 import com.lumenopen.lumenbox.transport.ApiTransport
 import com.lumenopen.lumenbox.transport.TransportRequest
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
@@ -221,6 +222,11 @@ private data class PendingCreateConversationRecord(
     val createdAt: String,
 )
 
+data class UndeliveredConversation(val key: String, val text: String)
+
+class ConversationCreationUnavailable : IllegalStateException("此服务器不支持新建会话。")
+class ConversationCreationUndelivered : IllegalStateException("未送达。你可以重试或删除这条草稿。")
+
 /**
  * Mobile Light-Management Coordinator (`INV-2270`):
  * - `GET /api/v1/agents`: Roster of single/multi-`@Agent` collaborators with busy/idle & desktop badges.
@@ -247,6 +253,8 @@ class LightManagementCoordinator(
         private const val CONVERSATIONS_ROW = "items"
         private const val MESSAGES_TABLE = "conversationMessages"
         private const val PENDING_CREATE_CONV_TABLE = "pendingCreateConversations"
+        private const val CREATE_SUPPORT_TABLE = "conversationCreationSupport"
+        private const val CREATE_SUPPORT_ROW = "supported"
     }
 
     private val mutex = Mutex()
@@ -285,6 +293,44 @@ class LightManagementCoordinator(
 
     fun pendingCreateConversationCount(): Int =
         openStoreOrNull()?.rowKeys(PENDING_CREATE_CONV_TABLE)?.size ?: 0
+
+    fun canCreateConversation(): Boolean = openStoreOrNull()
+        ?.get(CREATE_SUPPORT_TABLE, CREATE_SUPPORT_ROW)?.firstOrNull() == 1.toByte()
+
+    suspend fun refreshConversationCreationSupport(): Boolean = mutex.withLock {
+        val transport = transportProvider() ?: return@withLock canCreateConversation()
+        val response = transport.send(TransportRequest("GET", "/api/v1/meta"))
+        throwIfError(response.statusCode, response.body)
+        val meta = LumenBoxJson.default.decodeFromString(Meta.serializer(), String(response.body, StandardCharsets.UTF_8))
+        val supported = "createConversation" in meta.capabilities || "createConversation" in meta.preview
+        store.openOfflineStore(connectionId).put(CREATE_SUPPORT_TABLE, CREATE_SUPPORT_ROW, byteArrayOf(if (supported) 1 else 0))
+        supported
+    }
+
+    fun undeliveredConversations(): List<UndeliveredConversation> {
+        val offline = openStoreOrNull() ?: return emptyList()
+        return offline.rowKeys(PENDING_CREATE_CONV_TABLE).mapNotNull { key ->
+            offline.getJson(PENDING_CREATE_CONV_TABLE, key, PendingCreateConversationRecord.serializer())?.let {
+                UndeliveredConversation(key, it.initialText ?: it.title ?: it.primaryAgentName ?: it.primaryAgentId)
+            }
+        }
+    }
+
+    suspend fun deleteUndeliveredConversation(key: String) = mutex.withLock {
+        val offline = store.openOfflineStore(connectionId)
+        val record = offline.getJson(PENDING_CREATE_CONV_TABLE, key, PendingCreateConversationRecord.serializer())
+            ?: return@withLock
+        clearLegacyPlaceholder(offline, record)
+        offline.deleteRow(PENDING_CREATE_CONV_TABLE, key)
+    }
+
+    suspend fun retryUndeliveredConversation(key: String): ConversationSummary? = mutex.withLock {
+        if (!canCreateConversation()) throw ConversationCreationUnavailable()
+        val offline = store.openOfflineStore(connectionId)
+        val record = offline.getJson(PENDING_CREATE_CONV_TABLE, key, PendingCreateConversationRecord.serializer())
+            ?: return@withLock null
+        deliverPendingConversationRecord(offline, record) ?: throw ConversationCreationUndelivered()
+    }
 
     // ---- 1. Agents Roster (`GET /api/v1/agents`) ----
 
@@ -389,7 +435,7 @@ class LightManagementCoordinator(
      * (`@Agent` multi-agent group), [templateId], and [initialText].
      *
      * Uses a stable `Idempotency-Key` + `clientConversationKey` so network retries never create
-     * duplicate conversations, and stages an optimistic local conversation when offline.
+     * duplicate conversations, keeping undelivered drafts separate from real conversations.
      */
     suspend fun createConversation(
         primaryAgentId: String,
@@ -401,11 +447,11 @@ class LightManagementCoordinator(
         explicitClientConversationKey: String? = null,
     ): ConversationSummary = mutex.withLock {
         require(primaryAgentId.isNotBlank()) { "必须至少选择 1 位主责 Agent" }
+        if (!canCreateConversation()) throw ConversationCreationUnavailable()
         val distinctParticipants = (listOf(primaryAgentId) + participantAgentIds)
             .map { it.trim() }
             .filter { it.isNotEmpty() }
             .distinct()
-        val extraCollaborators = distinctParticipants.filterNot { it == primaryAgentId }
 
         val clientKey = explicitClientConversationKey?.takeIf { it.isNotBlank() }
             ?: "cconv_${UUID.randomUUID()}"
@@ -420,8 +466,6 @@ class LightManagementCoordinator(
         )
         val idempotencyKey = existingPending?.idempotencyKey ?: UUID.randomUUID().toString()
         val localPlaceholderId = existingPending?.localPlaceholderConversationId ?: "local_conv_$clientKey"
-        val resolvedTitle = title?.trim()?.takeIf { it.isNotEmpty() }
-            ?: buildDefaultConversationTitle(primaryAgentName ?: primaryAgentId, extraCollaborators.size, initialText)
 
         val record = PendingCreateConversationRecord(
             idempotencyKey = idempotencyKey,
@@ -437,35 +481,7 @@ class LightManagementCoordinator(
         )
         offline.putJson(PENDING_CREATE_CONV_TABLE, clientKey, PendingCreateConversationRecord.serializer(), record)
 
-        val optimisticSummary = ConversationSummary(
-            id = localPlaceholderId,
-            title = resolvedTitle,
-            agentId = primaryAgentId,
-            agentName = primaryAgentName,
-            updatedAt = record.createdAt,
-            running = !record.initialText.isNullOrBlank(),
-        )
-        upsertConversationInCache(offline, optimisticSummary)
-        if (!record.initialText.isNullOrBlank()) {
-            val optimisticMsg = CommittedMessage(
-                id = "pending_init_$clientKey",
-                conversationId = localPlaceholderId,
-                clientMessageId = "cmsg_init_$clientKey",
-                role = OpenEnum.Known(MessageRole.USER, MessageRole.USER.wireName),
-                text = record.initialText,
-                createdAt = record.createdAt,
-                pendingSend = true,
-            )
-            offline.putJson(
-                MESSAGES_TABLE,
-                localPlaceholderId,
-                ListSerializer(CommittedMessage.serializer()),
-                listOf(optimisticMsg),
-            )
-        }
-
-        val delivered = deliverPendingConversationRecord(offline, record)
-        delivered ?: optimisticSummary
+        deliverPendingConversationRecord(offline, record) ?: throw ConversationCreationUndelivered()
     }
 
     /**
@@ -478,7 +494,13 @@ class LightManagementCoordinator(
         for (key in keys) {
             val rec = offline.getJson(PENDING_CREATE_CONV_TABLE, key, PendingCreateConversationRecord.serializer())
                 ?: continue
-            val res = deliverPendingConversationRecord(offline, rec) ?: break
+            clearLegacyPlaceholder(offline, rec)
+            if (!canCreateConversation()) continue
+            val res = try {
+                deliverPendingConversationRecord(offline, rec) ?: break
+            } catch (_: ConversationCreationUnavailable) {
+                break
+            }
             created.add(res)
         }
         created
@@ -516,17 +538,16 @@ class LightManagementCoordinator(
                 )
             )
         } catch (err: Throwable) {
-            if (err is ApiEnvelopeException && err.envelope.isAccessRemoved) throw err
+            if (err is CancellationException || err is ApiEnvelopeException && err.envelope.isAccessRemoved) throw err
             return null
         }
 
         if (res.statusCode == 401) {
             throwIfError(res.statusCode, res.body)
         }
-        // A server without the operation yet answers `404 api-not-found` (INV-2264): the record stays
-        // queued and is delivered when the server has it.
-        if (res.statusCode == 404) {
-            return null
+        if (res.statusCode == 404 || res.statusCode == 405) {
+            offline.put(CREATE_SUPPORT_TABLE, CREATE_SUPPORT_ROW, byteArrayOf(0))
+            throw ConversationCreationUnavailable()
         }
         throwIfError(res.statusCode, res.body)
 
@@ -544,9 +565,7 @@ class LightManagementCoordinator(
             running = parsed.conversation.running ?: false,
         )
 
-        // Replace local placeholder conversation and migrate initial message cache cleanly
-        removeConversationFromCache(offline, record.localPlaceholderConversationId)
-        offline.deleteRow(MESSAGES_TABLE, record.localPlaceholderConversationId)
+        clearLegacyPlaceholder(offline, record)
         upsertConversationInCache(offline, serverSummary)
 
         parsed.initialMessage?.let { wireMsg ->
@@ -569,6 +588,16 @@ class LightManagementCoordinator(
 
         offline.deleteRow(PENDING_CREATE_CONV_TABLE, record.clientConversationKey)
         return serverSummary
+    }
+
+    private fun clearLegacyPlaceholder(
+        offline: com.lumenopen.lumenbox.storage.ConnectionOfflineStore,
+        record: PendingCreateConversationRecord,
+    ) {
+        if (offline.get(MESSAGES_TABLE, record.localPlaceholderConversationId) != null) {
+            offline.deleteRow(MESSAGES_TABLE, record.localPlaceholderConversationId)
+        }
+        removeConversationFromCache(offline, record.localPlaceholderConversationId)
     }
 
     // ---- 4. Routines Light Management (`GET /api/v1/routines`, `PATCH /api/v1/routines/{id}`) ----
@@ -697,24 +726,6 @@ class LightManagementCoordinator(
 
     // ---- Internal Helpers ----
 
-    private fun buildDefaultConversationTitle(
-        primaryAgentLabel: String,
-        extraCount: Int,
-        initialText: String?,
-    ): String {
-        if (!initialText.isNullOrBlank()) {
-            val firstLine = initialText.lineSequence().first().trim()
-            if (firstLine.isNotEmpty()) {
-                return if (firstLine.length <= 28) firstLine else "${firstLine.take(28)}…"
-            }
-        }
-        return if (extraCount > 0) {
-            "$primaryAgentLabel 等 ${extraCount + 1} 位 Agent 协作"
-        } else {
-            "与 $primaryAgentLabel 的新对话"
-        }
-    }
-
     private fun upsertConversationInCache(
         offline: com.lumenopen.lumenbox.storage.ConnectionOfflineStore,
         summary: ConversationSummary,
@@ -742,12 +753,14 @@ class LightManagementCoordinator(
             CONVERSATIONS_TABLE,
             CONVERSATIONS_ROW,
             ListSerializer(ConversationSummary.serializer()),
-        ).orEmpty().filterNot { it.id == conversationId }
+        ).orEmpty()
+        val remaining = current.filterNot { it.id == conversationId }
+        if (remaining.size == current.size) return
         offline.putJson(
             CONVERSATIONS_TABLE,
             CONVERSATIONS_ROW,
             ListSerializer(ConversationSummary.serializer()),
-            current,
+            remaining,
         )
     }
 

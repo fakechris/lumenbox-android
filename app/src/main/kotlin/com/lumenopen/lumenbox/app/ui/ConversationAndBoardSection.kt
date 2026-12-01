@@ -119,6 +119,7 @@ import com.lumenopen.lumenbox.conversation.LocalUploadAttachment
 import com.lumenopen.lumenbox.conversation.MarkdownBlock
 import com.lumenopen.lumenbox.conversation.MarkdownBlockParser
 import com.lumenopen.lumenbox.conversation.MessageRole
+import com.lumenopen.lumenbox.conversation.UndeliveredConversation
 import com.lumenopen.lumenbox.conversation.ProcessDisclosurePill
 import com.lumenopen.lumenbox.conversation.ShowUiCard
 import com.lumenopen.lumenbox.conversation.SlashSkillSummary
@@ -195,6 +196,12 @@ fun ConversationsSection(
     }
     var directoryAttempt by remember(connectionId) { mutableIntStateOf(0) }
     var timelineAttempt by remember(connectionId, selectedConversationId) { mutableIntStateOf(0) }
+    var canCreate by remember(connectionId) {
+        mutableStateOf(lightManagementCoordinator?.canCreateConversation() == true)
+    }
+    var undeliveredConversations by remember(connectionId) {
+        mutableStateOf(lightManagementCoordinator?.undeliveredConversations().orEmpty())
+    }
 
     LaunchedEffect(connectionId, isOnline, directoryAttempt) {
         conversations = coordinator.readCachedConversations()
@@ -206,7 +213,16 @@ fun ConversationsSection(
         if (isOnline) {
             directoryLoad = ConversationLoad.Loading
             runCatching {
+                lightManagementCoordinator?.let { manager ->
+                    try {
+                        manager.refreshConversationCreationSupport()
+                    } catch (err: Exception) {
+                        if (err is CancellationException || err is ApiEnvelopeException && err.envelope.isAccessRemoved) throw err
+                    }
+                }
                 lightManagementCoordinator?.flushPendingConversationCreations()
+                canCreate = lightManagementCoordinator?.canCreateConversation() == true
+                undeliveredConversations = lightManagementCoordinator?.undeliveredConversations().orEmpty()
                 coordinator.flushPendingConversationsQueue()
                 coordinator.syncDurableChanges()
                 conversations = coordinator.refreshConversations()
@@ -270,7 +286,30 @@ fun ConversationsSection(
             durableSeq = coordinator.currentDurableSeq(),
             feedback = feedback,
             load = directoryLoad,
-            canCreateConversation = lightManagementCoordinator != null,
+            canCreateConversation = canCreate && isOnline,
+            undeliveredConversations = undeliveredConversations,
+            onUndeliveredAction = { key, retry ->
+                scope.launch {
+                    feedback = null
+                    try {
+                        if (retry) {
+                            lightManagementCoordinator?.retryUndeliveredConversation(key)?.let {
+                                conversations = coordinator.readCachedConversations()
+                                onSelectConversationId(it.id)
+                            }
+                        } else {
+                            lightManagementCoordinator?.deleteUndeliveredConversation(key)
+                        }
+                    } catch (err: Exception) {
+                        if (err is CancellationException) throw err
+                        if (err is ApiEnvelopeException && err.envelope.isAccessRemoved) onAccessRemoved?.invoke()
+                        else feedback = "未能完成操作。请检查连接后重试。"
+                    } finally {
+                        canCreate = lightManagementCoordinator?.canCreateConversation() == true
+                        undeliveredConversations = lightManagementCoordinator?.undeliveredConversations().orEmpty()
+                    }
+                }
+            },
             onStartNewConversation = {
                 createConversationError = null
                 showNewConversationSheet = true
@@ -305,9 +344,6 @@ fun ConversationsSection(
                                 initialText = initialText,
                             )
                             conversations = coordinator.readCachedConversations()
-                            if (lightManagementCoordinator.pendingCreateConversationCount() > 0) {
-                                OutboundSyncWorker.enqueueForConnection(context, connectionId)
-                            }
                             showNewConversationSheet = false
                             onSelectConversationId(created.id)
                         } catch (err: ApiEnvelopeException) {
@@ -315,11 +351,16 @@ fun ConversationsSection(
                                 showNewConversationSheet = false
                                 onAccessRemoved?.invoke()
                             } else {
-                                createConversationError = "创建会话失败（${err.envelope.code}）：${err.envelope.error}"
+                                showNewConversationSheet = false
+                                feedback = "创建会话失败。草稿未送达。"
                             }
-                        } catch (err: Throwable) {
-                            createConversationError = err.message ?: "创建会话失败"
+                        } catch (err: Exception) {
+                            if (err is CancellationException) throw err
+                            showNewConversationSheet = false
+                            feedback = err.message ?: "创建会话失败"
                         } finally {
+                            canCreate = lightManagementCoordinator.canCreateConversation()
+                            undeliveredConversations = lightManagementCoordinator.undeliveredConversations()
                             creatingConversation = false
                         }
                     }
@@ -341,6 +382,20 @@ fun ConversationsSection(
             feedback = feedback,
             load = timelineLoad,
             onRetry = { timelineAttempt++ },
+            onUndeliveredAction = { clientMessageId, retry ->
+                scope.launch {
+                    try {
+                        if (retry) coordinator.flushPendingConversationsQueue()
+                        else coordinator.deleteUndeliveredMessage(selectedConversationId, clientMessageId)
+                    } catch (err: Exception) {
+                        if (err is CancellationException) throw err
+                        if (err is ApiEnvelopeException && err.envelope.isAccessRemoved) onAccessRemoved?.invoke()
+                        else feedback = "未能完成操作。请检查连接后重试。"
+                    } finally {
+                        messages = coordinator.readCachedMessages(selectedConversationId)
+                    }
+                }
+            },
             onBackToList = { onSelectConversationId(null) },
             onStopTurn = {
                 scope.launch {
@@ -393,6 +448,7 @@ fun ConversationsSection(
                         if (err.envelope.isAccessRemoved) {
                             onAccessRemoved?.invoke()
                         } else {
+                            messages = coordinator.readCachedMessages(selectedConversationId)
                             feedback = "发送失败（${err.envelope.code}）：${err.envelope.error}"
                         }
                     } catch (err: Throwable) {
@@ -443,6 +499,8 @@ private fun ConversationDirectoryScreen(
     feedback: String?,
     load: ConversationLoad,
     canCreateConversation: Boolean,
+    undeliveredConversations: List<UndeliveredConversation>,
+    onUndeliveredAction: (String, Boolean) -> Unit,
     onStartNewConversation: () -> Unit,
     onRefresh: () -> Unit,
     onOpenConversation: (String) -> Unit,
@@ -484,7 +542,7 @@ private fun ConversationDirectoryScreen(
         }
 
         ConversationLoadStatus(load, onRefresh)
-        if (conversations.isEmpty() && load == ConversationLoad.Loaded) {
+        if (conversations.isEmpty() && undeliveredConversations.isEmpty() && load == ConversationLoad.Loaded) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -505,6 +563,14 @@ private fun ConversationDirectoryScreen(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 contentPadding = PaddingValues(bottom = 16.dp),
             ) {
+                items(undeliveredConversations, key = { "undelivered:${it.key}" }) { draft ->
+                    Column {
+                        Text(draft.text, maxLines = 2)
+                        UndeliveredActions(isHostReachable && canCreateConversation) {
+                            onUndeliveredAction(draft.key, it)
+                        }
+                    }
+                }
                 items(
                     items = conversations,
                     key = { it.id },
@@ -596,6 +662,7 @@ private fun ImmersiveStreamingConversationScreen(
     feedback: String?,
     load: ConversationLoad,
     onRetry: () -> Unit,
+    onUndeliveredAction: (String, Boolean) -> Unit,
     onBackToList: () -> Unit,
     onStopTurn: () -> Unit,
     onCardAction: (cardId: String, actionId: String) -> Unit,
@@ -992,6 +1059,10 @@ private fun ImmersiveStreamingConversationScreen(
                                         onCardAction(cardId, actionId)
                                     },
                                     onOpenDeliverableId = onOpenDeliverableId,
+                                    onUndeliveredAction = item.message.clientMessageId?.let { id ->
+                                        { retry -> onUndeliveredAction(id, retry) }
+                                    },
+                                    isHostReachable = isHostReachable,
                                 )
                             }
 
@@ -1397,6 +1468,8 @@ private fun CommittedMessageBubble(
     onCopyCode: (String) -> Unit,
     onCardAction: (String, String) -> Unit,
     onOpenDeliverableId: (String) -> Unit,
+    onUndeliveredAction: ((Boolean) -> Unit)?,
+    isHostReachable: Boolean,
 ) {
     val message = item.message
     val isUser = (message.role as? OpenEnum.Known)?.value == MessageRole.USER
@@ -1439,13 +1512,9 @@ private fun CommittedMessageBubble(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    if (message.pendingSend) {
-                        Text(
-                            "待同步",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                    }
+                }
+                if (message.pendingSend && onUndeliveredAction != null) {
+                    UndeliveredActions(isHostReachable, onUndeliveredAction)
                 }
 
                 // Single-line collapsed pill for thinking + tool runs (noise reduction)
@@ -1495,6 +1564,15 @@ private fun CommittedMessageBubble(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun UndeliveredActions(canRetry: Boolean, onAction: (Boolean) -> Unit) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text("未送达", color = MaterialTheme.colorScheme.error)
+        TextButton(enabled = canRetry, onClick = { onAction(true) }) { Text("重试") }
+        TextButton(onClick = { onAction(false) }) { Text("删除") }
     }
 }
 
