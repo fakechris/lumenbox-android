@@ -263,3 +263,5 @@ data class ApiErrorEnvelope(
 
 class ApiEnvelopeException(val statusCode: Int, val envelope: ApiErrorEnvelope) :
     RuntimeException("HTTP $statusCode (${envelope.code}): ${envelope.error}")
+
+internal class HttpStatusException(val statusCode: Int, message: String) : IllegalStateException(message)

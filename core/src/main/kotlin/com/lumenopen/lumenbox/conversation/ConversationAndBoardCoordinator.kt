@@ -1,6 +1,7 @@
 package com.lumenopen.lumenbox.conversation
 
 import com.lumenopen.lumenbox.contract.ApiEnvelopeException
+import com.lumenopen.lumenbox.contract.HttpStatusException
 import com.lumenopen.lumenbox.contract.ApiErrorEnvelope
 import com.lumenopen.lumenbox.contract.InboxDecisionItem
 import com.lumenopen.lumenbox.contract.LumenBoxJson
@@ -185,6 +186,7 @@ class ConversationAndBoardCoordinator(
 
     private val _liveTurns = MutableStateFlow<Map<String, LiveTurnDraft>>(emptyMap())
     val liveTurns: StateFlow<Map<String, LiveTurnDraft>> = _liveTurns.asStateFlow()
+    private val liveTurnAgentMessageBaselines = mutableMapOf<String, Set<String>>()
 
     // ---- Local Encrypted Cache Readers ----
 
@@ -483,7 +485,7 @@ class ConversationAndBoardCoordinator(
                 throw err
             } catch (err: ApiEnvelopeException) {
                 if (err.envelope.isAccessRemoved || !isRetryableHttpStatus(err.statusCode)) throw err
-            } catch (err: SseHttpStatusException) {
+            } catch (err: HttpStatusException) {
                 if (!isRetryableHttpStatus(err.statusCode)) throw err
             } catch (err: javax.net.ssl.SSLException) {
                 throw err
@@ -561,14 +563,14 @@ class ConversationAndBoardCoordinator(
             var receivedFrame = false
             try {
                 if (catchUpBeforeReconnect) {
-                    val cachedAgentMessageIds = readCachedMessages(conversationId)
-                        .asSequence()
-                        .filter { it.kind == "agent" }
-                        .map { it.id }
-                        .toSet()
+                    val liveDraft = _liveTurns.value[conversationId]
+                    val baselineAgentMessageIds = liveTurnAgentMessageBaselines[conversationId].orEmpty()
                     val refreshedMessages = refreshConversationMessages(conversationId, requireConnection = true)
-                    if (refreshedMessages.any { it.kind == "agent" && it.id !in cachedAgentMessageIds }) {
-                        clearLiveTurn(conversationId)
+                    if (liveDraft != null && refreshedMessages.any { it.kind == "agent" && it.id !in baselineAgentMessageIds }) {
+                        val conversation = refreshConversations(requireConnection = true).firstOrNull { it.id == conversationId }
+                        if (conversation?.running == false && _liveTurns.value[conversationId] == liveDraft) {
+                            clearLiveTurn(conversationId)
+                        }
                     }
                     onDraftUpdated(_liveTurns.value[conversationId])
                 }
@@ -582,7 +584,7 @@ class ConversationAndBoardCoordinator(
                 throw err
             } catch (err: ApiEnvelopeException) {
                 if (err.envelope.isAccessRemoved || !isRetryableHttpStatus(err.statusCode)) throw err
-            } catch (err: SseHttpStatusException) {
+            } catch (err: HttpStatusException) {
                 if (!isRetryableHttpStatus(err.statusCode)) throw err
             } catch (err: javax.net.ssl.SSLException) {
                 throw err
@@ -1080,11 +1082,19 @@ class ConversationAndBoardCoordinator(
         conversationId: String,
         transform: (LiveTurnDraft) -> LiveTurnDraft,
     ) {
-        val prev = _liveTurns.value[conversationId] ?: LiveTurnDraft(conversationId = conversationId, turnId = "turn_live")
+        val prev = _liveTurns.value[conversationId] ?: run {
+            liveTurnAgentMessageBaselines[conversationId] = readCachedMessages(conversationId)
+                .asSequence()
+                .filter { it.kind == "agent" }
+                .map { it.id }
+                .toSet()
+            LiveTurnDraft(conversationId = conversationId, turnId = "turn_live")
+        }
         _liveTurns.value = _liveTurns.value + (conversationId to transform(prev))
     }
 
     private fun clearLiveTurn(conversationId: String) {
+        liveTurnAgentMessageBaselines.remove(conversationId)
         if (conversationId in _liveTurns.value) {
             _liveTurns.value = _liveTurns.value - conversationId
         }
@@ -1118,7 +1128,7 @@ class ConversationAndBoardCoordinator(
     private fun throwIfError(statusCode: Int, body: ByteArray) {
         if (statusCode in 200..299) return
         ApiErrorEnvelope.inBody(body)?.let { throw ApiEnvelopeException(statusCode, it) }
-        throw IllegalStateException("API call failed with HTTP $statusCode")
+        throw HttpStatusException(statusCode, "API call failed with HTTP $statusCode")
     }
 
     private fun urlEncode(value: String): String =
