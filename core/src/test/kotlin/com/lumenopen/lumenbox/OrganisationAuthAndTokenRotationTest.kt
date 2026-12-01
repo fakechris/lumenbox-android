@@ -240,6 +240,7 @@ class OrganisationAuthAndTokenRotationTest {
 
             // 2. Unactivated directory user receives asked_to_join state cleanly without creating a connection
             val authUrl1 = coordinator.beginCustomTabsSignIn(ready.discovery, "dingtalk")
+            coordinator.resetOnboarding()
             val state1 = authUrl1.substringAfter("state=")
             val outcome1 = coordinator.handleOAuthCallback(
                 "lumenbox://oauth/callback?code=auth_code_pending&state=${URLEncoder.encode(state1, "UTF-8")}"

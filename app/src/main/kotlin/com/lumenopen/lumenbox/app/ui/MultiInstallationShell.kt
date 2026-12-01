@@ -132,7 +132,6 @@ fun MultiInstallationShell(
     var pairingError by remember { mutableStateOf<String?>(null) }
     var orgOfferNotice by remember { mutableStateOf(false) }
     val openOrganisationOffer = {
-        organisationCoordinator.resetOnboarding()
         orgOfferNotice = true
         activeModal = ActiveModal.ADD_ORGANISATION
     }

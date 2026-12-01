@@ -163,7 +163,6 @@ class OrganisationSessionCoordinator(
     }
 
     fun resetOnboarding() {
-        clearPendingPkce()
         _onboardingState.value = OrganisationOnboardingState.Idle
     }
 
