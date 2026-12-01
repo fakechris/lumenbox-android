@@ -104,7 +104,10 @@ fun OrganisationSignInScreen(
             Text("识别企业登录渠道 (/api/v1/meta)")
         }
 
-        val errorText = launchError ?: (state as? OrganisationOnboardingState.Failed)?.errorMessage
+        val errorText = when (state) {
+            OrganisationOnboardingState.LoginRequestExpired -> "登录请求已失效，请重新开始。"
+            else -> launchError ?: (state as? OrganisationOnboardingState.Failed)?.errorMessage
+        }
         if (!errorText.isNullOrBlank()) {
             Card(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
@@ -265,6 +268,14 @@ fun OrganisationSignInScreen(
             }
 
             is OrganisationOnboardingState.Failed -> Unit
+            OrganisationOnboardingState.LoginRequestExpired -> OutlinedButton(
+                onClick = {
+                    launchError = null
+                    coordinator.resetOnboarding()
+                },
+            ) {
+                Text("重新登录")
+            }
         }
     }
 }

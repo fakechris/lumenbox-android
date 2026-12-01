@@ -195,6 +195,14 @@ class OrganisationAuthAndTokenRotationTest {
                 clockMillis = clock::get,
             )
 
+            val orphan = assertThrows(OrganisationAuthException::class.java) {
+                kotlinx.coroutines.runBlocking {
+                    coordinator.handleOAuthCallback("lumenbox://oauth/callback?state=stale&code=stale")
+                }
+            }
+            assertEquals("no_pending_pkce", orphan.code)
+            assertEquals(OrganisationOnboardingState.LoginRequestExpired, coordinator.onboardingState.value)
+
             val providers = coordinator.discoverProviders("corp.lumenbox.example")
             assertEquals(2, providers.size)
             // `AuthProvider { id, type, displayName }`: the id is what the sign-in names, the type is the vendor.

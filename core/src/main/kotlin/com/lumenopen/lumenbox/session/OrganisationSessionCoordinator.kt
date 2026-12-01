@@ -60,6 +60,7 @@ sealed interface OrganisationOnboardingState {
     ) : OrganisationOnboardingState
 
     data class Failed(val errorMessage: String) : OrganisationOnboardingState
+    data object LoginRequestExpired : OrganisationOnboardingState
 }
 
 /**
@@ -193,8 +194,10 @@ class OrganisationSessionCoordinator(
         callbackUriString: String,
         deviceName: String = "Android Phone",
     ): OAuthExchangeOutcome {
-        val pending = loadPendingPkce()
-            ?: throw OrganisationAuthException("no_pending_pkce", "未找到进行中的企业登录请求，请重新发起登录。")
+        val pending = loadPendingPkce() ?: run {
+            _onboardingState.value = OrganisationOnboardingState.LoginRequestExpired
+            throw OrganisationAuthException("no_pending_pkce", "登录请求已失效，请重新开始。")
+        }
         _onboardingState.value = OrganisationOnboardingState.ExchangingCode(pending.organisationDisplayName)
 
         val idempotencyKey = vault.read(PENDING_OAUTH_NAMESPACE, PENDING_IDEMPOTENCY_KEY)
@@ -219,7 +222,10 @@ class OrganisationSessionCoordinator(
             )
         } catch (err: Throwable) {
             clearPendingPkce()
-            _onboardingState.value = OrganisationOnboardingState.Failed(err.message ?: "企业登录授权码兑换失败")
+            _onboardingState.value = when ((err as? OrganisationAuthException)?.code) {
+                "pkce_expired", "oauth_state_mismatch" -> OrganisationOnboardingState.LoginRequestExpired
+                else -> OrganisationOnboardingState.Failed(err.message ?: "企业登录授权码兑换失败")
+            }
             throw err
         }
 
