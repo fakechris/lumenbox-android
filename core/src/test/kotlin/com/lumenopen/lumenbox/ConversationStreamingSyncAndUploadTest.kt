@@ -709,6 +709,35 @@ class ConversationStreamingSyncAndUploadTest {
     }
 
     @Test
+    fun `retrying a message skips other drafts and cannot send it from another conversation`() = runTest {
+        val directory = Files.createTempDirectory("lumenbox-retry-one").toFile()
+        try {
+            val store = InstallationStore(InMemoryKeyStoreVault(), directory)
+            store.addConnection(connection("org", InstallationConnection.Kind.ORGANISATION, "https://example.org"))
+            val sent = mutableListOf<String>()
+            var online = false
+            val coordinator = ConversationAndBoardCoordinator("org", store, {
+                if (!online) null else ApiTransport { request ->
+                    val message = json.decodeFromString(SendMessage.serializer(), String(request.body!!, StandardCharsets.UTF_8))
+                    sent += message.clientMessageId
+                    TransportResponse(if (message.clientMessageId == "b") 409 else 503)
+                }
+            })
+            for (id in listOf("a", "b")) {
+                coordinator.sendMessageWithAttachments("conv", id, emptyList(), explicitClientMessageId = id)
+            }
+            online = true
+
+            assertEquals(0, coordinator.retryUndeliveredMessage("other", "b"))
+            assertEquals(1, coordinator.retryUndeliveredMessage("conv", "b"))
+            assertEquals(listOf("b"), sent)
+            assertEquals("a", coordinator.readCachedMessages("conv").single { it.pendingSend }.clientMessageId)
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
     fun `sent acknowledgement and transcript merge in either order`() = runTest {
         val tmpDir = Files.createTempDirectory("lumenbox-sent-message").toFile()
         try {

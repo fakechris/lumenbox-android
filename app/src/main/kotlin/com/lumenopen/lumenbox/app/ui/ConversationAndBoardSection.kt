@@ -387,7 +387,7 @@ fun ConversationsSection(
             onUndeliveredAction = { clientMessageId, retry ->
                 scope.launch {
                     try {
-                        if (retry) coordinator.flushPendingConversationsQueue()
+                        if (retry) coordinator.retryUndeliveredMessage(selectedConversationId, clientMessageId)
                         else coordinator.deleteUndeliveredMessage(selectedConversationId, clientMessageId)
                     } catch (err: Exception) {
                         if (err is CancellationException) throw err

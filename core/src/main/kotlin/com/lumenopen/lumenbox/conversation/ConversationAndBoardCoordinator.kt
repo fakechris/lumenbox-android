@@ -638,12 +638,17 @@ class ConversationAndBoardCoordinator(
      * Flushes all staged multimedia uploads + prompts AND queued card actions in FIFO order.
      * Safe to invoke concurrently from UI coroutines and background `WorkManager` retries.
      */
-    suspend fun flushPendingConversationsQueue(): Int = flushMutex.withLock {
+    suspend fun flushPendingConversationsQueue(): Int = flushPendingConversationsQueue(target = null)
+
+    suspend fun retryUndeliveredMessage(conversationId: String, clientMessageId: String): Int =
+        flushPendingConversationsQueue(target = conversationId to clientMessageId)
+
+    private suspend fun flushPendingConversationsQueue(target: Pair<String, String>?): Int = flushMutex.withLock {
         val transport = transportProvider() ?: return@withLock 0
         val offline = store.openOfflineStore(connectionId)
         var deliveredCount = 0
 
-        val bundles = offline.rowKeys(STAGED_BUNDLES_TABLE)
+        val bundles = (target?.let { listOf(it.second) } ?: offline.rowKeys(STAGED_BUNDLES_TABLE))
             .mapNotNull { key -> offline.getJson(STAGED_BUNDLES_TABLE, key, StagedPromptBundle.serializer()) }
             .sortedBy { it.createdAt }
 
@@ -651,6 +656,7 @@ class ConversationAndBoardCoordinator(
             val key = initialBundle.clientMessageId
             var currentBundle = offline.getJson(STAGED_BUNDLES_TABLE, key, StagedPromptBundle.serializer())
                 ?: continue
+            if (target != null && currentBundle.conversationId != target.first) continue
             var uploadFailed = false
 
             // Step A: Upload any attachment that does not yet have an uploadedAttachmentId
@@ -759,7 +765,7 @@ class ConversationAndBoardCoordinator(
             deliveredCount += 1
         }
 
-        deliveredCount += flushPendingCardActionsInternal(transport, offline)
+        if (target == null) deliveredCount += flushPendingCardActionsInternal(transport, offline)
         deliveredCount
     }
 
