@@ -7,4 +7,16 @@
     <string name="organisation_discovery_other">Could not check the server. Check the address and try again, or contact your administrator.</string>
     <string name="organisation_discovery_retry">Retry</string>
     <string name="organisation_discovery_start">Find organisation sign-in options</string>
+    <string name="organisation_discovery_scan_qr">Scan organisation server QR</string>
+    <string name="organisation_discovery_scan_title">Scan the organisation server QR</string>
+    <string name="organisation_discovery_scan_instructions">Scan the QR shared by your organisation administrator. Review the HTTPS destination before continuing to sign in.</string>
+    <string name="organisation_discovery_confirm_title">Confirm organisation server</string>
+    <string name="organisation_discovery_confirm_message">This QR only identifies the server. It does not sign you in or grant membership.</string>
+    <string name="organisation_discovery_continue">Continue to sign-in</string>
+    <string name="organisation_discovery_scan_again">Scan again</string>
+    <string name="organisation_discovery_invalid_qr">This is not a credential-free organisation server QR. Scan the QR shared by your administrator.</string>
+    <string name="organisation_discovery_use_add_organisation">This QR identifies an organisation server. Open Add installation → Organisation to scan it.</string>
+    <string name="organisation_discovery_prefilled">The organisation server address is filled in. Continue with the existing sign-in flow.</string>
+    <string name="organisation_discovery_camera_needed">Allow camera access to scan the organisation server QR.</string>
+    <string name="organisation_discovery_camera_allow">Allow camera access</string>
 </resources>

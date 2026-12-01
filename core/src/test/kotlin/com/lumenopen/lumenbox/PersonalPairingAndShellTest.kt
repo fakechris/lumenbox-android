@@ -139,6 +139,22 @@ class PersonalPairingAndShellTest {
         assertEquals(QrScanOutcome.OrganisationOffer("https://org.example:8443"), PairingQrDecoder.evaluateDecodedText(
             "lumenbox://pair#server=https%3A%2F%2Forg.example%3A8443&code=fixture-code",
         ))
+        assertEquals(
+            QrScanOutcome.OrganisationDiscoveryOffer("https://org.example:8443"),
+            PairingQrDecoder.evaluateDecodedText("lumenbox://org#server=https%3A%2F%2Forg.example%3A8443"),
+        )
+        for (discoveryUri in listOf(
+            "lumenbox://org#server=http%3A%2F%2Forg.example",
+            "lumenbox://org#server=https%3A%2F%2Fuser%3Asecret%40org.example",
+            "lumenbox://org#server=https%3A%2F%2Forg.example%2Fpath",
+            "lumenbox://org#server=https%3A%2F%2Forg.example&code=fixture-code",
+            "lumenbox://org#server=https%3A%2F%2Forg.example&server=https%3A%2F%2Fother.example",
+            "lumenbox://org?code=fixture-code#server=https%3A%2F%2Forg.example",
+        )) {
+            val rejected = PairingQrDecoder.evaluateDecodedText(discoveryUri)
+            assertTrue(rejected is QrScanOutcome.RejectedOffer, discoveryUri)
+            assertEquals("invalid_organisation_discovery", (rejected as QrScanOutcome.RejectedOffer).code, discoveryUri)
+        }
         assertTrue(PairingQrDecoder.evaluateDecodedText(
              "lumenbox://pair#server=https%3A%2F%2Forg.example%3Fx%3Dunsafe&code=fixture-code",
         ) is QrScanOutcome.RejectedOffer)

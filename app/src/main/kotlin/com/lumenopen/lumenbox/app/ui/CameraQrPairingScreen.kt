@@ -41,6 +41,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.lumenopen.lumenbox.app.R
@@ -51,7 +52,7 @@ import java.security.MessageDigest
 import java.util.concurrent.Executors
 
 /**
- * CameraX `#fragment` QR pairing screen (`docs/110 §3.2`, INV-2254).
+ * CameraX QR screen for personal pairing (`docs/110 §3.2`, INV-2254).
  *
  * Scans `lumenbox://pair#hostPub=...&relay=...&route=...&pairSecret=...` using CameraX `ImageAnalysis`
  * + offline [PairingQrDecoder], rejecting any query-string secret leaks or expired offers before
@@ -116,6 +117,10 @@ fun CameraQrPairingScreen(
                     confirmation = outcome
                 }
                 is QrScanOutcome.OrganisationOffer -> onOrganisationOffer(outcome.serverUrl)
+                is QrScanOutcome.OrganisationDiscoveryOffer -> {
+                    scanGate.release()
+                    scanError = context.getString(R.string.organisation_discovery_use_add_organisation)
+                }
                 is QrScanOutcome.RejectedOffer -> {
                     scanGate.release()
                     scanError = scanErrorMessage(outcome.code)
@@ -235,6 +240,7 @@ fun CameraQrPairingScreen(
                             scanError = scanErrorMessage(outcome.code)
                         }
                         is QrScanOutcome.OrganisationOffer -> onOrganisationOffer(outcome.serverUrl)
+                        is QrScanOutcome.OrganisationDiscoveryOffer -> scanError = context.getString(R.string.organisation_discovery_use_add_organisation)
                         is QrScanOutcome.IgnoredNonLumenBox, QrScanOutcome.NoQrFound -> Unit
                     }
                 },
@@ -277,6 +283,7 @@ fun CameraQrPairingScreen(
                             scanError = scanErrorMessage(outcome.code)
                         }
                         is QrScanOutcome.OrganisationOffer -> onOrganisationOffer(outcome.serverUrl)
+                        is QrScanOutcome.OrganisationDiscoveryOffer -> scanError = context.getString(R.string.organisation_discovery_use_add_organisation)
                         else -> {
                             scanError = scanErrorMessage("")
                         }
@@ -325,7 +332,7 @@ private fun CameraPreviewBox(
                                     height = imageProxy.height,
                                     rowStride = plane.rowStride,
                                 )
-                                if (outcome is QrScanOutcome.ValidOffer || outcome is QrScanOutcome.RejectedOffer || outcome is QrScanOutcome.OrganisationOffer) {
+                                if (outcome is QrScanOutcome.ValidOffer || outcome is QrScanOutcome.RejectedOffer || outcome is QrScanOutcome.OrganisationOffer || outcome is QrScanOutcome.OrganisationDiscoveryOffer) {
                                     mainExecutor.execute { onQrOutcome(outcome) }
                                 }
                             }
@@ -364,6 +371,87 @@ private fun CameraPreviewBox(
                     .fillMaxWidth()
                     .height(260.dp),
             )
+        }
+    }
+}
+
+@Composable
+fun OrganisationDiscoveryQrScannerDialog(
+    onCancel: () -> Unit,
+    onContinue: (String) -> Unit,
+) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var hasCameraPermission by remember {
+        mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)
+    }
+    val permissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted -> hasCameraPermission = granted }
+    var serverUrl by remember { mutableStateOf<String?>(null) }
+    var scanError by remember { mutableStateOf<String?>(null) }
+    val scanGate = remember { PairingScanGate() }
+
+    Dialog(onDismissRequest = onCancel) {
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                if (serverUrl == null) {
+                    Text(stringResource(R.string.organisation_discovery_scan_title), style = MaterialTheme.typography.titleMedium)
+                    Text(stringResource(R.string.organisation_discovery_scan_instructions), style = MaterialTheme.typography.bodyMedium)
+                    if (hasCameraPermission) {
+                        CameraPreviewBox(lifecycleOwner) { outcome ->
+                            when (outcome) {
+                                is QrScanOutcome.OrganisationDiscoveryOffer -> {
+                                    if (scanGate.accept(outcome.serverUrl, fromCamera = true)) {
+                                        serverUrl = outcome.serverUrl
+                                        scanError = null
+                                    }
+                                }
+                                is QrScanOutcome.RejectedOffer,
+                                is QrScanOutcome.ValidOffer,
+                                is QrScanOutcome.OrganisationOffer -> {
+                                    scanError = context.getString(R.string.organisation_discovery_invalid_qr)
+                                }
+                                is QrScanOutcome.IgnoredNonLumenBox, QrScanOutcome.NoQrFound -> Unit
+                            }
+                        }
+                    } else {
+                        Text(stringResource(R.string.organisation_discovery_camera_needed))
+                        Button(onClick = { permissionLauncher.launch(Manifest.permission.CAMERA) }) {
+                            Text(stringResource(R.string.organisation_discovery_camera_allow))
+                        }
+                    }
+                    scanError?.let { message ->
+                        Text(message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
+                    }
+                    OutlinedButton(onClick = onCancel, modifier = Modifier.fillMaxWidth()) {
+                        Text(stringResource(R.string.pairing_cancel))
+                    }
+                } else {
+                    Text(stringResource(R.string.organisation_discovery_confirm_title), style = MaterialTheme.typography.titleMedium)
+                    Text(stringResource(R.string.organisation_discovery_confirm_message), style = MaterialTheme.typography.bodyMedium)
+                    Text(serverUrl.orEmpty(), style = MaterialTheme.typography.bodyLarge)
+                    Button(onClick = { serverUrl?.let(onContinue) }, modifier = Modifier.fillMaxWidth()) {
+                        Text(stringResource(R.string.organisation_discovery_continue))
+                    }
+                    OutlinedButton(onClick = {
+                        scanGate.release()
+                        serverUrl = null
+                        scanError = null
+                    }, modifier = Modifier.fillMaxWidth()) {
+                        Text(stringResource(R.string.organisation_discovery_scan_again))
+                    }
+                    OutlinedButton(onClick = onCancel, modifier = Modifier.fillMaxWidth()) {
+                        Text(stringResource(R.string.pairing_cancel))
+                    }
+                }
+            }
         }
     }
 }

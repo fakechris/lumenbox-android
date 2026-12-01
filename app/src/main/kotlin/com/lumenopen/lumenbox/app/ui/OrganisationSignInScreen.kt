@@ -49,9 +49,24 @@ fun OrganisationSignInScreen(
     val scope = rememberCoroutineScope()
     var serverUrlInput by remember { mutableStateOf(initialServerUrl.orEmpty()) }
     var launchError by remember { mutableStateOf<String?>(null) }
+    var showDiscoveryScanner by remember { mutableStateOf(false) }
+    var serverAddressConfirmed by remember(initialServerUrl) { mutableStateOf(initialServerUrl != null) }
 
     val isBusy = state is OrganisationOnboardingState.Discovering ||
         state is OrganisationOnboardingState.ExchangingCode
+
+    if (showDiscoveryScanner) {
+        OrganisationDiscoveryQrScannerDialog(
+            onCancel = { showDiscoveryScanner = false },
+            onContinue = { serverUrl ->
+                coordinator.resetOnboarding()
+                serverUrlInput = serverUrl
+                launchError = null
+                serverAddressConfirmed = true
+                showDiscoveryScanner = false
+            },
+        )
+    }
 
     Column(
         modifier = Modifier
@@ -74,8 +89,8 @@ fun OrganisationSignInScreen(
             style = MaterialTheme.typography.bodyMedium,
         )
 
-        if (initialServerUrl != null) {
-            Text("此组织配对码暂不支持直接登录。请确认下方的组织服务器地址，继续企业登录。")
+        if (serverAddressConfirmed) {
+            Text(stringResource(R.string.organisation_discovery_prefilled))
         }
 
         OutlinedTextField(
@@ -83,6 +98,7 @@ fun OrganisationSignInScreen(
             onValueChange = {
                 serverUrlInput = it
                 launchError = null
+                serverAddressConfirmed = false
             },
             label = { Text("组织服务器地址") },
             placeholder = { Text("https://lumenbox.company.example") },
@@ -90,6 +106,14 @@ fun OrganisationSignInScreen(
             enabled = !isBusy,
             modifier = Modifier.fillMaxWidth(),
         )
+
+        OutlinedButton(
+            onClick = { showDiscoveryScanner = true },
+            enabled = !isBusy,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text(stringResource(R.string.organisation_discovery_scan_qr))
+        }
 
         Button(
             onClick = {
