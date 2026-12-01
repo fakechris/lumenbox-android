@@ -87,7 +87,7 @@ fun CameraQrPairingScreen(
                 .ifBlank { "Android Phone" }
         )
     }
-    var manualUri by remember(initialPairingUri) { mutableStateOf(initialPairingUri.orEmpty()) }
+    var manualUri by remember(initialPairingUri) { mutableStateOf("") }
     var scanError by remember { mutableStateOf<String?>(null) }
     var confirmation by remember { mutableStateOf<QrScanOutcome.ValidOffer?>(null) }
     var failedOfferUri by remember { mutableStateOf<String?>(null) }
@@ -272,6 +272,7 @@ fun CameraQrPairingScreen(
                     when (val outcome = PairingQrDecoder.evaluateDecodedText(manualUri)) {
                         is QrScanOutcome.ValidOffer -> {
                             scanError = null
+                            manualUri = ""
                             confirmation = outcome
                         }
                         is QrScanOutcome.RejectedOffer -> {
