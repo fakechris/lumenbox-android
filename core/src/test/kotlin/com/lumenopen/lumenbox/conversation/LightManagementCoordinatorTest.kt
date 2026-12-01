@@ -16,6 +16,7 @@ import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.time.Instant
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.builtins.ListSerializer
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
@@ -229,6 +230,61 @@ class LightManagementCoordinatorTest {
             assertEquals(0L, convCoord.currentDurableSeq(), "the planned operation's answer names no position in the ledger")
         } finally {
             tmpDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `legacy follow-ups stay visible until creation succeeds and send to the new conversation`() = runTest {
+        val directory = Files.createTempDirectory("lumenbox-legacy-draft").toFile()
+        try {
+            val store = newTestStore(directory)
+            val localId = "local_conv_old"
+            val sentPaths = mutableListOf<String>()
+            var canDeliver = false
+            val transport = ApiTransport { request ->
+                when (request.path) {
+                    "/api/v1/meta" -> TransportResponse(200, body = """
+                        {"api":"1.7","server":"0.4","installation":{"mode":"organisation"},
+                         "capabilities":["createConversation"],"preview":[]}
+                    """.trimIndent().toByteArray())
+                    "/api/v1/conversations" -> {
+                        if (!canDeliver) throw java.io.IOException("Offline")
+                        TransportResponse(201, body = """
+                            {"conversation":{"id":"conv_server","title":"Draft","agentId":"coder"}}
+                        """.trimIndent().toByteArray())
+                    }
+                    "/api/v1/conversations?limit=50" -> TransportResponse(200, body = """{"items":[]}""".toByteArray())
+                    else -> {
+                        sentPaths += request.path
+                        TransportResponse(409)
+                    }
+                }
+            }
+            val drafts = LightManagementCoordinator("conn_alpha", store, { transport })
+            val chat = ConversationAndBoardCoordinator("conn_alpha", store, { transport })
+            assertTrue(drafts.refreshConversationCreationSupport())
+            val staged = runCatching { drafts.createConversation(primaryAgentId = "coder", explicitClientConversationKey = "old") }
+            assertTrue(staged.exceptionOrNull() is ConversationCreationUndelivered)
+            store.openOfflineStore("conn_alpha").putJson(
+                "conversationsSnapshot", "items", ListSerializer(ConversationSummary.serializer()),
+                listOf(ConversationSummary(id = localId, title = "Draft", agentId = "coder", updatedAt = "2026-04-18T10:00:00Z")),
+            )
+            chat.sendMessageWithAttachments(localId, "Follow-up", emptyList(), explicitClientMessageId = "follow-up")
+
+            assertTrue(drafts.flushPendingConversationCreations().isEmpty())
+            assertEquals(localId, chat.refreshConversations().single().id)
+            assertEquals("Follow-up", chat.readCachedMessages(localId).single().text)
+            assertTrue(sentPaths.isEmpty())
+
+            canDeliver = true
+            assertEquals("conv_server", drafts.flushPendingConversationCreations().single().id)
+            assertTrue(chat.readCachedMessages(localId).isEmpty())
+            assertEquals("follow-up", chat.readCachedMessages("conv_server").single().clientMessageId)
+            assertEquals(1, chat.flushPendingConversationsQueue())
+            assertEquals(listOf("/api/v1/conversations/conv_server/messages"), sentPaths)
+            assertEquals(0, chat.pendingPromptCount())
+        } finally {
+            directory.deleteRecursively()
         }
     }
 

@@ -67,7 +67,23 @@ private data class StagedPromptBundle(
     val text: String,
     val createdAt: String,
     val uploads: List<StagedUploadSpec> = emptyList(),
-)
+) {
+    fun pendingMessage() = CommittedMessage(
+        id = "pending:$clientMessageId",
+        conversationId = conversationId,
+        clientMessageId = clientMessageId,
+        role = messageRoleFor("person"),
+        text = text,
+        createdAt = createdAt,
+        attachments = uploads.map {
+            AttachmentSummary("local:${it.localId}", it.fileName, it.mimeType, it.kind, it.sizeBytes)
+        },
+        pendingSend = true,
+        kind = "person",
+    )
+}
+
+internal const val LEGACY_CONVERSATION_PREFIX = "local_conv_"
 
 /** What a frame of a conversation's live stream left the app to do once it is handled. */
 enum class ConversationStreamEffect {
@@ -121,6 +137,31 @@ class ConversationAndBoardCoordinator(
         /** Past this many changed things of one kind in one page, the list is read again instead of each thing. */
         private const val MAX_FETCHED_PER_KIND = 25
         private const val INBOX_PAGE = 100
+
+        internal fun migrateLegacyPendingMessages(
+            offline: ConnectionOfflineStore,
+            localId: String,
+            serverId: String,
+        ): List<CommittedMessage> = offline.rowKeys(STAGED_BUNDLES_TABLE).mapNotNull { key ->
+            val bundle = offline.getJson(STAGED_BUNDLES_TABLE, key, StagedPromptBundle.serializer())
+                ?.takeIf { it.conversationId == localId || it.conversationId == serverId }
+                ?: return@mapNotNull null
+            if (bundle.conversationId == serverId) return@mapNotNull bundle.pendingMessage()
+            val migrated = bundle.copy(conversationId = serverId)
+            if (!offline.putJsonIfPresent(STAGED_BUNDLES_TABLE, key, StagedPromptBundle.serializer(), migrated)) {
+                return@mapNotNull null
+            }
+            migrated.pendingMessage()
+        }
+
+        internal fun discardLegacyPendingMessages(offline: ConnectionOfflineStore, localId: String) {
+            for (key in offline.rowKeys(STAGED_BUNDLES_TABLE)) {
+                val bundle = offline.getJson(STAGED_BUNDLES_TABLE, key, StagedPromptBundle.serializer())
+                    ?.takeIf { it.conversationId == localId } ?: continue
+                offline.deleteRow(STAGED_BUNDLES_TABLE, key)
+                bundle.uploads.forEach { offline.deleteRow(STAGED_BLOBS_TABLE, "${key}_${it.localId}") }
+            }
+        }
     }
 
     private val flushMutex = Mutex()
@@ -136,6 +177,9 @@ class ConversationAndBoardCoordinator(
 
     fun readCachedMessages(conversationId: String): List<CommittedMessage> =
         openStoreOrNull()?.getJson(MESSAGES_TABLE, conversationId, ListSerializer(CommittedMessage.serializer())).orEmpty()
+
+    fun isLegacyConversationPending(conversationId: String): Boolean =
+        conversationId.startsWith(LEGACY_CONVERSATION_PREFIX) && readCachedConversations().any { it.id == conversationId }
 
     fun readCachedWorkItems(): List<WorkItemSummary> =
         openStoreOrNull()?.getJson(WORK_TABLE, WORK_ROW, ListSerializer(WorkItemSummary.serializer())).orEmpty()
@@ -339,11 +383,9 @@ class ConversationAndBoardCoordinator(
         }.joinToString("&")
         val page = fetch(transport, "/api/v1/conversations?$query", ConversationPage.serializer()) ?: return readCachedConversations()
         val offline = store.openOfflineStore(connectionId)
-        val mergedMap = if (cursor == null) {
-            LinkedHashMap()
-        } else {
-            readCachedConversations().associateByTo(LinkedHashMap()) { it.id }
-        }
+        val mergedMap = readCachedConversations()
+            .filter { cursor != null || it.id.startsWith(LEGACY_CONVERSATION_PREFIX) }
+            .associateByTo(LinkedHashMap()) { it.id }
         for (item in page.items) mergedMap[item.id] = item.toDomain()
         val merged = mergedMap.values.sortedByDescending { it.updatedAt }
         offline.putJson(CONVERSATIONS_TABLE, CONVERSATIONS_ROW, ListSerializer(ConversationSummary.serializer()), merged)
@@ -560,20 +602,7 @@ class ConversationAndBoardCoordinator(
         )
         offline.putJson(STAGED_BUNDLES_TABLE, clientMessageId, StagedPromptBundle.serializer(), bundle)
 
-        val optimisticAttachments = uploadSpecs.map {
-            AttachmentSummary(id = "local:${it.localId}", name = it.fileName, mimeType = it.mimeType, kind = it.kind, sizeBytes = it.sizeBytes)
-        }
-        val optimisticMessage = CommittedMessage(
-            id = "pending:$clientMessageId",
-            conversationId = conversationId,
-            clientMessageId = clientMessageId,
-            role = messageRoleFor("person"),
-            text = trimmedText,
-            createdAt = nowIso,
-            attachments = optimisticAttachments,
-            pendingSend = true,
-            kind = "person",
-        )
+        val optimisticMessage = bundle.pendingMessage()
         mergeMessagesIntoCache(offline, conversationId, listOf(optimisticMessage))
 
         flushPendingConversationsQueue()
@@ -659,6 +688,7 @@ class ConversationAndBoardCoordinator(
             val key = initialBundle.clientMessageId
             var currentBundle = offline.getJson(STAGED_BUNDLES_TABLE, key, StagedPromptBundle.serializer())
                 ?: continue
+            if (currentBundle.conversationId.startsWith(LEGACY_CONVERSATION_PREFIX)) continue
             if (target != null && currentBundle.conversationId != target.first) continue
             var uploadFailed = false
 

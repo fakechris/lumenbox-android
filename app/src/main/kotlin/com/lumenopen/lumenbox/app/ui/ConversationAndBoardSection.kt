@@ -251,6 +251,10 @@ fun ConversationsSection(
     LaunchedEffect(connectionId, selectedConversationId, isOnline, timelineAttempt) {
         val convId = selectedConversationId ?: return@LaunchedEffect
         messages = coordinator.readCachedMessages(convId)
+        if (coordinator.isLegacyConversationPending(convId)) {
+            timelineLoad = ConversationLoad.Loaded
+            return@LaunchedEffect
+        }
         if (!isOnline) return@LaunchedEffect
         timelineLoad = ConversationLoad.Loading
 

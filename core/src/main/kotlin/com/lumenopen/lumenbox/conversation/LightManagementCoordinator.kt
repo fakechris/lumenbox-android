@@ -321,6 +321,7 @@ class LightManagementCoordinator(
         val record = offline.getJson(PENDING_CREATE_CONV_TABLE, key, PendingCreateConversationRecord.serializer())
             ?: return@withLock
         offline.deleteRow(PENDING_CREATE_CONV_TABLE, key)
+        ConversationAndBoardCoordinator.discardLegacyPendingMessages(offline, record.localPlaceholderConversationId)
         clearLegacyPlaceholder(offline, record)
     }
 
@@ -465,7 +466,7 @@ class LightManagementCoordinator(
             PendingCreateConversationRecord.serializer(),
         )
         val idempotencyKey = existingPending?.idempotencyKey ?: UUID.randomUUID().toString()
-        val localPlaceholderId = existingPending?.localPlaceholderConversationId ?: "local_conv_$clientKey"
+        val localPlaceholderId = existingPending?.localPlaceholderConversationId ?: "$LEGACY_CONVERSATION_PREFIX$clientKey"
 
         val record = PendingCreateConversationRecord(
             idempotencyKey = idempotencyKey,
@@ -494,7 +495,6 @@ class LightManagementCoordinator(
         for (key in keys) {
             val rec = offline.getJson(PENDING_CREATE_CONV_TABLE, key, PendingCreateConversationRecord.serializer())
                 ?: continue
-            clearLegacyPlaceholder(offline, rec)
             if (!canCreateConversation()) continue
             val res = try {
                 deliverPendingConversationRecord(offline, rec)
@@ -567,11 +567,8 @@ class LightManagementCoordinator(
             running = parsed.conversation.running ?: false,
         )
 
-        clearLegacyPlaceholder(offline, record)
-        upsertConversationInCache(offline, serverSummary)
-
-        parsed.initialMessage?.let { wireMsg ->
-            val committed = CommittedMessage(
+        val initialMessage = parsed.initialMessage?.let { wireMsg ->
+            CommittedMessage(
                 id = wireMsg.id,
                 conversationId = wireMsg.conversationId,
                 clientMessageId = wireMsg.clientMessageId,
@@ -580,13 +577,18 @@ class LightManagementCoordinator(
                 createdAt = wireMsg.createdAt ?: EARLIEST_INSTANT,
                 pendingSend = false,
             )
-            offline.putJson(
-                MESSAGES_TABLE,
-                serverSummary.id,
-                ListSerializer(CommittedMessage.serializer()),
-                listOf(committed),
-            )
         }
+        val messagesSerializer = ListSerializer(CommittedMessage.serializer())
+        val existingMessages = offline.getJson(MESSAGES_TABLE, serverSummary.id, messagesSerializer).orEmpty()
+        val followUps = ConversationAndBoardCoordinator.migrateLegacyPendingMessages(
+            offline, record.localPlaceholderConversationId, serverSummary.id,
+        )
+        val messages = (existingMessages + listOfNotNull(initialMessage) + followUps)
+            .distinctBy { it.id }
+            .sortedWith(compareBy<CommittedMessage> { it.createdAt }.thenBy { it.id })
+        if (messages.isNotEmpty()) offline.putJson(MESSAGES_TABLE, serverSummary.id, messagesSerializer, messages)
+        upsertConversationInCache(offline, serverSummary)
+        clearLegacyPlaceholder(offline, record)
 
         offline.deleteRow(PENDING_CREATE_CONV_TABLE, record.clientConversationKey)
         return serverSummary
