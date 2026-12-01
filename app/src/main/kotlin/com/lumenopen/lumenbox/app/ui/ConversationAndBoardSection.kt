@@ -81,6 +81,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -90,6 +91,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.core.content.ContextCompat
+import com.lumenopen.lumenbox.app.R
 import com.lumenopen.lumenbox.app.sync.OutboundSyncWorker
 import com.lumenopen.lumenbox.contract.ApiEnvelopeException
 import com.lumenopen.lumenbox.contract.OpenEnum
@@ -106,6 +108,7 @@ import com.lumenopen.lumenbox.conversation.ConversationHapticMoment
 import com.lumenopen.lumenbox.conversation.ConversationHapticTriggerDetector
 import com.lumenopen.lumenbox.conversation.ConversationKeywordSearch
 import com.lumenopen.lumenbox.conversation.ConversationNoiseReducer
+import com.lumenopen.lumenbox.conversation.ConversationNotFoundException
 import com.lumenopen.lumenbox.conversation.ConversationSummary
 import com.lumenopen.lumenbox.conversation.DeliverableMetadata
 import com.lumenopen.lumenbox.conversation.DeliverablePreviewTicket
@@ -259,7 +262,7 @@ fun ConversationsSection(
             if (err is ApiEnvelopeException && err.envelope.isAccessRemoved) {
                 onAccessRemoved?.invoke()
             } else {
-                timelineLoad = ConversationLoad.Failed
+                timelineLoad = if (err is ConversationNotFoundException) ConversationLoad.Missing else ConversationLoad.Failed
             }
             return@LaunchedEffect
         }
@@ -470,7 +473,7 @@ fun ConversationsSection(
 private fun ConversationLoadStatus(load: ConversationLoad, onRetry: () -> Unit) {
     when (load) {
         ConversationLoad.Loading -> CircularProgressIndicator(modifier = Modifier.padding(12.dp))
-        ConversationLoad.Loaded -> Unit
+        ConversationLoad.Loaded, ConversationLoad.Missing -> Unit
         else -> Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -671,6 +674,18 @@ private fun ImmersiveStreamingConversationScreen(
     modifier: Modifier = Modifier,
 ) {
     BackHandler(onBack = onBackToList)
+
+    if (load == ConversationLoad.Missing) {
+        Column(
+            modifier = modifier.fillMaxSize().padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
+        ) {
+            Text(stringResource(R.string.conversation_no_longer_exists))
+            OutlinedButton(onClick = onBackToList) { Text(stringResource(R.string.conversation_back_to_list)) }
+        }
+        return
+    }
 
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current

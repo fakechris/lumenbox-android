@@ -1,6 +1,7 @@
 package com.lumenopen.lumenbox
 
 import com.lumenopen.lumenbox.conversation.ConversationLoad
+import com.lumenopen.lumenbox.conversation.ConversationNotFoundException
 
 import com.lumenopen.lumenbox.contract.LumenBoxJson
 import com.lumenopen.lumenbox.contract.OpenEnum
@@ -137,8 +138,32 @@ class ConversationStreamingSyncAndUploadTest {
         assertFalse(ConversationLoad.Failed.showsEmpty(0))
         assertFalse(ConversationLoad.Offline.showsEmpty(0))
         assertFalse(ConversationLoad.StreamDisconnected.showsEmpty(0))
+        assertFalse(ConversationLoad.Missing.showsEmpty(0))
         assertTrue(ConversationLoad.Loaded.showsEmpty(0))
         assertFalse(ConversationLoad.Loaded.showsEmpty(1))
+    }
+
+    @Test
+    fun `opening a missing conversation is distinct from an empty message page`() = runTest {
+        val directory = Files.createTempDirectory("lumenbox-missing-conversation").toFile()
+        try {
+            val store = InstallationStore(InMemoryKeyStoreVault(), directory)
+            store.addConnection(connection("org", InstallationConnection.Kind.ORGANISATION, "https://example.org"))
+            val coordinator = ConversationAndBoardCoordinator("org", store, {
+                ApiTransport { request ->
+                    if (request.path.startsWith("/api/v1/conversations/missing/messages?")) {
+                        TransportResponse(404, emptyMap(), """{"code":"api-not-found","error":"no such thing","requestId":"r"}""".toByteArray())
+                    } else {
+                        ok(MessagePage.serializer(), MessagePage(items = emptyList()))
+                    }
+                }
+            })
+            val missing = runCatching { coordinator.refreshConversationMessages("missing", requireConnection = true) }
+            assertTrue(missing.exceptionOrNull() is ConversationNotFoundException)
+            assertTrue(coordinator.refreshConversationMessages("empty", requireConnection = true).isEmpty())
+        } finally {
+            directory.deleteRecursively()
+        }
     }
 
     @Test

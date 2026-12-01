@@ -1,0 +1,4 @@
+<resources>
+    <string name="conversation_no_longer_exists">此会话已不存在。</string>
+    <string name="conversation_back_to_list">返回会话列表</string>
+</resources>

@@ -368,7 +368,10 @@ class ConversationAndBoardCoordinator(
             transport,
             "/api/v1/conversations/${urlEncodePath(conversationId)}/messages?$query",
             MessagePage.serializer(),
-        ) ?: return readCachedMessages(conversationId)
+        ) ?: run {
+            if (requireConnection) throw ConversationNotFoundException()
+            return readCachedMessages(conversationId)
+        }
         val offline = store.openOfflineStore(connectionId)
         return mergeMessagesIntoCache(offline, conversationId, page.items.map { it.toDomain() })
     }

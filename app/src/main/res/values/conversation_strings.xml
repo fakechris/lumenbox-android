@@ -1,0 +1,4 @@
+<resources>
+    <string name="conversation_no_longer_exists">This conversation no longer exists.</string>
+    <string name="conversation_back_to_list">Back to conversations</string>
+</resources>
