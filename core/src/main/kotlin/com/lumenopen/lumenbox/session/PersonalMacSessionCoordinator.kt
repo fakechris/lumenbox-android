@@ -301,6 +301,7 @@ class PersonalMacSessionCoordinator(
         _state.value = PersonalMacSessionState.Connecting(personal.id, personal.displayName, previousLastSeen)
 
         closeActiveSession()
+        store.updatePresence(personal.id, InstallationPresence.Disconnected(previousLastSeen))
 
         val hostPub = b64Decoder.decode(metadata.hostPublicKeyBase64Url)
         return try {
@@ -336,6 +337,20 @@ class PersonalMacSessionCoordinator(
                 scopes = session.scopes,
                 connectedAt = nowIso,
             )
+            session.mux.onClosed {
+                synchronized(sessionLock) {
+                    if (activeSession === session) {
+                        activeSession = null
+                        if (_state.value is PersonalMacSessionState.Online) {
+                            store.updatePresence(personal.id, InstallationPresence.Disconnected(nowIso))
+                            _state.value = PersonalMacSessionState.Disconnected(
+                                personal.id, personal.displayName, "relay_closed", "与 Mac 的连接已断开，请重新连接。", nowIso,
+                            )
+                        }
+                    }
+                }
+                session.close()
+            }
             session
         } catch (err: Throwable) {
             val code = (err as? NoiseRelayException)?.code ?: "connect_failed"
@@ -419,7 +434,7 @@ class PersonalMacSessionCoordinator(
     }
 
     /** Exposes the active authenticated [com.lumenopen.lumenbox.relay.RelayMux] for multiplexed streams. */
-    fun activeRelayMux(): com.lumenopen.lumenbox.relay.RelayMux? = activeSession?.mux
+    fun activeRelayMux(): com.lumenopen.lumenbox.relay.RelayMux? = activeSession?.mux?.takeUnless { it.isClosed }
 
     /** How this Mac is talked to, by what the phone holds for it. */
     private enum class Credential { BEARER, NONE, LOST }

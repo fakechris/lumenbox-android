@@ -267,6 +267,15 @@ class PersonalPairingAndShellTest {
             assertTrue(devices.any { it.id == "dev_ipad_2" && !it.isCurrentDevice })
             assertTrue(coordinator.revokePairedDevice("dev_ipad_2"))
 
+            coordinator.activeRelayMux()!!.close()
+            assertTrue(coordinator.state.value is PersonalMacSessionState.Disconnected)
+            assertTrue(store.topLevelNeedsYouProjection()[0].presence is InstallationPresence.Disconnected)
+            assertEquals(null, coordinator.activeRelayMux())
+            coordinator.reconnect()
+            assertTrue(coordinator.state.value is PersonalMacSessionState.Online)
+            assertEquals(InstallationPresence.OnlineRelay, store.topLevelNeedsYouProjection()[0].presence)
+            assertEquals(2, coordinator.refreshPairedDevices().size)
+
             // 5. Mac lid closes and sends authenticated host_sleeping control frame -> immediate banner state!
             val sleepAt = "2026-11-27T20:15:30Z"
             latestHostMux!!.notifyHostSleeping(reason = "lid-close", at = sleepAt)
