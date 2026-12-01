@@ -1,0 +1,10 @@
+<resources>
+    <string name="organisation_discovery_address">请输入有效的组织服务器 HTTPS 地址，然后重试。</string>
+    <string name="organisation_discovery_server">此地址不是 LumenBox 企业组织服务器。请向管理员确认地址后重试。</string>
+    <string name="organisation_discovery_providers">此组织未启用登录渠道。请联系管理员启用后重试。</string>
+    <string name="organisation_discovery_certificate">无法验证服务器证书。请联系组织管理员检查证书后重试。</string>
+    <string name="organisation_discovery_network">无法连接服务器。请检查服务器地址与网络后重试。</string>
+    <string name="organisation_discovery_other">暂时无法检查组织服务器。请检查地址后重试。</string>
+    <string name="organisation_discovery_retry">重试</string>
+    <string name="organisation_discovery_start">查找企业登录渠道</string>
+</resources>

@@ -12,7 +12,8 @@ import com.lumenopen.lumenbox.contract.OpenEnum
 import com.lumenopen.lumenbox.security.JcaP256StepUpSigner
 import com.lumenopen.lumenbox.session.OrganisationOnboardingState
 import com.lumenopen.lumenbox.session.OrganisationSessionCoordinator
-import com.lumenopen.lumenbox.session.organisationDiscoveryMessage
+import com.lumenopen.lumenbox.session.OrganisationDiscoveryError
+import com.lumenopen.lumenbox.session.organisationDiscoveryError
 import com.lumenopen.lumenbox.storage.InMemoryKeyStoreVault
 import com.lumenopen.lumenbox.storage.InstallationConnection
 import com.lumenopen.lumenbox.storage.InstallationStore
@@ -43,17 +44,14 @@ class OrganisationAuthAndTokenRotationTest {
     @Test
     fun `organisation discovery distinguishes address connectivity certificate and server errors`() {
         val errors = listOf(
-            OrganisationAuthException("invalid_origin", "raw detail") to "HTTPS",
-            java.net.UnknownHostException("raw detail") to "地址与网络",
-            java.net.ConnectException("raw detail") to "地址与网络",
-            javax.net.ssl.SSLHandshakeException("raw detail") to "证书",
-            OrganisationAuthException("not_organisation_server", "raw detail") to "企业组织服务器",
+            OrganisationAuthException("invalid_origin", "raw detail") to OrganisationDiscoveryError.Address,
+            java.net.UnknownHostException("raw detail") to OrganisationDiscoveryError.Network,
+            java.net.ConnectException("raw detail") to OrganisationDiscoveryError.Network,
+            javax.net.ssl.SSLHandshakeException("raw detail") to OrganisationDiscoveryError.Certificate,
+            OrganisationAuthException("not_organisation_server", "raw detail") to OrganisationDiscoveryError.Server,
         )
         errors.forEach { (error, expected) ->
-            val message = organisationDiscoveryMessage(error)
-            assertTrue(message.contains(expected))
-            assertTrue(message.contains("重试"))
-            assertTrue(!message.contains("raw detail"))
+            assertEquals(expected, organisationDiscoveryError(error))
         }
     }
 

@@ -26,7 +26,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import com.lumenopen.lumenbox.app.R
+import com.lumenopen.lumenbox.session.OrganisationDiscoveryError
 import com.lumenopen.lumenbox.session.OrganisationOnboardingState
 import com.lumenopen.lumenbox.session.OrganisationSessionCoordinator
 import kotlinx.coroutines.launch
@@ -106,10 +109,21 @@ fun OrganisationSignInScreen(
             enabled = !isBusy && serverUrlInput.isNotBlank(),
             modifier = Modifier.fillMaxWidth(),
         ) {
-            Text(if (state is OrganisationOnboardingState.Failed) "重试" else "查找企业登录渠道")
+            Text(stringResource(
+                if (state is OrganisationOnboardingState.DiscoveryFailed || state is OrganisationOnboardingState.Failed)
+                    R.string.organisation_discovery_retry else R.string.organisation_discovery_start
+            ))
         }
 
         val errorText = when (state) {
+            is OrganisationOnboardingState.DiscoveryFailed -> stringResource(when (state.error) {
+                OrganisationDiscoveryError.Address -> R.string.organisation_discovery_address
+                OrganisationDiscoveryError.Server -> R.string.organisation_discovery_server
+                OrganisationDiscoveryError.Providers -> R.string.organisation_discovery_providers
+                OrganisationDiscoveryError.Certificate -> R.string.organisation_discovery_certificate
+                OrganisationDiscoveryError.Network -> R.string.organisation_discovery_network
+                OrganisationDiscoveryError.Other -> R.string.organisation_discovery_other
+            })
             OrganisationOnboardingState.LoginRequestExpired -> "登录请求已失效，请重新开始。"
             else -> launchError ?: (state as? OrganisationOnboardingState.Failed)?.errorMessage
         }
@@ -272,7 +286,7 @@ fun OrganisationSignInScreen(
                 }
             }
 
-            is OrganisationOnboardingState.Failed -> Unit
+            is OrganisationOnboardingState.Failed, is OrganisationOnboardingState.DiscoveryFailed -> Unit
             OrganisationOnboardingState.LoginRequestExpired -> OutlinedButton(
                 onClick = {
                     launchError = null

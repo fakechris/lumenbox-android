@@ -43,22 +43,24 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
-internal fun organisationDiscoveryMessage(error: Throwable): String = when (error) {
+enum class OrganisationDiscoveryError { Address, Server, Providers, Certificate, Network, Other }
+
+internal fun organisationDiscoveryError(error: Throwable): OrganisationDiscoveryError = when (error) {
     is OrganisationAuthException -> when (error.code) {
-        "invalid_origin", "https_required" -> "请输入有效的组织服务器 HTTPS 地址，然后重试。"
-        "not_organisation_server" -> "此地址不是 LumenBox 企业组织服务器。请向管理员确认地址后重试。"
-        "no_oauth_providers" -> "此组织未启用登录渠道。请联系管理员启用后重试。"
-        else -> "暂时无法检查组织服务器。请检查地址后重试。"
+        "invalid_origin", "https_required" -> OrganisationDiscoveryError.Address
+        "not_organisation_server" -> OrganisationDiscoveryError.Server
+        "no_oauth_providers" -> OrganisationDiscoveryError.Providers
+        else -> OrganisationDiscoveryError.Other
     }
-    is SSLException -> "无法验证服务器证书。请联系组织管理员检查证书后重试。"
-    is IOException -> "无法连接服务器。请检查服务器地址与网络后重试。"
-    is SerializationException -> "此地址未返回 LumenBox 组织服务。请向管理员确认地址后重试。"
+    is SSLException -> OrganisationDiscoveryError.Certificate
+    is IOException -> OrganisationDiscoveryError.Network
+    is SerializationException -> OrganisationDiscoveryError.Server
     is ApiEnvelopeException -> if (error.statusCode == 404 || error.statusCode == 405) {
-        "此地址未返回 LumenBox 组织服务。请向管理员确认地址后重试。"
+        OrganisationDiscoveryError.Server
     } else {
-        "服务器暂时无法完成登录检查。请重试；若问题持续，请联系管理员。"
+        OrganisationDiscoveryError.Other
     }
-    else -> "暂时无法检查组织服务器。请检查地址后重试。"
+    else -> OrganisationDiscoveryError.Other
 }
 
 sealed interface OrganisationOnboardingState {
@@ -82,6 +84,7 @@ sealed interface OrganisationOnboardingState {
     ) : OrganisationOnboardingState
 
     data class Failed(val errorMessage: String) : OrganisationOnboardingState
+    data class DiscoveryFailed(val error: OrganisationDiscoveryError) : OrganisationOnboardingState
     data object LoginRequestExpired : OrganisationOnboardingState
 }
 
@@ -173,7 +176,7 @@ class OrganisationSessionCoordinator(
         } catch (err: CancellationException) {
             throw err
         } catch (err: Exception) {
-            _onboardingState.value = OrganisationOnboardingState.Failed(organisationDiscoveryMessage(err))
+            _onboardingState.value = OrganisationOnboardingState.DiscoveryFailed(organisationDiscoveryError(err))
             throw err
         }
     }
