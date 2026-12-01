@@ -406,6 +406,7 @@ fun MultiInstallationShell(
                                     store = store,
                                     transportProvider = { personalCoordinator.activeApiTransport() },
                                     stepUpAuthenticator = personalStepUpAuthenticator,
+                                    deviceIdProvider = { store.findById(selectedProjection.installationId)?.personalMetadata?.deviceId },
                                 )
                             }
                             val conversationCoordinator = remember(selectedProjection.installationId) {
