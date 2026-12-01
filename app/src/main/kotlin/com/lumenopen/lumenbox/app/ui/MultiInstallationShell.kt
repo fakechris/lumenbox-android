@@ -177,12 +177,11 @@ fun MultiInstallationShell(
 
     val personalStepUpAuthenticator: StepUpChallengeAuthenticator? = remember(stepUpGateway, context) {
         stepUpGateway?.let { gw ->
-            StepUpChallengeAuthenticator { challenge, item ->
+            StepUpChallengeAuthenticator { challenge, _ ->
                 gw.signWithStepUp(
                     context = context,
-                    title = "高危操作验证",
-                    // An approval, a draft about to be sent, or a secret about to be saved.
-                    subtitle = item?.let { "${it.summary}：${it.detail}" } ?: challenge.decision,
+                    title = context.getString(R.string.step_up_prompt_title),
+                    subtitle = context.getString(R.string.step_up_prompt_subtitle),
                     challenge = challenge,
                     policy = StepUpSecurityPolicy.PERSONAL_DEFAULT,
                     explicitDialog = explicitChallengeDialog,
@@ -193,11 +192,11 @@ fun MultiInstallationShell(
 
     val organisationStepUpAuthenticator: StepUpChallengeAuthenticator? = remember(stepUpGateway, context) {
         stepUpGateway?.let { gw ->
-            StepUpChallengeAuthenticator { challenge, item ->
+            StepUpChallengeAuthenticator { challenge, _ ->
                 gw.signWithStepUp(
                     context = context,
-                    title = "高危操作验证",
-                    subtitle = item?.let { "${it.summary}：${it.detail}" } ?: challenge.decision,
+                    title = context.getString(R.string.step_up_prompt_title),
+                    subtitle = context.getString(R.string.step_up_prompt_subtitle),
                     challenge = challenge,
                     policy = StepUpSecurityPolicy.ORGANISATION_DEFAULT,
                     explicitDialog = explicitChallengeDialog,
