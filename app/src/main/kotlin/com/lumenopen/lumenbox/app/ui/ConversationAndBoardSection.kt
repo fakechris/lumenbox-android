@@ -3,6 +3,7 @@ package com.lumenopen.lumenbox.app.ui
 import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.widget.Toast
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -24,6 +25,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -75,6 +77,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.AnnotatedString
@@ -1374,7 +1377,8 @@ private fun CommittedMessageBubble(
         Surface(
             color = bubbleContainer,
             shape = RoundedCornerShape(14.dp),
-            modifier = if (isUser) Modifier.widthIn(max = 320.dp) else Modifier.fillMaxWidth(),
+            modifier = (if (isUser) Modifier.widthIn(max = 320.dp) else Modifier.fillMaxWidth())
+                .copyMessageOnLongPress(message.text),
         ) {
             Column(
                 modifier = Modifier.padding(12.dp),
@@ -1542,7 +1546,7 @@ private fun LiveTurnStreamingBubble(
             containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
         ),
         shape = RoundedCornerShape(14.dp),
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().copyMessageOnLongPress(draft.responseText),
     ) {
         Column(
             modifier = Modifier.padding(12.dp),
@@ -1859,6 +1863,20 @@ private fun highlightMatchesAnnotated(
             }
             cursor = matchIdx + needle.length
         }
+    }
+}
+
+@Composable
+private fun Modifier.copyMessageOnLongPress(text: String): Modifier {
+    if (text.isBlank()) return this
+    val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
+    return pointerInput(text, context, haptic) {
+        detectTapGestures(onLongPress = {
+            copyTextToClipboard(context, text)
+            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+            Toast.makeText(context, "已复制消息", Toast.LENGTH_SHORT).show()
+        })
     }
 }
 
