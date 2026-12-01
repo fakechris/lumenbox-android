@@ -29,10 +29,16 @@ import com.lumenopen.lumenbox.transport.ApiTransport
 import com.lumenopen.lumenbox.transport.EncryptedRelayTransport
 import com.lumenopen.lumenbox.transport.TransportRequest
 import com.lumenopen.lumenbox.transport.TransportResponse
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.JsonObject
@@ -148,6 +154,7 @@ class PersonalMacSessionCoordinator(
 
     private val _state = MutableStateFlow<PersonalMacSessionState>(PersonalMacSessionState.Unpaired)
     val state: StateFlow<PersonalMacSessionState> = _state.asStateFlow()
+    private val reconnectMutex = Mutex()
 
     init {
         restorePersistedState()
@@ -288,7 +295,37 @@ class PersonalMacSessionCoordinator(
      * Reconnects the paired Personal Mac over `Noise_IK` (preferring `_lumenbox._tcp` / explicit direct
      * endpoints before falling back to the encrypted relay).
      */
-    suspend fun reconnect(): ConnectedPhoneSession {
+    suspend fun reconnect(): ConnectedPhoneSession = reconnectMutex.withLock {
+        activeSession?.takeIf { _state.value is PersonalMacSessionState.Online } ?: connectPairedMac()
+    }
+
+    suspend fun maintainConnection() {
+        val initialDelay = 2_000L
+        var delayMillis = initialDelay
+        while (true) {
+            state.first { it.needsReconnect() }
+            if (withTimeoutOrNull(delayMillis) { state.first { !it.needsReconnect() } } != null) {
+                delayMillis = initialDelay
+                continue
+            }
+            val stillOffline = reconnectMutex.withLock {
+                if (!_state.value.needsReconnect()) return@withLock false
+                try {
+                    connectPairedMac()
+                } catch (_: Exception) {
+                    currentCoroutineContext().ensureActive()
+                }
+                _state.value.needsReconnect()
+            }
+            delayMillis = if (stillOffline) (delayMillis * 2).coerceAtMost(30_000L) else initialDelay
+        }
+    }
+
+    private fun PersonalMacSessionState.needsReconnect(): Boolean =
+        this is PersonalMacSessionState.Disconnected || this is PersonalMacSessionState.HostSleeping
+
+    private suspend fun connectPairedMac(): ConnectedPhoneSession {
+        val generation = pairingGeneration()
         val personal = store.findPersonalInstallation()
             ?: throw IllegalStateException("No paired personal Mac installation")
         val metadata = personal.personalMetadata
@@ -313,6 +350,10 @@ class PersonalMacSessionCoordinator(
                 directUrls = metadata.directUrls,
                 onHostSleeping = { info -> onHostSleepingReceived(personal.id, info) },
             )
+            if (generation != pairingGeneration()) {
+                session.close()
+                throw IllegalStateException("Personal Mac pairing changed during reconnect")
+            }
             synchronized(sessionLock) {
                 activeSession = session
             }
@@ -353,6 +394,7 @@ class PersonalMacSessionCoordinator(
             }
             session
         } catch (err: Throwable) {
+            if (generation != pairingGeneration()) throw err
             val code = (err as? NoiseRelayException)?.code ?: "connect_failed"
             // Preserve HostSleeping banner if the Mac was known to have suspended and is still asleep!
             val status = readHostStatus(offline)

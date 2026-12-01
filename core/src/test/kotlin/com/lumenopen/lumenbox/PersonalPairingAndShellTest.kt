@@ -30,6 +30,7 @@ import com.lumenopen.lumenbox.storage.InstallationConnection
 import com.lumenopen.lumenbox.storage.InstallationPresence
 import com.lumenopen.lumenbox.storage.InstallationStore
 import com.lumenopen.lumenbox.storage.PersonalInstallationAlreadyExistsException
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -212,8 +213,14 @@ class PersonalPairingAndShellTest {
             val pairHandshakesSeen = AtomicInteger(0)
             val registeredDevices = LinkedHashMap<String, ByteArray>()
             var latestHostMux: RelayMux? = null
+            var unavailableAttempts = 0
+            var hostAvailable = true
 
             val fakeHostSocketFactory = RelayWebSocketFactory { _, _ ->
+                if (!hostAvailable) {
+                    unavailableAttempts++
+                    throw NoiseRelayException("host_offline", "Fixture host is offline")
+                }
                 InMemoryMacHostWebSocket(
                     hostStatic = hostStatic,
                     expectedPairSecret = pairSecret,
@@ -290,6 +297,24 @@ class PersonalPairingAndShellTest {
             assertTrue(coordinator.state.value is PersonalMacSessionState.Online)
             assertEquals(InstallationPresence.OnlineRelay, store.topLevelNeedsYouProjection()[0].presence)
             assertEquals(2, coordinator.refreshPairedDevices().size)
+
+            hostAvailable = false
+            coordinator.activeRelayMux()!!.close()
+            val maintenance = backgroundScope.launch { coordinator.maintainConnection() }
+            testScheduler.runCurrent()
+            testScheduler.advanceTimeBy(2_000)
+            assertEquals(0, unavailableAttempts)
+            testScheduler.runCurrent()
+            assertEquals(1, unavailableAttempts)
+            testScheduler.advanceTimeBy(4_000)
+            assertEquals(1, unavailableAttempts)
+            testScheduler.runCurrent()
+            assertEquals(2, unavailableAttempts)
+            hostAvailable = true
+            testScheduler.advanceTimeBy(8_000)
+            testScheduler.runCurrent()
+            assertTrue(coordinator.state.value is PersonalMacSessionState.Online)
+            maintenance.cancel()
 
             // 5. Mac lid closes and sends authenticated host_sleeping control frame -> immediate banner state!
             val sleepAt = "2026-11-27T20:15:30Z"
