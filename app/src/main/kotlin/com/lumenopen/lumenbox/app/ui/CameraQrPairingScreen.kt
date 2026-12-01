@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -44,6 +45,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.lumenopen.lumenbox.pairing.PairingQrDecoder
 import com.lumenopen.lumenbox.pairing.QrScanOutcome
+import java.security.MessageDigest
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -85,6 +87,7 @@ fun CameraQrPairingScreen(
     }
     var manualUri by remember(initialPairingUri) { mutableStateOf(initialPairingUri.orEmpty()) }
     var scanError by remember { mutableStateOf<String?>(null) }
+    var confirmation by remember { mutableStateOf<QrScanOutcome.ValidOffer?>(null) }
     val consumedQr = remember { AtomicBoolean(false) }
 
     LaunchedEffect(Unit) {
@@ -99,7 +102,7 @@ fun CameraQrPairingScreen(
             when (val outcome = PairingQrDecoder.evaluateDecodedText(uri)) {
                 is QrScanOutcome.ValidOffer -> {
                     scanError = null
-                    onPairRequested(outcome.rawUri, macDisplayName, deviceName)
+                    confirmation = outcome
                 }
                 is QrScanOutcome.RejectedOffer -> {
                     consumedQr.set(false)
@@ -111,6 +114,29 @@ fun CameraQrPairingScreen(
                 }
             }
         }
+    }
+
+    confirmation?.let { offer ->
+        val fingerprint = remember(offer) {
+            MessageDigest.getInstance("SHA-256").digest(offer.offer.hostPublicKey)
+                .joinToString("") { "%02X".format(it.toInt() and 0xff) }.chunked(8).joinToString(" ")
+        }
+        AlertDialog(
+            onDismissRequest = onCancel,
+            title = { Text("确认连接 Mac") },
+            text = {
+                Text("${macDisplayName.ifBlank { "个人 Mac" }}\n公钥指纹（SHA-256）：\n$fingerprint")
+            },
+            confirmButton = {
+                Button(onClick = {
+                    confirmation = null
+                    onPairRequested(offer.rawUri, macDisplayName.ifBlank { "个人 Mac" }, deviceName.ifBlank { "Android Phone" })
+                }) { Text("连接") }
+            },
+            dismissButton = {
+                OutlinedButton(onClick = onCancel) { Text("取消") }
+            },
+        )
     }
 
     Column(
@@ -180,7 +206,7 @@ fun CameraQrPairingScreen(
                     Text("正在执行 Noise_NK 配对并建立 Noise_IK 加密多路复用通道…")
                 }
             }
-        } else if (hasCameraPermission) {
+        } else if (hasCameraPermission && confirmation == null) {
             CameraPreviewBox(
                 lifecycleOwner = lifecycleOwner,
                 onQrOutcome = { outcome ->
@@ -188,11 +214,7 @@ fun CameraQrPairingScreen(
                         is QrScanOutcome.ValidOffer -> {
                             if (consumedQr.compareAndSet(false, true)) {
                                 scanError = null
-                                onPairRequested(
-                                    outcome.rawUri,
-                                    macDisplayName.ifBlank { "个人 Mac" },
-                                    deviceName.ifBlank { "Android Phone" },
-                                )
+                                confirmation = outcome
                             }
                         }
                         is QrScanOutcome.RejectedOffer -> {
@@ -233,11 +255,7 @@ fun CameraQrPairingScreen(
                 when (val outcome = PairingQrDecoder.evaluateDecodedText(manualUri)) {
                     is QrScanOutcome.ValidOffer -> {
                         scanError = null
-                        onPairRequested(
-                            outcome.rawUri,
-                            macDisplayName.ifBlank { "个人 Mac" },
-                            deviceName.ifBlank { "Android Phone" },
-                        )
+                        confirmation = outcome
                     }
                     is QrScanOutcome.RejectedOffer -> {
                         scanError = mapScanError(outcome.code, outcome.reason)
