@@ -310,9 +310,9 @@ class LightManagementCoordinator(
     fun undeliveredConversations(): List<UndeliveredConversation> {
         val offline = openStoreOrNull() ?: return emptyList()
         return offline.rowKeys(PENDING_CREATE_CONV_TABLE).mapNotNull { key ->
-            offline.getJson(PENDING_CREATE_CONV_TABLE, key, PendingCreateConversationRecord.serializer())?.let {
-                UndeliveredConversation(key, it.initialText ?: it.title ?: it.primaryAgentName ?: it.primaryAgentId)
-            }
+            offline.getJson(PENDING_CREATE_CONV_TABLE, key, PendingCreateConversationRecord.serializer())
+        }.sortedByDescending { Instant.parse(it.createdAt) }.map {
+            UndeliveredConversation(it.clientConversationKey, it.title ?: it.initialText ?: it.primaryAgentName ?: it.primaryAgentId)
         }
     }
 

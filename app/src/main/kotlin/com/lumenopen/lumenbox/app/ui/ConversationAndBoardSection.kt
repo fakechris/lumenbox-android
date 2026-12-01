@@ -229,8 +229,6 @@ fun ConversationsSection(
                     }
                 }
                 lightManagementCoordinator?.flushPendingConversationCreations()
-                canCreate = lightManagementCoordinator?.canCreateConversation() == true
-                undeliveredConversations = lightManagementCoordinator?.undeliveredConversations().orEmpty()
                 coordinator.flushPendingConversationsQueue()
                 coordinator.syncDurableChanges()
                 conversations = coordinator.refreshConversations(requireConnection = true)
@@ -249,6 +247,8 @@ fun ConversationsSection(
                 }
             }
         }
+        canCreate = lightManagementCoordinator?.canCreateConversation() == true
+        undeliveredConversations = lightManagementCoordinator?.undeliveredConversations().orEmpty()
     }
 
     LaunchedEffect(connectionId, selectedConversationId, isOnline, timelineAttempt) {
@@ -501,7 +501,7 @@ private fun ConversationLoadStatus(load: ConversationLoad, onRetry: () -> Unit) 
 }
 
 @Composable
-private fun ConversationDirectoryScreen(
+internal fun ConversationDirectoryScreen(
     conversations: List<ConversationSummary>,
     isHostReachable: Boolean,
     pendingPromptCount: Int,
@@ -516,6 +516,11 @@ private fun ConversationDirectoryScreen(
     onOpenConversation: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val listState = rememberLazyListState()
+    val firstDraftKey = undeliveredConversations.firstOrNull()?.key
+    LaunchedEffect(firstDraftKey) {
+        if (firstDraftKey != null) listState.scrollToItem(0)
+    }
     Box(modifier = modifier.fillMaxSize()) {
     Column(
         modifier = Modifier
@@ -567,6 +572,7 @@ private fun ConversationDirectoryScreen(
             }
         } else {
             LazyColumn(
+                state = listState,
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f),
