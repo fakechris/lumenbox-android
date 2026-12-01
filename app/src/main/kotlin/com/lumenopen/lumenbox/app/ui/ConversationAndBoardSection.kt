@@ -101,6 +101,7 @@ import com.lumenopen.lumenbox.conversation.CodeTokenKind
 import com.lumenopen.lumenbox.conversation.CommittedMessage
 import com.lumenopen.lumenbox.conversation.ComposerLexicalTriggerParser
 import com.lumenopen.lumenbox.conversation.ConversationAndBoardCoordinator
+import com.lumenopen.lumenbox.conversation.ConversationLoad
 import com.lumenopen.lumenbox.conversation.ConversationHapticMoment
 import com.lumenopen.lumenbox.conversation.ConversationHapticTriggerDetector
 import com.lumenopen.lumenbox.conversation.ConversationKeywordSearch
@@ -225,7 +226,7 @@ fun ConversationsSection(
                 undeliveredConversations = lightManagementCoordinator?.undeliveredConversations().orEmpty()
                 coordinator.flushPendingConversationsQueue()
                 coordinator.syncDurableChanges()
-                conversations = coordinator.refreshConversations()
+                conversations = coordinator.refreshConversations(requireConnection = true)
                 directoryLoad = ConversationLoad.Loaded
                 lightManagementCoordinator?.let { lm ->
                     agents = runCatching { lm.refreshAgents() }.getOrDefault(agents)
@@ -250,7 +251,7 @@ fun ConversationsSection(
         timelineLoad = ConversationLoad.Loading
 
         runCatching {
-            messages = coordinator.refreshConversationMessages(convId)
+            messages = coordinator.refreshConversationMessages(convId, requireConnection = true)
             timelineLoad = ConversationLoad.Loaded
         }.onFailure { err ->
             if (err is CancellationException) throw err
@@ -464,8 +465,6 @@ fun ConversationsSection(
     }
 }
 
-private enum class ConversationLoad { Loading, Loaded, Failed, Offline, StreamDisconnected }
-
 @Composable
 private fun ConversationLoadStatus(load: ConversationLoad, onRetry: () -> Unit) {
     when (load) {
@@ -542,7 +541,7 @@ private fun ConversationDirectoryScreen(
         }
 
         ConversationLoadStatus(load, onRefresh)
-        if (conversations.isEmpty() && undeliveredConversations.isEmpty() && load == ConversationLoad.Loaded) {
+        if (load.showsEmpty(conversations.size + undeliveredConversations.size)) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1017,7 +1016,7 @@ private fun ImmersiveStreamingConversationScreen(
                 .fillMaxWidth()
                 .weight(1f),
         ) {
-            if (timelineItems.isEmpty() && load == ConversationLoad.Loaded) {
+            if (load.showsEmpty(timelineItems.size)) {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(vertical = 12.dp),

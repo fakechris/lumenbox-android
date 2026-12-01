@@ -1,5 +1,7 @@
 package com.lumenopen.lumenbox
 
+import com.lumenopen.lumenbox.conversation.ConversationLoad
+
 import com.lumenopen.lumenbox.contract.LumenBoxJson
 import com.lumenopen.lumenbox.contract.OpenEnum
 import com.lumenopen.lumenbox.conversation.AttachmentMediaKind
@@ -128,6 +130,16 @@ class ConversationStreamingSyncAndUploadTest {
         ChangeRecord(seq = seq, at = at(seq), type = type, id = id, op = op, conversationId = conversationId, workId = workId)
 
     // ---- 1. A conversation's live stream ----
+
+    @Test
+    fun `only a successful empty load shows a conversation empty state`() {
+        assertFalse(ConversationLoad.Loading.showsEmpty(0))
+        assertFalse(ConversationLoad.Failed.showsEmpty(0))
+        assertFalse(ConversationLoad.Offline.showsEmpty(0))
+        assertFalse(ConversationLoad.StreamDisconnected.showsEmpty(0))
+        assertTrue(ConversationLoad.Loaded.showsEmpty(0))
+        assertFalse(ConversationLoad.Loaded.showsEmpty(1))
+    }
 
     @Test
     fun `a conversation's live stream shows steps and words as they come, and the record's words once the turn is over`() = runTest {

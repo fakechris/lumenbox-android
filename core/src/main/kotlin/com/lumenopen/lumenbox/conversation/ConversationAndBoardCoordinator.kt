@@ -328,8 +328,11 @@ class ConversationAndBoardCoordinator(
 
     // ---- 2. Conversations & Committed Messages ----
 
-    suspend fun refreshConversations(limit: Int = 50, cursor: String? = null): List<ConversationSummary> {
-        val transport = transportProvider() ?: return readCachedConversations()
+    suspend fun refreshConversations(limit: Int = 50, cursor: String? = null, requireConnection: Boolean = false): List<ConversationSummary> {
+        val transport = transportProvider() ?: run {
+            check(!requireConnection) { "Conversation transport disconnected" }
+            return readCachedConversations()
+        }
         val query = buildList {
             add("limit=${limit.coerceIn(1, 100)}")
             if (!cursor.isNullOrBlank()) add("cursor=${urlEncode(cursor)}")
@@ -351,8 +354,12 @@ class ConversationAndBoardCoordinator(
         conversationId: String,
         limit: Int = 100,
         cursor: String? = null,
+        requireConnection: Boolean = false,
     ): List<CommittedMessage> {
-        val transport = transportProvider() ?: return readCachedMessages(conversationId)
+        val transport = transportProvider() ?: run {
+            check(!requireConnection) { "Conversation transport disconnected" }
+            return readCachedMessages(conversationId)
+        }
         val query = buildList {
             add("limit=${limit.coerceIn(1, 100)}")
             if (!cursor.isNullOrBlank()) add("cursor=${urlEncode(cursor)}")
