@@ -4,11 +4,14 @@ import com.lumenopen.lumenbox.contract.LumenBoxJson
 import com.lumenopen.lumenbox.generated.models.DeviceTokens
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonArray
@@ -34,6 +37,7 @@ import java.util.Base64
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import javax.net.ssl.SNIHostName
 import javax.net.ssl.SSLParameters
 import javax.net.ssl.SSLSocket
@@ -70,6 +74,10 @@ class SocketRelayWebSocketFactory(
     }
 
     private val random = SecureRandom()
+
+    private data class OutboundFrame(val opcode: Int, val payload: ByteArray, val onWritten: (() -> Unit)? = null)
+
+    private data class CloseState(val code: Int, val reason: String, val reply: ByteArray?)
 
     private fun remainingMillisOrThrow(deadlineNano: Long): Int {
         val remNs = deadlineNano - System.nanoTime()
@@ -195,13 +203,17 @@ class SocketRelayWebSocketFactory(
         val textListeners = CopyOnWriteArrayList<(String) -> Unit>()
         val binaryListeners = CopyOnWriteArrayList<(ByteArray) -> Unit>()
         val closeListeners = CopyOnWriteArrayList<(Int, String) -> Unit>()
-        val writeLock = Any()
-        val closedNotified = AtomicBoolean(false)
+        val outbound = Channel<OutboundFrame>(Channel.UNLIMITED)
+        val pendingPong = AtomicReference<ByteArray?>(null)
+        val pongReady = OutboundFrame(0xA, byteArrayOf())
+        val closed = AtomicReference<CloseState?>(null)
 
-        fun notifyCloseOnce(code: Int, reason: String) {
-            if (closedNotified.compareAndSet(false, true)) {
-                runCatching { socket.close() }
-                closeListeners.forEach { runCatching { it(code, reason) } }
+        fun notifyCloseOnce(code: Int, reason: String, reply: ByteArray? = null) {
+            if (closed.compareAndSet(null, CloseState(code, reason, reply))) {
+                outbound.cancel()
+                pendingPong.set(null)
+                if (reply == null) runCatching { socket.close() }
+                closeListeners.forEach { if (closeListeners.remove(it)) runCatching { it(code, reason) } }
             }
         }
 
@@ -229,10 +241,34 @@ class SocketRelayWebSocketFactory(
             for (i in payload.indices) {
                 masked[i] = (payload[i].toInt() xor mask[i and 3].toInt()).toByte()
             }
-            synchronized(writeLock) {
-                out.write(header.toByteArray())
-                if (masked.isNotEmpty()) out.write(masked)
-                out.flush()
+            out.write(header.toByteArray())
+            if (masked.isNotEmpty()) out.write(masked)
+            out.flush()
+        }
+
+        fun enqueueClose(payload: ByteArray, code: Int, reason: String) {
+            outbound.trySend(OutboundFrame(0x8, payload) { notifyCloseOnce(code, reason) })
+            outbound.close()
+        }
+
+        CoroutineScope(Dispatchers.IO).launch {
+            var closeWritten = false
+            try {
+                while (true) {
+                    val frame = outbound.receiveCatching().getOrNull() ?: break
+                    if (closed.get() != null) break
+                    val payload = if (frame === pongReady) pendingPong.getAndSet(null) ?: continue else frame.payload
+                    writeMaskedFrame(frame.opcode, payload)
+                    closeWritten = frame.opcode == 0x8
+                    frame.onWritten?.invoke()
+                }
+                closed.get()?.reply?.let { reply ->
+                    if (!closeWritten) writeMaskedFrame(0x8, reply)
+                }
+            } catch (err: Exception) {
+                notifyCloseOnce(1006, err.message ?: "Write failed")
+            } finally {
+                runCatching { socket.close() }
             }
         }
 
@@ -255,6 +291,10 @@ class SocketRelayWebSocketFactory(
                     val opcode = b0 and 0x0f
                     val isMasked = (b1 and 0x80) != 0
                     var len = (b1 and 0x7f).toLong()
+                    if (opcode >= 0x8 && (!fin || len > 125)) {
+                        notifyCloseOnce(1002, "Invalid WebSocket control frame")
+                        break
+                    }
                     if (len == 126L) {
                         val ext = readExactBytes(input, 2)
                         len = (((ext[0].toInt() and 0xff) shl 8) or (ext[1].toInt() and 0xff)).toLong()
@@ -324,12 +364,13 @@ class SocketRelayWebSocketFactory(
                             } else {
                                 ""
                             }
-                            runCatching { writeMaskedFrame(0x8, payload) }
-                            notifyCloseOnce(closeCode, closeReason)
+                            notifyCloseOnce(closeCode, closeReason, reply = payload)
                             break
                         }
                         0x9 -> { // Ping -> Pong
-                            runCatching { writeMaskedFrame(0xA, payload) }
+                            if (pendingPong.getAndSet(payload) == null && outbound.trySend(pongReady).isFailure) {
+                                pendingPong.set(null)
+                            }
                         }
                         0xA -> Unit // Pong
                     }
@@ -341,13 +382,11 @@ class SocketRelayWebSocketFactory(
 
         return object : RelayWebSocket {
             override fun sendText(text: String) {
-                runCatching { writeMaskedFrame(0x1, text.toByteArray(StandardCharsets.UTF_8)) }
-                    .onFailure { notifyCloseOnce(1006, it.message ?: "Write failed") }
+                outbound.trySend(OutboundFrame(0x1, text.toByteArray(StandardCharsets.UTF_8)))
             }
 
             override fun sendBinary(bytes: ByteArray) {
-                runCatching { writeMaskedFrame(0x2, bytes) }
-                    .onFailure { notifyCloseOnce(1006, it.message ?: "Write failed") }
+                outbound.trySend(OutboundFrame(0x2, bytes.copyOf()))
             }
 
             override fun onText(listener: (String) -> Unit) {
@@ -360,8 +399,9 @@ class SocketRelayWebSocketFactory(
 
             override fun onClose(listener: (code: Int, reason: String) -> Unit) {
                 closeListeners.add(listener)
-                if (closedNotified.get()) {
-                    listener(1006, "Already closed")
+                val state = closed.get()
+                if (state != null && closeListeners.remove(listener)) {
+                    listener(state.code, state.reason)
                 }
             }
 
@@ -371,8 +411,7 @@ class SocketRelayWebSocketFactory(
                 body[0] = ((code ushr 8) and 0xff).toByte()
                 body[1] = (code and 0xff).toByte()
                 System.arraycopy(reasonBytes, 0, body, 2, reasonBytes.size)
-                runCatching { writeMaskedFrame(0x8, body) }
-                notifyCloseOnce(code, reason)
+                enqueueClose(body, code, reason)
             }
         }
     }

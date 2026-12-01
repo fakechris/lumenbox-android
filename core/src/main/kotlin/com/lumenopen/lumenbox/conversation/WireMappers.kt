@@ -83,6 +83,7 @@ fun Message.toDomain(): CommittedMessage {
         label = label,
         from = from,
         question = question?.question,
+        sentIds = sentIds.orEmpty(),
     )
 }
 

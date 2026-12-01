@@ -191,6 +191,7 @@ data class CommittedMessage(
     val from: String? = null,
     /** A `question` the agent asked. */
     val question: String? = null,
+    val sentIds: List<String> = emptyList(),
 )
 
 data class LiveTurnDraft(

@@ -480,19 +480,8 @@ class ConversationAndBoardCoordinator(
             }
             return ConversationStreamEffect.NONE
         }
-        event.sent?.let { sent ->
-            // The person's message was taken: the one waiting in the timeline gets the record's id for it.
-            val waiting = readCachedMessages(conversationId).firstOrNull { it.pendingSend && it.clientMessageId != null }
-            if (waiting != null) {
-                mergeMessagesIntoCache(
-                    store.openOfflineStore(connectionId),
-                    conversationId,
-                    listOf(waiting.copy(id = sent.id, pendingSend = false)),
-                    replacePending = true,
-                )
-            }
-            return ConversationStreamEffect.NONE
-        }
+        // A stream `sent` has no clientMessageId; only the POST ack identifies the local draft.
+        if (event.sent != null) return ConversationStreamEffect.NONE
         event.message?.let { return ConversationStreamEffect.MESSAGES_CHANGED }
         return ConversationStreamEffect.NONE
     }
@@ -892,22 +881,34 @@ class ConversationAndBoardCoordinator(
         offline: ConnectionOfflineStore,
         conversationId: String,
         incoming: List<CommittedMessage>,
-        replacePending: Boolean = false,
     ): List<CommittedMessage> {
         val current = readCachedMessages(conversationId).toMutableList()
         for (msg in incoming) {
-            val matchIdx = current.indexOfFirst { existing ->
+            val matches = current.filter { existing ->
                 existing.id == msg.id ||
-                    (!msg.clientMessageId.isNullOrBlank() && existing.clientMessageId == msg.clientMessageId)
+                    (!msg.clientMessageId.isNullOrBlank() && existing.clientMessageId == msg.clientMessageId &&
+                        (msg.pendingSend || existing.pendingSend || (msg.sentIds.isEmpty() && existing.sentIds.isEmpty()))) ||
+                    (existing.clientMessageId != null && existing.id in msg.sentIds) ||
+                    (msg.clientMessageId != null && msg.id in existing.sentIds)
             }
-            if (matchIdx >= 0) {
-                val prev = current[matchIdx]
-                // Never let an optimistic pendingSend overwrite an already server-committed message!
-                if (!replacePending && !prev.pendingSend && msg.pendingSend) continue
-                current[matchIdx] = msg
+            // Never let an optimistic pendingSend overwrite an already server-committed message!
+            if (msg.pendingSend && matches.any { !it.pendingSend }) continue
+            val canonical = msg.takeIf { it.sentIds.isNotEmpty() }
+                ?: matches.firstOrNull { it.sentIds.isNotEmpty() }
+            val merged = if (canonical != null) {
+                canonical.copy(
+                    clientMessageId = msg.clientMessageId ?: matches.firstNotNullOfOrNull { it.clientMessageId },
+                    attachments = (sequenceOf(canonical) + matches.asSequence() + sequenceOf(msg))
+                        .filterNot { it.pendingSend }
+                        .flatMap { it.attachments.asSequence() }
+                        .distinctBy { it.id }
+                        .toList(),
+                )
             } else {
-                current.add(msg)
+                msg
             }
+            current.removeAll(matches.toSet())
+            current.add(merged)
         }
         val ordered = current.sortedWith(compareBy<CommittedMessage> { it.createdAt }.thenBy { it.id })
         offline.putJson(MESSAGES_TABLE, conversationId, ListSerializer(CommittedMessage.serializer()), ordered)
