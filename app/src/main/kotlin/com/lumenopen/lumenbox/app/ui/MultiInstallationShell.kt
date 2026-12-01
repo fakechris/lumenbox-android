@@ -892,6 +892,7 @@ private fun OrganisationInstallationPane(
                             activeDest = WorkspacePrimaryDestination.RUNTIME
                         },
                         onAccessRemoved = { onAccessRemoved(projection.displayName) },
+                        onReconnect = { scope.launch { refreshAll() } },
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
@@ -1274,6 +1275,7 @@ private fun PersonalMacInstallationPane(
                         lightManagementCoordinator = lightManagementCoordinator,
                         selectedConversationId = selectedConversationId,
                         onSelectConversationId = { selectedConversationId = it },
+                        onReconnect = onReconnect,
                         onOpenDeliverableId = { delivId ->
                             selectedConversationId = null
                             requestedDeliverableId = delivId

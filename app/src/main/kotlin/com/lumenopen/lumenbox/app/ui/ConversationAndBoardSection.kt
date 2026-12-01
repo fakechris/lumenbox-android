@@ -161,6 +161,7 @@ fun ConversationsSection(
     onSelectConversationId: (String?) -> Unit,
     onOpenDeliverableId: (String) -> Unit,
     onAccessRemoved: (() -> Unit)? = null,
+    onReconnect: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -317,7 +318,7 @@ fun ConversationsSection(
             },
             onRefresh = {
                 feedback = null
-                directoryAttempt++
+                if (isOnline) directoryAttempt++ else onReconnect()
             },
             onOpenConversation = { convId -> onSelectConversationId(convId) },
             modifier = modifier,
@@ -382,7 +383,7 @@ fun ConversationsSection(
             isHostReachable = isOnline,
             feedback = feedback,
             load = timelineLoad,
-            onRetry = { timelineAttempt++ },
+            onRetry = { if (isOnline) timelineAttempt++ else onReconnect() },
             onUndeliveredAction = { clientMessageId, retry ->
                 scope.launch {
                     try {
@@ -484,7 +485,7 @@ private fun ConversationLoadStatus(load: ConversationLoad, onRetry: () -> Unit) 
                 modifier = Modifier.weight(1f),
                 color = MaterialTheme.colorScheme.error,
             )
-            if (load != ConversationLoad.Offline) OutlinedButton(onClick = onRetry) { Text("重试") }
+            OutlinedButton(onClick = onRetry) { Text("重试") }
         }
     }
 }
