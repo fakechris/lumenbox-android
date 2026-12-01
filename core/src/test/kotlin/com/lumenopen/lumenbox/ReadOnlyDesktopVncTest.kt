@@ -1,12 +1,15 @@
 package com.lumenopen.lumenbox
 
+import com.lumenopen.lumenbox.contract.ApiEnvelopeException
 import com.lumenopen.lumenbox.contract.LumenBoxJson
 import com.lumenopen.lumenbox.desktop.DesktopBinaryStreamOpener
+import com.lumenopen.lumenbox.desktop.DesktopClipboardRefusal
 import com.lumenopen.lumenbox.desktop.DesktopViewerSessionState
 import com.lumenopen.lumenbox.desktop.ReadOnlyDesktopSessionCoordinator
 import com.lumenopen.lumenbox.desktop.ReadOnlyRfb38Decoder
 import com.lumenopen.lumenbox.desktop.RfbFrameSnapshot
 import com.lumenopen.lumenbox.desktop.RfbProtocolException
+import com.lumenopen.lumenbox.generated.models.DesktopClipboardRequest
 import com.lumenopen.lumenbox.generated.models.DesktopTicket
 import com.lumenopen.lumenbox.generated.models.DesktopTicketRequest
 import com.lumenopen.lumenbox.relay.DuplexRelayStream
@@ -38,6 +41,7 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.fail
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.ByteBuffer
@@ -206,6 +210,7 @@ class ReadOnlyDesktopVncTest {
             )
 
             val capturedTicketBodies = CopyOnWriteArrayList<String>()
+            val capturedClipboard = CopyOnWriteArrayList<VirtualHttpRequest>()
             val capturedStreamTargets = CopyOnWriteArrayList<VirtualStreamRequest>()
             val capturedClientRfbBytes = CopyOnWriteArrayList<ByteArray>()
             var serverStreamClosed = false
@@ -233,6 +238,12 @@ class ReadOnlyDesktopVncTest {
                                 body = """{"ticket":"tk_once_60s","path":"/vnc-ro/0/websockify?ticket=tk_once_60s","relayPath":"/vnc-ro/0/websockify?ticket=tk_once_60s","mode":"view","expiresInSeconds":60,"expiresAt":"2026-11-28T10:01:00Z"}"""
                                     .toByteArray(StandardCharsets.UTF_8),
                             )
+                        }
+                        req.method == "POST" && req.path == "/api/v1/desktops/agent-coder/clipboard" -> {
+                            capturedClipboard.add(req)
+                            val result = if (req.body!!.decodeToString() == "{}") """{"text":""}"""
+                            else """{"text":"from phone","pasted":true}"""
+                            VirtualHttpResponse(200, mapOf("content-type" to "application/json"), result.toByteArray())
                         }
                         else -> VirtualHttpResponse(404, emptyMap(), """{"error":"not found","code":"not_found"}""".toByteArray())
                     }
@@ -307,6 +318,18 @@ class ReadOnlyDesktopVncTest {
             val agents = coordinator.refreshAgents()
             assertEquals(1, agents.size)
             assertEquals("agent-coder", agents[0].id)
+            val empty = coordinator.clipboard("agent-coder", DesktopClipboardRequest())
+            assertEquals("", empty.text)
+            assertEquals(null, empty.pasted)
+            val pasted = coordinator.clipboard("agent-coder", DesktopClipboardRequest(text = "from phone", paste = true))
+            assertEquals("from phone", pasted.text)
+            assertEquals(true, pasted.pasted)
+            assertEquals(listOf("{}", """{"text":"from phone","paste":true}"""), capturedClipboard.map { it.body!!.decodeToString() })
+            val keys = capturedClipboard.map { request ->
+                request.headers.entries.single { it.key.equals("Idempotency-Key", ignoreCase = true) }.value
+            }
+            assertTrue(keys.all { it.isNotBlank() })
+            assertEquals(2, keys.toSet().size)
 
             coordinator.startWatching("agent-coder")
             // Let async control packet launches settle
@@ -356,6 +379,7 @@ class ReadOnlyDesktopVncTest {
             )
 
             var nextTicketJson = """{"ticket":"tk_org_view","path":"/vnc-ro/2/websockify?ticket=tk_org_view","relayPath":"/vnc-ro/2/websockify?ticket=tk_org_view","mode":"view","expiresInSeconds":60,"expiresAt":"2026-11-28T10:01:00Z"}"""
+            var clipboardRefusal: Pair<Int, String>? = null
             val fakeTransport = ApiTransport { req: TransportRequest ->
                 when {
                     req.method == "POST" && req.path == "/api/v1/desktops/agent-ops/tickets" ->
@@ -364,6 +388,14 @@ class ReadOnlyDesktopVncTest {
                             headers = mapOf("content-type" to "application/json"),
                             body = nextTicketJson.toByteArray(StandardCharsets.UTF_8),
                         )
+                    req.method == "POST" && req.path == "/api/v1/desktops/agent%20ops/clipboard" -> {
+                        assertEquals("{}", req.body!!.decodeToString())
+                        assertFalse(req.idempotencyKey.isNullOrBlank())
+                        val refusal = clipboardRefusal
+                        val body = if (refusal == null) """{"text":"from desktop"}"""
+                        else """{"code":"${refusal.second}","error":"refused"}"""
+                        TransportResponse(refusal?.first ?: 200, mapOf("content-type" to "application/json"), body.toByteArray())
+                    }
                     else -> TransportResponse(404, emptyMap(), ByteArray(0))
                 }
             }
@@ -408,6 +440,21 @@ class ReadOnlyDesktopVncTest {
                 },
             )
 
+            assertEquals("from desktop", coordinator.clipboard("agent ops", DesktopClipboardRequest()).text)
+            for ((status, code, expected) in listOf(
+                Triple(403, "api-scope-needed", DesktopClipboardRefusal.Scope),
+                Triple(403, "desktop-clipboard-refused", DesktopClipboardRefusal.DriveRole),
+                Triple(409, "desktop-unavailable", DesktopClipboardRefusal.Unavailable),
+            )) {
+                clipboardRefusal = status to code
+                try {
+                    coordinator.clipboard("agent ops", DesktopClipboardRequest())
+                    fail("Expected clipboard refusal: $code")
+                } catch (error: ApiEnvelopeException) {
+                    assertEquals(status, error.statusCode)
+                    assertEquals(expected, DesktopClipboardRefusal.from(error))
+                }
+            }
             coordinator.startWatching("agent-ops")
             assertEquals(listOf("wss://hq.lumenbox.example/vnc-ro/2/websockify?ticket=tk_org_view"), connectedWsUrls)
 

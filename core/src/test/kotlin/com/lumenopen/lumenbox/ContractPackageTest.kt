@@ -29,6 +29,7 @@ import com.lumenopen.lumenbox.generated.models.DevicePushRemoved
 import com.lumenopen.lumenbox.generated.models.DevicePushRequest
 import com.lumenopen.lumenbox.generated.models.DeviceSignIn
 import com.lumenopen.lumenbox.generated.models.DeviceTokens
+import com.lumenopen.lumenbox.generated.models.DesktopClipboardResult
 import com.lumenopen.lumenbox.generated.models.DesktopTicket
 import com.lumenopen.lumenbox.generated.models.DesktopTicketRequest
 import com.lumenopen.lumenbox.generated.models.InboxPage
@@ -42,6 +43,7 @@ import com.lumenopen.lumenbox.generated.models.OAuthStart
 import com.lumenopen.lumenbox.generated.models.OAuthStarted
 import com.lumenopen.lumenbox.generated.models.DeviceEnded
 import com.lumenopen.lumenbox.generated.models.SendMessage
+import com.lumenopen.lumenbox.generated.models.SendNow
 import com.lumenopen.lumenbox.generated.models.TokenRefresh
 import com.lumenopen.lumenbox.generated.models.TurnStop
 import com.lumenopen.lumenbox.generated.models.Upload
@@ -94,7 +96,9 @@ class ContractPackageTest {
         "ConversationPage" to ConversationPage.serializer(),
         "DecisionAck" to DecisionAck.serializer(),
         "Deliverable" to Deliverable.serializer(),
+        "DesktopClipboardResult" to DesktopClipboardResult.serializer(),
         "DesktopTicket" to DesktopTicket.serializer(),
+        "SendNow" to SendNow.serializer(),
         "DeviceEnded" to DeviceEnded.serializer(),
         "DevicePage" to com.lumenopen.lumenbox.generated.models.DevicePage.serializer(),
         "DevicePush" to DevicePush.serializer(),
@@ -142,8 +146,8 @@ class ContractPackageTest {
         val responses = entries("response")
         val errors = entries("error")
         val events = entries("event")
-        assertEquals(32, responses.size, "a real answer of every JSON operation")
-        assertEquals(37, errors.size, "a refusal for every documented code")
+        assertEquals(34, responses.size, "a real answer of every JSON operation")
+        assertEquals(39, errors.size, "a refusal for every documented code")
         assertEquals(4, events.size)
         for (entry in responses + errors + events) {
             val path = entry["path"]!!.jsonPrimitive.content
@@ -160,7 +164,7 @@ class ContractPackageTest {
     @Test
     fun `every answer as a newer server sends it still decodes`() {
         val compat = entries("forward-compat")
-        assertEquals(37, compat.size)
+        assertEquals(39, compat.size)
         for (entry in compat) {
             val path = entry["path"]!!.jsonPrimitive.content
             val schema = entry["schema"]!!.jsonPrimitive.content

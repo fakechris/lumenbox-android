@@ -1,6 +1,9 @@
 package com.lumenopen.lumenbox.app.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.graphics.Bitmap
+import android.widget.Toast
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTransformGestures
@@ -16,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -42,15 +46,21 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.lumenopen.lumenbox.app.R
 import com.lumenopen.lumenbox.contract.ApiEnvelopeException
 import com.lumenopen.lumenbox.desktop.AgentDesktopSummary
+import com.lumenopen.lumenbox.desktop.DesktopClipboardRefusal
 import com.lumenopen.lumenbox.desktop.DesktopViewerSessionState
 import com.lumenopen.lumenbox.desktop.ReadOnlyDesktopSessionCoordinator
 import com.lumenopen.lumenbox.desktop.RfbFrameSnapshot
+import com.lumenopen.lumenbox.generated.models.DesktopClipboardRequest
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -243,7 +253,9 @@ fun ReadOnlyDesktopVncSection(
             }
 
             is DesktopViewerSessionState.WatchingReadOnly -> {
-                ReadOnlyDesktopVncCanvasCard(snapshot = st.snapshot)
+                ReadOnlyDesktopVncCanvasCard(snapshot = st.snapshot) {
+                    DesktopClipboardActions(st.agentId, isOnline, coordinator, onAccessRemoved)
+                }
             }
 
             is DesktopViewerSessionState.Disconnected -> {
@@ -269,6 +281,7 @@ fun ReadOnlyDesktopVncSection(
 @Composable
 fun ReadOnlyDesktopVncCanvasCard(
     snapshot: RfbFrameSnapshot,
+    clipboardActions: @Composable () -> Unit,
 ) {
     var scale by rememberSaveable { mutableFloatStateOf(1f) }
     var offsetX by rememberSaveable { mutableFloatStateOf(0f) }
@@ -356,7 +369,87 @@ fun ReadOnlyDesktopVncCanvasCard(
                             translationY = offsetY
                         },
                 )
+                Box(Modifier.align(Alignment.BottomEnd).padding(horizontal = 6.dp)) {
+                    clipboardActions()
+                }
             }
         }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun DesktopClipboardActions(
+    agentId: String,
+    isOnline: Boolean,
+    coordinator: ReadOnlyDesktopSessionCoordinator,
+    onAccessRemoved: () -> Unit,
+) {
+    val context = LocalContext.current
+    val clipboard = remember(context) { context.getSystemService(ClipboardManager::class.java) }
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+
+    fun notify(message: Int) {
+        Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+    }
+
+    fun runAction(paste: Boolean) {
+        if (busy || clipboard == null) return
+        val request = if (paste) {
+            val text = clipboard.primaryClip?.let { if (it.itemCount == 0) null else it.getItemAt(0).text?.toString() }
+            if (text.isNullOrEmpty()) {
+                notify(R.string.desktop_clipboard_phone_empty)
+                return
+            }
+            DesktopClipboardRequest(text = text, paste = true)
+        } else DesktopClipboardRequest()
+
+        busy = true
+        scope.launch {
+            try {
+                val result = coordinator.clipboard(agentId, request)
+                if (paste) {
+                    if (result.pasted != true) notify(R.string.desktop_clipboard_update_box)
+                } else if (result.text.isEmpty()) {
+                    notify(R.string.desktop_clipboard_empty)
+                } else {
+                    clipboard.setPrimaryClip(ClipData.newPlainText(context.getString(R.string.desktop_clipboard_label), result.text))
+                    notify(R.string.desktop_clipboard_copied)
+                }
+            } catch (error: ApiEnvelopeException) {
+                if (error.envelope.isAccessRemoved) onAccessRemoved()
+                else notify(when (DesktopClipboardRefusal.from(error)) {
+                    DesktopClipboardRefusal.Scope -> R.string.desktop_clipboard_scope
+                    DesktopClipboardRefusal.DriveRole -> R.string.desktop_clipboard_role
+                    DesktopClipboardRefusal.Unavailable -> R.string.desktop_clipboard_unavailable
+                    DesktopClipboardRefusal.NotFound -> R.string.desktop_clipboard_not_found
+                    DesktopClipboardRefusal.Unsupported -> R.string.desktop_clipboard_unsupported
+                    DesktopClipboardRefusal.Failed -> R.string.desktop_clipboard_failed
+                })
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                notify(R.string.desktop_clipboard_failed)
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    val enabled = isOnline && !busy && clipboard != null
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End)) {
+        AssistChip(
+            onClick = { runAction(paste = true) },
+            enabled = enabled,
+            label = { Text(stringResource(R.string.desktop_clipboard_paste)) },
+            colors = AssistChipDefaults.assistChipColors(containerColor = MaterialTheme.colorScheme.surface),
+        )
+        AssistChip(
+            onClick = { runAction(paste = false) },
+            enabled = enabled,
+            label = { Text(stringResource(R.string.desktop_clipboard_copy)) },
+            colors = AssistChipDefaults.assistChipColors(containerColor = MaterialTheme.colorScheme.surface),
+        )
     }
 }

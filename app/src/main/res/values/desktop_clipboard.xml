@@ -1,0 +1,15 @@
+<resources>
+    <string name="desktop_clipboard_paste">Paste into desktop</string>
+    <string name="desktop_clipboard_copy">Copy from desktop</string>
+    <string name="desktop_clipboard_label">Desktop clipboard</string>
+    <string name="desktop_clipboard_phone_empty">Your phone clipboard has no text. Copy some text first.</string>
+    <string name="desktop_clipboard_empty">The desktop clipboard is empty.</string>
+    <string name="desktop_clipboard_copied">Copied</string>
+    <string name="desktop_clipboard_update_box">Text is on the desktop’s clipboard. Update the box to paste directly.</string>
+    <string name="desktop_clipboard_scope">This device does not have clipboard access. Ask your administrator to update the server and pair the phone again.</string>
+    <string name="desktop_clipboard_role">Ask your administrator for a driver role to use the desktop clipboard.</string>
+    <string name="desktop_clipboard_unavailable">The desktop is unavailable. Start the box or reconnect, then try again.</string>
+    <string name="desktop_clipboard_not_found">You can no longer access this desktop. Choose another desktop or ask your administrator for access.</string>
+    <string name="desktop_clipboard_unsupported">Update the LumenBox server to use the desktop clipboard.</string>
+    <string name="desktop_clipboard_failed">Could not use the desktop clipboard. Check your connection and try again.</string>
+</resources>

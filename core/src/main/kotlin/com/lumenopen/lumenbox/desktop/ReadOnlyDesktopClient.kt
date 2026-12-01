@@ -4,6 +4,8 @@ import com.lumenopen.lumenbox.contract.ApiEnvelopeException
 import com.lumenopen.lumenbox.contract.ApiErrorEnvelope
 import com.lumenopen.lumenbox.contract.LumenBoxJson
 import com.lumenopen.lumenbox.generated.models.AgentPage
+import com.lumenopen.lumenbox.generated.models.DesktopClipboardRequest
+import com.lumenopen.lumenbox.generated.models.DesktopClipboardResult
 import com.lumenopen.lumenbox.generated.models.DesktopTicket
 import com.lumenopen.lumenbox.generated.models.DesktopTicketRequest
 import com.lumenopen.lumenbox.relay.DuplexRelayStream
@@ -51,6 +53,21 @@ data class IssuedReadOnlyDesktopTicket(
     val wsUrlWithTicket: String?,
     val expiresInSeconds: Int,
 )
+
+enum class DesktopClipboardRefusal {
+    Scope, DriveRole, Unavailable, NotFound, Unsupported, Failed;
+
+    companion object {
+        fun from(error: ApiEnvelopeException): DesktopClipboardRefusal = when (error.envelope.code) {
+            "api-scope-needed" -> Scope
+            "desktop-clipboard-refused" -> DriveRole
+            "desktop-unavailable" -> Unavailable
+            "api-not-found" -> NotFound
+            "api-operation-unknown" -> Unsupported
+            else -> Failed
+        }
+    }
+}
 
 sealed interface DesktopViewerSessionState {
     data object Idle : DesktopViewerSessionState
@@ -281,11 +298,10 @@ class ReadOnlyDesktopSessionCoordinator(
             DesktopTicketRequest(mode = "view"),
         ).toByteArray(StandardCharsets.UTF_8)
 
-        val encodedAgent = URLEncoder.encode(agentId, StandardCharsets.UTF_8.name()).replace("+", "%20")
         val res = transport.send(
             TransportRequest(
                 method = "POST",
-                path = "/api/v1/desktops/$encodedAgent/tickets",
+                path = desktopPath(agentId, "tickets"),
                 headers = mapOf(
                     "Content-Type" to "application/json",
                     "Accept" to "application/json",
@@ -451,6 +467,31 @@ class ReadOnlyDesktopSessionCoordinator(
         ) {
             "Security violation: blocked non-read-only RFB client message type ${msgType.toInt() and 0xff}"
         }
+    }
+
+    suspend fun clipboard(agentId: String, request: DesktopClipboardRequest): DesktopClipboardResult {
+        require(agentId.isNotBlank()) { "agentId must not be blank" }
+        val transport = checkNotNull(transportProvider())
+        val response = transport.send(
+            TransportRequest(
+                method = "POST",
+                path = desktopPath(agentId, "clipboard"),
+                headers = mapOf("Content-Type" to "application/json", "Accept" to "application/json"),
+                body = LumenBoxJson.default.encodeToString(DesktopClipboardRequest.serializer(), request)
+                    .toByteArray(StandardCharsets.UTF_8),
+                idempotencyKey = UUID.randomUUID().toString(),
+            )
+        )
+        throwIfError(response.statusCode, response.body)
+        return LumenBoxJson.default.decodeFromString(
+            DesktopClipboardResult.serializer(),
+            String(response.body, StandardCharsets.UTF_8),
+        )
+    }
+
+    private fun desktopPath(agentId: String, operation: String): String {
+        val encodedAgent = URLEncoder.encode(agentId, StandardCharsets.UTF_8.name()).replace("+", "%20")
+        return "/api/v1/desktops/$encodedAgent/$operation"
     }
 
     private fun throwIfError(statusCode: Int, body: ByteArray) {
