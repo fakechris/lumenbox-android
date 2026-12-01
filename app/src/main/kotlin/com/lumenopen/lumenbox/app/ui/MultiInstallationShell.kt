@@ -89,7 +89,11 @@ import com.lumenopen.lumenbox.storage.PersonalInstallationAlreadyExistsException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.launch
 
-private enum class ActiveModal { NONE, PAIR_PERSONAL_MAC, ADD_ORGANISATION }
+private sealed interface ActiveModal {
+    data object None : ActiveModal
+    data object PairPersonalMac : ActiveModal
+    class AddOrganisation(val offerServerUrl: String? = null) : ActiveModal
+}
 
 /**
  * Primary consumer-grade bottom navigation destinations (`INV-2271`):
@@ -133,20 +137,16 @@ fun MultiInstallationShell(
     val orgOnboardingState by organisationCoordinator.onboardingState.collectAsState()
     val scope = rememberCoroutineScope()
 
-    var activeModal by remember { mutableStateOf(ActiveModal.NONE) }
+    var activeModal by remember { mutableStateOf<ActiveModal>(ActiveModal.None) }
     var pairInitialUri by remember { mutableStateOf<String?>(null) }
     var startPairingWithCamera by remember { mutableStateOf(false) }
     var pairingBusy by remember { mutableStateOf(false) }
     var pairingError by remember { mutableStateOf<String?>(null) }
-    var orgOfferServer by remember { mutableStateOf<String?>(null) }
-    var orgOfferGeneration by remember { mutableIntStateOf(0) }
     val openOrganisationOffer: (String) -> Unit = { serverUrl ->
         if (orgOnboardingState !is OrganisationOnboardingState.ExchangingCode) {
             organisationCoordinator.resetOnboarding()
         }
-        orgOfferServer = serverUrl
-        orgOfferGeneration++
-        activeModal = ActiveModal.ADD_ORGANISATION
+        activeModal = ActiveModal.AddOrganisation(serverUrl)
     }
     var pairedDevices by remember { mutableStateOf<List<PairedDeviceSummary>>(emptyList()) }
     var globalBannerMessage by remember { mutableStateOf<String?>(null) }
@@ -229,7 +229,7 @@ fun MultiInstallationShell(
                 pairInitialUri = pendingDeepLinkPairUri
                 startPairingWithCamera = false
                 pairingError = null
-                activeModal = ActiveModal.PAIR_PERSONAL_MAC
+                activeModal = ActiveModal.PairPersonalMac
             }
             onConsumeDeepLinkPairUri()
         }
@@ -238,7 +238,7 @@ fun MultiInstallationShell(
     LaunchedEffect(pendingOAuthCallbackUri) {
         val callbackUri = pendingOAuthCallbackUri
         if (!callbackUri.isNullOrBlank()) {
-            activeModal = ActiveModal.ADD_ORGANISATION
+            if (activeModal !is ActiveModal.AddOrganisation) activeModal = ActiveModal.AddOrganisation()
             onConsumeOAuthCallbackUri()
             runCatching {
                 organisationCoordinator.handleOAuthCallback(
@@ -247,7 +247,7 @@ fun MultiInstallationShell(
                 )
             }.onSuccess { outcome ->
                 if (outcome is OAuthExchangeOutcome.Authenticated) {
-                    activeModal = ActiveModal.NONE
+                    activeModal = ActiveModal.None
                 }
             }
         }
@@ -256,7 +256,7 @@ fun MultiInstallationShell(
     LaunchedEffect(pendingOpenDeepLinkTarget, projections) {
         val openTarget = pendingOpenDeepLinkTarget ?: return@LaunchedEffect
         onConsumeOpenDeepLinkTarget()
-        activeModal = ActiveModal.NONE
+        activeModal = ActiveModal.None
         val matched = LumenBoxDeepLinkRouter.resolveTargetConnection(store, openTarget)
         if (matched != null) {
             store.selectActiveInstallation(matched.id)
@@ -276,14 +276,14 @@ fun MultiInstallationShell(
 
     Scaffold(
         topBar = {
-            if (!isImmersiveConversationOpen || activeModal != ActiveModal.NONE) {
+            if (!isImmersiveConversationOpen || activeModal != ActiveModal.None) {
                 TopAppBar(
                     title = { Text("LumenBox") },
                     actions = {
-                        if (activeModal == ActiveModal.NONE && selectedProjection != null) {
+                        if (activeModal == ActiveModal.None && selectedProjection != null) {
                             val openOrganisation = {
                                 organisationCoordinator.resetOnboarding()
-                                activeModal = ActiveModal.ADD_ORGANISATION
+                                activeModal = ActiveModal.AddOrganisation()
                             }
                             if (!hasPersonalMac) {
                                 var addMenuOpen by remember { mutableStateOf(false) }
@@ -303,7 +303,7 @@ fun MultiInstallationShell(
                                                 pairInitialUri = null
                                                 startPairingWithCamera = false
                                                 pairingError = null
-                                                activeModal = ActiveModal.PAIR_PERSONAL_MAC
+                                                activeModal = ActiveModal.PairPersonalMac
                                             },
                                         )
                                         DropdownMenuItem(
@@ -334,8 +334,8 @@ fun MultiInstallationShell(
                 .fillMaxSize()
                 .padding(innerPadding),
         ) {
-            when (activeModal) {
-                ActiveModal.PAIR_PERSONAL_MAC -> {
+            when (val modal = activeModal) {
+                ActiveModal.PairPersonalMac -> {
                     CameraQrPairingScreen(
                         initialPairingUri = pairInitialUri,
                         startWithCamera = startPairingWithCamera,
@@ -351,7 +351,7 @@ fun MultiInstallationShell(
                                         displayName = macName,
                                         deviceName = devName,
                                     )
-                                    activeModal = ActiveModal.NONE
+                                    activeModal = ActiveModal.None
                                     pairInitialUri = null
                                 } catch (_: PersonalInstallationAlreadyExistsException) {
                                     pairingError = context.getString(R.string.pairing_already)
@@ -365,7 +365,7 @@ fun MultiInstallationShell(
                             }
                         },
                         onCancel = {
-                            activeModal = ActiveModal.NONE
+                            activeModal = ActiveModal.None
                             pairInitialUri = null
                             pairingError = null
                         },
@@ -373,21 +373,18 @@ fun MultiInstallationShell(
                     )
                 }
 
-                ActiveModal.ADD_ORGANISATION -> {
-                    key(orgOfferGeneration) {
+                is ActiveModal.AddOrganisation -> {
+                    key(modal) {
                         OrganisationSignInScreen(
                             state = orgOnboardingState,
                             coordinator = organisationCoordinator,
-                            onClose = {
-                                orgOfferServer = null
-                                activeModal = ActiveModal.NONE
-                            },
-                            initialServerUrl = orgOfferServer,
+                            onClose = { activeModal = ActiveModal.None },
+                            initialServerUrl = modal.offerServerUrl,
                         )
                     }
                 }
 
-                ActiveModal.NONE -> {
+                ActiveModal.None -> {
                     Column(modifier = Modifier.fillMaxSize()) {
                         globalBannerMessage?.let { notice ->
                             Card(
@@ -431,11 +428,11 @@ fun MultiInstallationShell(
                                     pairInitialUri = null
                                     pairingError = null
                                     startPairingWithCamera = scan
-                                    activeModal = ActiveModal.PAIR_PERSONAL_MAC
+                                    activeModal = ActiveModal.PairPersonalMac
                                 },
                                 onStartOrganisationSignIn = {
                                     organisationCoordinator.resetOnboarding()
-                                    activeModal = ActiveModal.ADD_ORGANISATION
+                                    activeModal = ActiveModal.AddOrganisation()
                                 },
                             )
                         } else if (selectedProjection.kind == InstallationConnection.Kind.PERSONAL_MAC) {
