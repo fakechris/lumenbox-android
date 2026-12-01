@@ -177,6 +177,7 @@ fun CameraQrPairingScreen(
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = {
+                scanGate.release()
                 scanMode = true
                 if (!hasCameraPermission) permissionLauncher.launch(Manifest.permission.CAMERA)
             }, enabled = !isBusy) { Text(stringResource(R.string.pairing_scan)) }
@@ -251,8 +252,7 @@ fun CameraQrPairingScreen(
                                 scanError = null
                             }
                         }
-                        is QrScanOutcome.IgnoredNonLumenBox -> Unit
-                        QrScanOutcome.NoQrFound -> scanGate.onNoQrFound()
+                        is QrScanOutcome.IgnoredNonLumenBox, QrScanOutcome.NoQrFound -> Unit
                     }
                 },
             )
@@ -367,13 +367,7 @@ private fun CameraPreviewBox(
                                     height = imageProxy.height,
                                     rowStride = plane.rowStride,
                                 )
-                                if (
-                                    outcome is QrScanOutcome.ValidOffer ||
-                                    outcome is QrScanOutcome.RejectedOffer ||
-                                    outcome is QrScanOutcome.OrganisationOffer ||
-                                    outcome is QrScanOutcome.OrganisationDiscoveryOffer ||
-                                    outcome == QrScanOutcome.NoQrFound
-                                ) {
+                                if (outcome is QrScanOutcome.ValidOffer || outcome is QrScanOutcome.RejectedOffer || outcome is QrScanOutcome.OrganisationOffer || outcome is QrScanOutcome.OrganisationDiscoveryOffer) {
                                     mainExecutor.execute { onQrOutcome(outcome) }
                                 }
                             }
@@ -465,8 +459,7 @@ fun OrganisationDiscoveryQrScannerDialog(
                                 is QrScanOutcome.OrganisationOffer -> {
                                     scanError = context.getString(R.string.organisation_discovery_invalid_qr)
                                 }
-                                is QrScanOutcome.IgnoredNonLumenBox -> Unit
-                                QrScanOutcome.NoQrFound -> scanGate.onNoQrFound()
+                                is QrScanOutcome.IgnoredNonLumenBox, QrScanOutcome.NoQrFound -> Unit
                             }
                         }
                     } else {

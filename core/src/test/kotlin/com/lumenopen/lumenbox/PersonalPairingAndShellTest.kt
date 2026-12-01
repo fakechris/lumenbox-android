@@ -209,7 +209,7 @@ class PersonalPairingAndShellTest {
     }
 
     @Test
-    fun `organisation discovery routes only after confirmation and cancel clears the route`() {
+    fun `organisation discovery cancellation clears route and explicit rescan accepts the same QR`() {
         val serverUrl = "https://org.example:8443"
         val gate = OrganisationDiscoveryConfirmationGate()
 
@@ -225,7 +225,7 @@ class PersonalPairingAndShellTest {
         assertTrue(scanGate.accept(serverUrl, fromCamera = true))
         scanGate.release(failedOffer = serverUrl)
         assertFalse(scanGate.accept(serverUrl, fromCamera = true))
-        scanGate.onNoQrFound()
+        scanGate.release()
         assertTrue(scanGate.accept(serverUrl, fromCamera = true))
     }
 
