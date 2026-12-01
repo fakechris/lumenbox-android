@@ -1,0 +1,9 @@
+<resources>
+    <string name="pairing_instructions">在 Mac 上打开 LumenBox → 设置 → 我的 → 手机 → 连接手机，然后扫描二维码或复制配对链接。</string>
+    <string name="pairing_scan">扫描二维码</string>
+    <string name="pairing_paste">粘贴链接</string>
+    <string name="pairing_invalid">请在 Mac 的 LumenBox 中重新复制配对链接，再试一次。</string>
+    <string name="pairing_expired">配对二维码或链接已过期。请在 Mac 的 LumenBox 中重新生成。</string>
+    <string name="pairing_connect_mac">连接个人 Mac</string>
+    <string name="pairing_connecting">正在连接 Mac…</string>
+</resources>

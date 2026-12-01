@@ -1,0 +1,9 @@
+<resources>
+    <string name="pairing_instructions">On your Mac, open LumenBox → Settings → My account → Phone → Connect a phone. Then scan the QR code or copy the pairing link.</string>
+    <string name="pairing_scan">Scan QR code</string>
+    <string name="pairing_paste">Paste link</string>
+    <string name="pairing_invalid">Copy a new pairing link from LumenBox on your Mac and try again.</string>
+    <string name="pairing_expired">This pairing code or link has expired. Generate a new one in LumenBox on your Mac.</string>
+    <string name="pairing_connect_mac">Connect a personal Mac</string>
+    <string name="pairing_connecting">Connecting to your Mac…</string>
+</resources>

@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -39,10 +38,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.lumenopen.lumenbox.app.R
 import com.lumenopen.lumenbox.pairing.PairingQrDecoder
 import com.lumenopen.lumenbox.pairing.QrScanOutcome
 import java.security.MessageDigest
@@ -96,11 +97,10 @@ fun CameraQrPairingScreen(
         if (!isBusy && externalError != null) consumedQr.set(false)
     }
 
-    LaunchedEffect(Unit) {
-        if (!hasCameraPermission && initialPairingUri.isNullOrBlank()) {
-            permissionLauncher.launch(Manifest.permission.CAMERA)
-        }
-    }
+    var scanMode by remember { mutableStateOf(false) }
+    fun scanErrorMessage(code: String) = context.getString(
+        if (code == "expired_pairing_offer") R.string.pairing_expired else R.string.pairing_invalid,
+    )
 
     LaunchedEffect(initialPairingUri) {
         val uri = initialPairingUri?.trim().orEmpty()
@@ -113,11 +113,11 @@ fun CameraQrPairingScreen(
                 QrScanOutcome.OrganisationOffer -> onOrganisationOffer()
                 is QrScanOutcome.RejectedOffer -> {
                     consumedQr.set(false)
-                    scanError = mapScanError(outcome.code, outcome.reason)
+                    scanError = scanErrorMessage(outcome.code)
                 }
                 else -> {
                     consumedQr.set(false)
-                    scanError = "未识别为有效的 LumenBox 个人 Mac 配对二维码"
+                    scanError = scanErrorMessage("")
                 }
             }
         }
@@ -159,16 +159,26 @@ fun CameraQrPairingScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("扫码配对个人 Mac", style = MaterialTheme.typography.titleLarge)
+            Text(stringResource(R.string.pairing_connect_mac), style = MaterialTheme.typography.titleLarge)
             OutlinedButton(onClick = onCancel, enabled = !isBusy) {
                 Text("返回")
             }
         }
 
         Text(
-            "打开 Mac 端 LumenBox → Connect a phone，扫描一次性 #fragment 配对二维码（2 分钟内有效，密钥永不经过中继服务器）。",
+            stringResource(R.string.pairing_instructions),
             style = MaterialTheme.typography.bodyMedium,
         )
+
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = {
+                scanMode = true
+                if (!hasCameraPermission) permissionLauncher.launch(Manifest.permission.CAMERA)
+            }, enabled = !isBusy) { Text(stringResource(R.string.pairing_scan)) }
+            OutlinedButton(onClick = { scanMode = false }, enabled = !isBusy) {
+                Text(stringResource(R.string.pairing_paste))
+            }
+        }
 
         OutlinedTextField(
             value = macDisplayName,
@@ -211,10 +221,10 @@ fun CameraQrPairingScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     CircularProgressIndicator()
-                    Text("正在执行 Noise_NK 配对并建立 Noise_IK 加密多路复用通道…")
+                    Text(stringResource(R.string.pairing_connecting))
                 }
             }
-        } else if (hasCameraPermission && confirmation == null) {
+        } else if (scanMode && hasCameraPermission && confirmation == null) {
             CameraPreviewBox(
                 lifecycleOwner = lifecycleOwner,
                 onQrOutcome = { outcome ->
@@ -226,14 +236,14 @@ fun CameraQrPairingScreen(
                             }
                         }
                         is QrScanOutcome.RejectedOffer -> {
-                            scanError = mapScanError(outcome.code, outcome.reason)
+                            scanError = scanErrorMessage(outcome.code)
                         }
                         QrScanOutcome.OrganisationOffer -> onOrganisationOffer()
                         is QrScanOutcome.IgnoredNonLumenBox, QrScanOutcome.NoQrFound -> Unit
                     }
                 },
             )
-        } else {
+        } else if (scanMode && !hasCameraPermission) {
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(
                     modifier = Modifier.padding(16.dp),
@@ -247,38 +257,37 @@ fun CameraQrPairingScreen(
             }
         }
 
-        Spacer(modifier = Modifier.height(4.dp))
-        Text("或粘贴配对链接（模拟器 / 无相机设备）", style = MaterialTheme.typography.labelLarge)
-        OutlinedTextField(
-            value = manualUri,
-            onValueChange = {
-                manualUri = it
-                scanError = null
-            },
-            placeholder = { Text("lumenbox://pair#hostPub=...&relay=...&route=...&pairSecret=...") },
-            enabled = !isBusy,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        Button(
-            onClick = {
-                when (val outcome = PairingQrDecoder.evaluateDecodedText(manualUri)) {
-                    is QrScanOutcome.ValidOffer -> {
-                        scanError = null
-                        confirmation = outcome
+        if (!scanMode && !isBusy) {
+            OutlinedTextField(
+                value = manualUri,
+                onValueChange = {
+                    manualUri = it
+                    scanError = null
+                },
+                label = { Text(stringResource(R.string.pairing_paste)) },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Button(
+                onClick = {
+                    when (val outcome = PairingQrDecoder.evaluateDecodedText(manualUri)) {
+                        is QrScanOutcome.ValidOffer -> {
+                            scanError = null
+                            confirmation = outcome
+                        }
+                        is QrScanOutcome.RejectedOffer -> {
+                            scanError = scanErrorMessage(outcome.code)
+                        }
+                        QrScanOutcome.OrganisationOffer -> onOrganisationOffer()
+                        else -> {
+                            scanError = scanErrorMessage("")
+                        }
                     }
-                    is QrScanOutcome.RejectedOffer -> {
-                        scanError = mapScanError(outcome.code, outcome.reason)
-                    }
-                    QrScanOutcome.OrganisationOffer -> onOrganisationOffer()
-                    else -> {
-                        scanError = "请输入以 lumenbox://pair# 开头的配对 URI"
-                    }
-                }
-            },
-            enabled = !isBusy && manualUri.isNotBlank(),
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Text("验证并配对")
+                },
+                enabled = manualUri.isNotBlank(),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text("验证并配对")
+            }
         }
     }
 }
@@ -358,10 +367,4 @@ private fun CameraPreviewBox(
             )
         }
     }
-}
-
-private fun mapScanError(code: String, fallback: String): String = when (code) {
-    "expired_pairing_offer" -> "该配对二维码已过期（有效期 2 分钟），请在 Mac 端重新生成二维码。"
-    "invalid_pairing_uri" -> "安全拦截：配对参数必须位于 #fragment 内且包含完整公钥与密钥（$fallback）。"
-    else -> "配对二维码校验失败（$code）：$fallback"
 }

@@ -46,8 +46,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.lumenopen.lumenbox.app.security.ExplicitChallengeUiDialog
+import com.lumenopen.lumenbox.app.R
 import com.lumenopen.lumenbox.app.security.StepUpBiometricGateway
 import com.lumenopen.lumenbox.auth.OAuthExchangeOutcome
 import com.lumenopen.lumenbox.contract.ApiEnvelopeException
@@ -685,7 +687,7 @@ private fun EmptyInstallationsPane(
     ) {
         Text("尚未连接任何 LumenBox 安装", style = MaterialTheme.typography.headlineSmall)
         Text(
-            "至多可配对 1 台个人 Mac（#fragment 零知识扫码），并可同时登录任意多个企业组织服务器，本地密钥与离线缓存严格隔离。",
+            stringResource(R.string.pairing_instructions),
             style = MaterialTheme.typography.bodyMedium,
             modifier = Modifier.padding(top = 8.dp, bottom = 20.dp),
         )
@@ -693,7 +695,7 @@ private fun EmptyInstallationsPane(
             onClick = onStartPersonalPairing,
             modifier = Modifier.fillMaxWidth(),
         ) {
-            Text("扫描个人 Mac 配对二维码")
+            Text(stringResource(R.string.pairing_connect_mac))
         }
         Spacer(modifier = Modifier.height(10.dp))
         OutlinedButton(
