@@ -16,6 +16,7 @@ import org.junit.runner.RunWith
 import java.io.DataInputStream
 import java.net.InetAddress
 import java.net.ServerSocket
+import java.net.Socket
 import java.security.MessageDigest
 import java.util.Base64
 
@@ -28,17 +29,8 @@ class RelaySocketOnDeviceTest {
             val pongReceived = CompletableDeferred<Unit>()
             val received = async(Dispatchers.IO) {
                 server.accept().use { peer ->
-                    peer.soTimeout = 5_000
-                    val input = DataInputStream(peer.getInputStream())
-                    val key = generateSequence { readHeaderLine(input).takeIf(String::isNotEmpty) }
-                        .toList()
-                        .first { it.startsWith("Sec-WebSocket-Key:") }.substringAfter(':').trim()
-                    val accept = Base64.getEncoder().encodeToString(MessageDigest.getInstance("SHA-1")
-                        .digest((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").toByteArray(Charsets.US_ASCII)))
+                    val input = upgrade(peer)
                     peer.getOutputStream().apply {
-                        write(("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n" +
-                            "Connection: Upgrade\r\nSec-WebSocket-Accept: $accept\r\n\r\n").toByteArray(Charsets.US_ASCII))
-                        flush()
                         write(byteArrayOf(0x89.toByte(), 1, 42))
                         flush()
                     }
@@ -67,7 +59,52 @@ class RelaySocketOnDeviceTest {
                 0x82 to listOf<Byte>(1, 2, 3),
                 0x88 to (byteArrayOf(3, 0xe8.toByte()) + "done".toByteArray()).toList(),
             ), received.await())
+
+            val closed = CompletableDeferred<Pair<Int, String>>()
+            val uploadQueued = CompletableDeferred<Unit>()
+            val closeBody = byteArrayOf(3, 0xe8.toByte()) + "peer closed".toByteArray()
+            val uploadSize = 8 * 1024 * 1024
+            val peerReply = async(Dispatchers.IO) {
+                server.accept().use { peer ->
+                    val input = upgrade(peer)
+                    assertEquals(0x82, input.readUnsignedByte())
+                    assertEquals(0xff, input.readUnsignedByte())
+                    assertEquals(uploadSize.toLong(), input.readLong())
+                    withTimeout(5_000) { uploadQueued.await() }
+                    peer.getOutputStream().apply {
+                        write(byteArrayOf(0x88.toByte(), closeBody.size.toByte()) + closeBody)
+                        flush()
+                    }
+                    assertEquals(1000 to "peer closed", withTimeout(5_000) { closed.await() })
+                    val buffer = ByteArray(8192)
+                    input.readFully(ByteArray(4)) // Client frame mask
+                    repeat(uploadSize / buffer.size) { input.readFully(buffer) }
+                    readFrame(input)
+                }
+            }
+            val uploading = SocketRelayWebSocketFactory().connect("ws://127.0.0.1:${server.localPort}/ws", 5_000)
+            uploading.onClose { code, reason -> closed.complete(code to reason) }
+            uploading.sendBinary(ByteArray(uploadSize))
+            uploading.sendText("queued behind upload")
+            uploadQueued.complete(Unit)
+            assertEquals(0x88 to closeBody.toList(), peerReply.await())
         }
+    }
+
+    private fun upgrade(peer: Socket): DataInputStream {
+        peer.soTimeout = 5_000
+        val input = DataInputStream(peer.getInputStream())
+        val key = generateSequence { readHeaderLine(input).takeIf(String::isNotEmpty) }
+            .toList()
+            .first { it.startsWith("Sec-WebSocket-Key:") }.substringAfter(':').trim()
+        val accept = Base64.getEncoder().encodeToString(MessageDigest.getInstance("SHA-1")
+            .digest((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").toByteArray(Charsets.US_ASCII)))
+        peer.getOutputStream().apply {
+            write(("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n" +
+                "Connection: Upgrade\r\nSec-WebSocket-Accept: $accept\r\n\r\n").toByteArray(Charsets.US_ASCII))
+            flush()
+        }
+        return input
     }
 
     private fun readHeaderLine(input: DataInputStream): String = buildString {
