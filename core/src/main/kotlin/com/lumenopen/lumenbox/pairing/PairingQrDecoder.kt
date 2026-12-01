@@ -66,9 +66,9 @@ object PairingQrDecoder {
             if (uri.rawUserInfo == null && uri.port == -1 && uri.rawPath.isNullOrEmpty() && uri.rawQuery == null &&
                 origin != null && origin.scheme.equals("https", ignoreCase = true) && origin.host != null &&
                 origin.rawUserInfo == null && origin.rawQuery == null && origin.rawFragment == null &&
-                origin.rawPath.isNullOrEmpty() && (origin.port == -1 || origin.port in 1..65535)
+                (origin.rawPath.isNullOrEmpty() || origin.rawPath == "/") && (origin.port == -1 || origin.port in 1..65535)
             ) {
-                return QrScanOutcome.OrganisationDiscoveryOffer(origin.toASCIIString())
+                return QrScanOutcome.OrganisationDiscoveryOffer(origin.toASCIIString().removeSuffix("/"))
             }
             return QrScanOutcome.RejectedOffer("invalid_organisation_discovery", "Invalid organisation server discovery QR")
         }

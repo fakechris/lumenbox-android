@@ -5,6 +5,7 @@ import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
 import com.lumenopen.lumenbox.contract.InboxDecisionItem
 import com.lumenopen.lumenbox.contract.LumenBoxJson
+import com.lumenopen.lumenbox.pairing.OrganisationDiscoveryConfirmationGate
 import com.lumenopen.lumenbox.pairing.PairingQrDecoder
 import com.lumenopen.lumenbox.pairing.PairingScanGate
 import com.lumenopen.lumenbox.pairing.QrScanOutcome
@@ -143,6 +144,10 @@ class PersonalPairingAndShellTest {
             QrScanOutcome.OrganisationDiscoveryOffer("https://org.example:8443"),
             PairingQrDecoder.evaluateDecodedText("lumenbox://org#server=https%3A%2F%2Forg.example%3A8443"),
         )
+        assertEquals(
+            QrScanOutcome.OrganisationDiscoveryOffer("https://org.example:8443"),
+            PairingQrDecoder.evaluateDecodedText("lumenbox://org#server=https%3A%2F%2Forg.example%3A8443%2F"),
+        )
         for (discoveryUri in listOf(
             "lumenbox://org#server=http%3A%2F%2Forg.example",
             "lumenbox://org#server=https%3A%2F%2Fuser%3Asecret%40org.example",
@@ -201,6 +206,20 @@ class PersonalPairingAndShellTest {
             val rndOutcome = PairingQrDecoder.decodeYPlane(smallY, 280, 280, smallStride, nowMillis)
             assertTrue(rndOutcome is QrScanOutcome.ValidOffer, "Seed $round failed to decode high-density QR")
         }
+    }
+
+    @Test
+    fun `organisation discovery routes only after confirmation and cancel clears the route`() {
+        val serverUrl = "https://org.example:8443"
+        val gate = OrganisationDiscoveryConfirmationGate()
+
+        gate.offer(serverUrl)
+        assertEquals(serverUrl, gate.continueToSignIn(serverUrl))
+        assertEquals(null, gate.continueToSignIn(serverUrl))
+
+        gate.offer(serverUrl)
+        gate.cancel(serverUrl)
+        assertEquals(null, gate.continueToSignIn(serverUrl))
     }
 
     @Test

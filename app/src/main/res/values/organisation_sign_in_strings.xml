@@ -1,0 +1,25 @@
+<resources>
+    <string name="organisation_sign_in_title">Connect to your organisation server</string>
+    <string name="organisation_sign_in_instructions">Enter your organisation HTTPS address, then sign in with its DingTalk or Feishu account.</string>
+    <string name="organisation_sign_in_server_address">Organisation server address</string>
+    <string name="organisation_sign_in_server_placeholder">https://lumenbox.company.example</string>
+    <string name="organisation_sign_in_login_expired">The sign-in request expired. Start again.</string>
+    <string name="organisation_sign_in_failed">Sign-in could not be completed. Try again or contact your administrator.</string>
+    <string name="organisation_sign_in_authorization_denied">The sign-in provider did not complete authorization. Try again.</string>
+    <string name="organisation_sign_in_invalid_response">The server returned an invalid sign-in response. Check the address or contact your administrator.</string>
+    <string name="organisation_sign_in_browser_error">Could not start sign-in. Try again.</string>
+    <string name="organisation_sign_in_browser_retry_error">Could not reopen the sign-in page. Try again.</string>
+    <string name="organisation_sign_in_discovering">Checking %1$s for sign-in options…</string>
+    <string name="organisation_sign_in_identified">Organisation: %1$s</string>
+    <string name="organisation_sign_in_provider_prompt">Choose a sign-in method (OAuth 2.0 + PKCE S256):</string>
+    <string name="organisation_sign_in_provider_button">Sign in with %1$s</string>
+    <string name="organisation_sign_in_waiting_callback">Waiting for %1$s authorization…</string>
+    <string name="organisation_sign_in_callback_instructions">Complete sign-in in the browser. LumenBox will reopen when authorization is complete.</string>
+    <string name="organisation_sign_in_reopen_authorization">Reopen sign-in page</string>
+    <string name="organisation_sign_in_exchanging">Finishing sign-in with %1$s…</string>
+    <string name="organisation_sign_in_join_pending">Your request to join is waiting for administrator approval.</string>
+    <string name="organisation_sign_in_join_organisation">Organisation: %1$s (%2$s)</string>
+    <string name="organisation_sign_in_request_id">Request ID: %1$s</string>
+    <string name="organisation_sign_in_check_activation">Already activated by an administrator? Check again and sign in.</string>
+    <string name="organisation_sign_in_retry_login">Sign in again</string>
+</resources>

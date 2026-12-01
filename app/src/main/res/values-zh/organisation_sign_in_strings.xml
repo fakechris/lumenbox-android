@@ -1,0 +1,25 @@
+<resources>
+    <string name="organisation_sign_in_title">连接组织服务器</string>
+    <string name="organisation_sign_in_instructions">输入组织的 LumenBox HTTPS 地址，然后使用组织配置的钉钉或飞书账号登录。</string>
+    <string name="organisation_sign_in_server_address">组织服务器地址</string>
+    <string name="organisation_sign_in_server_placeholder">https://lumenbox.company.example</string>
+    <string name="organisation_sign_in_login_expired">登录请求已过期，请重新开始。</string>
+    <string name="organisation_sign_in_failed">无法完成登录，请重试或联系组织管理员。</string>
+    <string name="organisation_sign_in_authorization_denied">登录服务未完成授权，请重试。</string>
+    <string name="organisation_sign_in_invalid_response">服务器返回了无效的登录响应。请检查地址或联系组织管理员。</string>
+    <string name="organisation_sign_in_browser_error">无法开始登录，请重试。</string>
+    <string name="organisation_sign_in_browser_retry_error">无法重新打开登录页面，请重试。</string>
+    <string name="organisation_sign_in_discovering">正在检查 %1$s 的登录渠道…</string>
+    <string name="organisation_sign_in_identified">组织：%1$s</string>
+    <string name="organisation_sign_in_provider_prompt">请选择登录方式（OAuth 2.0 + PKCE S256）：</string>
+    <string name="organisation_sign_in_provider_button">使用 %1$s 登录</string>
+    <string name="organisation_sign_in_waiting_callback">正在等待 %1$s 授权回调…</string>
+    <string name="organisation_sign_in_callback_instructions">请在浏览器中完成登录，授权完成后将自动返回 LumenBox。</string>
+    <string name="organisation_sign_in_reopen_authorization">重新打开登录页面</string>
+    <string name="organisation_sign_in_exchanging">正在完成 %1$s 登录…</string>
+    <string name="organisation_sign_in_join_pending">加入申请已提交，正在等待管理员批准。</string>
+    <string name="organisation_sign_in_join_organisation">组织：%1$s（%2$s）</string>
+    <string name="organisation_sign_in_request_id">申请编号：%1$s</string>
+    <string name="organisation_sign_in_check_activation">管理员已激活？重新检查并登录。</string>
+    <string name="organisation_sign_in_retry_login">重新登录</string>
+</resources>

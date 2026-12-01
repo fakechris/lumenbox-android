@@ -15,7 +15,6 @@
     <string name="organisation_discovery_continue">Continue to sign-in</string>
     <string name="organisation_discovery_scan_again">Scan again</string>
     <string name="organisation_discovery_invalid_qr">This is not a credential-free organisation server QR. Scan the QR shared by your administrator.</string>
-    <string name="organisation_discovery_use_add_organisation">This QR identifies an organisation server. Open Add installation → Organisation to scan it.</string>
     <string name="organisation_discovery_prefilled">The organisation server address is filled in. Continue with the existing sign-in flow.</string>
     <string name="organisation_discovery_camera_needed">Allow camera access to scan the organisation server QR.</string>
     <string name="organisation_discovery_camera_allow">Allow camera access</string>

@@ -15,7 +15,6 @@
     <string name="organisation_discovery_continue">继续登录</string>
     <string name="organisation_discovery_scan_again">重新扫描</string>
     <string name="organisation_discovery_invalid_qr">这不是无凭据的组织服务器二维码。请扫描管理员分发的二维码。</string>
-    <string name="organisation_discovery_use_add_organisation">此二维码用于识别组织服务器。请从“添加安装 → 组织”入口扫描。</string>
     <string name="organisation_discovery_prefilled">已填入组织服务器地址。请继续使用现有登录流程。</string>
     <string name="organisation_discovery_camera_needed">允许使用相机以扫描组织服务器二维码。</string>
     <string name="organisation_discovery_camera_allow">允许使用相机</string>

@@ -83,7 +83,7 @@ sealed interface OrganisationOnboardingState {
         val requestId: String?,
     ) : OrganisationOnboardingState
 
-    data class Failed(val errorMessage: String) : OrganisationOnboardingState
+    data class Failed(val errorMessage: String, val errorCode: String? = null) : OrganisationOnboardingState
     data class DiscoveryFailed(val error: OrganisationDiscoveryError) : OrganisationOnboardingState
     data object LoginRequestExpired : OrganisationOnboardingState
 }
@@ -197,9 +197,12 @@ class OrganisationSessionCoordinator(
             savePendingPkce(pending)
             _onboardingState.value = OrganisationOnboardingState.AwaitingBrowserCallback(pending)
             pending.authorizationUrl
+        } catch (err: CancellationException) {
+            throw err
         } catch (err: Throwable) {
             val msg = err.message ?: "无法发起企业单点登录"
-            _onboardingState.value = OrganisationOnboardingState.Failed(msg)
+            val code = (err as? OrganisationAuthException)?.code ?: "oauth_start_failed"
+            _onboardingState.value = OrganisationOnboardingState.Failed(msg, code)
             throw err
         }
     }
@@ -241,11 +244,16 @@ class OrganisationSessionCoordinator(
                 idempotencyKey = idempotencyKey,
                 nowEpochMillis = clockMillis(),
             )
+        } catch (err: CancellationException) {
+            throw err
         } catch (err: Throwable) {
             clearPendingPkce()
             _onboardingState.value = when ((err as? OrganisationAuthException)?.code) {
                 "pkce_expired", "oauth_state_mismatch" -> OrganisationOnboardingState.LoginRequestExpired
-                else -> OrganisationOnboardingState.Failed(err.message ?: "企业登录授权码兑换失败")
+                else -> OrganisationOnboardingState.Failed(
+                    errorMessage = err.message ?: "企业登录授权码兑换失败",
+                    errorCode = (err as? OrganisationAuthException)?.code ?: "oauth_exchange_failed",
+                )
             }
             throw err
         }

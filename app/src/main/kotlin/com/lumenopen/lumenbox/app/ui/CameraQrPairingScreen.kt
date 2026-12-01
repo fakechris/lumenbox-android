@@ -45,6 +45,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.lumenopen.lumenbox.app.R
+import com.lumenopen.lumenbox.pairing.OrganisationDiscoveryConfirmationGate
 import com.lumenopen.lumenbox.pairing.PairingQrDecoder
 import com.lumenopen.lumenbox.pairing.PairingScanGate
 import com.lumenopen.lumenbox.pairing.QrScanOutcome
@@ -93,8 +94,10 @@ fun CameraQrPairingScreen(
     var manualUri by remember(initialPairingUri) { mutableStateOf("") }
     var scanError by remember { mutableStateOf<String?>(null) }
     var confirmation by remember { mutableStateOf<QrScanOutcome.ValidOffer?>(null) }
+    var organisationDiscoveryServerUrl by remember { mutableStateOf<String?>(null) }
     var attemptedOfferUri by remember { mutableStateOf<String?>(null) }
     val scanGate = remember { PairingScanGate() }
+    val organisationDiscoveryConfirmationGate = remember { OrganisationDiscoveryConfirmationGate() }
 
     LaunchedEffect(isBusy, externalError) {
         if (!isBusy && externalError != null) scanGate.release(attemptedOfferUri)
@@ -118,8 +121,9 @@ fun CameraQrPairingScreen(
                 }
                 is QrScanOutcome.OrganisationOffer -> onOrganisationOffer(outcome.serverUrl)
                 is QrScanOutcome.OrganisationDiscoveryOffer -> {
-                    scanGate.release()
-                    scanError = context.getString(R.string.organisation_discovery_use_add_organisation)
+                    organisationDiscoveryConfirmationGate.offer(outcome.serverUrl)
+                    organisationDiscoveryServerUrl = outcome.serverUrl
+                    scanError = null
                 }
                 is QrScanOutcome.RejectedOffer -> {
                     scanGate.release()
@@ -225,7 +229,7 @@ fun CameraQrPairingScreen(
                     Text(stringResource(R.string.pairing_connecting))
                 }
             }
-        } else if (scanMode && hasCameraPermission && confirmation == null) {
+        } else if (scanMode && hasCameraPermission && confirmation == null && organisationDiscoveryServerUrl == null) {
             CameraPreviewBox(
                 lifecycleOwner = lifecycleOwner,
                 onQrOutcome = { outcome ->
@@ -240,7 +244,13 @@ fun CameraQrPairingScreen(
                             scanError = scanErrorMessage(outcome.code)
                         }
                         is QrScanOutcome.OrganisationOffer -> onOrganisationOffer(outcome.serverUrl)
-                        is QrScanOutcome.OrganisationDiscoveryOffer -> scanError = context.getString(R.string.organisation_discovery_use_add_organisation)
+                        is QrScanOutcome.OrganisationDiscoveryOffer -> {
+                            if (scanGate.accept(outcome.serverUrl, fromCamera = true)) {
+                                organisationDiscoveryConfirmationGate.offer(outcome.serverUrl)
+                                organisationDiscoveryServerUrl = outcome.serverUrl
+                                scanError = null
+                            }
+                        }
                         is QrScanOutcome.IgnoredNonLumenBox, QrScanOutcome.NoQrFound -> Unit
                     }
                 },
@@ -283,7 +293,14 @@ fun CameraQrPairingScreen(
                             scanError = scanErrorMessage(outcome.code)
                         }
                         is QrScanOutcome.OrganisationOffer -> onOrganisationOffer(outcome.serverUrl)
-                        is QrScanOutcome.OrganisationDiscoveryOffer -> scanError = context.getString(R.string.organisation_discovery_use_add_organisation)
+                        is QrScanOutcome.OrganisationDiscoveryOffer -> {
+                            if (scanGate.accept(outcome.serverUrl, fromCamera = false)) {
+                                manualUri = ""
+                                organisationDiscoveryConfirmationGate.offer(outcome.serverUrl)
+                                organisationDiscoveryServerUrl = outcome.serverUrl
+                                scanError = null
+                            }
+                        }
                         else -> {
                             scanError = scanErrorMessage("")
                         }
@@ -295,6 +312,23 @@ fun CameraQrPairingScreen(
                 Text(stringResource(R.string.pairing_verify))
             }
         }
+    }
+    organisationDiscoveryServerUrl?.let { serverUrl ->
+        OrganisationDiscoveryConfirmationDialog(
+            serverUrl = serverUrl,
+            onCancel = {
+                organisationDiscoveryConfirmationGate.cancel(serverUrl)
+                organisationDiscoveryServerUrl = null
+                scanGate.release(serverUrl)
+            },
+            onContinue = { confirmedServerUrl ->
+                organisationDiscoveryConfirmationGate.continueToSignIn(confirmedServerUrl)?.let { confirmed ->
+                    organisationDiscoveryServerUrl = null
+                    scanGate.release()
+                    onOrganisationOffer(confirmed)
+                }
+            },
+        )
     }
 }
 
@@ -391,8 +425,13 @@ fun OrganisationDiscoveryQrScannerDialog(
     var serverUrl by remember { mutableStateOf<String?>(null) }
     var scanError by remember { mutableStateOf<String?>(null) }
     val scanGate = remember { PairingScanGate() }
+    val confirmationGate = remember { OrganisationDiscoveryConfirmationGate() }
+    fun cancelScan() {
+        serverUrl?.let(confirmationGate::cancel)
+        onCancel()
+    }
 
-    Dialog(onDismissRequest = onCancel) {
+    Dialog(onDismissRequest = ::cancelScan) {
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(
                 modifier = Modifier
@@ -409,6 +448,7 @@ fun OrganisationDiscoveryQrScannerDialog(
                             when (outcome) {
                                 is QrScanOutcome.OrganisationDiscoveryOffer -> {
                                     if (scanGate.accept(outcome.serverUrl, fromCamera = true)) {
+                                        confirmationGate.offer(outcome.serverUrl)
                                         serverUrl = outcome.serverUrl
                                         scanError = null
                                     }
@@ -430,28 +470,74 @@ fun OrganisationDiscoveryQrScannerDialog(
                     scanError?.let { message ->
                         Text(message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
                     }
-                    OutlinedButton(onClick = onCancel, modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(onClick = ::cancelScan, modifier = Modifier.fillMaxWidth()) {
                         Text(stringResource(R.string.pairing_cancel))
                     }
                 } else {
-                    Text(stringResource(R.string.organisation_discovery_confirm_title), style = MaterialTheme.typography.titleMedium)
-                    Text(stringResource(R.string.organisation_discovery_confirm_message), style = MaterialTheme.typography.bodyMedium)
-                    Text(serverUrl.orEmpty(), style = MaterialTheme.typography.bodyLarge)
-                    Button(onClick = { serverUrl?.let(onContinue) }, modifier = Modifier.fillMaxWidth()) {
-                        Text(stringResource(R.string.organisation_discovery_continue))
-                    }
-                    OutlinedButton(onClick = {
-                        scanGate.release()
-                        serverUrl = null
-                        scanError = null
-                    }, modifier = Modifier.fillMaxWidth()) {
-                        Text(stringResource(R.string.organisation_discovery_scan_again))
-                    }
-                    OutlinedButton(onClick = onCancel, modifier = Modifier.fillMaxWidth()) {
-                        Text(stringResource(R.string.pairing_cancel))
-                    }
+                    val pendingServerUrl = serverUrl.orEmpty()
+                    OrganisationDiscoveryConfirmationContent(
+                        serverUrl = pendingServerUrl,
+                        onContinue = {
+                            confirmationGate.continueToSignIn(pendingServerUrl)?.let(onContinue)
+                        },
+                        onCancel = ::cancelScan,
+                        onScanAgain = {
+                            confirmationGate.cancel(pendingServerUrl)
+                            scanGate.release()
+                            serverUrl = null
+                            scanError = null
+                        },
+                    )
                 }
             }
         }
+    }
+}
+
+@Composable
+fun OrganisationDiscoveryConfirmationDialog(
+    serverUrl: String,
+    onCancel: () -> Unit,
+    onContinue: (String) -> Unit,
+) {
+    Dialog(onDismissRequest = onCancel) {
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                OrganisationDiscoveryConfirmationContent(
+                    serverUrl = serverUrl,
+                    onCancel = onCancel,
+                    onContinue = { onContinue(serverUrl) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun OrganisationDiscoveryConfirmationContent(
+    serverUrl: String,
+    onCancel: () -> Unit,
+    onContinue: () -> Unit,
+    onScanAgain: (() -> Unit)? = null,
+) {
+    Text(stringResource(R.string.organisation_discovery_confirm_title), style = MaterialTheme.typography.titleMedium)
+    Text(stringResource(R.string.organisation_discovery_confirm_message), style = MaterialTheme.typography.bodyMedium)
+    Text(serverUrl, style = MaterialTheme.typography.bodyLarge)
+    Button(onClick = onContinue, modifier = Modifier.fillMaxWidth()) {
+        Text(stringResource(R.string.organisation_discovery_continue))
+    }
+    onScanAgain?.let { scanAgain ->
+        OutlinedButton(onClick = scanAgain, modifier = Modifier.fillMaxWidth()) {
+            Text(stringResource(R.string.organisation_discovery_scan_again))
+        }
+    }
+    OutlinedButton(onClick = onCancel, modifier = Modifier.fillMaxWidth()) {
+        Text(stringResource(R.string.pairing_cancel))
     }
 }
