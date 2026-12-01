@@ -299,11 +299,15 @@ class PersonalPairingAndShellTest {
             assertTrue(restoredState is PersonalMacSessionState.HostSleeping)
             assertEquals(sleepAt, (restoredState as PersonalMacSessionState.HostSleeping).lastSeenAt)
             assertEquals(2, reloadedCoordinator.readCachedInboxItems().size)
+            val personalCache = File(tmpDir, PersonalMacSessionCoordinator.PERSONAL_INSTALLATION_ID)
+            assertTrue(personalCache.isDirectory)
 
             // 7. Unpair local Mac wipes only Personal Mac, leaving Alpha Enterprise untouched
             reloadedCoordinator.unpairLocalMac()
             assertEquals(PersonalMacSessionState.Unpaired, reloadedCoordinator.state.value)
             assertFalse(reloadedStore.hasPersonalInstallation())
+            assertFalse(personalCache.exists())
+            assertFalse(InstallationStore(sharedVault, tmpDir).hasPersonalInstallation())
             assertEquals(1, reloadedStore.topLevelNeedsYouProjection().size)
             assertEquals("Alpha Enterprise", reloadedStore.topLevelNeedsYouProjection()[0].displayName)
         } finally {

@@ -442,6 +442,7 @@ fun MultiInstallationShell(
                             }
                             PersonalMacInstallationPane(
                                 installationId = selectedProjection.installationId,
+                                installationName = selectedProjection.displayName,
                                 store = store,
                                 state = personalState,
                                 inboxCoordinator = inboxCoordinator,
@@ -1078,6 +1079,7 @@ private fun OrganisationInstallationPane(
 @Composable
 private fun PersonalMacInstallationPane(
     installationId: String,
+    installationName: String,
     store: InstallationStore,
     state: PersonalMacSessionState,
     inboxCoordinator: NeedsYouInboxCoordinator,
@@ -1096,6 +1098,23 @@ private fun PersonalMacInstallationPane(
     onUnpairMac: () -> Unit,
 ) {
     val haptic = LocalHapticFeedback.current
+    var confirmUnpair by remember(installationId) { mutableStateOf(false) }
+    if (confirmUnpair) {
+        AlertDialog(
+            onDismissRequest = { confirmUnpair = false },
+            title = { Text("解除与 $installationName 的配对？") },
+            text = { Text("此操作会从本机删除该 Mac 的配对凭据、离线缓存和未同步操作。Mac 上的数据不会被删除。") },
+            confirmButton = {
+                Button(onClick = {
+                    confirmUnpair = false
+                    onUnpairMac()
+                }) { Text("解除配对") }
+            },
+            dismissButton = {
+                OutlinedButton(onClick = { confirmUnpair = false }) { Text("取消") }
+            },
+        )
+    }
     var activeDest by rememberSaveable(installationId) { mutableStateOf(WorkspacePrimaryDestination.CONVERSATIONS) }
     var runtimeSubMode by rememberSaveable(installationId) { mutableStateOf(RuntimeSubMode.DESKTOP) }
     var highlightedInboxId by remember(installationId) { mutableStateOf<String?>(null) }
@@ -1406,7 +1425,7 @@ private fun PersonalMacInstallationPane(
                                 }
                                 Spacer(modifier = Modifier.height(4.dp))
                                 OutlinedButton(
-                                    onClick = onUnpairMac,
+                                    onClick = { confirmUnpair = true },
                                     modifier = Modifier.fillMaxWidth(),
                                 ) {
                                     Text("解除本机与该个人 Mac 的配对并擦除本地缓存")
