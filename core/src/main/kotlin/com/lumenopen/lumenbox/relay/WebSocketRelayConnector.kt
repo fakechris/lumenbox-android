@@ -12,6 +12,8 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonArray
@@ -26,6 +28,7 @@ import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
 import java.io.EOFException
 import java.io.InputStream
+import java.io.OutputStream
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.SocketTimeoutException
@@ -68,6 +71,7 @@ fun interface RelayWebSocketFactory {
  */
 class SocketRelayWebSocketFactory(
     private val sslSocketFactory: SSLSocketFactory = SSLSocketFactory.getDefault() as SSLSocketFactory,
+    private val startOnBinary: Boolean = false,
 ) : RelayWebSocketFactory {
     companion object {
         private const val MAX_MESSAGE_BYTES: Long = 32L * 1024L * 1024L
@@ -135,8 +139,7 @@ class SocketRelayWebSocketFactory(
                 }
 
                 try {
-                    val keyBytes = ByteArray(16).also { random.nextBytes(it) }
-                    val secKey = Base64.getEncoder().encodeToString(keyBytes)
+                    val secKey = newUpgradeKey()
                     val hostHeader = if ((isTls && port == 443) || (!isTls && port == 80)) host else "$host:$port"
                     val out = socket.getOutputStream()
                     val req = (
@@ -151,26 +154,12 @@ class SocketRelayWebSocketFactory(
                     out.flush()
 
                     val input = BufferedInputStream(socket.getInputStream())
-                    val headerText = readHttpHeaderBlock(socket, input, deadlineNano)
+                    checkUpgrade(readHttpHeaderBlock(input) {
+                        socket.soTimeout = remainingMillisOrThrow(deadlineNano)
+                    }, secKey)
                     socket.soTimeout = 0
 
-                    val statusLine = headerText.lineSequence().firstOrNull().orEmpty()
-                    if (!statusLine.startsWith("HTTP/1.1 101")) {
-                        throw NoiseRelayException("ws_upgrade_failed", "Expected 101 Switching Protocols, got: $statusLine")
-                    }
-                    val expectedAccept = Base64.getEncoder().encodeToString(
-                        MessageDigest.getInstance("SHA-1")
-                            .digest((secKey + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").toByteArray(StandardCharsets.US_ASCII))
-                    )
-                    val actualAccept = headerText.lineSequence()
-                        .firstOrNull { it.startsWith("Sec-WebSocket-Accept:", ignoreCase = true) }
-                        ?.substringAfter(':')
-                        ?.trim()
-                    if (actualAccept != expectedAccept) {
-                        throw NoiseRelayException("ws_upgrade_failed", "Invalid Sec-WebSocket-Accept header")
-                    }
-
-                    createSocketWebSocket(socket, input, out)
+                    createWebSocket(input, out, socket::close)
                 } catch (inner: Throwable) {
                     runCatching { socket.close() }
                     throw inner
@@ -189,16 +178,93 @@ class SocketRelayWebSocketFactory(
         } catch (e: Throwable) {
             runCatching { rawSocket.close() }
             if (e is NoiseRelayException) throw e
-            throw NoiseRelayException("ws_connect_failed", "Failed connecting to $url: ${e.message}", e)
+            throw NoiseRelayException("ws_connect_failed", "WebSocket connection failed: ${e.message}", e)
         } finally {
             cancelHandle.dispose()
         }
     }
 
-    private fun createSocketWebSocket(
-        socket: Socket,
+    internal suspend fun connectThroughRelay(mux: RelayMux, path: String, timeoutMillis: Long): RelayWebSocket {
+        val key = newUpgradeKey()
+        val stream = mux.openStream(
+            VirtualStreamRequest(
+                target = StreamTarget.VNC_RO,
+                path = path,
+                headers = mapOf("Sec-WebSocket-Key" to key, "Sec-WebSocket-Version" to "13"),
+                manualWindow = true,
+            )
+        )
+        val chunks = Channel<ByteArray>(Channel.UNLIMITED)
+        stream.onData { bytes, _ -> if (bytes.isNotEmpty()) chunks.trySend(bytes) }
+        stream.onClose { chunks.close() }
+        val input = object : InputStream() {
+            private var chunk = ByteArray(0)
+            private var offset = 0
+
+            private fun ready(): Boolean {
+                if (offset < chunk.size) return true
+                chunk = runBlocking { chunks.receiveCatching().getOrNull() } ?: return false
+                offset = 0
+                return true
+            }
+
+            override fun read(): Int {
+                if (!ready()) return -1
+                return (chunk[offset++].toInt() and 0xff).also { stream.acknowledgeRead(1) }
+            }
+
+            override fun read(bytes: ByteArray, start: Int, length: Int): Int {
+                if (length == 0) return 0
+                if (!ready()) return -1
+                val count = minOf(length, chunk.size - offset)
+                chunk.copyInto(bytes, start, offset, offset + count)
+                offset += count
+                stream.acknowledgeRead(count)
+                return count
+            }
+        }.buffered()
+        val out = object : OutputStream() {
+            override fun write(value: Int) = write(byteArrayOf(value.toByte()))
+
+            override fun write(bytes: ByteArray, offset: Int, length: Int) {
+                runBlocking { stream.send(bytes.copyOfRange(offset, offset + length), binary = true) }
+            }
+        }.buffered()
+        try {
+            withContext(Dispatchers.IO) {
+                withTimeout(timeoutMillis) {
+                    runInterruptible { checkUpgrade(readHttpHeaderBlock(input), key) }
+                }
+            }
+            return createWebSocket(input, out, stream::close)
+        } catch (error: Throwable) {
+            stream.close()
+            throw error
+        }
+    }
+
+    private fun newUpgradeKey(): String =
+        Base64.getEncoder().encodeToString(ByteArray(16).also(random::nextBytes))
+
+    private fun checkUpgrade(headers: String, key: String) {
+        if (headers.lineSequence().firstOrNull()?.split(' ')?.take(2) != listOf("HTTP/1.1", "101")) {
+            throw NoiseRelayException("ws_upgrade_failed", "Expected HTTP 101 Switching Protocols")
+        }
+        val expected = Base64.getEncoder().encodeToString(
+            MessageDigest.getInstance("SHA-1")
+                .digest((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").toByteArray(StandardCharsets.US_ASCII))
+        )
+        val actual = headers.lineSequence()
+            .firstOrNull { it.startsWith("Sec-WebSocket-Accept:", ignoreCase = true) }
+            ?.substringAfter(':')
+            ?.trim()
+        if (actual != expected) throw NoiseRelayException("ws_upgrade_failed", "Invalid Sec-WebSocket-Accept header")
+    }
+
+    private fun createWebSocket(
         input: InputStream,
-        out: java.io.OutputStream,
+        out: OutputStream,
+        closeTransport: () -> Unit,
     ): RelayWebSocket {
         val textListeners = CopyOnWriteArrayList<(String) -> Unit>()
         val binaryListeners = CopyOnWriteArrayList<(ByteArray) -> Unit>()
@@ -212,7 +278,7 @@ class SocketRelayWebSocketFactory(
             if (closed.compareAndSet(null, CloseState(code, reason, reply))) {
                 outbound.cancel()
                 pendingPong.set(null)
-                if (reply == null) runCatching { socket.close() }
+                if (reply == null) runCatching(closeTransport)
                 closeListeners.forEach { if (closeListeners.remove(it)) runCatching { it(code, reason) } }
             }
         }
@@ -268,15 +334,15 @@ class SocketRelayWebSocketFactory(
             } catch (err: Exception) {
                 notifyCloseOnce(1006, err.message ?: "Write failed")
             } finally {
-                runCatching { socket.close() }
+                runCatching(closeTransport)
             }
         }
 
-        thread(isDaemon = true, name = "lumenbox-ws-reader") {
+        val reader = thread(start = !startOnBinary, isDaemon = true, name = "lumenbox-ws-reader") {
             var fragOpcode = -1
             val fragBuffer = ByteArrayOutputStream()
             try {
-                while (!socket.isClosed) {
+                while (closed.get() == null) {
                     val b0 = input.read()
                     if (b0 < 0) {
                         notifyCloseOnce(1006, "Abnormal EOF without WebSocket Close frame")
@@ -380,6 +446,7 @@ class SocketRelayWebSocketFactory(
             }
         }
 
+        val readerStarted = AtomicBoolean(!startOnBinary)
         return object : RelayWebSocket {
             override fun sendText(text: String) {
                 outbound.trySend(OutboundFrame(0x1, text.toByteArray(StandardCharsets.UTF_8)))
@@ -395,6 +462,7 @@ class SocketRelayWebSocketFactory(
 
             override fun onBinary(listener: (ByteArray) -> Unit) {
                 binaryListeners.add(listener)
+                if (readerStarted.compareAndSet(false, true)) reader.start()
             }
 
             override fun onClose(listener: (code: Int, reason: String) -> Unit) {
@@ -416,11 +484,11 @@ class SocketRelayWebSocketFactory(
         }
     }
 
-    private fun readHttpHeaderBlock(socket: Socket, input: InputStream, deadlineNano: Long): String {
+    private fun readHttpHeaderBlock(input: InputStream, beforeRead: () -> Unit = {}): String {
         val buf = ByteArrayOutputStream(512)
         var matched = 0
         while (buf.size() < 16_384) {
-            socket.soTimeout = remainingMillisOrThrow(deadlineNano)
+            beforeRead()
             val b = input.read()
             if (b < 0) throw EOFException("EOF while reading WebSocket upgrade headers")
             buf.write(b)

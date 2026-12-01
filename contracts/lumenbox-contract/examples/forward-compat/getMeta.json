@@ -1,6 +1,6 @@
 {
-  "api": "1.7",
-  "server": "0.4.13",
+  "api": "1.9",
+  "server": "0.4.19",
   "installation": {
     "mode": "added-later",
     "fieldAddedLater": {
@@ -36,13 +36,15 @@
     "listConversations",
     "listMessages",
     "sendMessage",
+    "sendNow",
     "sendCardAction",
     "stopTurn",
     "streamConversation",
     "uploadFile",
     "getDeliverable",
     "downloadDeliverable",
-    "issueDesktopTicket"
+    "issueDesktopTicket",
+    "desktopClipboard"
   ],
   "preview": [],
   "fieldAddedLater": {

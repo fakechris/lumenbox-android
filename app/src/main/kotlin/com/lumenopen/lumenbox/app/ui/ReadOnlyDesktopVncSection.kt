@@ -1,6 +1,10 @@
 package com.lumenopen.lumenbox.app.ui
 
+import android.content.ClipData
+import android.content.ClipDescription
+import android.content.ClipboardManager
 import android.graphics.Bitmap
+import android.os.PersistableBundle
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTransformGestures
@@ -16,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -42,16 +47,35 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.lumenopen.lumenbox.contract.ApiEnvelopeException
 import com.lumenopen.lumenbox.desktop.AgentDesktopSummary
+import com.lumenopen.lumenbox.desktop.DesktopClipboardRefusal
 import com.lumenopen.lumenbox.desktop.DesktopViewerSessionState
 import com.lumenopen.lumenbox.desktop.ReadOnlyDesktopSessionCoordinator
 import com.lumenopen.lumenbox.desktop.RfbFrameSnapshot
+import com.lumenopen.lumenbox.generated.models.DesktopClipboardRequest
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+
+private enum class DesktopLanguage {
+    Chinese, English;
+
+    operator fun invoke(zh: String, en: String): String = if (this == Chinese) zh else en
+}
+
+@Composable
+private fun desktopLanguage(): DesktopLanguage =
+    if (LocalConfiguration.current.locales[0]?.language == "zh") DesktopLanguage.Chinese else DesktopLanguage.English
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -62,6 +86,7 @@ fun ReadOnlyDesktopVncSection(
     onAccessRemoved: () -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
+    val say = desktopLanguage()
     val lifecycleOwner = LocalLifecycleOwner.current
     val sessionState by coordinator.state.collectAsState()
 
@@ -83,7 +108,8 @@ fun ReadOnlyDesktopVncSection(
                 if (err.envelope.isAccessRemoved) {
                     onAccessRemoved()
                 } else {
-                    actionError = "读取 Agent 列表失败（${err.envelope.code}）：${err.envelope.error}"
+                    actionError = say("读取 Agent 列表失败", "Could not load agents") +
+                        " (${err.envelope.code}): ${err.envelope.error}"
                 }
             } catch (err: Throwable) {
                 actionError = err.message
@@ -95,13 +121,13 @@ fun ReadOnlyDesktopVncSection(
     DisposableEffect(lifecycleOwner, coordinator) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_STOP) {
-                coordinator.disconnect("应用进入后台，已释放只读桌面流")
+                coordinator.disconnect(say("应用进入后台，已释放只读桌面流", "Desktop disconnected when the app went into the background"))
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
-            coordinator.disconnect("离开桌面页面，已释放只读桌面流")
+            coordinator.disconnect(say("离开桌面页面，已释放只读桌面流", "Desktop view closed"))
         }
     }
 
@@ -120,21 +146,22 @@ fun ReadOnlyDesktopVncSection(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("只读桌面观看 (RFB 3.8)", style = MaterialTheme.typography.titleMedium)
+                        Text(say("只读桌面观看 (RFB 3.8)", "Live desktop (RFB 3.8)"), style = MaterialTheme.typography.titleMedium)
                         Text(
-                            "60s 单次 view 票据 · /vnc-ro/ 通道 · 零触控与零键盘回传保护",
+                            say("60 秒单次观看票据 · 不发送触控或键盘输入", "Single-use 60-second ticket · No touch or keyboard input"),
                             style = MaterialTheme.typography.bodySmall,
                         )
                     }
                     AssistChip(
                         onClick = {},
-                        label = { Text("仅观看 (View-Only)") },
+                        label = { Text(say("仅观看", "View only")) },
                     )
                 }
 
                 if (agents.isEmpty()) {
                     Text(
-                        if (isOnline) "当前安装暂无可用桌面 Agent。" else "当前离线，连接恢复后可选择 Agent 观看实时桌面。",
+                        if (isOnline) say("当前安装暂无可用桌面 Agent。", "No agent desktops are available.")
+                        else say("当前离线，连接恢复后可选择 Agent 观看实时桌面。", "Reconnect to watch a live desktop."),
                         style = MaterialTheme.typography.bodySmall,
                     )
                 } else {
@@ -156,7 +183,7 @@ fun ReadOnlyDesktopVncSection(
                     }
                 }
 
-                Row(
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
@@ -176,22 +203,23 @@ fun ReadOnlyDesktopVncSection(
                                     if (err.envelope.isAccessRemoved) {
                                         onAccessRemoved()
                                     } else {
-                                        actionError = "启动桌面观看失败（${err.envelope.code}）：${err.envelope.error}"
+                                        actionError = say("启动桌面观看失败", "Could not open the desktop") +
+                                            " (${err.envelope.code}): ${err.envelope.error}"
                                     }
                                 } catch (err: Throwable) {
-                                    actionError = err.message ?: "无法建立只读桌面连接"
+                                    actionError = err.message ?: say("无法建立只读桌面连接", "Could not connect to the read-only desktop")
                                 }
                             }
                         },
                     ) {
-                        Text(if (isStreaming) "重新申请 60s 票据重连" else "观看实时桌面")
+                        Text(if (isStreaming) say("重新连接", "Reconnect") else say("观看实时桌面", "Watch live desktop"))
                     }
 
                     if (isStreaming) {
                         OutlinedButton(
-                            onClick = { coordinator.disconnect("已手动停止观看桌面") },
+                            onClick = { coordinator.disconnect(say("已手动停止观看桌面", "Desktop disconnected")) },
                         ) {
-                            Text("断开连接")
+                            Text(say("断开连接", "Disconnect"))
                         }
                     }
 
@@ -199,7 +227,7 @@ fun ReadOnlyDesktopVncSection(
                         OutlinedButton(
                             onClick = { coordinator.requestFullRefresh() },
                         ) {
-                            Text("全帧刷新")
+                            Text(say("全帧刷新", "Refresh"))
                         }
                     }
                 }
@@ -225,7 +253,7 @@ fun ReadOnlyDesktopVncSection(
             is DesktopViewerSessionState.RequestingViewTicket -> {
                 Card(modifier = Modifier.fillMaxWidth()) {
                     Text(
-                        "正在为 ${st.agentId} 申请 60 秒单次只读票据 (mode=view)…",
+                        say("正在为 ${st.agentId} 申请 60 秒单次只读票据…", "Requesting a 60-second view ticket for ${st.agentId}…"),
                         modifier = Modifier.padding(14.dp),
                         style = MaterialTheme.typography.bodyMedium,
                     )
@@ -235,7 +263,7 @@ fun ReadOnlyDesktopVncSection(
             is DesktopViewerSessionState.ConnectingStream -> {
                 Card(modifier = Modifier.fillMaxWidth()) {
                     Text(
-                        "正在握手只读 RFB 3.8 二进制流 (${st.path.substringBefore('?')})…",
+                        say("正在连接只读桌面…", "Connecting to the read-only desktop…"),
                         modifier = Modifier.padding(14.dp),
                         style = MaterialTheme.typography.bodyMedium,
                     )
@@ -243,7 +271,9 @@ fun ReadOnlyDesktopVncSection(
             }
 
             is DesktopViewerSessionState.WatchingReadOnly -> {
-                ReadOnlyDesktopVncCanvasCard(snapshot = st.snapshot)
+                ReadOnlyDesktopVncCanvasCard(snapshot = st.snapshot) {
+                    DesktopClipboardActions(st.agentId, isOnline, coordinator, onAccessRemoved)
+                }
             }
 
             is DesktopViewerSessionState.Disconnected -> {
@@ -269,7 +299,9 @@ fun ReadOnlyDesktopVncSection(
 @Composable
 fun ReadOnlyDesktopVncCanvasCard(
     snapshot: RfbFrameSnapshot,
+    clipboardActions: @Composable () -> Unit,
 ) {
+    val say = desktopLanguage()
     var scale by rememberSaveable { mutableFloatStateOf(1f) }
     var offsetX by rememberSaveable { mutableFloatStateOf(0f) }
     var offsetY by rememberSaveable { mutableFloatStateOf(0f) }
@@ -296,13 +328,13 @@ fun ReadOnlyDesktopVncCanvasCard(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    val title = snapshot.desktopName.ifBlank { "Agent Desktop" }
+                    val title = snapshot.desktopName.ifBlank { say("Agent 桌面", "Agent desktop") }
                     Text(
-                        "$title · ${snapshot.width}×${snapshot.height} · 帧 #${snapshot.frameNumber}",
+                        "$title · ${snapshot.width}×${snapshot.height} · ${say("帧", "Frame")} #${snapshot.frameNumber}",
                         style = MaterialTheme.typography.labelLarge,
                     )
                     Text(
-                        "双指缩放 / 单指平移（纯本地视图变换，不向远端发送任何点击或按键）",
+                        say("双指缩放 / 单指平移（不向远端发送点击或按键）", "Pinch to zoom or drag to pan. No clicks or keystrokes are sent."),
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
@@ -314,7 +346,7 @@ fun ReadOnlyDesktopVncCanvasCard(
                             offsetY = 0f
                         },
                     ) {
-                        Text("重置缩放")
+                        Text(say("重置缩放", "Reset zoom"))
                     }
                 }
             }
@@ -345,7 +377,7 @@ fun ReadOnlyDesktopVncCanvasCard(
             ) {
                 Image(
                     bitmap = imageBitmap,
-                    contentDescription = "只读 Agent 桌面实时画面 (${snapshot.desktopName})",
+                    contentDescription = say("只读桌面实时画面 (${snapshot.desktopName})", "Live read-only desktop (${snapshot.desktopName})"),
                     contentScale = ContentScale.Fit,
                     modifier = Modifier
                         .fillMaxSize()
@@ -357,6 +389,121 @@ fun ReadOnlyDesktopVncCanvasCard(
                         },
                 )
             }
+            clipboardActions()
         }
+    }
+}
+
+@Composable
+private fun DesktopClipboardActions(
+    agentId: String,
+    isOnline: Boolean,
+    coordinator: ReadOnlyDesktopSessionCoordinator,
+    onAccessRemoved: () -> Unit,
+) {
+    val context = LocalContext.current
+    val say = desktopLanguage()
+    val clipboard = remember(context) { context.getSystemService(ClipboardManager::class.java) }
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    var status by remember { mutableStateOf<String?>(null) }
+
+    val failed = say("无法使用桌面剪贴板。请检查连接后重试。", "Clipboard failed. Check your connection and retry.")
+
+    fun runAction(paste: Boolean) {
+        if (busy || clipboard == null) return
+        busy = true
+        status = null
+        scope.launch {
+            try {
+                val request = if (paste) {
+                    val text = clipboard.primaryClip?.let { if (it.itemCount == 0) null else it.getItemAt(0).text?.toString() }
+                    if (text.isNullOrEmpty()) {
+                        status = say("手机剪贴板没有文字。请先复制文字。", "Phone clipboard is empty. Copy text first.")
+                        return@launch
+                    }
+                    DesktopClipboardRequest(text = text, paste = true)
+                } else DesktopClipboardRequest()
+                val result = coordinator.clipboard(agentId, request)
+                if (paste) {
+                    status = if (result.pasted == true) say("已粘贴到桌面。", "Pasted into the desktop.")
+                    else say(
+                        "文字已放到桌面剪贴板。更新沙盒后即可直接粘贴。",
+                        "Text is on the desktop clipboard. Update the box for direct paste.",
+                    )
+                } else if (result.text.isEmpty()) {
+                    status = say("桌面剪贴板为空。", "The desktop clipboard is empty.")
+                } else {
+                    val clip = ClipData.newPlainText(say("桌面剪贴板", "Desktop clipboard"), result.text)
+                    clip.description.extras = PersistableBundle().apply {
+                        putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+                    }
+                    clipboard.setPrimaryClip(clip)
+                    status = say("已复制", "Copied")
+                }
+            } catch (error: ApiEnvelopeException) {
+                if (error.envelope.isAccessRemoved) onAccessRemoved()
+                else status = when (DesktopClipboardRefusal.from(error)) {
+                    DesktopClipboardRefusal.Scope -> say(
+                        "此设备没有剪贴板权限。请管理员更新服务器，然后重新配对手机。",
+                        "Ask your admin to update the server, then pair your phone again.",
+                    )
+                    DesktopClipboardRefusal.DriveRole -> say(
+                        "请管理员授予可操作角色，以使用桌面剪贴板。",
+                        "Ask your admin for a driver role to use the clipboard.",
+                    )
+                    DesktopClipboardRefusal.Unavailable -> say(
+                        "桌面不可用。请启动沙盒或重新连接，然后重试。",
+                        "Desktop unavailable. Start the box or reconnect and retry.",
+                    )
+                    DesktopClipboardRefusal.NotFound -> say(
+                        "你已无法访问此桌面。请选择其他桌面，或请管理员授予访问权限。",
+                        "Choose another desktop or ask your admin for access.",
+                    )
+                    DesktopClipboardRefusal.Unsupported -> say(
+                        "请更新 LumenBox 服务器以使用桌面剪贴板。",
+                        "Update the LumenBox server to use the desktop clipboard.",
+                    )
+                    DesktopClipboardRefusal.Failed -> failed
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                status = failed
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    val enabled = isOnline && !busy && clipboard != null
+    Text(
+        text = status.orEmpty(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .semantics { liveRegion = LiveRegionMode.Polite },
+        style = MaterialTheme.typography.bodySmall,
+        minLines = 2,
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis,
+    )
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        AssistChip(
+            modifier = Modifier.weight(1f),
+            onClick = { runAction(paste = true) },
+            enabled = enabled,
+            label = { Text(say("粘贴到桌面", "Paste into desktop")) },
+            colors = AssistChipDefaults.assistChipColors(containerColor = MaterialTheme.colorScheme.surface),
+        )
+        AssistChip(
+            modifier = Modifier.weight(1f),
+            onClick = { runAction(paste = false) },
+            enabled = enabled,
+            label = { Text(say("从桌面复制", "Copy from desktop")) },
+            colors = AssistChipDefaults.assistChipColors(containerColor = MaterialTheme.colorScheme.surface),
+        )
     }
 }
