@@ -30,6 +30,7 @@ import com.lumenopen.lumenbox.transport.ApiTransport
 import com.lumenopen.lumenbox.transport.EncryptedRelayTransport
 import com.lumenopen.lumenbox.transport.TransportRequest
 import com.lumenopen.lumenbox.transport.TransportResponse
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -232,6 +233,8 @@ class ReadOnlyDesktopVncTest {
             val serverStreamClosed = AtomicBoolean()
             val pongReceived = AtomicBoolean()
             val closeReceived = AtomicBoolean()
+            val stallUpgrade = AtomicBoolean()
+            val partialUpgradeSent = CompletableDeferred<DuplexRelayStream>()
 
             lateinit var clientMux: RelayMux
             lateinit var hostMux: RelayMux
@@ -338,6 +341,10 @@ class ReadOnlyDesktopVncTest {
                         serverFrame(0x89, byteArrayOf(42)) +
                         serverFrame(0x80, banner.copyOfRange(5, banner.size))
                     stream.send(response.copyOfRange(0, 20), binary = true)
+                    if (stallUpgrade.get()) {
+                        partialUpgradeSent.complete(stream)
+                        return
+                    }
                     stream.send(response.copyOfRange(20, response.size), binary = true)
                 }
             }
@@ -411,6 +418,28 @@ class ReadOnlyDesktopVncTest {
             }
             assertTrue(closeReceived.get())
             assertTrue(coordinator.state.value is DesktopViewerSessionState.Disconnected)
+
+            serverStreamClosed.set(false)
+            stallUpgrade.set(true)
+            val packetsBeforeUpgrade = capturedClientRfbBytes.size
+            val opening = launch { coordinator.startWatching("agent-coder") }
+            val stalledStream = partialUpgradeSent.await()
+            assertTrue(coordinator.state.value is DesktopViewerSessionState.ConnectingStream)
+            assertFalse(opening.isCompleted)
+
+            coordinator.disconnect("Backgrounded during upgrade")
+            withContext(Dispatchers.Default) {
+                withTimeout(3_000) {
+                    opening.join()
+                    while (!serverStreamClosed.get()) delay(15)
+                }
+            }
+            assertTrue(runCatching { stalledStream.send(byteArrayOf(0x82.toByte(), 0)) }.isFailure)
+            assertEquals(packetsBeforeUpgrade, capturedClientRfbBytes.size)
+            assertEquals(
+                DesktopViewerSessionState.Disconnected("agent-coder", "Backgrounded during upgrade"),
+                coordinator.state.value,
+            )
         } finally {
             tmpDir.deleteRecursively()
         }

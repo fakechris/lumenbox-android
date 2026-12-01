@@ -15,9 +15,16 @@ import com.lumenopen.lumenbox.relay.SocketRelayWebSocketFactory
 import com.lumenopen.lumenbox.storage.InstallationStore
 import com.lumenopen.lumenbox.transport.ApiTransport
 import com.lumenopen.lumenbox.transport.TransportRequest
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.supervisorScope
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import java.net.URI
@@ -185,10 +192,21 @@ class ReadOnlyDesktopSessionCoordinator(
         private const val AGENTS_CACHE_ROW = "items"
     }
 
+    private class WatchStopped : CancellationException()
+
+    private class Watch(val agentId: String) {
+        lateinit var opening: Job
+        var stream: DesktopByteStream? = null
+        var decoder: ReadOnlyRfb38Decoder? = null
+
+        fun close() {
+            opening.cancel(WatchStopped())
+            stream?.close()
+        }
+    }
+
     private val sessionLock = Any()
-    private var activeStream: DesktopByteStream? = null
-    private var activeDecoder: ReadOnlyRfb38Decoder? = null
-    private var activeAgentId: String? = null
+    private var activeWatch: Watch? = null
 
     private val _state = MutableStateFlow<DesktopViewerSessionState>(DesktopViewerSessionState.Idle)
     val state: StateFlow<DesktopViewerSessionState> = _state.asStateFlow()
@@ -287,38 +305,47 @@ class ReadOnlyDesktopSessionCoordinator(
      * Mints a fresh 60-second single-use `view` ticket and opens the read-only RFB 3.8 stream.
      * Automatically closes any previously open desktop stream first.
      */
-    suspend fun startWatching(agentId: String) {
-        disconnect("Switching desktop session")
-        _state.value = DesktopViewerSessionState.RequestingViewTicket(agentId)
-
-        val issued = try {
-            issueReadOnlyTicket(agentId)
-        } catch (err: Throwable) {
-            _state.value = DesktopViewerSessionState.Disconnected(
-                agentId = agentId,
-                reason = err.message ?: "申请只读桌面票据失败",
-            )
-            throw err
+    suspend fun startWatching(agentId: String): Unit = supervisorScope {
+        val watch = Watch(agentId)
+        val opening = async(start = CoroutineStart.LAZY) { openWatch(watch) }
+        watch.opening = opening
+        val previous = synchronized(sessionLock) {
+            val old = activeWatch
+            activeWatch = watch
+            _state.value = DesktopViewerSessionState.RequestingViewTicket(agentId)
+            old
         }
-
-        _state.value = DesktopViewerSessionState.ConnectingStream(agentId, issued.streamPathWithTicket.substringBefore('?'))
-        val opener = streamOpenerProvider()
-            ?: run {
-                val msg = "桌面二进制流通道未就绪"
-                _state.value = DesktopViewerSessionState.Disconnected(agentId, msg)
-                throw IllegalStateException(msg)
+        previous?.close()
+        try {
+            opening.await()
+        } catch (error: CancellationException) {
+            if (error !is WatchStopped) {
+                detachWatch(error.message ?: "连接桌面流已取消", expected = watch)?.close()
+                throw error
             }
-
-        val byteStream = try {
-            opener.openReadOnlyStream(issued)
-        } catch (err: Throwable) {
-            _state.value = DesktopViewerSessionState.Disconnected(
-                agentId = agentId,
-                reason = err.message ?: "连接桌面流失败",
-            )
-            throw err
+            currentCoroutineContext().ensureActive()
         }
+    }
 
+    private suspend fun openWatch(watch: Watch) {
+        val agentId = watch.agentId
+        var fallback = "申请只读桌面票据失败"
+        try {
+            val issued = issueReadOnlyTicket(agentId)
+            synchronized(sessionLock) {
+                if (activeWatch !== watch) return
+                _state.value = DesktopViewerSessionState.ConnectingStream(agentId, issued.streamPathWithTicket.substringBefore('?'))
+            }
+            fallback = "连接桌面流失败"
+            val opener = checkNotNull(streamOpenerProvider()) { "桌面二进制流通道未就绪" }
+            attachStream(watch, opener.openReadOnlyStream(issued))
+        } catch (error: Throwable) {
+            detachWatch(error.message ?: fallback, expected = watch)?.stream?.close()
+            throw error
+        }
+    }
+
+    private fun attachStream(watch: Watch, byteStream: DesktopByteStream) {
         val decoder = ReadOnlyRfb38Decoder(
             sendToServer = { outbound ->
                 // Guardrail: verify every outbound packet starts with an allowed read-only byte!
@@ -326,64 +353,57 @@ class ReadOnlyDesktopSessionCoordinator(
                 byteStream.sendClientControlBytes(outbound)
             },
             onFrameUpdated = { snapshot ->
-                _state.value = DesktopViewerSessionState.WatchingReadOnly(
-                    agentId = agentId,
-                    snapshot = snapshot,
-                )
+                synchronized(sessionLock) {
+                    if (activeWatch === watch) {
+                        _state.value = DesktopViewerSessionState.WatchingReadOnly(watch.agentId, snapshot)
+                    }
+                }
             },
         )
 
-        synchronized(sessionLock) {
-            activeAgentId = agentId
-            activeStream = byteStream
-            activeDecoder = decoder
+        val attached = synchronized(sessionLock) {
+            if (activeWatch !== watch || !watch.opening.isActive) false
+            else {
+                watch.stream = byteStream
+                watch.decoder = decoder
+                true
+            }
+        }
+        if (!attached) {
+            byteStream.close()
+            return
         }
 
+        byteStream.onClosed { closeReason -> detachWatch(closeReason, expected = watch) }
         byteStream.onServerBytes { chunk ->
+            if (!synchronized(sessionLock) { activeWatch === watch }) return@onServerBytes
             try {
                 decoder.onServerBytes(chunk)
             } catch (err: Throwable) {
-                disconnect("RFB 协议错误：${err.message}")
-            }
-        }
-        byteStream.onClosed { closeReason ->
-            val wasCurrent = synchronized(sessionLock) {
-                if (activeStream === byteStream) {
-                    activeStream = null
-                    activeDecoder = null
-                    true
-                } else {
-                    false
-                }
-            }
-            if (wasCurrent) {
-                _state.value = DesktopViewerSessionState.Disconnected(agentId, closeReason)
+                detachWatch("RFB 协议错误：${err.message}", expected = watch)?.close()
             }
         }
     }
 
     fun requestFullRefresh() {
-        val dec = synchronized(sessionLock) { activeDecoder }
+        val dec = synchronized(sessionLock) { activeWatch?.decoder }
         dec?.requestFullRefresh()
     }
 
-    /** Immediately closes the live VNC stream (e.g. on user exit or `Lifecycle.Event.ON_STOP`). */
+    /** Cancels a pending upgrade or closes the live stream (e.g. on `Lifecycle.Event.ON_STOP`). */
     fun disconnect(reason: String = "已断开只读桌面观看") {
-        val (prevStream, prevAgent) = synchronized(sessionLock) {
-            val s = activeStream
-            val a = activeAgentId
-            activeStream = null
-            activeDecoder = null
-            activeAgentId = null
-            s to a
-        }
-        prevStream?.close()
-        if (prevAgent != null) {
-            _state.value = DesktopViewerSessionState.Disconnected(prevAgent, reason)
-        } else {
-            _state.value = DesktopViewerSessionState.Idle
-        }
+        detachWatch(reason)?.close()
     }
+
+    private fun detachWatch(reason: String, expected: Watch? = null): Watch? =
+        synchronized(sessionLock) {
+            val watch = activeWatch
+            if (expected != null && watch !== expected) return@synchronized null
+            activeWatch = null
+            _state.value = if (watch == null) DesktopViewerSessionState.Idle
+            else DesktopViewerSessionState.Disconnected(watch.agentId, reason)
+            watch
+        }
 
     private fun assertAllowedReadOnlyClientPacket(packet: ByteArray) {
         if (packet.isEmpty()) return
