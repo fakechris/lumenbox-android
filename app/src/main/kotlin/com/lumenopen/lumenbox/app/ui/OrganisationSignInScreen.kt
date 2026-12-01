@@ -49,9 +49,26 @@ fun OrganisationSignInScreen(
     val scope = rememberCoroutineScope()
     var serverUrlInput by remember { mutableStateOf(initialServerUrl.orEmpty()) }
     var launchError by remember { mutableStateOf<String?>(null) }
+    var showDiscoveryScanner by remember { mutableStateOf(false) }
+    var serverAddressConfirmed by remember(initialServerUrl) { mutableStateOf(initialServerUrl != null) }
+    val browserLaunchError = stringResource(R.string.organisation_sign_in_browser_error)
+    val browserRetryError = stringResource(R.string.organisation_sign_in_browser_retry_error)
 
     val isBusy = state is OrganisationOnboardingState.Discovering ||
         state is OrganisationOnboardingState.ExchangingCode
+
+    if (showDiscoveryScanner) {
+        OrganisationDiscoveryQrScannerDialog(
+            onCancel = { showDiscoveryScanner = false },
+            onContinue = { serverUrl ->
+                coordinator.resetOnboarding()
+                serverUrlInput = serverUrl
+                launchError = null
+                serverAddressConfirmed = true
+                showDiscoveryScanner = false
+            },
+        )
+    }
 
     Column(
         modifier = Modifier
@@ -61,7 +78,7 @@ fun OrganisationSignInScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         OnboardingHeader(
-            title = "连接企业组织服务器",
+            title = stringResource(R.string.organisation_sign_in_title),
             onBack = {
                 coordinator.resetOnboarding()
                 onClose()
@@ -70,12 +87,12 @@ fun OrganisationSignInScreen(
         )
 
         Text(
-            "输入组织 LumenBox 服务器 HTTPS 地址（支持系统级企业自签 / MDM 根证书），使用钉钉或飞书单点登录获取硬件级轮换设备凭据。",
+            stringResource(R.string.organisation_sign_in_instructions),
             style = MaterialTheme.typography.bodyMedium,
         )
 
-        if (initialServerUrl != null) {
-            Text("此组织配对码暂不支持直接登录。请确认下方的组织服务器地址，继续企业登录。")
+        if (serverAddressConfirmed) {
+            Text(stringResource(R.string.organisation_discovery_prefilled))
         }
 
         OutlinedTextField(
@@ -83,13 +100,22 @@ fun OrganisationSignInScreen(
             onValueChange = {
                 serverUrlInput = it
                 launchError = null
+                serverAddressConfirmed = false
             },
-            label = { Text("组织服务器地址") },
-            placeholder = { Text("https://lumenbox.company.example") },
+            label = { Text(stringResource(R.string.organisation_sign_in_server_address)) },
+            placeholder = { Text(stringResource(R.string.organisation_sign_in_server_placeholder)) },
             singleLine = true,
             enabled = !isBusy,
             modifier = Modifier.fillMaxWidth(),
         )
+
+        OutlinedButton(
+            onClick = { showDiscoveryScanner = true },
+            enabled = !isBusy,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text(stringResource(R.string.organisation_discovery_scan_qr))
+        }
 
         Button(
             onClick = {
@@ -116,8 +142,17 @@ fun OrganisationSignInScreen(
                 OrganisationDiscoveryError.Network -> R.string.organisation_discovery_network
                 OrganisationDiscoveryError.Other -> R.string.organisation_discovery_other
             })
-            OrganisationOnboardingState.LoginRequestExpired -> "登录请求已失效，请重新开始。"
-            else -> launchError ?: (state as? OrganisationOnboardingState.Failed)?.errorMessage
+            OrganisationOnboardingState.LoginRequestExpired ->
+                stringResource(R.string.organisation_sign_in_login_expired)
+            is OrganisationOnboardingState.Failed -> launchError ?: stringResource(
+                when (state.errorCode) {
+                    "oauth_denied" -> R.string.organisation_sign_in_authorization_denied
+                    "invalid_exchange_response", "oauth_missing_code", "unheard_of_sign_in_status" ->
+                        R.string.organisation_sign_in_invalid_response
+                    else -> R.string.organisation_sign_in_failed
+                },
+            )
+            else -> launchError
         }
         if (!errorText.isNullOrBlank()) {
             Card(
@@ -143,7 +178,7 @@ fun OrganisationSignInScreen(
                     modifier = Modifier.padding(8.dp),
                 ) {
                     CircularProgressIndicator()
-                    Text("正在读取 ${state.serverUrl} 的 /api/v1/meta 与登录渠道…")
+                    Text(stringResource(R.string.organisation_sign_in_discovering, state.serverUrl))
                 }
             }
 
@@ -155,9 +190,12 @@ fun OrganisationSignInScreen(
                         modifier = Modifier.padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        Text("已识别组织：$orgName", style = MaterialTheme.typography.titleMedium)
                         Text(
-                            "请选择单点登录方式（OAuth 2.0 + PKCE S256）：",
+                            stringResource(R.string.organisation_sign_in_identified, orgName),
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                        Text(
+                            stringResource(R.string.organisation_sign_in_provider_prompt),
                             style = MaterialTheme.typography.bodySmall,
                         )
                         for (provider in state.discovery.providers) {
@@ -175,13 +213,13 @@ fun OrganisationSignInScreen(
                                                 .build()
                                             customTabs.launchUrl(context, Uri.parse(authUrl))
                                         }.onFailure { err ->
-                                            launchError = "无法打开系统安全浏览器标签页：${err.message}"
+                                            launchError = browserLaunchError
                                         }
                                     }
                                 },
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
-                                Text("使用 ${provider.label} 登录")
+                                Text(stringResource(R.string.organisation_sign_in_provider_button, provider.label))
                             }
                         }
                     }
@@ -195,11 +233,14 @@ fun OrganisationSignInScreen(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Text(
-                            "正在等待 ${state.pending.organisationDisplayName} 授权回调…",
+                            stringResource(
+                                R.string.organisation_sign_in_waiting_callback,
+                                state.pending.organisationDisplayName,
+                            ),
                             style = MaterialTheme.typography.titleSmall,
                         )
                         Text(
-                            "请在弹出的 Custom Tabs 页面中完成钉钉/飞书认证，完成后将自动跳回 LumenBox。",
+                            stringResource(R.string.organisation_sign_in_callback_instructions),
                             style = MaterialTheme.typography.bodySmall,
                         )
                         OutlinedButton(
@@ -210,11 +251,11 @@ fun OrganisationSignInScreen(
                                         .build()
                                         .launchUrl(context, Uri.parse(state.pending.authorizationUrl))
                                 }.onFailure { err ->
-                                    launchError = "重新打开浏览器失败：${err.message}"
+                                    launchError = browserRetryError
                                 }
                             },
                         ) {
-                            Text("重新打开授权页")
+                            Text(stringResource(R.string.organisation_sign_in_reopen_authorization))
                         }
                     }
                 }
@@ -227,7 +268,9 @@ fun OrganisationSignInScreen(
                     modifier = Modifier.padding(8.dp),
                 ) {
                     CircularProgressIndicator()
-                    Text("正在向 ${state.organisationName} 兑换设备凭据并登记硬件步进签名公钥…")
+                    Text(
+                        stringResource(R.string.organisation_sign_in_exchanging, state.organisationName),
+                    )
                 }
             }
 
@@ -243,12 +286,16 @@ fun OrganisationSignInScreen(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Text(
-                            "已提交加入申请（待管理员激活）",
+                            stringResource(R.string.organisation_sign_in_join_pending),
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onSecondaryContainer,
                         )
                         Text(
-                            "组织：${state.organisationName}（${state.serverOrigin}）",
+                            stringResource(
+                                R.string.organisation_sign_in_join_organisation,
+                                state.organisationName,
+                                state.serverOrigin,
+                            ),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSecondaryContainer,
                         )
@@ -259,7 +306,7 @@ fun OrganisationSignInScreen(
                         )
                         state.requestId?.let { reqId ->
                             Text(
-                                "申请编号：$reqId",
+                                stringResource(R.string.organisation_sign_in_request_id, reqId),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSecondaryContainer,
                             )
@@ -272,7 +319,7 @@ fun OrganisationSignInScreen(
                                 }
                             },
                         ) {
-                            Text("管理员已激活？重新检查并登录")
+                            Text(stringResource(R.string.organisation_sign_in_check_activation))
                         }
                     }
                 }
@@ -285,7 +332,7 @@ fun OrganisationSignInScreen(
                     coordinator.resetOnboarding()
                 },
             ) {
-                Text("重新登录")
+                Text(stringResource(R.string.organisation_sign_in_retry_login))
             }
         }
     }

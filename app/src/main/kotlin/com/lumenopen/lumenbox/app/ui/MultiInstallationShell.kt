@@ -78,6 +78,7 @@ import com.lumenopen.lumenbox.security.StepUpCancelledException
 import com.lumenopen.lumenbox.security.StepUpSecurityPolicy
 import com.lumenopen.lumenbox.session.OrganisationOnboardingState
 import com.lumenopen.lumenbox.session.OrganisationSessionCoordinator
+import com.lumenopen.lumenbox.session.handlePendingOAuthCallback
 import com.lumenopen.lumenbox.session.PairedDeviceSummary
 import com.lumenopen.lumenbox.session.PersonalMacSessionCoordinator
 import com.lumenopen.lumenbox.session.PersonalMacSessionState
@@ -238,10 +239,12 @@ fun MultiInstallationShell(
         val callbackUri = pendingOAuthCallbackUri
         if (!callbackUri.isNullOrBlank()) {
             if (activeModal !is ActiveModal.AddOrganisation) activeModal = ActiveModal.AddOrganisation()
-            onConsumeOAuthCallbackUri()
-            runCatching {
+            handlePendingOAuthCallback(
+                callbackUri = callbackUri,
+                onConsumed = onConsumeOAuthCallbackUri,
+            ) { pendingCallbackUri ->
                 organisationCoordinator.handleOAuthCallback(
-                    callbackUriString = callbackUri,
+                    callbackUriString = pendingCallbackUri,
                     deviceName = defaultDeviceName,
                 )
             }.onSuccess { outcome ->

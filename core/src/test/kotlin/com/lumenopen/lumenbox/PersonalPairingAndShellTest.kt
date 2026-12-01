@@ -5,6 +5,7 @@ import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
 import com.lumenopen.lumenbox.contract.InboxDecisionItem
 import com.lumenopen.lumenbox.contract.LumenBoxJson
+import com.lumenopen.lumenbox.pairing.OrganisationDiscoveryConfirmationGate
 import com.lumenopen.lumenbox.pairing.PairingQrDecoder
 import com.lumenopen.lumenbox.pairing.PairingScanGate
 import com.lumenopen.lumenbox.pairing.QrScanOutcome
@@ -139,6 +140,26 @@ class PersonalPairingAndShellTest {
         assertEquals(QrScanOutcome.OrganisationOffer("https://org.example:8443"), PairingQrDecoder.evaluateDecodedText(
             "lumenbox://pair#server=https%3A%2F%2Forg.example%3A8443&code=fixture-code",
         ))
+        assertEquals(
+            QrScanOutcome.OrganisationDiscoveryOffer("https://org.example:8443"),
+            PairingQrDecoder.evaluateDecodedText("lumenbox://org#server=https%3A%2F%2Forg.example%3A8443"),
+        )
+        assertEquals(
+            QrScanOutcome.OrganisationDiscoveryOffer("https://org.example:8443"),
+            PairingQrDecoder.evaluateDecodedText("lumenbox://org#server=https%3A%2F%2Forg.example%3A8443%2F"),
+        )
+        for (discoveryUri in listOf(
+            "lumenbox://org#server=http%3A%2F%2Forg.example",
+            "lumenbox://org#server=https%3A%2F%2Fuser%3Asecret%40org.example",
+            "lumenbox://org#server=https%3A%2F%2Forg.example%2Fpath",
+            "lumenbox://org#server=https%3A%2F%2Forg.example&code=fixture-code",
+            "lumenbox://org#server=https%3A%2F%2Forg.example&server=https%3A%2F%2Fother.example",
+            "lumenbox://org?code=fixture-code#server=https%3A%2F%2Forg.example",
+        )) {
+            val rejected = PairingQrDecoder.evaluateDecodedText(discoveryUri)
+            assertTrue(rejected is QrScanOutcome.RejectedOffer, discoveryUri)
+            assertEquals("invalid_organisation_discovery", (rejected as QrScanOutcome.RejectedOffer).code, discoveryUri)
+        }
         assertTrue(PairingQrDecoder.evaluateDecodedText(
              "lumenbox://pair#server=https%3A%2F%2Forg.example%3Fx%3Dunsafe&code=fixture-code",
         ) is QrScanOutcome.RejectedOffer)
@@ -185,6 +206,27 @@ class PersonalPairingAndShellTest {
             val rndOutcome = PairingQrDecoder.decodeYPlane(smallY, 280, 280, smallStride, nowMillis)
             assertTrue(rndOutcome is QrScanOutcome.ValidOffer, "Seed $round failed to decode high-density QR")
         }
+    }
+
+    @Test
+    fun `organisation discovery cancellation clears route and explicit rescan accepts the same QR`() {
+        val serverUrl = "https://org.example:8443"
+        val gate = OrganisationDiscoveryConfirmationGate()
+
+        gate.offer(serverUrl)
+        assertEquals(serverUrl, gate.continueToSignIn(serverUrl))
+        assertEquals(null, gate.continueToSignIn(serverUrl))
+
+        gate.offer(serverUrl)
+        gate.cancel(serverUrl)
+        assertEquals(null, gate.continueToSignIn(serverUrl))
+
+        val scanGate = PairingScanGate()
+        assertTrue(scanGate.accept(serverUrl, fromCamera = true))
+        scanGate.release(failedOffer = serverUrl)
+        assertFalse(scanGate.accept(serverUrl, fromCamera = true))
+        scanGate.release()
+        assertTrue(scanGate.accept(serverUrl, fromCamera = true))
     }
 
     @Test

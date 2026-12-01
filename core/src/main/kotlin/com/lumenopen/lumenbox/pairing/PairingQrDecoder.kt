@@ -18,6 +18,7 @@ import java.nio.charset.StandardCharsets
 sealed interface QrScanOutcome {
     data class ValidOffer(val rawUri: String, val offer: ParsedPairingOffer) : QrScanOutcome
     data class OrganisationOffer(val serverUrl: String) : QrScanOutcome
+    data class OrganisationDiscoveryOffer(val serverUrl: String) : QrScanOutcome
     data class RejectedOffer(val code: String, val reason: String) : QrScanOutcome
     data class IgnoredNonLumenBox(val rawText: String) : QrScanOutcome
     data object NoQrFound : QrScanOutcome
@@ -34,7 +35,7 @@ sealed interface QrScanOutcome {
  *   area. ZXing's single-candidate detector stops scanning once it has three consistent candidates and
  *   picks that block instead of the real bottom-left finder. `QRCodeMultiReader` tries every candidate
  *   triple, so it is the second tier; it works on camera frames, unlike `PURE_BARCODE` (INV-2302).
- * - Enforces `#fragment`-only `lumenbox://pair#...` validation and rejects query-string leaks or expired codes.
+ * - Keeps `lumenbox://pair#...` personal pairing separate from HTTPS-only `lumenbox://org#server=...` discovery links.
  */
 object PairingQrDecoder {
     private val hints: Map<DecodeHintType, Any> = mapOf(
@@ -57,6 +58,20 @@ object PairingQrDecoder {
             return QrScanOutcome.IgnoredNonLumenBox(trimmed)
         }
         val uri = runCatching { URI(trimmed) }.getOrNull()
+        if (uri?.scheme == "lumenbox" && uri.host == "org") {
+            val fields = uri.rawFragment.orEmpty().split('&')
+            val encodedServer = fields.singleOrNull()?.takeIf { it.startsWith("server=") }?.substringAfter('=')
+            val origin = encodedServer?.takeIf { it.isNotBlank() }
+                ?.let { runCatching { URI(URLDecoder.decode(it, StandardCharsets.UTF_8.name())) }.getOrNull() }
+            if (uri.rawUserInfo == null && uri.port == -1 && uri.rawPath.isNullOrEmpty() && uri.rawQuery == null &&
+                origin != null && origin.scheme.equals("https", ignoreCase = true) && origin.host != null &&
+                origin.rawUserInfo == null && origin.rawQuery == null && origin.rawFragment == null &&
+                (origin.rawPath.isNullOrEmpty() || origin.rawPath == "/") && (origin.port == -1 || origin.port in 1..65535)
+            ) {
+                return QrScanOutcome.OrganisationDiscoveryOffer(origin.toASCIIString().removeSuffix("/"))
+            }
+            return QrScanOutcome.RejectedOffer("invalid_organisation_discovery", "Invalid organisation server discovery QR")
+        }
         if (uri?.scheme == "lumenbox" && uri.host == "pair" && uri.rawQuery == null) {
             val fields = uri.rawFragment.orEmpty().split('&')
             val server = fields.filter { it.startsWith("server=") }.singleOrNull()?.substringAfter('=')
