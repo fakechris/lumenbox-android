@@ -89,7 +89,12 @@ fun CameraQrPairingScreen(
     var manualUri by remember(initialPairingUri) { mutableStateOf(initialPairingUri.orEmpty()) }
     var scanError by remember { mutableStateOf<String?>(null) }
     var confirmation by remember { mutableStateOf<QrScanOutcome.ValidOffer?>(null) }
+    var failedOfferUri by remember { mutableStateOf<String?>(null) }
     val consumedQr = remember { AtomicBoolean(false) }
+
+    LaunchedEffect(isBusy, externalError) {
+        if (!isBusy && externalError != null) consumedQr.set(false)
+    }
 
     LaunchedEffect(Unit) {
         if (!hasCameraPermission && initialPairingUri.isNullOrBlank()) {
@@ -132,6 +137,7 @@ fun CameraQrPairingScreen(
             confirmButton = {
                 Button(onClick = {
                     confirmation = null
+                    failedOfferUri = offer.rawUri
                     onPairRequested(offer.rawUri, macDisplayName.ifBlank { "个人 Mac" }, deviceName.ifBlank { "Android Phone" })
                 }) { Text("连接") }
             },
@@ -214,7 +220,7 @@ fun CameraQrPairingScreen(
                 onQrOutcome = { outcome ->
                     when (outcome) {
                         is QrScanOutcome.ValidOffer -> {
-                            if (consumedQr.compareAndSet(false, true)) {
+                            if (outcome.rawUri != failedOfferUri && consumedQr.compareAndSet(false, true)) {
                                 scanError = null
                                 confirmation = outcome
                             }
