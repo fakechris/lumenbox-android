@@ -1425,6 +1425,13 @@ private fun PersonalMacInstallationPane(
                             }
                         }
 
+                        OutlinedButton(
+                            onClick = { confirmUnpair = true },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text("解除本机与该个人 Mac 的配对并擦除本地缓存")
+                        }
+
                         PushPreferencesSectionCard(
                             connectionId = installationId,
                             isOnline = isOnline,
@@ -1467,13 +1474,6 @@ private fun PersonalMacInstallationPane(
                                             }
                                         }
                                     }
-                                }
-                                Spacer(modifier = Modifier.height(4.dp))
-                                OutlinedButton(
-                                    onClick = { confirmUnpair = true },
-                                    modifier = Modifier.fillMaxWidth(),
-                                ) {
-                                    Text("解除本机与该个人 Mac 的配对并擦除本地缓存")
                                 }
                             }
                         }
