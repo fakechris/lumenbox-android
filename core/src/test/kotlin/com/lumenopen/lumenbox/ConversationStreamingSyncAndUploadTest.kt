@@ -757,6 +757,9 @@ class ConversationStreamingSyncAndUploadTest {
             assertEquals(1, coordinator.retryUndeliveredMessage("conv", "b"))
             assertEquals(listOf("b"), sent)
             assertEquals("a", coordinator.readCachedMessages("conv").single { it.pendingSend }.clientMessageId)
+
+            assertEquals(0, coordinator.flushPendingConversationsQueue())
+            assertEquals(listOf("b", "a"), sent)
         } finally {
             directory.deleteRecursively()
         }
