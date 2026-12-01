@@ -22,4 +22,5 @@
     <string name="pairing_signed_out">尚未连接任何 LumenBox 安装</string>
     <string name="pairing_organisation">连接企业组织服务器（钉钉 / 飞书）</string>
     <string name="pairing_add_organisation">+ 组织</string>
+    <string name="pairing_add_installation">添加安装</string>
 </resources>

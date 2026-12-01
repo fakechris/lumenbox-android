@@ -60,22 +60,14 @@ fun OrganisationSignInScreen(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text("连接企业组织服务器", style = MaterialTheme.typography.titleLarge)
-            OutlinedButton(
-                onClick = {
-                    coordinator.resetOnboarding()
-                    onClose()
-                },
-                enabled = !isBusy,
-            ) {
-                Text("返回")
-            }
-        }
+        OnboardingHeader(
+            title = "连接企业组织服务器",
+            onBack = {
+                coordinator.resetOnboarding()
+                onClose()
+            },
+            backEnabled = !isBusy,
+        )
 
         Text(
             "输入组织 LumenBox 服务器 HTTPS 地址（支持系统级企业自签 / MDM 根证书），使用钉钉或飞书单点登录获取硬件级轮换设备凭据。",

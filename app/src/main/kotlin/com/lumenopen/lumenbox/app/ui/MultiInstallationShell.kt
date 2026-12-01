@@ -19,9 +19,12 @@ import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -47,6 +50,8 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.lumenopen.lumenbox.app.security.ExplicitChallengeUiDialog
 import com.lumenopen.lumenbox.app.R
@@ -268,27 +273,47 @@ fun MultiInstallationShell(
                     title = { Text("LumenBox") },
                     actions = {
                         if (activeModal == ActiveModal.NONE && selectedProjection != null) {
-                            if (!hasPersonalMac) {
-                                OutlinedButton(
-                                    onClick = {
-                                        pairInitialUri = null
-                                        startPairingWithCamera = false
-                                        pairingError = null
-                                        activeModal = ActiveModal.PAIR_PERSONAL_MAC
-                                    },
-                                    modifier = Modifier.padding(end = 6.dp),
-                                ) {
-                                    Text(stringResource(R.string.pairing_connect_mac))
-                                }
+                            val openOrganisation = {
+                                organisationCoordinator.resetOnboarding()
+                                activeModal = ActiveModal.ADD_ORGANISATION
                             }
-                            OutlinedButton(
-                                onClick = {
-                                    organisationCoordinator.resetOnboarding()
-                                    activeModal = ActiveModal.ADD_ORGANISATION
-                                },
-                                modifier = Modifier.padding(end = 8.dp),
-                            ) {
-                                Text(stringResource(R.string.pairing_add_organisation))
+                            if (!hasPersonalMac) {
+                                var addMenuOpen by remember { mutableStateOf(false) }
+                                val addLabel = stringResource(R.string.pairing_add_installation)
+                                Box {
+                                    IconButton(
+                                        onClick = { addMenuOpen = true },
+                                        modifier = Modifier.semantics { contentDescription = addLabel },
+                                    ) {
+                                        Text("⋮", style = MaterialTheme.typography.titleLarge)
+                                    }
+                                    DropdownMenu(expanded = addMenuOpen, onDismissRequest = { addMenuOpen = false }) {
+                                        DropdownMenuItem(
+                                            text = { Text(stringResource(R.string.pairing_connect_mac)) },
+                                            onClick = {
+                                                addMenuOpen = false
+                                                pairInitialUri = null
+                                                startPairingWithCamera = false
+                                                pairingError = null
+                                                activeModal = ActiveModal.PAIR_PERSONAL_MAC
+                                            },
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text(stringResource(R.string.pairing_add_organisation)) },
+                                            onClick = {
+                                                addMenuOpen = false
+                                                openOrganisation()
+                                            },
+                                        )
+                                    }
+                                }
+                            } else {
+                                OutlinedButton(
+                                    onClick = openOrganisation,
+                                    modifier = Modifier.padding(end = 8.dp),
+                                ) {
+                                    Text(stringResource(R.string.pairing_add_organisation))
+                                }
                             }
                         }
                     },

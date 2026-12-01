@@ -22,4 +22,5 @@
     <string name="pairing_signed_out">No LumenBox installations connected</string>
     <string name="pairing_organisation">Connect an organisation server</string>
     <string name="pairing_add_organisation">+ Organisation</string>
+    <string name="pairing_add_installation">Add installation</string>
 </resources>

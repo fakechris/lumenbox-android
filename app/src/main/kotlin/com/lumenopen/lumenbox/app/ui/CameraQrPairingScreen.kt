@@ -159,16 +159,7 @@ fun CameraQrPairingScreen(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(stringResource(R.string.pairing_connect_mac), style = MaterialTheme.typography.titleLarge)
-            OutlinedButton(onClick = onCancel, enabled = !isBusy) {
-                Text(stringResource(R.string.pairing_back))
-            }
-        }
+        OnboardingHeader(stringResource(R.string.pairing_connect_mac), onBack = onCancel, backEnabled = !isBusy)
 
         Text(
             stringResource(R.string.pairing_instructions),
