@@ -51,6 +51,7 @@ import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -129,6 +130,7 @@ import com.lumenopen.lumenbox.conversation.VirtualizedChatTimelineItem
 import com.lumenopen.lumenbox.conversation.WorkItemSummary
 import com.lumenopen.lumenbox.conversation.WorkStateKind
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -185,8 +187,16 @@ fun ConversationsSection(
         )
     }
     var feedback by remember(connectionId, selectedConversationId) { mutableStateOf<String?>(null) }
+    var directoryLoad by remember(connectionId, isOnline) {
+        mutableStateOf(if (isOnline) ConversationLoad.Loading else ConversationLoad.Offline)
+    }
+    var timelineLoad by remember(connectionId, selectedConversationId, isOnline) {
+        mutableStateOf(if (isOnline) ConversationLoad.Loading else ConversationLoad.Offline)
+    }
+    var directoryAttempt by remember(connectionId) { mutableIntStateOf(0) }
+    var timelineAttempt by remember(connectionId, selectedConversationId) { mutableIntStateOf(0) }
 
-    LaunchedEffect(connectionId, isOnline) {
+    LaunchedEffect(connectionId, isOnline, directoryAttempt) {
         conversations = coordinator.readCachedConversations()
         lightManagementCoordinator?.let { lm ->
             agents = lm.readCachedAgents()
@@ -194,36 +204,46 @@ fun ConversationsSection(
             skills = lm.readCachedSkills()
         }
         if (isOnline) {
+            directoryLoad = ConversationLoad.Loading
             runCatching {
                 lightManagementCoordinator?.flushPendingConversationCreations()
                 coordinator.flushPendingConversationsQueue()
                 coordinator.syncDurableChanges()
                 conversations = coordinator.refreshConversations()
+                directoryLoad = ConversationLoad.Loaded
                 lightManagementCoordinator?.let { lm ->
                     agents = runCatching { lm.refreshAgents() }.getOrDefault(agents)
                     templates = runCatching { lm.refreshTemplates() }.getOrDefault(templates)
                     skills = runCatching { lm.refreshSkills() }.getOrDefault(skills)
                 }
             }.onFailure { err ->
+                if (err is CancellationException) throw err
                 if (err is ApiEnvelopeException && err.envelope.isAccessRemoved) {
                     onAccessRemoved?.invoke()
+                } else {
+                    directoryLoad = ConversationLoad.Failed
                 }
             }
         }
     }
 
-    LaunchedEffect(connectionId, selectedConversationId, isOnline) {
+    LaunchedEffect(connectionId, selectedConversationId, isOnline, timelineAttempt) {
         val convId = selectedConversationId ?: return@LaunchedEffect
         messages = coordinator.readCachedMessages(convId)
         if (!isOnline) return@LaunchedEffect
+        timelineLoad = ConversationLoad.Loading
 
         runCatching {
             messages = coordinator.refreshConversationMessages(convId)
+            timelineLoad = ConversationLoad.Loaded
         }.onFailure { err ->
+            if (err is CancellationException) throw err
             if (err is ApiEnvelopeException && err.envelope.isAccessRemoved) {
                 onAccessRemoved?.invoke()
-                return@LaunchedEffect
+            } else {
+                timelineLoad = ConversationLoad.Failed
             }
+            return@LaunchedEffect
         }
 
         runCatching {
@@ -231,9 +251,13 @@ fun ConversationsSection(
                 messages = coordinator.readCachedMessages(convId)
                 conversations = coordinator.readCachedConversations()
             }
+            timelineLoad = ConversationLoad.StreamDisconnected
         }.onFailure { err ->
+            if (err is CancellationException) throw err
             if (err is ApiEnvelopeException && err.envelope.isAccessRemoved) {
                 onAccessRemoved?.invoke()
+            } else {
+                timelineLoad = ConversationLoad.StreamDisconnected
             }
         }
     }
@@ -245,27 +269,15 @@ fun ConversationsSection(
             pendingPromptCount = coordinator.pendingPromptCount() + (lightManagementCoordinator?.pendingCreateConversationCount() ?: 0),
             durableSeq = coordinator.currentDurableSeq(),
             feedback = feedback,
+            load = directoryLoad,
             canCreateConversation = lightManagementCoordinator != null,
             onStartNewConversation = {
                 createConversationError = null
                 showNewConversationSheet = true
             },
             onRefresh = {
-                scope.launch {
-                    feedback = null
-                    runCatching {
-                        lightManagementCoordinator?.flushPendingConversationCreations()
-                        coordinator.flushPendingConversationsQueue()
-                        coordinator.syncDurableChanges()
-                        conversations = coordinator.refreshConversations()
-                    }.onFailure { err ->
-                        if (err is ApiEnvelopeException && err.envelope.isAccessRemoved) {
-                            onAccessRemoved?.invoke()
-                        } else {
-                            feedback = err.message
-                        }
-                    }
-                }
+                feedback = null
+                directoryAttempt++
             },
             onOpenConversation = { convId -> onSelectConversationId(convId) },
             modifier = modifier,
@@ -327,6 +339,8 @@ fun ConversationsSection(
             skills = skills,
             isHostReachable = isOnline,
             feedback = feedback,
+            load = timelineLoad,
+            onRetry = { timelineAttempt++ },
             onBackToList = { onSelectConversationId(null) },
             onStopTurn = {
                 scope.launch {
@@ -394,6 +408,32 @@ fun ConversationsSection(
     }
 }
 
+private enum class ConversationLoad { Loading, Loaded, Failed, Offline, StreamDisconnected }
+
+@Composable
+private fun ConversationLoadStatus(load: ConversationLoad, onRetry: () -> Unit) {
+    when (load) {
+        ConversationLoad.Loading -> CircularProgressIndicator(modifier = Modifier.padding(12.dp))
+        ConversationLoad.Loaded -> Unit
+        else -> Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                when (load) {
+                    ConversationLoad.Failed -> "无法加载会话。请检查连接后重试。"
+                    ConversationLoad.StreamDisconnected -> "实时连接已断开。"
+                    else -> "当前离线。重新连接后可加载会话。"
+                },
+                modifier = Modifier.weight(1f),
+                color = MaterialTheme.colorScheme.error,
+            )
+            if (load != ConversationLoad.Offline) OutlinedButton(onClick = onRetry) { Text("重试") }
+        }
+    }
+}
+
 @Composable
 private fun ConversationDirectoryScreen(
     conversations: List<ConversationSummary>,
@@ -401,6 +441,7 @@ private fun ConversationDirectoryScreen(
     pendingPromptCount: Int,
     durableSeq: Long,
     feedback: String?,
+    load: ConversationLoad,
     canCreateConversation: Boolean,
     onStartNewConversation: () -> Unit,
     onRefresh: () -> Unit,
@@ -442,7 +483,8 @@ private fun ConversationDirectoryScreen(
             Text(msg, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
         }
 
-        if (conversations.isEmpty()) {
+        ConversationLoadStatus(load, onRefresh)
+        if (conversations.isEmpty() && load == ConversationLoad.Loaded) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -552,6 +594,8 @@ private fun ImmersiveStreamingConversationScreen(
     skills: List<SlashSkillSummary>,
     isHostReachable: Boolean,
     feedback: String?,
+    load: ConversationLoad,
+    onRetry: () -> Unit,
     onBackToList: () -> Unit,
     onStopTurn: () -> Unit,
     onCardAction: (cardId: String, actionId: String) -> Unit,
@@ -898,6 +942,7 @@ private fun ImmersiveStreamingConversationScreen(
             }
         }
 
+        ConversationLoadStatus(load, onRetry)
         // 2. Virtualized LazyColumn Message Stream + Floating "Jump to Bottom" Pill
         val highlightedMessageId = searchMatches.getOrNull(activeMatchCursor)?.messageId
         Box(
@@ -905,7 +950,7 @@ private fun ImmersiveStreamingConversationScreen(
                 .fillMaxWidth()
                 .weight(1f),
         ) {
-            if (timelineItems.isEmpty()) {
+            if (timelineItems.isEmpty() && load == ConversationLoad.Loaded) {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(vertical = 12.dp),
