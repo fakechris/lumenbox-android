@@ -5,7 +5,6 @@ import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.graphics.Bitmap
 import android.os.PersistableBundle
-import android.widget.Toast
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTransformGestures
@@ -50,6 +49,9 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -385,15 +387,12 @@ fun ReadOnlyDesktopVncCanvasCard(
                             translationY = offsetY
                         },
                 )
-                Box(Modifier.align(Alignment.BottomEnd).padding(horizontal = 6.dp)) {
-                    clipboardActions()
-                }
             }
+            clipboardActions()
         }
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun DesktopClipboardActions(
     agentId: String,
@@ -406,46 +405,44 @@ private fun DesktopClipboardActions(
     val clipboard = remember(context) { context.getSystemService(ClipboardManager::class.java) }
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
-
-    fun notify(message: String) {
-        Toast.makeText(context, message, Toast.LENGTH_LONG).show()
-    }
+    var status by remember { mutableStateOf<String?>(null) }
 
     val failed = say("无法使用桌面剪贴板。请检查连接后重试。", "Could not use the desktop clipboard. Check your connection and try again.")
 
     fun runAction(paste: Boolean) {
         if (busy || clipboard == null) return
-        val request = if (paste) {
-            val text = clipboard.primaryClip?.let { if (it.itemCount == 0) null else it.getItemAt(0).text?.toString() }
-            if (text.isNullOrEmpty()) {
-                notify(say("手机剪贴板没有文字。请先复制文字。", "Your phone clipboard has no text. Copy some text first."))
-                return
-            }
-            DesktopClipboardRequest(text = text, paste = true)
-        } else DesktopClipboardRequest()
-
         busy = true
+        status = null
         scope.launch {
             try {
+                val request = if (paste) {
+                    val text = clipboard.primaryClip?.let { if (it.itemCount == 0) null else it.getItemAt(0).text?.toString() }
+                    if (text.isNullOrEmpty()) {
+                        status = say("手机剪贴板没有文字。请先复制文字。", "Your phone clipboard has no text. Copy some text first.")
+                        return@launch
+                    }
+                    DesktopClipboardRequest(text = text, paste = true)
+                } else DesktopClipboardRequest()
                 val result = coordinator.clipboard(agentId, request)
                 if (paste) {
-                    if (result.pasted != true) notify(say(
+                    status = if (result.pasted == true) say("已粘贴到桌面。", "Pasted into the desktop.")
+                    else say(
                         "文字已放到桌面剪贴板。更新沙盒后即可直接粘贴。",
                         "Text is on the desktop’s clipboard. Update the box to paste directly.",
-                    ))
+                    )
                 } else if (result.text.isEmpty()) {
-                    notify(say("桌面剪贴板为空。", "The desktop clipboard is empty."))
+                    status = say("桌面剪贴板为空。", "The desktop clipboard is empty.")
                 } else {
                     val clip = ClipData.newPlainText(say("桌面剪贴板", "Desktop clipboard"), result.text)
                     clip.description.extras = PersistableBundle().apply {
                         putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
                     }
                     clipboard.setPrimaryClip(clip)
-                    notify(say("已复制", "Copied"))
+                    status = say("已复制", "Copied")
                 }
             } catch (error: ApiEnvelopeException) {
                 if (error.envelope.isAccessRemoved) onAccessRemoved()
-                else notify(when (DesktopClipboardRefusal.from(error)) {
+                else status = when (DesktopClipboardRefusal.from(error)) {
                     DesktopClipboardRefusal.Scope -> say(
                         "此设备没有剪贴板权限。请管理员更新服务器，然后重新配对手机。",
                         "This device does not have clipboard access. Ask your administrator to update the server and pair the phone again.",
@@ -467,11 +464,11 @@ private fun DesktopClipboardActions(
                         "Update the LumenBox server to use the desktop clipboard.",
                     )
                     DesktopClipboardRefusal.Failed -> failed
-                })
+                }
             } catch (error: CancellationException) {
                 throw error
             } catch (_: Exception) {
-                notify(failed)
+                status = failed
             } finally {
                 busy = false
             }
@@ -479,18 +476,30 @@ private fun DesktopClipboardActions(
     }
 
     val enabled = isOnline && !busy && clipboard != null
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End)) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
         AssistChip(
+            modifier = Modifier.weight(1f),
             onClick = { runAction(paste = true) },
             enabled = enabled,
             label = { Text(say("粘贴到桌面", "Paste into desktop")) },
             colors = AssistChipDefaults.assistChipColors(containerColor = MaterialTheme.colorScheme.surface),
         )
         AssistChip(
+            modifier = Modifier.weight(1f),
             onClick = { runAction(paste = false) },
             enabled = enabled,
             label = { Text(say("从桌面复制", "Copy from desktop")) },
             colors = AssistChipDefaults.assistChipColors(containerColor = MaterialTheme.colorScheme.surface),
+        )
+    }
+    status?.let {
+        Text(
+            text = it,
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            style = MaterialTheme.typography.bodySmall,
         )
     }
 }
