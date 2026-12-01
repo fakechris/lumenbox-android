@@ -2002,7 +2002,7 @@ private fun Modifier.copyMessageOnLongPress(text: String): Modifier {
     }
 }
 
-private fun copyTextToClipboard(context: Context, text: String) {
+internal fun copyTextToClipboard(context: Context, text: String) {
     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
     cm.setPrimaryClip(ClipData.newPlainText("code", text))
 }
