@@ -234,6 +234,9 @@ class ConversationUxStateMachineTest {
         assertEquals(2, matches.size)
         assertEquals("m1", matches[0].messageId)
         assertEquals("m2", matches[1].messageId)
+        val remaining = ConversationKeywordSearch.search(messages.take(1), "noise_ik")
+        assertEquals("m1", remaining[ConversationKeywordSearch.clampCursor(1, remaining.size)].messageId)
+        assertEquals(0, ConversationKeywordSearch.clampCursor(1, 0))
 
         // Haptic trigger fires only once on first streaming token and once on inbox arrival
         var snap = HapticObservationSnapshot()

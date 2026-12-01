@@ -689,6 +689,10 @@ private fun ImmersiveStreamingConversationScreen(
     val searchMatches = remember(messages, searchQuery) {
         ConversationKeywordSearch.search(messages, searchQuery)
     }
+    val matchCursor = ConversationKeywordSearch.clampCursor(activeMatchCursor, searchMatches.size)
+    LaunchedEffect(searchMatches.size, matchCursor) {
+        activeMatchCursor = matchCursor
+    }
 
     // Honest working-state machine (gated on isHostReachable && isTurnRunning + 2.5s completion hold)
     val isTurnRunning = (liveTurn?.isRunning == true) || (summary?.running == true)
@@ -951,7 +955,7 @@ private fun ImmersiveStreamingConversationScreen(
                                     text = if (searchMatches.isEmpty()) {
                                         "未找到匹配项"
                                     } else {
-                                        "找到 ${searchMatches.size} 条匹配消息（当前 ${activeMatchCursor + 1}/${searchMatches.size}）"
+                                        "找到 ${searchMatches.size} 条匹配消息（当前 ${matchCursor + 1}/${searchMatches.size}）"
                                     },
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -960,7 +964,7 @@ private fun ImmersiveStreamingConversationScreen(
                                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                         TextButton(
                                             onClick = {
-                                                val prevIdx = if (activeMatchCursor > 0) activeMatchCursor - 1 else searchMatches.lastIndex
+                                                val prevIdx = if (matchCursor > 0) matchCursor - 1 else searchMatches.lastIndex
                                                 activeMatchCursor = prevIdx
                                                 scope.launch {
                                                     listState.animateScrollToItem(searchMatches[prevIdx].timelineIndex)
@@ -971,7 +975,7 @@ private fun ImmersiveStreamingConversationScreen(
                                         }
                                         TextButton(
                                             onClick = {
-                                                val nextIdx = (activeMatchCursor + 1) % searchMatches.size
+                                                val nextIdx = (matchCursor + 1) % searchMatches.size
                                                 activeMatchCursor = nextIdx
                                                 scope.launch {
                                                     listState.animateScrollToItem(searchMatches[nextIdx].timelineIndex)
@@ -1011,7 +1015,7 @@ private fun ImmersiveStreamingConversationScreen(
 
         ConversationLoadStatus(load, onRetry)
         // 2. Virtualized LazyColumn Message Stream + Floating "Jump to Bottom" Pill
-        val highlightedMessageId = searchMatches.getOrNull(activeMatchCursor)?.messageId
+        val highlightedMessageId = searchMatches.getOrNull(matchCursor)?.messageId
         Box(
             modifier = Modifier
                 .fillMaxWidth()
