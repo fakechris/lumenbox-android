@@ -3,6 +3,7 @@ package com.lumenopen.lumenbox.conversation
 import com.lumenopen.lumenbox.auth.OrganisationTokenManager
 import com.lumenopen.lumenbox.contract.ApiEnvelopeException
 import com.lumenopen.lumenbox.contract.ApiErrorEnvelope
+import com.lumenopen.lumenbox.contract.HttpStatusException
 import com.lumenopen.lumenbox.contract.LumenBoxJson
 import com.lumenopen.lumenbox.relay.RelayMux
 import com.lumenopen.lumenbox.relay.StreamTarget
@@ -282,7 +283,7 @@ fun interface LiveSseConnector {
                             }
                             throw ApiEnvelopeException(code, env)
                         }
-                        throw IllegalStateException("SSE stream failed with HTTP $code")
+                        throw HttpStatusException(code, "SSE stream failed with HTTP $code")
                     }
                     val buffered = ArrayDeque<SseFrame>()
                     val parser = SseFrameParser { frame -> buffered.addLast(frame) }

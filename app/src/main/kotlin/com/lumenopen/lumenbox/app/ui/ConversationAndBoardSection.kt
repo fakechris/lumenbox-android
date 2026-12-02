@@ -169,6 +169,7 @@ fun ConversationsSection(
     onAccessRemoved: (() -> Unit)? = null,
     onReconnect: () -> Unit,
     modifier: Modifier = Modifier,
+    enableOrganisationStreamRecovery: Boolean = false,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -251,7 +252,7 @@ fun ConversationsSection(
         undeliveredConversations = lightManagementCoordinator?.undeliveredConversations().orEmpty()
     }
 
-    LaunchedEffect(connectionId, selectedConversationId, isOnline, timelineAttempt) {
+    LaunchedEffect(connectionId, selectedConversationId, isOnline, timelineAttempt, enableOrganisationStreamRecovery) {
         val convId = selectedConversationId ?: return@LaunchedEffect
         messages = coordinator.readCachedMessages(convId)
         if (coordinator.isLegacyConversationPending(convId)) {
@@ -275,9 +276,16 @@ fun ConversationsSection(
         }
 
         runCatching {
-            coordinator.collectConversationStream(convId) {
-                messages = coordinator.readCachedMessages(convId)
-                conversations = coordinator.readCachedConversations()
+            if (enableOrganisationStreamRecovery) {
+                coordinator.collectOrganisationConversationStreamWithRecovery(convId) {
+                    messages = coordinator.readCachedMessages(convId)
+                    conversations = coordinator.readCachedConversations()
+                }
+            } else {
+                coordinator.collectConversationStream(convId) {
+                    messages = coordinator.readCachedMessages(convId)
+                    conversations = coordinator.readCachedConversations()
+                }
             }
             timelineLoad = ConversationLoad.StreamDisconnected
         }.onFailure { err ->
@@ -285,7 +293,7 @@ fun ConversationsSection(
             if (err is ApiEnvelopeException && err.envelope.isAccessRemoved) {
                 onAccessRemoved?.invoke()
             } else {
-                timelineLoad = ConversationLoad.StreamDisconnected
+                timelineLoad = if (err is ConversationNotFoundException) ConversationLoad.Missing else ConversationLoad.StreamDisconnected
             }
         }
     }

@@ -4,6 +4,7 @@ import com.lumenopen.lumenbox.conversation.ConversationLoad
 import com.lumenopen.lumenbox.conversation.ConversationNotFoundException
 
 import com.lumenopen.lumenbox.contract.LumenBoxJson
+import com.lumenopen.lumenbox.contract.HttpStatusException
 import com.lumenopen.lumenbox.contract.OpenEnum
 import com.lumenopen.lumenbox.conversation.AttachmentMediaKind
 import com.lumenopen.lumenbox.conversation.ConversationAndBoardCoordinator
@@ -51,7 +52,11 @@ import com.lumenopen.lumenbox.transport.ApiTransport
 import com.lumenopen.lumenbox.transport.EncryptedRelayTransport
 import com.lumenopen.lumenbox.transport.TransportRequest
 import com.lumenopen.lumenbox.transport.TransportResponse
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.json.JsonObject
@@ -63,6 +68,7 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.io.File
+import java.io.IOException
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.time.Instant
@@ -996,6 +1002,661 @@ class ConversationStreamingSyncAndUploadTest {
             assertEquals(300L, coordinator.currentDurableSeq())
             assertTrue(seenPaths.any { it.startsWith("/api/v1/board") }, "a `reset` reads everything again")
             assertTrue(seenPaths.any { it.startsWith("/api/v1/conversations?") })
+        } finally {
+            tmpDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `organisation global events resume after EOF and read errors and catch up missed inbox changes`() = runTest {
+        val tmpDir = Files.createTempDirectory("lumenbox-org-events-recovery").toFile()
+        try {
+            val store = InstallationStore(InMemoryKeyStoreVault(), File(tmpDir, "store"))
+            store.addConnection(connection("org-events-recovery", InstallationConnection.Kind.ORGANISATION, "https://events.lumenbox.example"))
+
+            val seenLastEventIds = mutableListOf<String?>()
+            val seenPaths = mutableListOf<String>()
+            var inboxReads = 0
+            var streamAttempt = 0
+            var catchUps = 0
+            var streamCancelled = false
+            val missedInboxChange = change(104, "inbox", "approval:inb_missed")
+            val transport = ApiTransport { req ->
+                seenPaths.add(req.path)
+                when {
+                    req.path == "/api/v1/changes?since=103" -> ok(
+                        Changes.serializer(),
+                        Changes(items = listOf(missedInboxChange), durableSeq = 104, hasMore = false, reset = false),
+                    )
+                    req.path == "/api/v1/changes?since=104" -> ok(
+                        Changes.serializer(),
+                        Changes(items = emptyList(), durableSeq = 104, hasMore = false, reset = false),
+                    )
+                    req.path.startsWith("/api/v1/inbox") -> {
+                        inboxReads += 1
+                        ok(InboxPage.serializer(), InboxPage(items = listOf(approvalItem(id = "approval:inb_missed", title = "Review release"))))
+                    }
+                    else -> TransportResponse(404)
+                }
+            }
+            val event103 = json.encodeToString(ChangeRecord.serializer(), change(103, "agent", "ag_1"))
+            val event104 = json.encodeToString(ChangeRecord.serializer(), missedInboxChange)
+            val connector = LiveSseConnector { target, path, lastEventId ->
+                assertEquals(StreamTarget.EVENTS, target)
+                assertEquals("/api/v1/events", path)
+                seenLastEventIds.add(lastEventId)
+                streamAttempt += 1
+                when (streamAttempt) {
+                    1 -> kotlinx.coroutines.flow.flow {
+                        emit(SseFrame(id = "103", event = "change", data = event103))
+                    }
+                    2 -> kotlinx.coroutines.flow.flow<SseFrame> {
+                        throw IOException("transient stream read failure")
+                    }
+                    else -> kotlinx.coroutines.flow.flow {
+                        try {
+                            emit(SseFrame(id = "104", event = "change", data = event104))
+                            awaitCancellation()
+                        } finally {
+                            streamCancelled = true
+                        }
+                    }
+                }
+            }
+            val coordinator = ConversationAndBoardCoordinator(
+                connectionId = "org-events-recovery",
+                store = store,
+                transportProvider = { transport },
+                sseConnectorProvider = { connector },
+            )
+
+            val job = launch {
+                coordinator.collectOrganisationGlobalEventsStreamWithRecovery(
+                    onDurableCatchUp = { catchUps += 1 },
+                )
+            }
+            runCurrent()
+            assertEquals(1, streamAttempt)
+            assertEquals(0, store.topLevelNeedsYouProjection().single().needsYouCount)
+
+            testScheduler.advanceTimeBy(1_000)
+            runCurrent()
+            assertEquals(2, streamAttempt)
+            assertTrue("/api/v1/changes?since=103" in seenPaths)
+            assertEquals(1, store.topLevelNeedsYouProjection().single().needsYouCount)
+
+            testScheduler.advanceTimeBy(2_000)
+            runCurrent()
+            assertEquals(listOf(null, "103", "103"), seenLastEventIds)
+            assertTrue("/api/v1/changes?since=104" in seenPaths)
+            assertEquals(104L, coordinator.currentDurableSeq())
+            assertEquals(1, store.topLevelNeedsYouProjection().single().needsYouCount)
+            assertEquals(2, catchUps)
+            assertEquals(2, inboxReads, "catch-up and replayed event both update one cached item")
+
+            job.cancelAndJoin()
+            testScheduler.advanceTimeBy(60_000)
+            runCurrent()
+            assertTrue(streamCancelled)
+            assertEquals(3, streamAttempt, "cancellation prevents another reconnect")
+        } finally {
+            tmpDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `organisation conversation reconnect catches up once and isolates a switched installation`() = runTest {
+        val tmpDir = Files.createTempDirectory("lumenbox-org-conversation-recovery").toFile()
+        try {
+            val store = InstallationStore(InMemoryKeyStoreVault(), File(tmpDir, "store"))
+            store.addConnection(connection("org-one", InstallationConnection.Kind.ORGANISATION, "https://one.lumenbox.example"))
+            store.addConnection(connection("org-two", InstallationConnection.Kind.ORGANISATION, "https://two.lumenbox.example"))
+
+            val initialMessage = agentMessage("m_existing", "c1", "before disconnect", 1)
+            val remoteMessage = agentMessage("m_remote", "c1", "completed while offline", 2)
+            var remoteComplete = false
+            val firstMessageReads = mutableListOf<String>()
+            val firstTransport = ApiTransport { req ->
+                firstMessageReads.add(req.path)
+                if (req.path.startsWith("/api/v1/conversations/c1/messages")) {
+                    val items = if (remoteComplete) listOf(initialMessage, remoteMessage) else listOf(initialMessage)
+                    ok(MessagePage.serializer(), MessagePage(items = items))
+                } else {
+                    TransportResponse(404)
+                }
+            }
+            var firstStreamAttempts = 0
+            var firstStreamCancelled = false
+            val firstConnector = LiveSseConnector { target, path, lastEventId ->
+                assertEquals(StreamTarget.CONVERSATION_STREAM, target)
+                assertEquals("/api/v1/conversations/c1/stream", path)
+                assertNull(lastEventId)
+                firstStreamAttempts += 1
+                if (firstStreamAttempts == 1) {
+                    kotlinx.coroutines.flow.flow<SseFrame> { throw IOException("transient conversation stream failure") }
+                } else {
+                    kotlinx.coroutines.flow.flow {
+                        try {
+                            awaitCancellation()
+                        } finally {
+                            firstStreamCancelled = true
+                        }
+                    }
+                }
+            }
+            val firstCoordinator = ConversationAndBoardCoordinator(
+                connectionId = "org-one",
+                store = store,
+                transportProvider = { firstTransport },
+                sseConnectorProvider = { firstConnector },
+            )
+            assertEquals(listOf("m_existing"), firstCoordinator.refreshConversationMessages("c1", requireConnection = true).map { it.id })
+            remoteComplete = true
+            val observedMessages = mutableListOf<List<String>>()
+            val firstJob = launch {
+                firstCoordinator.collectOrganisationConversationStreamWithRecovery("c1") {
+                    observedMessages.add(firstCoordinator.readCachedMessages("c1").map { message -> message.id })
+                }
+            }
+
+            runCurrent()
+            assertEquals(1, firstStreamAttempts)
+            testScheduler.advanceTimeBy(1_000)
+            runCurrent()
+            assertEquals(2, firstStreamAttempts)
+            assertEquals(listOf("m_existing", "m_remote"), firstCoordinator.readCachedMessages("c1").map { it.id })
+            assertEquals(2, firstMessageReads.size, "the durable messages are fetched once on recovery")
+            assertTrue(observedMessages.contains(listOf("m_existing", "m_remote")))
+
+            firstJob.cancelAndJoin()
+            testScheduler.advanceTimeBy(10_000)
+            runCurrent()
+            assertTrue(firstStreamCancelled)
+            assertEquals(2, firstStreamAttempts, "leaving the conversation cancels retries")
+
+            val otherMessage = agentMessage("m_other", "c2", "other organisation", 3)
+            val secondTransport = ApiTransport { req ->
+                if (req.path.startsWith("/api/v1/conversations/c2/messages")) {
+                    ok(MessagePage.serializer(), MessagePage(items = listOf(otherMessage)))
+                } else {
+                    TransportResponse(404)
+                }
+            }
+            var secondStreamAttempts = 0
+            var secondStreamCancelled = false
+            val secondConnector = LiveSseConnector { target, path, lastEventId ->
+                assertEquals(StreamTarget.CONVERSATION_STREAM, target)
+                assertEquals("/api/v1/conversations/c2/stream", path)
+                assertNull(lastEventId)
+                secondStreamAttempts += 1
+                kotlinx.coroutines.flow.flow {
+                    try {
+                        awaitCancellation()
+                    } finally {
+                        secondStreamCancelled = true
+                    }
+                }
+            }
+            val secondCoordinator = ConversationAndBoardCoordinator(
+                connectionId = "org-two",
+                store = store,
+                transportProvider = { secondTransport },
+                sseConnectorProvider = { secondConnector },
+            )
+            secondCoordinator.refreshConversationMessages("c2", requireConnection = true)
+            val secondJob = launch { secondCoordinator.collectOrganisationConversationStreamWithRecovery("c2") }
+            runCurrent()
+            assertEquals(1, secondStreamAttempts)
+            assertEquals(listOf("m_other"), secondCoordinator.readCachedMessages("c2").map { it.id })
+            assertEquals(listOf("m_existing", "m_remote"), firstCoordinator.readCachedMessages("c1").map { it.id })
+            secondJob.cancelAndJoin()
+            runCurrent()
+            assertTrue(secondStreamCancelled)
+        } finally {
+            tmpDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `organisation global events propagate terminal HTTP errors instead of retrying`() = runTest {
+        val tmpDir = Files.createTempDirectory("lumenbox-org-events-terminal-error").toFile()
+        try {
+            val store = InstallationStore(InMemoryKeyStoreVault(), File(tmpDir, "store"))
+            store.addConnection(connection("org-events-terminal", InstallationConnection.Kind.ORGANISATION, "https://events.lumenbox.example"))
+            var streamAttempts = 0
+            val connector = LiveSseConnector { _, _, _ ->
+                streamAttempts += 1
+                kotlinx.coroutines.flow.flow { }
+            }
+            val terminalError = com.lumenopen.lumenbox.contract.ApiEnvelopeException(
+                401,
+                com.lumenopen.lumenbox.contract.ApiErrorEnvelope(code = "api-credential-invalid", error = "Sign in again"),
+            )
+            val coordinator = ConversationAndBoardCoordinator(
+                connectionId = "org-events-terminal",
+                store = store,
+                transportProvider = { ApiTransport { throw terminalError } },
+                sseConnectorProvider = { connector },
+            )
+
+            val failure = runCatching { coordinator.collectOrganisationGlobalEventsStreamWithRecovery() }.exceptionOrNull()
+            assertTrue(failure === terminalError)
+            assertEquals(1, streamAttempts)
+        } finally {
+            tmpDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `organisation SSE HTTP 503 opens again after transient proxy refusal`() = runTest {
+        val tmpDir = Files.createTempDirectory("lumenbox-org-events-http-retry").toFile()
+        try {
+            val store = InstallationStore(InMemoryKeyStoreVault(), File(tmpDir, "store"))
+            store.addConnection(connection("org-events-http-retry", InstallationConnection.Kind.ORGANISATION, "https://events.lumenbox.example"))
+            var streamAttempts = 0
+            val connector = LiveSseConnector { _, _, _ ->
+                streamAttempts += 1
+                if (streamAttempts == 1) {
+                    kotlinx.coroutines.flow.flow<SseFrame> { throw HttpStatusException(503, "SSE stream failed with HTTP 503") }
+                } else {
+                    kotlinx.coroutines.flow.flow { awaitCancellation() }
+                }
+            }
+            var changeRequests = 0
+            val transport = ApiTransport {
+                changeRequests += 1
+                if (changeRequests == 1) {
+                    TransportResponse(503)
+                } else {
+                    ok(Changes.serializer(), Changes(items = emptyList(), durableSeq = 0, hasMore = false, reset = false))
+                }
+            }
+            val coordinator = ConversationAndBoardCoordinator(
+                connectionId = "org-events-http-retry",
+                store = store,
+                transportProvider = { transport },
+                sseConnectorProvider = { connector },
+            )
+            var collectorError: Throwable? = null
+            val job = launch {
+                try {
+                    coordinator.collectOrganisationGlobalEventsStreamWithRecovery()
+                } catch (err: Throwable) {
+                    collectorError = err
+                }
+            }
+
+            runCurrent()
+            assertEquals(1, streamAttempts)
+            testScheduler.advanceTimeBy(3_000)
+            runCurrent()
+            assertEquals(2, streamAttempts, "a transient 503 must not terminate the collector")
+            assertEquals(2, changeRequests, "the failed durable catch-up must be retried before reopening")
+            assertNull(collectorError)
+            job.cancelAndJoin()
+        } finally {
+            tmpDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `organisation conversation SSE 503 retries a raw 503 during message catch up`() = runTest {
+        val tmpDir = Files.createTempDirectory("lumenbox-org-conversation-http-retry").toFile()
+        try {
+            val store = InstallationStore(InMemoryKeyStoreVault(), File(tmpDir, "store"))
+            store.addConnection(connection("org-conversation-http-retry", InstallationConnection.Kind.ORGANISATION, "https://messages.lumenbox.example"))
+            var messageRequests = 0
+            val transport = ApiTransport { req ->
+                if (req.path.startsWith("/api/v1/conversations/c1/messages")) {
+                    messageRequests += 1
+                    if (messageRequests == 1) TransportResponse(503)
+                    else ok(MessagePage.serializer(), MessagePage(items = emptyList()))
+                } else {
+                    TransportResponse(404)
+                }
+            }
+            var streamAttempts = 0
+            val connector = LiveSseConnector { _, _, _ ->
+                streamAttempts += 1
+                if (streamAttempts == 1) {
+                    kotlinx.coroutines.flow.flow<SseFrame> { throw HttpStatusException(503, "SSE stream failed with HTTP 503") }
+                } else {
+                    kotlinx.coroutines.flow.flow { awaitCancellation() }
+                }
+            }
+            val coordinator = ConversationAndBoardCoordinator(
+                connectionId = "org-conversation-http-retry",
+                store = store,
+                transportProvider = { transport },
+                sseConnectorProvider = { connector },
+            )
+            var collectorError: Throwable? = null
+            val job = launch {
+                try {
+                    coordinator.collectOrganisationConversationStreamWithRecovery("c1")
+                } catch (err: Throwable) {
+                    collectorError = err
+                }
+            }
+
+            runCurrent()
+            assertEquals(1, streamAttempts)
+            testScheduler.advanceTimeBy(3_000)
+            runCurrent()
+            assertEquals(2, messageRequests)
+            assertEquals(2, streamAttempts)
+            assertNull(collectorError)
+            job.cancelAndJoin()
+        } finally {
+            tmpDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `completed reply catch up clears a stale partial draft before the next turn`() = runTest {
+        val tmpDir = Files.createTempDirectory("lumenbox-org-conversation-draft-reconcile").toFile()
+        try {
+            val store = InstallationStore(InMemoryKeyStoreVault(), File(tmpDir, "store"))
+            store.addConnection(connection("org-draft-reconcile", InstallationConnection.Kind.ORGANISATION, "https://drafts.lumenbox.example"))
+            var remoteCompleted = false
+            val completedReply = agentMessage("m_completed", "c1", "complete answer", 2)
+            val firstPageConversation = Conversation(id = "c2", agentId = "ag_1", agentName = "Builder", kind = "main", title = "Recent", running = false, canWrite = true)
+            val selectedConversation = Conversation(id = "c1", agentId = "ag_1", agentName = "Builder", kind = "main", title = "Writer", running = false, canWrite = true)
+            val conversationPageRequests = mutableListOf<String>()
+            val transport = ApiTransport { req ->
+                when {
+                    req.path.startsWith("/api/v1/changes?") -> ok(
+                        Changes.serializer(),
+                        Changes(items = listOf(change(1, "message", "m_completed", conversationId = "c1")), durableSeq = 1, hasMore = false, reset = false),
+                    )
+                    req.path.startsWith("/api/v1/conversations?") -> {
+                        conversationPageRequests += req.path
+                        val page = if (req.path.contains("cursor=page-2")) {
+                            ConversationPage(items = listOf(selectedConversation))
+                        } else {
+                            ConversationPage(items = listOf(firstPageConversation), nextCursor = "page-2")
+                        }
+                        ok(ConversationPage.serializer(), page)
+                    }
+                    req.path.startsWith("/api/v1/conversations/c1/messages") -> ok(
+                        MessagePage.serializer(),
+                        MessagePage(items = if (remoteCompleted) listOf(completedReply) else emptyList()),
+                    )
+                    else -> TransportResponse(404)
+                }
+            }
+            var streamAttempts = 0
+            val connector = LiveSseConnector { _, _, _ ->
+                streamAttempts += 1
+                if (streamAttempts == 1) {
+                    kotlinx.coroutines.flow.flow<SseFrame> { throw IOException("network lost during reply") }
+                } else {
+                    kotlinx.coroutines.flow.flow { awaitCancellation() }
+                }
+            }
+            val coordinator = ConversationAndBoardCoordinator(
+                connectionId = "org-draft-reconcile",
+                store = store,
+                transportProvider = { transport },
+                sseConnectorProvider = { connector },
+            )
+            coordinator.refreshConversationMessages("c1", requireConnection = true)
+            coordinator.applyConversationStreamFrame(
+                "c1",
+                SseFrame(event = "text", data = """{"kind":"text","text":{"delta":"partial reply"}}"""),
+            )
+            remoteCompleted = true
+            coordinator.syncDurableChanges()
+            assertEquals(listOf("m_completed"), coordinator.readCachedMessages("c1").map { it.id })
+            assertFalse(coordinator.readCachedConversations().any { it.id == "c1" }, "the selected conversation is beyond the cached first page")
+
+            val job = launch { coordinator.collectOrganisationConversationStreamWithRecovery("c1") }
+            runCurrent()
+            testScheduler.advanceTimeBy(1_000)
+            runCurrent()
+
+            assertEquals(listOf("m_completed"), coordinator.readCachedMessages("c1").map { it.id })
+            assertNull(coordinator.liveTurns.value["c1"], "the committed reply replaces its pre-outage partial draft")
+            assertTrue(conversationPageRequests.any { it.contains("cursor=page-2") }, "recovery searches the next conversation page")
+            coordinator.applyConversationStreamFrame(
+                "c1",
+                SseFrame(event = "text", data = """{"kind":"text","text":{"delta":"next turn"}}"""),
+            )
+            assertEquals("next turn", coordinator.liveTurns.value["c1"]?.responseText)
+            job.cancelAndJoin()
+        } finally {
+            tmpDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `readable conversation excluded from paginated directory keeps recovery alive`() = runTest {
+        val tmpDir = Files.createTempDirectory("lumenbox-org-missing-conversation-recovery").toFile()
+        try {
+            val store = InstallationStore(InMemoryKeyStoreVault(), File(tmpDir, "store"))
+            store.addConnection(connection("org-missing-conversation", InstallationConnection.Kind.ORGANISATION, "https://missing.lumenbox.example"))
+            val pageRequests = mutableListOf<String>()
+            val completedReply = agentMessage("m_completed", "c1", "complete answer", 2)
+            val transport = ApiTransport { req ->
+                when {
+                    req.path.startsWith("/api/v1/conversations/c1/messages") -> ok(
+                        MessagePage.serializer(),
+                        MessagePage(items = listOf(completedReply)),
+                    )
+                    req.path.startsWith("/api/v1/conversations?") -> {
+                        pageRequests += req.path
+                        val page = if (req.path.contains("cursor=page-2")) {
+                            ConversationPage(items = emptyList())
+                        } else {
+                            ConversationPage(
+                                items = listOf(Conversation(id = "c2", agentId = "ag_1", agentName = "Builder", kind = "main", title = "Recent", running = false, canWrite = true)),
+                                nextCursor = "page-2",
+                            )
+                        }
+                        ok(ConversationPage.serializer(), page)
+                    }
+                    else -> TransportResponse(404)
+                }
+            }
+            var streamAttempts = 0
+            val connector = LiveSseConnector { _, _, _ ->
+                streamAttempts += 1
+                if (streamAttempts == 1) {
+                    kotlinx.coroutines.flow.flow<SseFrame> { throw IOException("network lost during reply") }
+                } else {
+                    kotlinx.coroutines.flow.flow { awaitCancellation() }
+                }
+            }
+            val coordinator = ConversationAndBoardCoordinator(
+                connectionId = "org-missing-conversation",
+                store = store,
+                transportProvider = { transport },
+                sseConnectorProvider = { connector },
+            )
+            coordinator.applyConversationStreamFrame(
+                "c1",
+                SseFrame(event = "text", data = """{"kind":"text","text":{"delta":"partial reply"}}"""),
+            )
+
+            var collectorError: Throwable? = null
+            val job = launch {
+                try {
+                    coordinator.collectOrganisationConversationStreamWithRecovery("c1")
+                } catch (err: Throwable) {
+                    collectorError = err
+                }
+            }
+            runCurrent()
+            assertEquals(1, streamAttempts)
+            testScheduler.advanceTimeBy(1_000)
+            runCurrent()
+
+            assertFalse(job.isCompleted, "directory omission does not terminate a readable conversation")
+            assertNull(collectorError)
+            assertEquals(2, streamAttempts, "recovery opens the stream after the summary is unavailable")
+            assertEquals(listOf("m_completed"), coordinator.readCachedMessages("c1").map { it.id })
+            assertEquals("partial reply", coordinator.liveTurns.value["c1"]?.responseText)
+            assertTrue(coordinator.liveTurns.value["c1"]?.isRunning == true, "without a running flag, preserve the draft")
+            assertTrue(pageRequests.any { it.contains("cursor=page-2") }, "recovery searches all documented listing pages")
+            job.cancelAndJoin()
+        } finally {
+            tmpDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `message endpoint 404 remains terminal during recovery`() = runTest {
+        val tmpDir = Files.createTempDirectory("lumenbox-org-missing-message-recovery").toFile()
+        try {
+            val store = InstallationStore(InMemoryKeyStoreVault(), File(tmpDir, "store"))
+            store.addConnection(connection("org-missing-message", InstallationConnection.Kind.ORGANISATION, "https://missing-message.lumenbox.example"))
+            val messagePaths = mutableListOf<String>()
+            val transport = ApiTransport { req ->
+                messagePaths += req.path
+                if (req.path.startsWith("/api/v1/conversations/c1/messages")) {
+                    TransportResponse(404, emptyMap(), """{"code":"api-not-found","error":"no such thing","requestId":"r"}""".toByteArray())
+                } else {
+                    TransportResponse(404)
+                }
+            }
+            var streamAttempts = 0
+            val connector = LiveSseConnector { _, _, _ ->
+                streamAttempts += 1
+                if (streamAttempts == 1) {
+                    kotlinx.coroutines.flow.flow<SseFrame> { throw IOException("network lost during reply") }
+                } else {
+                    kotlinx.coroutines.flow.flow { awaitCancellation() }
+                }
+            }
+            val coordinator = ConversationAndBoardCoordinator(
+                connectionId = "org-missing-message",
+                store = store,
+                transportProvider = { transport },
+                sseConnectorProvider = { connector },
+            )
+            coordinator.applyConversationStreamFrame(
+                "c1",
+                SseFrame(event = "text", data = """{"kind":"text","text":{"delta":"partial reply"}}"""),
+            )
+            var collectorError: Throwable? = null
+            val job = launch {
+                try {
+                    coordinator.collectOrganisationConversationStreamWithRecovery("c1")
+                } catch (err: Throwable) {
+                    collectorError = err
+                }
+            }
+            runCurrent()
+            assertEquals(1, streamAttempts)
+            testScheduler.advanceTimeBy(1_000)
+            runCurrent()
+
+            assertTrue(job.isCompleted)
+            assertTrue(collectorError is ConversationNotFoundException)
+            assertEquals(1, streamAttempts, "authoritative message 404 stops recovery")
+            assertTrue(messagePaths.any { it.startsWith("/api/v1/conversations/c1/messages") })
+            job.cancelAndJoin()
+        } finally {
+            tmpDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `organisation SSE terminal HTTP status propagates without retrying`() = runTest {
+        val tmpDir = Files.createTempDirectory("lumenbox-org-events-terminal-sse").toFile()
+        try {
+            val store = InstallationStore(InMemoryKeyStoreVault(), File(tmpDir, "store"))
+            store.addConnection(connection("org-events-terminal-sse", InstallationConnection.Kind.ORGANISATION, "https://events.lumenbox.example"))
+            var streamAttempts = 0
+            val connector = LiveSseConnector { _, _, _ ->
+                streamAttempts += 1
+                kotlinx.coroutines.flow.flow<SseFrame> { throw HttpStatusException(404, "SSE stream failed with HTTP 404") }
+            }
+            val coordinator = ConversationAndBoardCoordinator(
+                connectionId = "org-events-terminal-sse",
+                store = store,
+                transportProvider = { ApiTransport { TransportResponse(404) } },
+                sseConnectorProvider = { connector },
+            )
+            var collectorError: Throwable? = null
+            val job = launch {
+                try {
+                    coordinator.collectOrganisationGlobalEventsStreamWithRecovery()
+                } catch (err: Throwable) {
+                    collectorError = err
+                }
+            }
+            runCurrent()
+            assertTrue(collectorError is HttpStatusException)
+            assertEquals(404, (collectorError as HttpStatusException).statusCode)
+            assertEquals(1, streamAttempts)
+            job.cancelAndJoin()
+        } finally {
+            tmpDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `reconnect preserves partial draft while conversation remains running`() = runTest {
+        val tmpDir = Files.createTempDirectory("lumenbox-org-running-draft").toFile()
+        try {
+            val store = InstallationStore(InMemoryKeyStoreVault(), File(tmpDir, "store"))
+            store.addConnection(connection("org-running-draft", InstallationConnection.Kind.ORGANISATION, "https://running.lumenbox.example"))
+            val firstPageConversation = Conversation(id = "c2", agentId = "ag_1", agentName = "Builder", kind = "main", title = "Recent", running = false, canWrite = true)
+            val selectedConversation = Conversation(id = "c1", agentId = "ag_1", agentName = "Builder", kind = "main", title = "Writer", running = true, canWrite = true)
+            val conversationPageRequests = mutableListOf<String>()
+            val transport = ApiTransport { req ->
+                when {
+                    req.path.startsWith("/api/v1/changes?") -> ok(
+                        Changes.serializer(),
+                        Changes(items = listOf(change(1, "message", "m_partial", conversationId = "c1")), durableSeq = 1, hasMore = false, reset = false),
+                    )
+                    req.path.startsWith("/api/v1/conversations?") -> {
+                        conversationPageRequests += req.path
+                        val page = if (req.path.contains("cursor=page-2")) {
+                            ConversationPage(items = listOf(selectedConversation))
+                        } else {
+                            ConversationPage(items = listOf(firstPageConversation), nextCursor = "page-2")
+                        }
+                        ok(ConversationPage.serializer(), page)
+                    }
+                    req.path.startsWith("/api/v1/conversations/c1/messages") -> ok(
+                        MessagePage.serializer(),
+                        MessagePage(items = listOf(agentMessage("m_partial", "c1", "partial response", 2))),
+                    )
+                    else -> TransportResponse(404)
+                }
+            }
+            var streamAttempts = 0
+            val connector = LiveSseConnector { _, _, _ ->
+                streamAttempts += 1
+                if (streamAttempts == 1) {
+                    kotlinx.coroutines.flow.flow<SseFrame> { throw IOException("network lost during active reply") }
+                } else {
+                    kotlinx.coroutines.flow.flow { awaitCancellation() }
+                }
+            }
+            val coordinator = ConversationAndBoardCoordinator(
+                connectionId = "org-running-draft",
+                store = store,
+                transportProvider = { transport },
+                sseConnectorProvider = { connector },
+            )
+            coordinator.applyConversationStreamFrame(
+                "c1",
+                SseFrame(event = "text", data = """{"kind":"text","text":{"delta":"partial response"}}"""),
+            )
+            coordinator.syncDurableChanges()
+
+            val job = launch { coordinator.collectOrganisationConversationStreamWithRecovery("c1") }
+            runCurrent()
+            testScheduler.advanceTimeBy(1_000)
+            runCurrent()
+
+            assertEquals("partial response", coordinator.liveTurns.value["c1"]?.responseText)
+            assertTrue(coordinator.liveTurns.value["c1"]?.isRunning == true)
+            assertTrue(conversationPageRequests.any { it.contains("cursor=page-2") }, "recovery finds the selected conversation on a later page")
+            job.cancelAndJoin()
         } finally {
             tmpDir.deleteRecursively()
         }

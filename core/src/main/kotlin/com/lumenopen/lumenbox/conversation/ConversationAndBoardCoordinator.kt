@@ -1,6 +1,7 @@
 package com.lumenopen.lumenbox.conversation
 
 import com.lumenopen.lumenbox.contract.ApiEnvelopeException
+import com.lumenopen.lumenbox.contract.HttpStatusException
 import com.lumenopen.lumenbox.contract.ApiErrorEnvelope
 import com.lumenopen.lumenbox.contract.InboxDecisionItem
 import com.lumenopen.lumenbox.contract.LumenBoxJson
@@ -29,6 +30,8 @@ import com.lumenopen.lumenbox.storage.InstallationStore
 import com.lumenopen.lumenbox.storage.OutboundActionDraft
 import com.lumenopen.lumenbox.transport.ApiTransport
 import com.lumenopen.lumenbox.transport.TransportRequest
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -133,10 +136,24 @@ class ConversationAndBoardCoordinator(
         private const val STAGED_BUNDLES_TABLE = "stagedPromptBundles"
         private const val STAGED_BLOBS_TABLE = "stagedUploadBlobs"
         private const val MAX_CHANGES_PAGES_PER_SYNC = 32
+        private const val STREAM_RECONNECT_BASE_DELAY_MILLIS = 1_000L
+        private const val STREAM_RECONNECT_MAX_DELAY_MILLIS = 30_000L
+        private const val STREAM_RECONNECT_MAX_EXPONENT = 5
 
         /** Past this many changed things of one kind in one page, the list is read again instead of each thing. */
         private const val MAX_FETCHED_PER_KIND = 25
         private const val INBOX_PAGE = 100
+
+        private fun streamReconnectDelayMillis(attempt: Int): Long {
+            var delayMillis = STREAM_RECONNECT_BASE_DELAY_MILLIS
+            repeat(attempt.coerceAtMost(STREAM_RECONNECT_MAX_EXPONENT)) {
+                delayMillis = (delayMillis * 2).coerceAtMost(STREAM_RECONNECT_MAX_DELAY_MILLIS)
+            }
+            return delayMillis
+        }
+
+        private fun isRetryableHttpStatus(statusCode: Int): Boolean =
+            statusCode == 408 || statusCode == 429 || statusCode in 500..599
 
         internal fun migrateLegacyPendingMessages(
             offline: ConnectionOfflineStore,
@@ -169,6 +186,7 @@ class ConversationAndBoardCoordinator(
 
     private val _liveTurns = MutableStateFlow<Map<String, LiveTurnDraft>>(emptyMap())
     val liveTurns: StateFlow<Map<String, LiveTurnDraft>> = _liveTurns.asStateFlow()
+    private val liveTurnAgentMessageBaselines = mutableMapOf<String, Set<String>>()
 
     // ---- Local Encrypted Cache Readers ----
 
@@ -392,6 +410,40 @@ class ConversationAndBoardCoordinator(
         return merged
     }
 
+    private suspend fun refreshConversationSummary(conversationId: String): ConversationSummary? {
+        val transport = transportProvider() ?: return null
+        var cursor: String? = null
+        val seenCursors = mutableSetOf<String>()
+        while (true) {
+            val query = buildList {
+                add("limit=100")
+                if (!cursor.isNullOrBlank()) add("cursor=${urlEncode(cursor)}")
+            }.joinToString("&")
+            val page = try {
+                fetch(transport, "/api/v1/conversations?$query", ConversationPage.serializer())
+            } catch (err: ApiEnvelopeException) {
+                if (err.statusCode == 404 && !err.envelope.isAccessRemoved) return null
+                throw err
+            } catch (err: HttpStatusException) {
+                if (err.statusCode == 404) return null
+                throw err
+            } ?: return null
+            val conversation = page.items.firstOrNull { it.id == conversationId }
+            if (conversation != null) {
+                val summary = conversation.toDomain()
+                val offline = store.openOfflineStore(connectionId)
+                val merged = (readCachedConversations().filterNot { it.id == conversationId } + summary)
+                    .sortedByDescending { it.updatedAt }
+                offline.putJson(CONVERSATIONS_TABLE, CONVERSATIONS_ROW, ListSerializer(ConversationSummary.serializer()), merged)
+                return summary
+            }
+            val nextCursor = page.nextCursor?.takeIf { it.isNotBlank() } ?: break
+            if (!seenCursors.add(nextCursor)) break
+            cursor = nextCursor
+        }
+        return null
+    }
+
     suspend fun refreshConversationMessages(
         conversationId: String,
         limit: Int = 100,
@@ -446,6 +498,41 @@ class ConversationAndBoardCoordinator(
         }
     }
 
+    suspend fun collectOrganisationGlobalEventsStreamWithRecovery(
+        onDurableEvent: (SseFrame) -> Unit = {},
+        onDurableCatchUp: () -> Unit = {},
+    ) {
+        var retryAttempt = 0
+        var catchUpBeforeReconnect = false
+        while (true) {
+            var receivedFrame = false
+            try {
+                if (catchUpBeforeReconnect) {
+                    syncDurableChanges()
+                    onDurableCatchUp()
+                }
+                collectGlobalEventsStream { frame ->
+                    receivedFrame = true
+                    onDurableEvent(frame)
+                }
+            } catch (err: CancellationException) {
+                throw err
+            } catch (err: ApiEnvelopeException) {
+                if (err.envelope.isAccessRemoved || !isRetryableHttpStatus(err.statusCode)) throw err
+            } catch (err: HttpStatusException) {
+                if (!isRetryableHttpStatus(err.statusCode)) throw err
+            } catch (err: javax.net.ssl.SSLException) {
+                throw err
+            } catch (_: java.io.IOException) {
+                Unit
+            }
+            catchUpBeforeReconnect = true
+            if (receivedFrame) retryAttempt = 0
+            delay(streamReconnectDelayMillis(retryAttempt))
+            retryAttempt = (retryAttempt + 1).coerceAtMost(STREAM_RECONNECT_MAX_EXPONENT)
+        }
+    }
+
     private suspend fun handleGlobalEvent(offline: ConnectionOfflineStore, transport: ApiTransport, frame: SseFrame) {
         when (frame.event) {
             "change" -> {
@@ -497,6 +584,51 @@ class ConversationAndBoardCoordinator(
             // The screen closed with a finished turn still showing: the record has its words now.
             val current = _liveTurns.value[conversationId]
             if (current != null && !current.isRunning) clearLiveTurn(conversationId)
+        }
+    }
+
+    suspend fun collectOrganisationConversationStreamWithRecovery(
+        conversationId: String,
+        onDraftUpdated: (LiveTurnDraft?) -> Unit = {},
+    ) {
+        var retryAttempt = 0
+        var catchUpBeforeReconnect = false
+        while (true) {
+            var receivedFrame = false
+            try {
+                if (catchUpBeforeReconnect) {
+                    val liveDraft = _liveTurns.value[conversationId]
+                    val baselineAgentMessageIds = liveTurnAgentMessageBaselines[conversationId].orEmpty()
+                    val refreshedMessages = refreshConversationMessages(conversationId, requireConnection = true)
+                    if (liveDraft != null && refreshedMessages.any { it.kind == "agent" && it.id !in baselineAgentMessageIds }) {
+                        val conversation = refreshConversationSummary(conversationId)
+                        if (conversation?.running == false && _liveTurns.value[conversationId] == liveDraft) {
+                            clearLiveTurn(conversationId)
+                        }
+                    }
+                    onDraftUpdated(_liveTurns.value[conversationId])
+                }
+                collectConversationStream(conversationId) { draft ->
+                    receivedFrame = true
+                    onDraftUpdated(draft)
+                }
+            } catch (err: CancellationException) {
+                throw err
+            } catch (err: ConversationNotFoundException) {
+                throw err
+            } catch (err: ApiEnvelopeException) {
+                if (err.envelope.isAccessRemoved || !isRetryableHttpStatus(err.statusCode)) throw err
+            } catch (err: HttpStatusException) {
+                if (!isRetryableHttpStatus(err.statusCode)) throw err
+            } catch (err: javax.net.ssl.SSLException) {
+                throw err
+            } catch (_: java.io.IOException) {
+                Unit
+            }
+            catchUpBeforeReconnect = true
+            if (receivedFrame) retryAttempt = 0
+            delay(streamReconnectDelayMillis(retryAttempt))
+            retryAttempt = (retryAttempt + 1).coerceAtMost(STREAM_RECONNECT_MAX_EXPONENT)
         }
     }
 
@@ -984,11 +1116,19 @@ class ConversationAndBoardCoordinator(
         conversationId: String,
         transform: (LiveTurnDraft) -> LiveTurnDraft,
     ) {
-        val prev = _liveTurns.value[conversationId] ?: LiveTurnDraft(conversationId = conversationId, turnId = "turn_live")
+        val prev = _liveTurns.value[conversationId] ?: run {
+            liveTurnAgentMessageBaselines[conversationId] = readCachedMessages(conversationId)
+                .asSequence()
+                .filter { it.kind == "agent" }
+                .map { it.id }
+                .toSet()
+            LiveTurnDraft(conversationId = conversationId, turnId = "turn_live")
+        }
         _liveTurns.value = _liveTurns.value + (conversationId to transform(prev))
     }
 
     private fun clearLiveTurn(conversationId: String) {
+        liveTurnAgentMessageBaselines.remove(conversationId)
         if (conversationId in _liveTurns.value) {
             _liveTurns.value = _liveTurns.value - conversationId
         }
@@ -1022,7 +1162,7 @@ class ConversationAndBoardCoordinator(
     private fun throwIfError(statusCode: Int, body: ByteArray) {
         if (statusCode in 200..299) return
         ApiErrorEnvelope.inBody(body)?.let { throw ApiEnvelopeException(statusCode, it) }
-        throw IllegalStateException("API call failed with HTTP $statusCode")
+        throw HttpStatusException(statusCode, "API call failed with HTTP $statusCode")
     }
 
     private fun urlEncode(value: String): String =
