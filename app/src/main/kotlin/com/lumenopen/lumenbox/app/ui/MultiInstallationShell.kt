@@ -59,6 +59,7 @@ import com.lumenopen.lumenbox.app.R
 import com.lumenopen.lumenbox.app.security.StepUpBiometricGateway
 import com.lumenopen.lumenbox.auth.OAuthExchangeOutcome
 import com.lumenopen.lumenbox.contract.ApiEnvelopeException
+import com.lumenopen.lumenbox.contract.InboxDecisionItem
 import com.lumenopen.lumenbox.conversation.ConversationAndBoardCoordinator
 import com.lumenopen.lumenbox.conversation.LightManagementCoordinator
 import com.lumenopen.lumenbox.conversation.ConversationHapticMoment
@@ -934,6 +935,11 @@ private fun OrganisationInstallationPane(
                         enableOrganisationStreamRecovery = true,
                         selectedConversationId = selectedConversationId,
                         onSelectConversationId = { selectedConversationId = it },
+                        pendingQuestions = inboxItems.filterIsInstance<InboxDecisionItem.Question>(),
+                        onOpenQuestionInbox = { itemId ->
+                            highlightedInboxId = itemId
+                            activeDest = WorkspacePrimaryDestination.NEEDS_YOU
+                        },
                         onOpenDeliverableId = { delivId ->
                             selectedConversationId = null
                             requestedDeliverableId = delivId
@@ -1324,6 +1330,11 @@ private fun PersonalMacInstallationPane(
                         lightManagementCoordinator = lightManagementCoordinator,
                         selectedConversationId = selectedConversationId,
                         onSelectConversationId = { selectedConversationId = it },
+                        pendingQuestions = inboxItems.filterIsInstance<InboxDecisionItem.Question>(),
+                        onOpenQuestionInbox = { itemId ->
+                            highlightedInboxId = itemId
+                            activeDest = WorkspacePrimaryDestination.NEEDS_YOU
+                        },
                         onReconnect = onReconnect,
                         onOpenDeliverableId = { delivId ->
                             selectedConversationId = null
