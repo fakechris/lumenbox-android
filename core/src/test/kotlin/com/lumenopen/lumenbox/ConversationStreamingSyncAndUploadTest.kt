@@ -1105,6 +1105,82 @@ class ConversationStreamingSyncAndUploadTest {
     }
 
     @Test
+    fun `organisation global recovery invalidates the directory only when cached conversations change`() = runTest {
+        val tmpDir = Files.createTempDirectory("lumenbox-org-directory-invalidation").toFile()
+        try {
+            val store = InstallationStore(InMemoryKeyStoreVault(), File(tmpDir, "store"))
+            store.addConnection(connection("org-directory-invalidation", InstallationConnection.Kind.ORGANISATION, "https://directory.lumenbox.example"))
+            val firstConversation = Conversation(id = "c1", agentId = "ag_1", agentName = "Builder", kind = "main", title = "First", running = false, canWrite = true)
+            val secondConversation = Conversation(id = "c2", agentId = "ag_1", agentName = "Builder", kind = "main", title = "Second", running = false, canWrite = true)
+            val thirdConversation = Conversation(id = "c3", agentId = "ag_1", agentName = "Builder", kind = "main", title = "Third", running = false, canWrite = true)
+            var directoryPage = 0
+            val transport = ApiTransport { req ->
+                when {
+                    req.path == "/api/v1/changes?since=1" -> {
+                        directoryPage = 1
+                        ok(
+                            Changes.serializer(),
+                            Changes(items = listOf(change(2, "conversation", "c2")), durableSeq = 2, hasMore = false, reset = false),
+                        )
+                    }
+                    req.path.startsWith("/api/v1/conversations?") -> {
+                        val items = when (directoryPage) {
+                            0 -> listOf(firstConversation)
+                            1 -> listOf(firstConversation, secondConversation)
+                            else -> listOf(firstConversation, secondConversation, thirdConversation)
+                        }
+                        ok(ConversationPage.serializer(), ConversationPage(items = items))
+                    }
+                    req.path.contains("/messages?") -> ok(MessagePage.serializer(), MessagePage(items = emptyList()))
+                    else -> TransportResponse(404)
+                }
+            }
+            var streamAttempts = 0
+            val connector = LiveSseConnector { _, _, _ ->
+                streamAttempts += 1
+                when (streamAttempts) {
+                    1 -> kotlinx.coroutines.flow.flow {
+                        emit(SseFrame(id = "1", event = "ready", data = "{}"))
+                        throw IOException("transient global stream failure")
+                    }
+                    else -> kotlinx.coroutines.flow.flow {
+                        directoryPage = 2
+                        val event = json.encodeToString(ChangeRecord.serializer(), change(3, "conversation", "c3"))
+                        emit(SseFrame(id = "3", event = "change", data = event))
+                        awaitCancellation()
+                    }
+                }
+            }
+            val coordinator = ConversationAndBoardCoordinator(
+                connectionId = "org-directory-invalidation",
+                store = store,
+                transportProvider = { transport },
+                sseConnectorProvider = { connector },
+            )
+            coordinator.refreshConversations()
+            var catchUps = 0
+            var directoryInvalidations = 0
+            val job = launch {
+                coordinator.collectOrganisationGlobalEventsStreamWithRecovery(
+                    onDurableCatchUp = { catchUps += 1 },
+                    onConversationDirectoryChanged = { directoryInvalidations += 1 },
+                )
+            }
+            runCurrent()
+            assertEquals(0, directoryInvalidations, "a ready event without directory changes does not invalidate")
+
+            testScheduler.advanceTimeBy(1_000)
+            runCurrent()
+            assertEquals(1, catchUps)
+            assertEquals(2, directoryInvalidations, "catch-up and a later event each invalidate after a cache change")
+            assertEquals(listOf("c1", "c2", "c3"), coordinator.readCachedConversations().map { it.id })
+            job.cancelAndJoin()
+        } finally {
+            tmpDir.deleteRecursively()
+        }
+    }
+
+    @Test
     fun `organisation conversation reconnect catches up once and isolates a switched installation`() = runTest {
         val tmpDir = Files.createTempDirectory("lumenbox-org-conversation-recovery").toFile()
         try {
@@ -1430,7 +1506,7 @@ class ConversationStreamingSyncAndUploadTest {
     }
 
     @Test
-    fun `missing conversation after paginated recovery is terminal`() = runTest {
+    fun `readable conversation excluded from paginated directory keeps recovery alive`() = runTest {
         val tmpDir = Files.createTempDirectory("lumenbox-org-missing-conversation-recovery").toFile()
         try {
             val store = InstallationStore(InMemoryKeyStoreVault(), File(tmpDir, "store"))
@@ -1491,13 +1567,71 @@ class ConversationStreamingSyncAndUploadTest {
             testScheduler.advanceTimeBy(1_000)
             runCurrent()
 
-            assertTrue(job.isCompleted, "a conversation absent from all pages is terminal")
-            assertTrue(collectorError is ConversationNotFoundException)
-            assertEquals(1, streamAttempts, "missing conversations do not start another stream")
-            assertTrue(pageRequests.any { it.contains("cursor=page-2") }, "recovery checks the last page before deciding it is missing")
-            testScheduler.advanceTimeBy(60_000)
+            assertFalse(job.isCompleted, "directory omission does not terminate a readable conversation")
+            assertNull(collectorError)
+            assertEquals(2, streamAttempts, "recovery opens the stream after the summary is unavailable")
+            assertEquals(listOf("m_completed"), coordinator.readCachedMessages("c1").map { it.id })
+            assertEquals("partial reply", coordinator.liveTurns.value["c1"]?.responseText)
+            assertTrue(coordinator.liveTurns.value["c1"]?.isRunning == true, "without a running flag, preserve the draft")
+            assertTrue(pageRequests.any { it.contains("cursor=page-2") }, "recovery searches all documented listing pages")
+            job.cancelAndJoin()
+        } finally {
+            tmpDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `message endpoint 404 remains terminal during recovery`() = runTest {
+        val tmpDir = Files.createTempDirectory("lumenbox-org-missing-message-recovery").toFile()
+        try {
+            val store = InstallationStore(InMemoryKeyStoreVault(), File(tmpDir, "store"))
+            store.addConnection(connection("org-missing-message", InstallationConnection.Kind.ORGANISATION, "https://missing-message.lumenbox.example"))
+            val messagePaths = mutableListOf<String>()
+            val transport = ApiTransport { req ->
+                messagePaths += req.path
+                if (req.path.startsWith("/api/v1/conversations/c1/messages")) {
+                    TransportResponse(404, emptyMap(), """{"code":"api-not-found","error":"no such thing","requestId":"r"}""".toByteArray())
+                } else {
+                    TransportResponse(404)
+                }
+            }
+            var streamAttempts = 0
+            val connector = LiveSseConnector { _, _, _ ->
+                streamAttempts += 1
+                if (streamAttempts == 1) {
+                    kotlinx.coroutines.flow.flow<SseFrame> { throw IOException("network lost during reply") }
+                } else {
+                    kotlinx.coroutines.flow.flow { awaitCancellation() }
+                }
+            }
+            val coordinator = ConversationAndBoardCoordinator(
+                connectionId = "org-missing-message",
+                store = store,
+                transportProvider = { transport },
+                sseConnectorProvider = { connector },
+            )
+            coordinator.applyConversationStreamFrame(
+                "c1",
+                SseFrame(event = "text", data = """{"kind":"text","text":{"delta":"partial reply"}}"""),
+            )
+            var collectorError: Throwable? = null
+            val job = launch {
+                try {
+                    coordinator.collectOrganisationConversationStreamWithRecovery("c1")
+                } catch (err: Throwable) {
+                    collectorError = err
+                }
+            }
             runCurrent()
-            assertEquals(1, streamAttempts, "terminal missing status does not retry")
+            assertEquals(1, streamAttempts)
+            testScheduler.advanceTimeBy(1_000)
+            runCurrent()
+
+            assertTrue(job.isCompleted)
+            assertTrue(collectorError is ConversationNotFoundException)
+            assertEquals(1, streamAttempts, "authoritative message 404 stops recovery")
+            assertTrue(messagePaths.any { it.startsWith("/api/v1/conversations/c1/messages") })
+            job.cancelAndJoin()
         } finally {
             tmpDir.deleteRecursively()
         }

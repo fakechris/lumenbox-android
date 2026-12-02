@@ -410,8 +410,8 @@ class ConversationAndBoardCoordinator(
         return merged
     }
 
-    private suspend fun refreshConversationSummary(conversationId: String): ConversationSummary {
-        val transport = transportProvider() ?: throw IllegalStateException("Conversation transport disconnected")
+    private suspend fun refreshConversationSummary(conversationId: String): ConversationSummary? {
+        val transport = transportProvider() ?: return null
         var cursor: String? = null
         val seenCursors = mutableSetOf<String>()
         while (true) {
@@ -419,8 +419,15 @@ class ConversationAndBoardCoordinator(
                 add("limit=100")
                 if (!cursor.isNullOrBlank()) add("cursor=${urlEncode(cursor)}")
             }.joinToString("&")
-            val page = fetch(transport, "/api/v1/conversations?$query", ConversationPage.serializer())
-                ?: throw ConversationNotFoundException()
+            val page = try {
+                fetch(transport, "/api/v1/conversations?$query", ConversationPage.serializer())
+            } catch (err: ApiEnvelopeException) {
+                if (err.statusCode == 404 && !err.envelope.isAccessRemoved) return null
+                throw err
+            } catch (err: HttpStatusException) {
+                if (err.statusCode == 404) return null
+                throw err
+            } ?: return null
             val conversation = page.items.firstOrNull { it.id == conversationId }
             if (conversation != null) {
                 val summary = conversation.toDomain()
@@ -434,7 +441,7 @@ class ConversationAndBoardCoordinator(
             if (!seenCursors.add(nextCursor)) break
             cursor = nextCursor
         }
-        throw ConversationNotFoundException()
+        return null
     }
 
     suspend fun refreshConversationMessages(
@@ -494,19 +501,31 @@ class ConversationAndBoardCoordinator(
     suspend fun collectOrganisationGlobalEventsStreamWithRecovery(
         onDurableEvent: (SseFrame) -> Unit = {},
         onDurableCatchUp: () -> Unit = {},
+        onConversationDirectoryChanged: () -> Unit = {},
     ) {
         var retryAttempt = 0
         var catchUpBeforeReconnect = false
+        var cachedConversations = readCachedConversations()
         while (true) {
             var receivedFrame = false
             try {
                 if (catchUpBeforeReconnect) {
                     syncDurableChanges()
                     onDurableCatchUp()
+                    val refreshedConversations = readCachedConversations()
+                    if (refreshedConversations != cachedConversations) {
+                        cachedConversations = refreshedConversations
+                        onConversationDirectoryChanged()
+                    }
                 }
                 collectGlobalEventsStream { frame ->
                     receivedFrame = true
                     onDurableEvent(frame)
+                    val refreshedConversations = readCachedConversations()
+                    if (refreshedConversations != cachedConversations) {
+                        cachedConversations = refreshedConversations
+                        onConversationDirectoryChanged()
+                    }
                 }
             } catch (err: CancellationException) {
                 throw err
@@ -595,7 +614,7 @@ class ConversationAndBoardCoordinator(
                     val refreshedMessages = refreshConversationMessages(conversationId, requireConnection = true)
                     if (liveDraft != null && refreshedMessages.any { it.kind == "agent" && it.id !in baselineAgentMessageIds }) {
                         val conversation = refreshConversationSummary(conversationId)
-                        if (!conversation.running && _liveTurns.value[conversationId] == liveDraft) {
+                        if (conversation?.running == false && _liveTurns.value[conversationId] == liveDraft) {
                             clearLiveTurn(conversationId)
                         }
                     }
