@@ -501,31 +501,19 @@ class ConversationAndBoardCoordinator(
     suspend fun collectOrganisationGlobalEventsStreamWithRecovery(
         onDurableEvent: (SseFrame) -> Unit = {},
         onDurableCatchUp: () -> Unit = {},
-        onConversationDirectoryChanged: () -> Unit = {},
     ) {
         var retryAttempt = 0
         var catchUpBeforeReconnect = false
-        var cachedConversations = readCachedConversations()
         while (true) {
             var receivedFrame = false
             try {
                 if (catchUpBeforeReconnect) {
                     syncDurableChanges()
                     onDurableCatchUp()
-                    val refreshedConversations = readCachedConversations()
-                    if (refreshedConversations != cachedConversations) {
-                        cachedConversations = refreshedConversations
-                        onConversationDirectoryChanged()
-                    }
                 }
                 collectGlobalEventsStream { frame ->
                     receivedFrame = true
                     onDurableEvent(frame)
-                    val refreshedConversations = readCachedConversations()
-                    if (refreshedConversations != cachedConversations) {
-                        cachedConversations = refreshedConversations
-                        onConversationDirectoryChanged()
-                    }
                 }
             } catch (err: CancellationException) {
                 throw err
