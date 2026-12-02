@@ -500,6 +500,7 @@ fun OrganisationDiscoveryConfirmationDialog(
     serverUrl: String,
     onCancel: () -> Unit,
     onContinue: (String) -> Unit,
+    messageResourceId: Int = R.string.organisation_discovery_confirm_message,
 ) {
     Dialog(onDismissRequest = onCancel) {
         Card(modifier = Modifier.fillMaxWidth()) {
@@ -514,6 +515,7 @@ fun OrganisationDiscoveryConfirmationDialog(
                     serverUrl = serverUrl,
                     onCancel = onCancel,
                     onContinue = { onContinue(serverUrl) },
+                    messageResourceId = messageResourceId,
                 )
             }
         }
@@ -526,9 +528,10 @@ private fun OrganisationDiscoveryConfirmationContent(
     onCancel: () -> Unit,
     onContinue: () -> Unit,
     onScanAgain: (() -> Unit)? = null,
+    messageResourceId: Int = R.string.organisation_discovery_confirm_message,
 ) {
     Text(stringResource(R.string.organisation_discovery_confirm_title), style = MaterialTheme.typography.titleMedium)
-    Text(stringResource(R.string.organisation_discovery_confirm_message), style = MaterialTheme.typography.bodyMedium)
+    Text(stringResource(messageResourceId), style = MaterialTheme.typography.bodyMedium)
     Text(serverUrl, style = MaterialTheme.typography.bodyLarge)
     Button(onClick = onContinue, modifier = Modifier.fillMaxWidth()) {
         Text(stringResource(R.string.organisation_discovery_continue))

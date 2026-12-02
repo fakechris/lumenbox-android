@@ -59,6 +59,7 @@ import com.lumenopen.lumenbox.app.R
 import com.lumenopen.lumenbox.app.security.StepUpBiometricGateway
 import com.lumenopen.lumenbox.auth.OAuthExchangeOutcome
 import com.lumenopen.lumenbox.contract.ApiEnvelopeException
+import com.lumenopen.lumenbox.contract.InboxDecisionItem
 import com.lumenopen.lumenbox.conversation.ConversationAndBoardCoordinator
 import com.lumenopen.lumenbox.conversation.LightManagementCoordinator
 import com.lumenopen.lumenbox.conversation.ConversationHapticMoment
@@ -68,6 +69,7 @@ import com.lumenopen.lumenbox.desktop.DesktopBinaryStreamOpener
 import com.lumenopen.lumenbox.desktop.ReadOnlyDesktopSessionCoordinator
 import com.lumenopen.lumenbox.inbox.NeedsYouInboxCoordinator
 import com.lumenopen.lumenbox.inbox.StepUpChallengeAuthenticator
+import com.lumenopen.lumenbox.pairing.OrganisationDiscoveryConfirmationGate
 import com.lumenopen.lumenbox.pairing.PairingQrDecoder
 import com.lumenopen.lumenbox.pairing.QrScanOutcome
 import com.lumenopen.lumenbox.push.DevicePushSyncCoordinator
@@ -95,6 +97,11 @@ private sealed interface ActiveModal {
     data object PairPersonalMac : ActiveModal
     class AddOrganisation(val offerServerUrl: String? = null) : ActiveModal
 }
+
+private data class PendingOrganisationDestinationConfirmation(
+    val serverUrl: String,
+    val messageResourceId: Int,
+)
 
 /**
  * Primary consumer-grade bottom navigation destinations (`INV-2271`):
@@ -130,6 +137,8 @@ fun MultiInstallationShell(
     onConsumeOAuthCallbackUri: () -> Unit,
     pendingOpenDeepLinkTarget: OpenDeepLinkTarget? = null,
     onConsumeOpenDeepLinkTarget: () -> Unit = {},
+    pendingExternalOrganisationUri: String? = null,
+    onConsumeExternalOrganisationUri: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val projections by store.projections.collectAsState()
@@ -148,6 +157,27 @@ fun MultiInstallationShell(
             organisationCoordinator.resetOnboarding()
         }
         activeModal = ActiveModal.AddOrganisation(serverUrl)
+    }
+    var pendingOrganisationConfirmation by remember {
+        mutableStateOf<PendingOrganisationDestinationConfirmation?>(null)
+    }
+    var externalOrganisationErrorMessage by remember { mutableStateOf<Int?>(null) }
+    val externalOrganisationConfirmationGate = remember { OrganisationDiscoveryConfirmationGate() }
+    fun requestOrganisationDestinationConfirmation(serverUrl: String, messageResourceId: Int) {
+        externalOrganisationErrorMessage = null
+        externalOrganisationConfirmationGate.offer(serverUrl)
+        pendingOrganisationConfirmation = PendingOrganisationDestinationConfirmation(serverUrl, messageResourceId)
+    }
+    fun rejectExternalOrganisationLink(messageResourceId: Int) {
+        pendingOrganisationConfirmation?.let { externalOrganisationConfirmationGate.cancel(it.serverUrl) }
+        pendingOrganisationConfirmation = null
+        externalOrganisationErrorMessage = messageResourceId
+    }
+    fun openPersonalPairing(uri: String) {
+        pairInitialUri = uri
+        startPairingWithCamera = false
+        pairingError = null
+        activeModal = ActiveModal.PairPersonalMac
     }
     var pairedDevices by remember { mutableStateOf<List<PairedDeviceSummary>>(emptyList()) }
     var globalBannerMessage by remember { mutableStateOf<String?>(null) }
@@ -221,18 +251,42 @@ fun MultiInstallationShell(
     }
 
     LaunchedEffect(pendingDeepLinkPairUri) {
-        if (!pendingDeepLinkPairUri.isNullOrBlank()) {
-            val outcome = PairingQrDecoder.evaluateDecodedText(pendingDeepLinkPairUri)
-            if (outcome is QrScanOutcome.OrganisationOffer) {
-                openOrganisationOffer(outcome.serverUrl)
-            } else {
-                pairInitialUri = pendingDeepLinkPairUri
-                startPairingWithCamera = false
-                pairingError = null
-                activeModal = ActiveModal.PairPersonalMac
+        val uri = pendingDeepLinkPairUri ?: return@LaunchedEffect
+        when (val outcome = PairingQrDecoder.evaluateDecodedText(uri)) {
+            is QrScanOutcome.OrganisationOffer -> requestOrganisationDestinationConfirmation(
+                outcome.serverUrl,
+                R.string.organisation_pair_server_confirm_message,
+            )
+            is QrScanOutcome.OrganisationDiscoveryOffer -> requestOrganisationDestinationConfirmation(
+                outcome.serverUrl,
+                R.string.organisation_discovery_confirm_message,
+            )
+            is QrScanOutcome.RejectedOffer -> {
+                if (outcome.code.startsWith("invalid_organisation_")) {
+                    rejectExternalOrganisationLink(R.string.organisation_external_link_invalid)
+                } else {
+                    openPersonalPairing(uri)
+                }
             }
-            onConsumeDeepLinkPairUri()
+            else -> openPersonalPairing(uri)
         }
+        onConsumeDeepLinkPairUri()
+    }
+
+    LaunchedEffect(pendingExternalOrganisationUri) {
+        val uri = pendingExternalOrganisationUri ?: return@LaunchedEffect
+        when (val outcome = PairingQrDecoder.evaluateDecodedText(uri)) {
+            is QrScanOutcome.OrganisationOffer -> requestOrganisationDestinationConfirmation(
+                outcome.serverUrl,
+                R.string.organisation_pair_server_confirm_message,
+            )
+            is QrScanOutcome.OrganisationDiscoveryOffer -> requestOrganisationDestinationConfirmation(
+                outcome.serverUrl,
+                R.string.organisation_discovery_confirm_message,
+            )
+            else -> rejectExternalOrganisationLink(R.string.organisation_external_link_invalid)
+        }
+        onConsumeExternalOrganisationUri()
     }
 
     LaunchedEffect(pendingOAuthCallbackUri) {
@@ -371,7 +425,12 @@ fun MultiInstallationShell(
                             pairInitialUri = null
                             pairingError = null
                         },
-                        onOrganisationOffer = openOrganisationOffer,
+                        onOrganisationOffer = { serverUrl ->
+                            requestOrganisationDestinationConfirmation(
+                                serverUrl,
+                                R.string.organisation_pair_server_confirm_message,
+                            )
+                        },
                     )
                 }
 
@@ -581,6 +640,38 @@ fun MultiInstallationShell(
                 }
             }
         }
+    }
+
+    pendingOrganisationConfirmation?.let { pending ->
+        OrganisationDiscoveryConfirmationDialog(
+            serverUrl = pending.serverUrl,
+            messageResourceId = pending.messageResourceId,
+            onCancel = {
+                externalOrganisationConfirmationGate.cancel(pending.serverUrl)
+                if (pendingOrganisationConfirmation?.serverUrl == pending.serverUrl) {
+                    pendingOrganisationConfirmation = null
+                }
+            },
+            onContinue = { serverUrl ->
+                val confirmedServerUrl = externalOrganisationConfirmationGate.continueToSignIn(serverUrl)
+                if (pendingOrganisationConfirmation?.serverUrl == serverUrl) {
+                    pendingOrganisationConfirmation = null
+                }
+                confirmedServerUrl?.let(openOrganisationOffer)
+            },
+        )
+    }
+
+    externalOrganisationErrorMessage?.let { messageResourceId ->
+        AlertDialog(
+            onDismissRequest = { externalOrganisationErrorMessage = null },
+            text = { Text(stringResource(messageResourceId)) },
+            confirmButton = {
+                Button(onClick = { externalOrganisationErrorMessage = null }) {
+                    Text(stringResource(R.string.pairing_cancel))
+                }
+            },
+        )
     }
 
     pendingExplicitChallenge?.let { prompt ->
@@ -934,6 +1025,11 @@ private fun OrganisationInstallationPane(
                         enableOrganisationStreamRecovery = true,
                         selectedConversationId = selectedConversationId,
                         onSelectConversationId = { selectedConversationId = it },
+                        pendingQuestions = inboxItems.filterIsInstance<InboxDecisionItem.Question>(),
+                        onOpenQuestionInbox = { itemId ->
+                            highlightedInboxId = itemId
+                            activeDest = WorkspacePrimaryDestination.NEEDS_YOU
+                        },
                         onOpenDeliverableId = { delivId ->
                             selectedConversationId = null
                             requestedDeliverableId = delivId
@@ -1324,6 +1420,11 @@ private fun PersonalMacInstallationPane(
                         lightManagementCoordinator = lightManagementCoordinator,
                         selectedConversationId = selectedConversationId,
                         onSelectConversationId = { selectedConversationId = it },
+                        pendingQuestions = inboxItems.filterIsInstance<InboxDecisionItem.Question>(),
+                        onOpenQuestionInbox = { itemId ->
+                            highlightedInboxId = itemId
+                            activeDest = WorkspacePrimaryDestination.NEEDS_YOU
+                        },
                         onReconnect = onReconnect,
                         onOpenDeliverableId = { delivId ->
                             selectedConversationId = null

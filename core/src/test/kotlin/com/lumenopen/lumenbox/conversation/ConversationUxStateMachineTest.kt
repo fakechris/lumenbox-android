@@ -1,6 +1,8 @@
 package com.lumenopen.lumenbox.conversation
 
+import com.lumenopen.lumenbox.contract.InboxDecisionItem
 import com.lumenopen.lumenbox.contract.OpenEnum
+import com.lumenopen.lumenbox.questionItem
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
@@ -9,6 +11,62 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class ConversationUxStateMachineTest {
+
+    @Test
+    fun `timeline suppresses empty assistant bubbles and keeps question payloads`() {
+        val emptyAssistant = CommittedMessage(
+            id = "m_empty",
+            conversationId = "conv_1",
+            role = OpenEnum.Known(MessageRole.ASSISTANT, "assistant"),
+            text = "",
+            createdAt = "2026-11-28T01:00:00Z",
+        )
+        val question = emptyAssistant.copy(id = "m_question", question = "Which environment should I use?")
+        val visibleAssistant = emptyAssistant.copy(id = "m_visible", text = "I will use staging.")
+
+        val committed = ConversationNoiseReducer.projectTimeline(
+            messages = listOf(emptyAssistant, question, visibleAssistant),
+            liveTurn = null,
+            isHostReachable = false,
+        ).filterIsInstance<VirtualizedChatTimelineItem.CommittedTurnItem>()
+
+        assertEquals(listOf("m_question", "m_visible"), committed.map { it.message.id })
+    }
+
+    @Test
+    fun `question inbox routing uses conversation and prompt and rejects ambiguous matches`() {
+        fun pendingQuestion(id: String, title: String, conversationId: String) =
+            InboxDecisionItem.from(
+                questionItem(id = id, title = title, conversationId = conversationId),
+            ) as InboxDecisionItem.Question
+
+        val pending = listOf(
+            pendingQuestion("q-region-a", "Which region?", "conv-a"),
+            pendingQuestion("q-repo-a", "Which repository?", "conv-a"),
+            pendingQuestion("q-region-b", "Which region?", "conv-b"),
+        )
+        val message = CommittedMessage(
+            id = "m-question-region",
+            conversationId = "conv-a",
+            role = OpenEnum.Known(MessageRole.ASSISTANT, "assistant"),
+            text = "",
+            question = "  Which   region? ",
+            createdAt = "2026-11-28T01:00:00Z",
+        )
+
+        assertEquals("q-region-a", ConversationQuestionInboxLinker.targetInboxId(message, pending))
+        assertEquals(
+            "q-repo-a",
+            ConversationQuestionInboxLinker.targetInboxId(message.copy(question = "Which repository?"), pending),
+        )
+        assertNull(ConversationQuestionInboxLinker.targetInboxId(message.copy(conversationId = "conv-c"), pending))
+        assertNull(
+            ConversationQuestionInboxLinker.targetInboxId(
+                message,
+                pending + pendingQuestion("q-region-a-duplicate", "Which region?", "conv-a"),
+            ),
+        )
+    }
 
     @Test
     fun `progressive disclosure collapses thinking and consecutive tool runs into single-line pill by default`() {

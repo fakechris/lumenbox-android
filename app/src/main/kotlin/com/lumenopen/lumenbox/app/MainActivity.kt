@@ -1,6 +1,7 @@
 package com.lumenopen.lumenbox.app
 
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -34,6 +35,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var organisationCoordinator: OrganisationSessionCoordinator
     private lateinit var pushSyncCoordinator: DevicePushSyncCoordinator
     private var pendingPairUri by mutableStateOf<String?>(null)
+    private var pendingOrganisationUri by mutableStateOf<String?>(null)
     private var pendingOAuthCallbackUri by mutableStateOf<String?>(null)
     private var pendingOpenTarget by mutableStateOf<OpenDeepLinkTarget?>(null)
 
@@ -118,6 +120,8 @@ class MainActivity : ComponentActivity() {
                     onConsumeOAuthCallbackUri = { pendingOAuthCallbackUri = null },
                     pendingOpenDeepLinkTarget = pendingOpenTarget,
                     onConsumeOpenDeepLinkTarget = { pendingOpenTarget = null },
+                    pendingExternalOrganisationUri = pendingOrganisationUri,
+                    onConsumeExternalOrganisationUri = { pendingOrganisationUri = null },
                 )
             }
         }
@@ -140,7 +144,16 @@ class MainActivity : ComponentActivity() {
         val data = intent?.data ?: return
         if (!data.scheme.equals("lumenbox", ignoreCase = true)) return
         when (data.host?.lowercase()) {
-            "pair" -> pendingPairUri = data.toString()
+            "pair" -> {
+                val fragmentKeys = data.encodedFragment.orEmpty().split('&')
+                    .map { Uri.decode(it.substringBefore('=')).lowercase() }
+                if (fragmentKeys.any { it == "server" || it == "code" }) {
+                    pendingOrganisationUri = data.toString()
+                } else {
+                    pendingPairUri = data.toString()
+                }
+            }
+            "org" -> pendingOrganisationUri = data.toString()
             "oauth" -> if (data.path == "/callback") {
                 pendingOAuthCallbackUri = data.toString()
             }

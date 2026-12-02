@@ -52,6 +52,64 @@ class NeedsYouInboxCoordinatorTest {
             .toByteArray(StandardCharsets.UTF_8)
 
     @Test
+    fun `answering a question routes and clears only its inbox item`() = runTest {
+        val tmpDir = Files.createTempDirectory("lumenbox-question-answer-routing").toFile()
+        try {
+            val store = InstallationStore(InMemoryKeyStoreVault(), File(tmpDir, "store"))
+            store.addConnection(
+                InstallationConnection(
+                    id = "org-sec",
+                    connId = "c_sec",
+                    kind = InstallationConnection.Kind.ORGANISATION,
+                    displayName = "Security Corp",
+                    serverOriginOrRelayUrl = "https://sec.lumenbox.example",
+                )
+            )
+            val inbox = listOf(
+                questionItem(id = "question:q_1", title = "Which region?", conversationId = "conv-a"),
+                questionItem(id = "question:q_2", title = "Which region?", conversationId = "conv-a"),
+            )
+            val requests = mutableListOf<TransportRequest>()
+            val transport = ApiTransport { request ->
+                requests += request
+                when (request.method) {
+                    "GET" -> TransportResponse(
+                        200,
+                        mapOf("etag" to "\"etag-question-inbox\""),
+                        LumenBoxJson.default.encodeToString(
+                            InboxPage.serializer(),
+                            InboxPage(items = inbox),
+                        ).toByteArray(StandardCharsets.UTF_8),
+                    )
+                    "POST" -> TransportResponse(200, emptyMap(), ack("question:q_1", "answered"))
+                    else -> TransportResponse(404)
+                }
+            }
+            val coordinator = NeedsYouInboxCoordinator(
+                connectionId = "org-sec",
+                store = store,
+                transportProvider = { transport },
+            )
+
+            val answered = coordinator.refreshInbox().first { it.id == "question:q_1" } as InboxDecisionItem.Question
+            coordinator.answerQuestion(answered, "ap-east-1")
+
+            val post = requests.single { it.method == "POST" }
+            assertEquals("/api/v1/inbox/question%3Aq_1/answer", post.path)
+            val answer = LumenBoxJson.default.decodeFromString(
+                InboxAnswer.serializer(),
+                post.body!!.toString(StandardCharsets.UTF_8),
+            )
+            assertEquals("answer", answer.action)
+            assertEquals("ap-east-1", answer.text)
+            assertEquals(listOf("question:q_2"), coordinator.readCachedItems().map { it.id })
+            assertEquals(1, store.findById("org-sec")!!.needsYouCount)
+        } finally {
+            tmpDir.deleteRecursively()
+        }
+    }
+
+    @Test
     fun `a device credential is asked for once or session, never always`() {
         assertEquals(setOf("once", "session"), ApprovalGrantScope.entries.map { it.wireName }.toSet())
         // The contract's own list for `ApprovalDecision.scope`.

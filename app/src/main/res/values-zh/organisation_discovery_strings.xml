@@ -15,6 +15,8 @@
     <string name="organisation_discovery_continue">继续登录</string>
     <string name="organisation_discovery_scan_again">重新扫描</string>
     <string name="organisation_discovery_invalid_qr">这不是无凭据的组织服务器二维码。请扫描管理员分发的二维码。</string>
+    <string name="organisation_pair_server_confirm_message">这里只使用 HTTPS 服务器地址，不会兑换此旧版链接中的配对码。继续也不会为你登录或授予成员身份。</string>
+    <string name="organisation_external_link_invalid">组织链接无效或不安全。请联系管理员分享有效的 HTTPS 服务器链接。</string>
     <string name="organisation_discovery_prefilled">已填入组织服务器地址。请继续使用现有登录流程。</string>
     <string name="organisation_discovery_camera_needed">允许使用相机以扫描组织服务器二维码。</string>
     <string name="organisation_discovery_camera_allow">允许使用相机</string>

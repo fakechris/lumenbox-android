@@ -58,7 +58,7 @@ object PairingQrDecoder {
             return QrScanOutcome.IgnoredNonLumenBox(trimmed)
         }
         val uri = runCatching { URI(trimmed) }.getOrNull()
-        if (uri?.scheme == "lumenbox" && uri.host == "org") {
+        if (uri != null && uri.scheme.equals("lumenbox", ignoreCase = true) && uri.host.equals("org", ignoreCase = true)) {
             val fields = uri.rawFragment.orEmpty().split('&')
             val encodedServer = fields.singleOrNull()?.takeIf { it.startsWith("server=") }?.substringAfter('=')
             val origin = encodedServer?.takeIf { it.isNotBlank() }
@@ -72,14 +72,23 @@ object PairingQrDecoder {
             }
             return QrScanOutcome.RejectedOffer("invalid_organisation_discovery", "Invalid organisation server discovery QR")
         }
-        if (uri?.scheme == "lumenbox" && uri.host == "pair" && uri.rawQuery == null) {
+        if (uri != null && uri.scheme.equals("lumenbox", ignoreCase = true) && uri.host.equals("pair", ignoreCase = true)) {
             val fields = uri.rawFragment.orEmpty().split('&')
-            val server = fields.filter { it.startsWith("server=") }.singleOrNull()?.substringAfter('=')
-            if (server != null && fields.any { it.startsWith("code=") && it.substringAfter('=').isNotBlank() }) {
+            val serverFields = fields.filter { it.startsWith("server=") }
+            val codeFields = fields.filter { it.startsWith("code=") }
+            if (serverFields.isNotEmpty() || codeFields.isNotEmpty()) {
+                val hasPersonalFields = fields.any {
+                    it.substringBefore('=') in setOf("hostPub", "relay", "route", "pairSecret", "direct", "exp")
+                }
+                val server = serverFields.singleOrNull()?.substringAfter('=')
+                val code = codeFields.singleOrNull()?.substringAfter('=')
+                if (uri.rawQuery != null || hasPersonalFields || server.isNullOrBlank() || code.isNullOrBlank()) {
+                    return QrScanOutcome.RejectedOffer("invalid_organisation_offer", "Invalid organisation pairing link")
+                }
                 val origin = runCatching { URI(URLDecoder.decode(server, StandardCharsets.UTF_8.name())) }.getOrNull()
-                if (origin?.scheme.equals("https", ignoreCase = true) && origin?.host != null &&
+                if (origin != null && origin.scheme.equals("https", ignoreCase = true) && origin.host != null &&
                     origin.rawUserInfo == null && origin.rawQuery == null && origin.rawFragment == null &&
-                    origin.rawPath in listOf("", "/")
+                    origin.rawPath in listOf("", "/") && (origin.port == -1 || origin.port in 1..65535)
                 ) {
                     return QrScanOutcome.OrganisationOffer(origin.toASCIIString())
                 }

@@ -1,5 +1,6 @@
 package com.lumenopen.lumenbox.conversation
 
+import com.lumenopen.lumenbox.contract.InboxDecisionItem
 import com.lumenopen.lumenbox.contract.OpenEnum
 
 /**
@@ -110,6 +111,7 @@ object ConversationNoiseReducer {
     ): List<VirtualizedChatTimelineItem> {
         val items = ArrayList<VirtualizedChatTimelineItem>(messages.size + 1)
         for (msg in messages) {
+            if (!shouldRenderCommittedMessage(msg)) continue
             val aspectRatios = LinkedHashMap<String, Float>()
             for (att in msg.attachments) {
                 val kind = AttachmentMediaKind.infer(att.kind, att.mimeType)
@@ -136,6 +138,19 @@ object ConversationNoiseReducer {
             )
         }
         return items
+    }
+
+    private fun shouldRenderCommittedMessage(message: CommittedMessage): Boolean {
+        val isAssistant = (message.role as? OpenEnum.Known)?.value == MessageRole.ASSISTANT
+        if (!isAssistant) return true
+        return message.text.isNotBlank() ||
+            !message.question.isNullOrBlank() ||
+            !message.thinking.isNullOrBlank() ||
+            message.toolCalls.isNotEmpty() ||
+            message.attachments.isNotEmpty() ||
+            message.cards.isNotEmpty() ||
+            message.deliverableIds.isNotEmpty() ||
+            message.pendingSend
     }
 
     fun defaultAspectRatioForAttachment(kind: AttachmentMediaKind): Float = when (kind) {
@@ -197,6 +212,28 @@ object ConversationNoiseReducer {
             defaultExpanded = awaitingApproval,
         )
     }
+}
+
+object ConversationQuestionInboxLinker {
+    fun targetInboxId(
+        message: CommittedMessage,
+        pendingQuestions: List<InboxDecisionItem.Question>,
+    ): String? {
+        val prompt = normalizePrompt(message.question) ?: return null
+        val matchingIds = pendingQuestions.asSequence()
+            .filter { it.conversationId == message.conversationId }
+            .filter { normalizePrompt(it.summary) == prompt }
+            .map { it.id }
+            .distinct()
+            .toList()
+        return matchingIds.singleOrNull()
+    }
+
+    private fun normalizePrompt(value: String?): String? = value
+        ?.trim()
+        ?.takeIf { it.isNotEmpty() }
+        ?.replace(Regex("\\s+"), " ")
+        ?.lowercase()
 }
 
 /**

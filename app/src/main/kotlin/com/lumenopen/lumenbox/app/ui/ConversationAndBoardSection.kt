@@ -97,6 +97,7 @@ import androidx.core.content.ContextCompat
 import com.lumenopen.lumenbox.app.R
 import com.lumenopen.lumenbox.app.sync.OutboundSyncWorker
 import com.lumenopen.lumenbox.contract.ApiEnvelopeException
+import com.lumenopen.lumenbox.contract.InboxDecisionItem
 import com.lumenopen.lumenbox.contract.OpenEnum
 import com.lumenopen.lumenbox.conversation.AttachmentMediaKind
 import com.lumenopen.lumenbox.conversation.BoardSnapshot
@@ -111,6 +112,7 @@ import com.lumenopen.lumenbox.conversation.ConversationHapticMoment
 import com.lumenopen.lumenbox.conversation.ConversationHapticTriggerDetector
 import com.lumenopen.lumenbox.conversation.ConversationKeywordSearch
 import com.lumenopen.lumenbox.conversation.ConversationNoiseReducer
+import com.lumenopen.lumenbox.conversation.ConversationQuestionInboxLinker
 import com.lumenopen.lumenbox.conversation.ConversationNotFoundException
 import com.lumenopen.lumenbox.conversation.ConversationSummary
 import com.lumenopen.lumenbox.conversation.DeliverableMetadata
@@ -165,6 +167,8 @@ fun ConversationsSection(
     lightManagementCoordinator: LightManagementCoordinator? = null,
     selectedConversationId: String?,
     onSelectConversationId: (String?) -> Unit,
+    pendingQuestions: List<InboxDecisionItem.Question>,
+    onOpenQuestionInbox: (String?) -> Unit,
     onOpenDeliverableId: (String) -> Unit,
     onAccessRemoved: (() -> Unit)? = null,
     onReconnect: () -> Unit,
@@ -394,6 +398,7 @@ fun ConversationsSection(
             conversationId = selectedConversationId,
             summary = summary,
             messages = messages,
+            pendingQuestions = pendingQuestions,
             liveTurn = activeLiveTurn,
             agents = agents,
             templates = templates,
@@ -479,6 +484,7 @@ fun ConversationsSection(
                 }
             },
             onOpenDeliverableId = onOpenDeliverableId,
+            onOpenQuestionInbox = onOpenQuestionInbox,
             modifier = modifier,
         )
     }
@@ -678,6 +684,7 @@ private fun ImmersiveStreamingConversationScreen(
     conversationId: String,
     summary: ConversationSummary?,
     messages: List<CommittedMessage>,
+    pendingQuestions: List<InboxDecisionItem.Question>,
     liveTurn: LiveTurnDraft?,
     agents: List<AgentDesktopSummary>,
     templates: List<StarterTemplateSummary>,
@@ -692,6 +699,7 @@ private fun ImmersiveStreamingConversationScreen(
     onCardAction: (cardId: String, actionId: String) -> Unit,
     onSendPrompt: (text: String, attachments: List<LocalUploadAttachment>) -> Unit,
     onOpenDeliverableId: (String) -> Unit,
+    onOpenQuestionInbox: (String?) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     BackHandler(onBack = onBackToList)
@@ -1099,6 +1107,8 @@ private fun ImmersiveStreamingConversationScreen(
                                         onCardAction(cardId, actionId)
                                     },
                                     onOpenDeliverableId = onOpenDeliverableId,
+                                    pendingQuestions = pendingQuestions,
+                                    onOpenQuestionInbox = onOpenQuestionInbox,
                                     onUndeliveredAction = item.message.clientMessageId?.let { id ->
                                         { retry -> onUndeliveredAction(id, retry) }
                                     },
@@ -1508,11 +1518,19 @@ private fun CommittedMessageBubble(
     onCopyCode: (String) -> Unit,
     onCardAction: (String, String) -> Unit,
     onOpenDeliverableId: (String) -> Unit,
+    pendingQuestions: List<InboxDecisionItem.Question>,
+    onOpenQuestionInbox: (String?) -> Unit,
     onUndeliveredAction: ((Boolean) -> Unit)?,
     isHostReachable: Boolean,
 ) {
     val message = item.message
     val isUser = (message.role as? OpenEnum.Known)?.value == MessageRole.USER
+    val questionText = message.question?.takeIf { it.isNotBlank() }
+    val hasPendingQuestionInConversation = questionText != null &&
+        pendingQuestions.any { it.conversationId == message.conversationId }
+    val questionInboxId = questionText?.let {
+        ConversationQuestionInboxLinker.targetInboxId(message, pendingQuestions)
+    }
     val roleLabel = when (val r = message.role) {
         is OpenEnum.Known -> when (r.value) {
             MessageRole.USER -> "我"
@@ -1568,6 +1586,16 @@ private fun CommittedMessageBubble(
                         highlightQuery = searchHighlightQuery,
                         onCopyCode = onCopyCode,
                     )
+                }
+                if (questionText != null) {
+                    if (questionText.trim() != message.text.trim()) {
+                        Text(questionText, style = MaterialTheme.typography.bodyLarge)
+                    }
+                    if (hasPendingQuestionInConversation) {
+                        OutlinedButton(onClick = { onOpenQuestionInbox(questionInboxId) }) {
+                            Text(if (questionInboxId != null) "回答此问题" else "查看待回答问题")
+                        }
+                    }
                 }
 
                 // Fixed-aspect-ratio attachment cards to prevent layout shift
