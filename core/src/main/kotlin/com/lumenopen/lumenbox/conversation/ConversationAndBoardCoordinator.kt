@@ -410,6 +410,33 @@ class ConversationAndBoardCoordinator(
         return merged
     }
 
+    private suspend fun refreshConversationSummary(conversationId: String): ConversationSummary {
+        val transport = transportProvider() ?: throw IllegalStateException("Conversation transport disconnected")
+        var cursor: String? = null
+        val seenCursors = mutableSetOf<String>()
+        while (true) {
+            val query = buildList {
+                add("limit=100")
+                if (!cursor.isNullOrBlank()) add("cursor=${urlEncode(cursor)}")
+            }.joinToString("&")
+            val page = fetch(transport, "/api/v1/conversations?$query", ConversationPage.serializer())
+                ?: throw ConversationNotFoundException()
+            val conversation = page.items.firstOrNull { it.id == conversationId }
+            if (conversation != null) {
+                val summary = conversation.toDomain()
+                val offline = store.openOfflineStore(connectionId)
+                val merged = (readCachedConversations().filterNot { it.id == conversationId } + summary)
+                    .sortedByDescending { it.updatedAt }
+                offline.putJson(CONVERSATIONS_TABLE, CONVERSATIONS_ROW, ListSerializer(ConversationSummary.serializer()), merged)
+                return summary
+            }
+            val nextCursor = page.nextCursor?.takeIf { it.isNotBlank() } ?: break
+            if (!seenCursors.add(nextCursor)) break
+            cursor = nextCursor
+        }
+        throw ConversationNotFoundException()
+    }
+
     suspend fun refreshConversationMessages(
         conversationId: String,
         limit: Int = 100,
@@ -567,8 +594,8 @@ class ConversationAndBoardCoordinator(
                     val baselineAgentMessageIds = liveTurnAgentMessageBaselines[conversationId].orEmpty()
                     val refreshedMessages = refreshConversationMessages(conversationId, requireConnection = true)
                     if (liveDraft != null && refreshedMessages.any { it.kind == "agent" && it.id !in baselineAgentMessageIds }) {
-                        val conversation = refreshConversations(requireConnection = true).firstOrNull { it.id == conversationId }
-                        if (conversation?.running == false && _liveTurns.value[conversationId] == liveDraft) {
+                        val conversation = refreshConversationSummary(conversationId)
+                        if (!conversation.running && _liveTurns.value[conversationId] == liveDraft) {
                             clearLiveTurn(conversationId)
                         }
                     }

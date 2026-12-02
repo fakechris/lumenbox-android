@@ -1360,16 +1360,24 @@ class ConversationStreamingSyncAndUploadTest {
             store.addConnection(connection("org-draft-reconcile", InstallationConnection.Kind.ORGANISATION, "https://drafts.lumenbox.example"))
             var remoteCompleted = false
             val completedReply = agentMessage("m_completed", "c1", "complete answer", 2)
+            val firstPageConversation = Conversation(id = "c2", agentId = "ag_1", agentName = "Builder", kind = "main", title = "Recent", running = false, canWrite = true)
+            val selectedConversation = Conversation(id = "c1", agentId = "ag_1", agentName = "Builder", kind = "main", title = "Writer", running = false, canWrite = true)
+            val conversationPageRequests = mutableListOf<String>()
             val transport = ApiTransport { req ->
                 when {
                     req.path.startsWith("/api/v1/changes?") -> ok(
                         Changes.serializer(),
                         Changes(items = listOf(change(1, "message", "m_completed", conversationId = "c1")), durableSeq = 1, hasMore = false, reset = false),
                     )
-                    req.path.startsWith("/api/v1/conversations?") -> ok(
-                        ConversationPage.serializer(),
-                        ConversationPage(items = listOf(Conversation(id = "c1", agentId = "ag_1", agentName = "Builder", kind = "main", title = "Writer", running = false, canWrite = true))),
-                    )
+                    req.path.startsWith("/api/v1/conversations?") -> {
+                        conversationPageRequests += req.path
+                        val page = if (req.path.contains("cursor=page-2")) {
+                            ConversationPage(items = listOf(selectedConversation))
+                        } else {
+                            ConversationPage(items = listOf(firstPageConversation), nextCursor = "page-2")
+                        }
+                        ok(ConversationPage.serializer(), page)
+                    }
                     req.path.startsWith("/api/v1/conversations/c1/messages") -> ok(
                         MessagePage.serializer(),
                         MessagePage(items = if (remoteCompleted) listOf(completedReply) else emptyList()),
@@ -1400,7 +1408,7 @@ class ConversationStreamingSyncAndUploadTest {
             remoteCompleted = true
             coordinator.syncDurableChanges()
             assertEquals(listOf("m_completed"), coordinator.readCachedMessages("c1").map { it.id })
-            assertFalse(coordinator.readCachedConversations().single { it.id == "c1" }.running)
+            assertFalse(coordinator.readCachedConversations().any { it.id == "c1" }, "the selected conversation is beyond the cached first page")
 
             val job = launch { coordinator.collectOrganisationConversationStreamWithRecovery("c1") }
             runCurrent()
@@ -1409,12 +1417,87 @@ class ConversationStreamingSyncAndUploadTest {
 
             assertEquals(listOf("m_completed"), coordinator.readCachedMessages("c1").map { it.id })
             assertNull(coordinator.liveTurns.value["c1"], "the committed reply replaces its pre-outage partial draft")
+            assertTrue(conversationPageRequests.any { it.contains("cursor=page-2") }, "recovery searches the next conversation page")
             coordinator.applyConversationStreamFrame(
                 "c1",
                 SseFrame(event = "text", data = """{"kind":"text","text":{"delta":"next turn"}}"""),
             )
             assertEquals("next turn", coordinator.liveTurns.value["c1"]?.responseText)
             job.cancelAndJoin()
+        } finally {
+            tmpDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `missing conversation after paginated recovery is terminal`() = runTest {
+        val tmpDir = Files.createTempDirectory("lumenbox-org-missing-conversation-recovery").toFile()
+        try {
+            val store = InstallationStore(InMemoryKeyStoreVault(), File(tmpDir, "store"))
+            store.addConnection(connection("org-missing-conversation", InstallationConnection.Kind.ORGANISATION, "https://missing.lumenbox.example"))
+            val pageRequests = mutableListOf<String>()
+            val completedReply = agentMessage("m_completed", "c1", "complete answer", 2)
+            val transport = ApiTransport { req ->
+                when {
+                    req.path.startsWith("/api/v1/conversations/c1/messages") -> ok(
+                        MessagePage.serializer(),
+                        MessagePage(items = listOf(completedReply)),
+                    )
+                    req.path.startsWith("/api/v1/conversations?") -> {
+                        pageRequests += req.path
+                        val page = if (req.path.contains("cursor=page-2")) {
+                            ConversationPage(items = emptyList())
+                        } else {
+                            ConversationPage(
+                                items = listOf(Conversation(id = "c2", agentId = "ag_1", agentName = "Builder", kind = "main", title = "Recent", running = false, canWrite = true)),
+                                nextCursor = "page-2",
+                            )
+                        }
+                        ok(ConversationPage.serializer(), page)
+                    }
+                    else -> TransportResponse(404)
+                }
+            }
+            var streamAttempts = 0
+            val connector = LiveSseConnector { _, _, _ ->
+                streamAttempts += 1
+                if (streamAttempts == 1) {
+                    kotlinx.coroutines.flow.flow<SseFrame> { throw IOException("network lost during reply") }
+                } else {
+                    kotlinx.coroutines.flow.flow { awaitCancellation() }
+                }
+            }
+            val coordinator = ConversationAndBoardCoordinator(
+                connectionId = "org-missing-conversation",
+                store = store,
+                transportProvider = { transport },
+                sseConnectorProvider = { connector },
+            )
+            coordinator.applyConversationStreamFrame(
+                "c1",
+                SseFrame(event = "text", data = """{"kind":"text","text":{"delta":"partial reply"}}"""),
+            )
+
+            var collectorError: Throwable? = null
+            val job = launch {
+                try {
+                    coordinator.collectOrganisationConversationStreamWithRecovery("c1")
+                } catch (err: Throwable) {
+                    collectorError = err
+                }
+            }
+            runCurrent()
+            assertEquals(1, streamAttempts)
+            testScheduler.advanceTimeBy(1_000)
+            runCurrent()
+
+            assertTrue(job.isCompleted, "a conversation absent from all pages is terminal")
+            assertTrue(collectorError is ConversationNotFoundException)
+            assertEquals(1, streamAttempts, "missing conversations do not start another stream")
+            assertTrue(pageRequests.any { it.contains("cursor=page-2") }, "recovery checks the last page before deciding it is missing")
+            testScheduler.advanceTimeBy(60_000)
+            runCurrent()
+            assertEquals(1, streamAttempts, "terminal missing status does not retry")
         } finally {
             tmpDir.deleteRecursively()
         }
@@ -1461,16 +1544,24 @@ class ConversationStreamingSyncAndUploadTest {
         try {
             val store = InstallationStore(InMemoryKeyStoreVault(), File(tmpDir, "store"))
             store.addConnection(connection("org-running-draft", InstallationConnection.Kind.ORGANISATION, "https://running.lumenbox.example"))
+            val firstPageConversation = Conversation(id = "c2", agentId = "ag_1", agentName = "Builder", kind = "main", title = "Recent", running = false, canWrite = true)
+            val selectedConversation = Conversation(id = "c1", agentId = "ag_1", agentName = "Builder", kind = "main", title = "Writer", running = true, canWrite = true)
+            val conversationPageRequests = mutableListOf<String>()
             val transport = ApiTransport { req ->
                 when {
                     req.path.startsWith("/api/v1/changes?") -> ok(
                         Changes.serializer(),
                         Changes(items = listOf(change(1, "message", "m_partial", conversationId = "c1")), durableSeq = 1, hasMore = false, reset = false),
                     )
-                    req.path.startsWith("/api/v1/conversations?") -> ok(
-                        ConversationPage.serializer(),
-                        ConversationPage(items = listOf(Conversation(id = "c1", agentId = "ag_1", agentName = "Builder", kind = "main", title = "Writer", running = true, canWrite = true))),
-                    )
+                    req.path.startsWith("/api/v1/conversations?") -> {
+                        conversationPageRequests += req.path
+                        val page = if (req.path.contains("cursor=page-2")) {
+                            ConversationPage(items = listOf(selectedConversation))
+                        } else {
+                            ConversationPage(items = listOf(firstPageConversation), nextCursor = "page-2")
+                        }
+                        ok(ConversationPage.serializer(), page)
+                    }
                     req.path.startsWith("/api/v1/conversations/c1/messages") -> ok(
                         MessagePage.serializer(),
                         MessagePage(items = listOf(agentMessage("m_partial", "c1", "partial response", 2))),
@@ -1506,6 +1597,7 @@ class ConversationStreamingSyncAndUploadTest {
 
             assertEquals("partial response", coordinator.liveTurns.value["c1"]?.responseText)
             assertTrue(coordinator.liveTurns.value["c1"]?.isRunning == true)
+            assertTrue(conversationPageRequests.any { it.contains("cursor=page-2") }, "recovery finds the selected conversation on a later page")
             job.cancelAndJoin()
         } finally {
             tmpDir.deleteRecursively()
