@@ -1,7 +1,8 @@
 package com.lumenopen.lumenbox.app
 
+import androidx.activity.compose.setContent
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -16,24 +17,27 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class CameraOrganisationConfirmationOnDeviceTest {
     @get:Rule
-    val composeRule = createComposeRule()
+    val composeRule = createAndroidComposeRule<MainActivity>()
 
     @Test
     fun discoveryConfirmationContinuesDirectlyAfterItsSingleConfirmation() {
         val serverUrl = "https://org.example.test"
         val legacyOffers = mutableListOf<String>()
         val confirmedOffers = mutableListOf<String>()
-        composeRule.setContent {
-            CameraQrPairingScreen(
-                initialPairingUri = "lumenbox://org#server=https%3A%2F%2Forg.example.test",
-                isBusy = false,
-                externalError = null,
-                onPairRequested = { _, _, _ -> },
-                onOrganisationOffer = { legacyOffers.add(it) },
-                onOrganisationConfirmed = { confirmedOffers.add(it) },
-                onCancel = {},
-            )
+        composeRule.runOnUiThread {
+            composeRule.activity.setContent {
+                CameraQrPairingScreen(
+                    initialPairingUri = "lumenbox://org#server=https%3A%2F%2Forg.example.test",
+                    isBusy = false,
+                    externalError = null,
+                    onPairRequested = { _, _, _ -> },
+                    onOrganisationOffer = { legacyOffers.add(it) },
+                    onOrganisationConfirmed = { confirmedOffers.add(it) },
+                    onCancel = {},
+                )
+            }
         }
+        composeRule.waitForIdle()
 
         composeRule.onNodeWithText(serverUrl).assertIsDisplayed()
         composeRule.onNodeWithTag("organisation-discovery-continue").performClick()
@@ -48,16 +52,18 @@ class CameraOrganisationConfirmationOnDeviceTest {
         val serverUrl = "https://org.example.test"
         val legacyOffers = mutableListOf<String>()
         val confirmedOffers = mutableListOf<String>()
-        composeRule.setContent {
-            CameraQrPairingScreen(
-                initialPairingUri = "lumenbox://pair#server=https%3A%2F%2Forg.example.test&code=PAIR-123",
-                isBusy = false,
-                externalError = null,
-                onPairRequested = { _, _, _ -> },
-                onOrganisationOffer = { legacyOffers.add(it) },
-                onOrganisationConfirmed = { confirmedOffers.add(it) },
-                onCancel = {},
-            )
+        composeRule.runOnUiThread {
+            composeRule.activity.setContent {
+                CameraQrPairingScreen(
+                    initialPairingUri = "lumenbox://pair#server=https%3A%2F%2Forg.example.test&code=PAIR-123",
+                    isBusy = false,
+                    externalError = null,
+                    onPairRequested = { _, _, _ -> },
+                    onOrganisationOffer = { legacyOffers.add(it) },
+                    onOrganisationConfirmed = { confirmedOffers.add(it) },
+                    onCancel = {},
+                )
+            }
         }
         composeRule.waitForIdle()
 
