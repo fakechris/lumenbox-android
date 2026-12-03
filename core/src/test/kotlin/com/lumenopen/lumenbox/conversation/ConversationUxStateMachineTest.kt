@@ -54,16 +54,35 @@ class ConversationUxStateMachineTest {
             createdAt = "2026-11-28T01:00:00Z",
         )
 
-        assertEquals("q-region-a", ConversationQuestionInboxLinker.targetInboxId(message, pending))
+        assertEquals("q-region-a", ConversationQuestionInboxLinker.targetInboxId(message, listOf(message), pending))
         assertEquals(
             "q-repo-a",
-            ConversationQuestionInboxLinker.targetInboxId(message.copy(question = "Which repository?"), pending),
+            ConversationQuestionInboxLinker.targetInboxId(
+                message.copy(question = "Which repository?"),
+                listOf(message.copy(question = "Which repository?")),
+                pending,
+            ),
         )
-        assertNull(ConversationQuestionInboxLinker.targetInboxId(message.copy(conversationId = "conv-c"), pending))
+        assertNull(
+            ConversationQuestionInboxLinker.targetInboxId(
+                message.copy(conversationId = "conv-c"),
+                listOf(message.copy(conversationId = "conv-c")),
+                pending,
+            ),
+        )
         assertNull(
             ConversationQuestionInboxLinker.targetInboxId(
                 message,
+                listOf(message),
                 pending + pendingQuestion("q-region-a-duplicate", "Which region?", "conv-a"),
+            ),
+        )
+        val samePromptAfterAnswer = message.copy(id = "m_question_after", question = "Which region?")
+        assertNull(
+            ConversationQuestionInboxLinker.targetInboxId(
+                message,
+                listOf(message, samePromptAfterAnswer),
+                listOf(pendingQuestion("q-region-after", "Which region?", "conv-a")),
             ),
         )
     }

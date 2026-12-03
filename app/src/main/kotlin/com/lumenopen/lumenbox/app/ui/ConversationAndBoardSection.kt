@@ -1096,6 +1096,7 @@ private fun ImmersiveStreamingConversationScreen(
                             is VirtualizedChatTimelineItem.CommittedTurnItem -> {
                                 CommittedMessageBubble(
                                     item = item,
+                                    conversationMessages = messages,
                                     searchHighlightQuery = searchQuery.trim().takeIf { isSearchOpen && it.isNotEmpty() },
                                     isFocusedSearchMatch = item.message.id == highlightedMessageId,
                                     onCopyCode = { code ->
@@ -1513,6 +1514,7 @@ private fun ExpandableProcessDisclosurePillView(
 @Composable
 private fun CommittedMessageBubble(
     item: VirtualizedChatTimelineItem.CommittedTurnItem,
+    conversationMessages: List<CommittedMessage>,
     searchHighlightQuery: String?,
     isFocusedSearchMatch: Boolean,
     onCopyCode: (String) -> Unit,
@@ -1529,7 +1531,7 @@ private fun CommittedMessageBubble(
     val hasPendingQuestionInConversation = questionText != null &&
         pendingQuestions.any { it.conversationId == message.conversationId }
     val questionInboxId = questionText?.let {
-        ConversationQuestionInboxLinker.targetInboxId(message, pendingQuestions)
+        ConversationQuestionInboxLinker.targetInboxId(message, conversationMessages, pendingQuestions)
     }
     val roleLabel = when (val r = message.role) {
         is OpenEnum.Known -> when (r.value) {

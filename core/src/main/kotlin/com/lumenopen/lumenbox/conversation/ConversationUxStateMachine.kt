@@ -217,9 +217,18 @@ object ConversationNoiseReducer {
 object ConversationQuestionInboxLinker {
     fun targetInboxId(
         message: CommittedMessage,
+        conversationMessages: List<CommittedMessage>,
         pendingQuestions: List<InboxDecisionItem.Question>,
     ): String? {
         val prompt = normalizePrompt(message.question) ?: return null
+        val matchingMessageIds = conversationMessages.asSequence()
+            .filter { it.conversationId == message.conversationId }
+            .filter { normalizePrompt(it.question) == prompt }
+            .map { it.id }
+            .distinct()
+            .toList()
+        if (matchingMessageIds.singleOrNull() != message.id) return null
+
         val matchingIds = pendingQuestions.asSequence()
             .filter { it.conversationId == message.conversationId }
             .filter { normalizePrompt(it.summary) == prompt }
