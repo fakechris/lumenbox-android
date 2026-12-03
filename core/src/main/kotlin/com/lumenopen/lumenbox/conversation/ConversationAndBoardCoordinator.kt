@@ -187,6 +187,7 @@ class ConversationAndBoardCoordinator(
     private val _liveTurns = MutableStateFlow<Map<String, LiveTurnDraft>>(emptyMap())
     val liveTurns: StateFlow<Map<String, LiveTurnDraft>> = _liveTurns.asStateFlow()
     private val liveTurnAgentMessageBaselines = mutableMapOf<String, Set<String>>()
+    private val activeTurnSnapshots = mutableMapOf<String, String?>()
 
     // ---- Local Encrypted Cache Readers ----
 
@@ -501,19 +502,30 @@ class ConversationAndBoardCoordinator(
     suspend fun collectOrganisationGlobalEventsStreamWithRecovery(
         onDurableEvent: (SseFrame) -> Unit = {},
         onDurableCatchUp: () -> Unit = {},
+        onConversationDirectoryChanged: () -> Unit = {},
     ) {
         var retryAttempt = 0
         var catchUpBeforeReconnect = false
+        var directorySnapshot = readCachedConversations()
+        fun notifyDirectoryIfChanged() {
+            val latest = readCachedConversations()
+            if (latest != directorySnapshot) {
+                directorySnapshot = latest
+                onConversationDirectoryChanged()
+            }
+        }
         while (true) {
             var receivedFrame = false
             try {
                 if (catchUpBeforeReconnect) {
                     syncDurableChanges()
+                    notifyDirectoryIfChanged()
                     onDurableCatchUp()
                 }
                 collectGlobalEventsStream { frame ->
                     receivedFrame = true
                     onDurableEvent(frame)
+                    notifyDirectoryIfChanged()
                 }
             } catch (err: CancellationException) {
                 throw err
@@ -563,6 +575,7 @@ class ConversationAndBoardCoordinator(
         onDraftUpdated: (LiveTurnDraft?) -> Unit = {},
     ) {
         val connector = sseConnectorProvider() ?: return
+        activeTurnSnapshots.remove(conversationId)
         try {
             connector.openSseStream(
                 target = StreamTarget.CONVERSATION_STREAM,
@@ -640,18 +653,32 @@ class ConversationAndBoardCoordinator(
         val event = runCatching { decode(ConversationEvent.serializer(), frame.data.toByteArray(StandardCharsets.UTF_8)) }.getOrNull()
             ?: return ConversationStreamEffect.NONE
 
+        event.turnSnapshot?.let { snapshot ->
+            val activeTurnId = snapshot.activeTurnId
+            activeTurnSnapshots[conversationId] = activeTurnId
+            val current = _liveTurns.value[conversationId]
+            if (current != null && current.turnId != activeTurnId) {
+                clearLiveTurn(conversationId)
+            } else if (current != null) {
+                _liveTurns.value = _liveTurns.value + (conversationId to current.copy(isRunning = true))
+            }
+            return ConversationStreamEffect.MESSAGES_CHANGED
+        }
+
         event.text?.let { text ->
-            updateLiveTurn(conversationId) { prev -> prev.copy(responseText = prev.responseText + text.delta, isRunning = true) }
+            if (!isCurrentTurnEvent(conversationId, text.turnId)) return ConversationStreamEffect.NONE
+            updateLiveTurn(conversationId, text.turnId) { prev -> prev.copy(responseText = prev.responseText + text.delta, isRunning = true) }
             return ConversationStreamEffect.NONE
         }
         event.step?.let { step ->
+            if (!isCurrentTurnEvent(conversationId, step.turnId)) return ConversationStreamEffect.NONE
             val status = when (step.state) {
                 "started" -> ToolRunStatus.RUNNING
                 "ended" -> if (step.ok == false) ToolRunStatus.FAILED else ToolRunStatus.COMPLETED
                 else -> return ConversationStreamEffect.NONE
             }
             val entry = ToolTimelineEntry(id = step.phrase, name = step.phrase, status = OpenEnum.Known(status, status.wireName), summary = step.phrase)
-            updateLiveTurn(conversationId) { prev ->
+            updateLiveTurn(conversationId, step.turnId) { prev ->
                 val updated = prev.toolCalls.toMutableList()
                 val index = updated.indexOfFirst { it.id == entry.id }
                 if (index >= 0) updated[index] = entry else updated.add(entry)
@@ -661,14 +688,28 @@ class ConversationAndBoardCoordinator(
         }
         event.turn?.let { turn ->
             when (turn.state) {
-                "started" -> updateLiveTurn(conversationId) { it.copy(isRunning = true) }
+                "started" -> {
+                    if (turn.turnId != null) {
+                        if (conversationId in activeTurnSnapshots && activeTurnSnapshots[conversationId] != turn.turnId) {
+                            clearLiveTurn(conversationId)
+                        }
+                        activeTurnSnapshots[conversationId] = turn.turnId
+                        updateLiveTurn(conversationId, turn.turnId) { it.copy(isRunning = true) }
+                    } else if (conversationId !in activeTurnSnapshots) {
+                        updateLiveTurn(conversationId) { it.copy(isRunning = true) }
+                    }
+                }
                 "ended", "failed" -> {
+                    if (!isCurrentTurnEvent(conversationId, turn.turnId)) return ConversationStreamEffect.NONE
+                    if (turn.turnId != null) activeTurnSnapshots[conversationId] = null
                     _liveTurns.value[conversationId]?.let { current ->
                         _liveTurns.value = _liveTurns.value + (conversationId to current.copy(isRunning = false))
                     }
                     return ConversationStreamEffect.TURN_ENDED
                 }
                 "stopped" -> {
+                    if (!isCurrentTurnEvent(conversationId, turn.turnId)) return ConversationStreamEffect.NONE
+                    if (turn.turnId != null) activeTurnSnapshots[conversationId] = null
                     _liveTurns.value[conversationId]?.let { current ->
                         _liveTurns.value = _liveTurns.value + (conversationId to current.copy(isRunning = false))
                     }
@@ -1114,18 +1155,24 @@ class ConversationAndBoardCoordinator(
 
     private fun updateLiveTurn(
         conversationId: String,
+        turnId: String? = null,
         transform: (LiveTurnDraft) -> LiveTurnDraft,
     ) {
+        val existing = _liveTurns.value[conversationId]
+        if (existing != null && turnId != null && existing.turnId != turnId) clearLiveTurn(conversationId)
         val prev = _liveTurns.value[conversationId] ?: run {
             liveTurnAgentMessageBaselines[conversationId] = readCachedMessages(conversationId)
                 .asSequence()
                 .filter { it.kind == "agent" }
                 .map { it.id }
                 .toSet()
-            LiveTurnDraft(conversationId = conversationId, turnId = "turn_live")
+            LiveTurnDraft(conversationId = conversationId, turnId = turnId ?: "turn_live")
         }
         _liveTurns.value = _liveTurns.value + (conversationId to transform(prev))
     }
+
+    private fun isCurrentTurnEvent(conversationId: String, turnId: String?): Boolean =
+        conversationId !in activeTurnSnapshots || (turnId != null && activeTurnSnapshots[conversationId] == turnId)
 
     private fun clearLiveTurn(conversationId: String) {
         liveTurnAgentMessageBaselines.remove(conversationId)

@@ -148,7 +148,7 @@ class ContractPackageTest {
         val events = entries("event")
         assertEquals(34, responses.size, "a real answer of every JSON operation")
         assertEquals(39, errors.size, "a refusal for every documented code")
-        assertEquals(4, events.size)
+        assertEquals(5, events.size)
         for (entry in responses + errors + events) {
             val path = entry["path"]!!.jsonPrimitive.content
             val schema = entry["schema"]!!.jsonPrimitive.content
@@ -164,7 +164,7 @@ class ContractPackageTest {
     @Test
     fun `every answer as a newer server sends it still decodes`() {
         val compat = entries("forward-compat")
-        assertEquals(39, compat.size)
+        assertEquals(40, compat.size)
         for (entry in compat) {
             val path = entry["path"]!!.jsonPrimitive.content
             val schema = entry["schema"]!!.jsonPrimitive.content
@@ -269,7 +269,7 @@ class ContractPackageTest {
     }
 
     @Test
-    fun `a conversation's live events are the contract's five kinds`() {
+    fun `a conversation stream decodes events and skips unknown kinds`() {
         val text = json.decodeFromString(ConversationEvent.serializer(), read("examples/events/streamConversation.text.json"))
         assertEquals("text", text.kind)
         assertEquals("Done.", text.text?.delta)
