@@ -876,6 +876,7 @@ private fun OrganisationInstallationPane(
     var inboxItems by remember(connectionId) {
         mutableStateOf(inboxCoordinator.readCachedItems())
     }
+    var conversationDirectoryRevision by remember(connectionId) { mutableIntStateOf(0) }
     var devices by remember(connectionId) { mutableStateOf<List<PairedDeviceSummary>>(emptyList()) }
     var syncError by remember(connectionId) { mutableStateOf<String?>(null) }
 
@@ -961,6 +962,7 @@ private fun OrganisationInstallationPane(
             conversationCoordinator.collectOrganisationGlobalEventsStreamWithRecovery(
                 onDurableEvent = { inboxItems = inboxCoordinator.readCachedItems() },
                 onDurableCatchUp = { inboxItems = inboxCoordinator.readCachedItems() },
+                onConversationDirectoryChanged = { conversationDirectoryRevision += 1 },
             )
         }.onFailure { err ->
             if (err is ApiEnvelopeException && err.envelope.isAccessRemoved) {
@@ -1030,6 +1032,7 @@ private fun OrganisationInstallationPane(
                             coordinator = conversationCoordinator,
                             lightManagementCoordinator = lightManagementCoordinator,
                             enableOrganisationStreamRecovery = true,
+                            directoryRefreshRevision = conversationDirectoryRevision,
                             selectedConversationId = selectedConversationId,
                             onSelectConversationId = { selectedConversationId = it },
                             pendingQuestions = inboxItems.filterIsInstance<InboxDecisionItem.Question>(),

@@ -200,6 +200,7 @@ fun ConversationsSection(
     onReconnect: () -> Unit,
     modifier: Modifier = Modifier,
     enableOrganisationStreamRecovery: Boolean = false,
+    directoryRefreshRevision: Int? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -240,6 +241,12 @@ fun ConversationsSection(
     }
     var undeliveredConversations by remember(connectionId) {
         mutableStateOf(lightManagementCoordinator?.undeliveredConversations().orEmpty())
+    }
+
+    LaunchedEffect(connectionId, directoryRefreshRevision) {
+        if (directoryRefreshRevision != null) {
+            conversations = coordinator.readCachedConversations()
+        }
     }
 
     LaunchedEffect(connectionId, isOnline, directoryAttempt) {

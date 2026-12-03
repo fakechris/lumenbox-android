@@ -1105,6 +1105,76 @@ class ConversationStreamingSyncAndUploadTest {
     }
 
     @Test
+    fun `organisation durable changes invalidate the cached directory only when it changes`() = runTest {
+        val tmpDir = Files.createTempDirectory("lumenbox-org-directory-recovery").toFile()
+        try {
+            val store = InstallationStore(InMemoryKeyStoreVault(), File(tmpDir, "store"))
+            store.addConnection(connection("org-directory-recovery", InstallationConnection.Kind.ORGANISATION, "https://directory.lumenbox.example"))
+            val first = Conversation(id = "c1", agentId = "ag_1", agentName = "Builder", kind = "main", title = "First", running = false, canWrite = true)
+            val second = Conversation(id = "c2", agentId = "ag_1", agentName = "Builder", kind = "chat", title = "Second", running = false, canWrite = true)
+            val listed = mutableListOf<Conversation>()
+            val eventSecond = json.encodeToString(ChangeRecord.serializer(), change(2, "conversation", "c2"))
+            var changeRequests = 0
+            var streamAttempts = 0
+            val transport = ApiTransport { req ->
+                when {
+                    req.path.startsWith("/api/v1/changes?since=") -> {
+                        changeRequests += 1
+                        if (changeRequests == 1) {
+                            listed += first
+                            ok(Changes.serializer(), Changes(items = listOf(change(1, "conversation", "c1")), durableSeq = 1, hasMore = false, reset = false))
+                        } else {
+                            ok(Changes.serializer(), Changes(items = emptyList(), durableSeq = 1, hasMore = false, reset = false))
+                        }
+                    }
+                    req.path.startsWith("/api/v1/conversations?") -> ok(ConversationPage.serializer(), ConversationPage(items = listed.toList()))
+                    req.path.startsWith("/api/v1/conversations/c1/messages") || req.path.startsWith("/api/v1/conversations/c2/messages") ->
+                        ok(MessagePage.serializer(), MessagePage(items = emptyList()))
+                    else -> TransportResponse(404)
+                }
+            }
+            val connector = LiveSseConnector { _, _, _ ->
+                streamAttempts += 1
+                when (streamAttempts) {
+                    1 -> kotlinx.coroutines.flow.flow {
+                        emit(SseFrame(id = "0", event = "ready", data = ""))
+                        throw IOException("stream disconnected")
+                    }
+                    else -> kotlinx.coroutines.flow.flow {
+                        listed += second
+                        emit(SseFrame(id = "2", event = "change", data = eventSecond))
+                        awaitCancellation()
+                    }
+                }
+            }
+            val coordinator = ConversationAndBoardCoordinator(
+                connectionId = "org-directory-recovery",
+                store = store,
+                transportProvider = { transport },
+                sseConnectorProvider = { connector },
+            )
+            val invalidatedDirectories = mutableListOf<List<String>>()
+            val job = launch {
+                coordinator.collectOrganisationGlobalEventsStreamWithRecovery(
+                    onConversationDirectoryChanged = {
+                        invalidatedDirectories += coordinator.readCachedConversations().map { it.id }
+                    },
+                )
+            }
+
+            runCurrent()
+            assertTrue(invalidatedDirectories.isEmpty(), "a ready event without a directory change does not invalidate the list")
+            testScheduler.advanceTimeBy(1_000)
+            runCurrent()
+            assertEquals(listOf(listOf("c1"), listOf("c1", "c2")), invalidatedDirectories)
+
+            job.cancelAndJoin()
+        } finally {
+            tmpDir.deleteRecursively()
+        }
+    }
+
+    @Test
     fun `organisation conversation reconnect catches up once and isolates a switched installation`() = runTest {
         val tmpDir = Files.createTempDirectory("lumenbox-org-conversation-recovery").toFile()
         try {
@@ -1633,7 +1703,10 @@ class ConversationStreamingSyncAndUploadTest {
                 if (streamAttempts == 1) {
                     kotlinx.coroutines.flow.flow<SseFrame> { throw IOException("network lost during active reply") }
                 } else {
-                    kotlinx.coroutines.flow.flow { awaitCancellation() }
+                    kotlinx.coroutines.flow.flow {
+                        emit(SseFrame(event = "message", data = """{"kind":"turn_snapshot","turnSnapshot":{"activeTurnId":"turn-running"}}"""))
+                        awaitCancellation()
+                    }
                 }
             }
             val coordinator = ConversationAndBoardCoordinator(
@@ -1644,7 +1717,11 @@ class ConversationStreamingSyncAndUploadTest {
             )
             coordinator.applyConversationStreamFrame(
                 "c1",
-                SseFrame(event = "text", data = """{"kind":"text","text":{"delta":"partial response"}}"""),
+                SseFrame(event = "message", data = """{"kind":"turn_snapshot","turnSnapshot":{"activeTurnId":"turn-running"}}"""),
+            )
+            coordinator.applyConversationStreamFrame(
+                "c1",
+                SseFrame(event = "text", data = """{"kind":"text","text":{"delta":"partial response","turnId":"turn-running"}}"""),
             )
             coordinator.syncDurableChanges()
 
@@ -1654,8 +1731,168 @@ class ConversationStreamingSyncAndUploadTest {
             runCurrent()
 
             assertEquals("partial response", coordinator.liveTurns.value["c1"]?.responseText)
+            assertEquals("turn-running", coordinator.liveTurns.value["c1"]?.turnId)
             assertTrue(coordinator.liveTurns.value["c1"]?.isRunning == true)
             assertTrue(conversationPageRequests.any { it.contains("cursor=page-2") }, "recovery finds the selected conversation on a later page")
+            job.cancelAndJoin()
+        } finally {
+            tmpDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `turn snapshots preserve matching partials and fence stale buffered events`() = runTest {
+        val tmpDir = Files.createTempDirectory("lumenbox-turn-snapshot").toFile()
+        try {
+            val store = InstallationStore(InMemoryKeyStoreVault(), File(tmpDir, "store"))
+            store.addConnection(connection("org-turn-snapshot", InstallationConnection.Kind.ORGANISATION, "https://turns.lumenbox.example"))
+            var reconnectWithLegacyText = false
+            val coordinator = ConversationAndBoardCoordinator(
+                connectionId = "org-turn-snapshot",
+                store = store,
+                transportProvider = { ApiTransport { TransportResponse(404) } },
+                sseConnectorProvider = {
+                    LiveSseConnector { _, _, _ ->
+                        kotlinx.coroutines.flow.flow {
+                            if (reconnectWithLegacyText) {
+                                emit(SseFrame(event = "text", data = """{"kind":"text","text":{"delta":"legacy"}}"""))
+                            } else {
+                                awaitCancellation()
+                            }
+                        }
+                    }
+                },
+            )
+            fun apply(data: String) = coordinator.applyConversationStreamFrame("c1", SseFrame(event = "message", data = data))
+
+            apply("""{"kind":"turn_snapshot","turnSnapshot":{"activeTurnId":"turn-one"}}""")
+            apply("""{"kind":"text","text":{"delta":"partial","turnId":"turn-one"}}""")
+            assertEquals("turn-one", coordinator.liveTurns.value["c1"]?.turnId)
+            apply("""{"kind":"text","text":{"delta":" +legacy"}}""")
+            apply("""{"kind":"step","step":{"phrase":"searching","state":"started"}}""")
+            assertEquals("partial +legacy", coordinator.liveTurns.value["c1"]?.responseText, "an untagged text event continues the snapshot's active turn")
+            assertEquals(1, coordinator.liveTurns.value["c1"]?.toolCalls?.size, "an untagged step event continues the snapshot's active turn")
+            apply("""{"kind":"message","message":{"id":"m_intermediate"}}""")
+            apply("""{"kind":"turn_snapshot","turnSnapshot":{"activeTurnId":"turn-one"}}""")
+            assertEquals("partial +legacy", coordinator.liveTurns.value["c1"]?.responseText, "a reconnect to the same turn keeps its partial through durable messages")
+
+            apply("""{"kind":"turn_snapshot","turnSnapshot":{"activeTurnId":"turn-two"}}""")
+            assertNull(coordinator.liveTurns.value["c1"], "a new active turn replaces the old partial")
+            apply("""{"kind":"turn","turn":{"state":"started"}}""")
+            apply("""{"kind":"text","text":{"delta":"stale","turnId":"turn-one"}}""")
+            assertEquals("turn-two", coordinator.liveTurns.value["c1"]?.turnId, "an untagged start retains the snapshot's known identity")
+            assertEquals("", coordinator.liveTurns.value["c1"]?.responseText, "a stale older turn cannot claim the current draft")
+            apply("""{"kind":"text","text":{"delta":"new","turnId":"turn-two"}}""")
+            assertEquals("new", coordinator.liveTurns.value["c1"]?.responseText)
+            apply("""{"kind":"turn_snapshot","turnSnapshot":{}}""")
+            assertNull(coordinator.liveTurns.value["c1"], "an authoritative idle snapshot clears the known old draft")
+            apply("""{"kind":"text","text":{"delta":"late","turnId":"turn-two"}}""")
+            assertNull(coordinator.liveTurns.value["c1"], "an old event after the idle snapshot stays fenced")
+            apply("""{"kind":"text","text":{"delta":"late untagged"}}""")
+            assertNull(coordinator.liveTurns.value["c1"], "untagged text cannot recreate an old turn after an idle snapshot")
+
+            apply("""{"kind":"turn","turn":{"state":"started"}}""")
+            apply("""{"kind":"text","text":{"delta":"new partial"}}""")
+            assertEquals("new partial", coordinator.liveTurns.value["c1"]?.responseText)
+            apply("""{"kind":"text","text":{"delta":" +tagged","turnId":"turn-four"}}""")
+            assertEquals("new partial +tagged", coordinator.liveTurns.value["c1"]?.responseText, "the first tagged event binds without losing untagged partial text")
+            assertEquals("turn-four", coordinator.liveTurns.value["c1"]?.turnId)
+            apply("""{"kind":"turn","turn":{"state":"ended","turnId":"turn-four"}}""")
+            assertEquals(false, coordinator.liveTurns.value["c1"]?.isRunning)
+
+            apply("""{"kind":"turn_snapshot","turnSnapshot":{"activeTurnId":"turn-untagged"}}""")
+            apply("""{"kind":"text","text":{"delta":"old partial"}}""")
+            apply("""{"kind":"turn","turn":{"state":"ended"}}""")
+            apply("""{"kind":"turn","turn":{"state":"started"}}""")
+            apply("""{"kind":"text","text":{"delta":"new partial"}}""")
+            assertEquals("new partial", coordinator.liveTurns.value["c1"]?.responseText, "a later untagged turn does not append to the completed draft")
+
+            apply("""{"kind":"turn_snapshot","turnSnapshot":{"activeTurnId":"turn-three"}}""")
+            apply("""{"kind":"text","text":{"delta":"partial"}}""")
+            val reconnect = launch { coordinator.collectConversationStream("c1") }
+            runCurrent()
+            assertEquals("partial", coordinator.liveTurns.value["c1"]?.responseText, "reconnecting without a snapshot preserves the current draft")
+            reconnect.cancelAndJoin()
+            reconnectWithLegacyText = true
+            coordinator.collectConversationStream("c1")
+            assertEquals("partiallegacy", coordinator.liveTurns.value["c1"]?.responseText, "an old server without snapshot or turn IDs remains compatible after a newer connection")
+            assertEquals("turn-three", coordinator.liveTurns.value["c1"]?.turnId)
+
+            coordinator.applyConversationStreamFrame(
+                "c_legacy",
+                SseFrame(event = "message", data = """{"kind":"turn","turn":{"state":"started"}}"""),
+            )
+            coordinator.applyConversationStreamFrame(
+                "c_legacy",
+                SseFrame(event = "message", data = """{"kind":"text","text":{"delta":"legacy"}}"""),
+            )
+            assertEquals("legacy", coordinator.liveTurns.value["c_legacy"]?.responseText, "an older server without snapshots keeps the draft path compatible")
+            assertEquals("turn_live", coordinator.liveTurns.value["c_legacy"]?.turnId)
+            coordinator.applyConversationStreamFrame(
+                "c_legacy",
+                SseFrame(event = "message", data = """{"kind":"turn","turn":{"state":"ended"}}"""),
+            )
+            assertEquals(false, coordinator.liveTurns.value["c_legacy"]?.isRunning, "an old untagged terminal event closes its stream")
+        } finally {
+            tmpDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `idle snapshot refreshes a reply committed after reconnect catch up`() = runTest {
+        val tmpDir = Files.createTempDirectory("lumenbox-idle-snapshot-catch-up").toFile()
+        try {
+            val store = InstallationStore(InMemoryKeyStoreVault(), File(tmpDir, "store"))
+            store.addConnection(connection("org-idle-snapshot-catch-up", InstallationConnection.Kind.ORGANISATION, "https://snapshot-catch-up.lumenbox.example"))
+            val completedReply = agentMessage("m_completed", "c1", "complete answer", 2)
+            var completedAvailable = false
+            var messageRequests = 0
+            val transport = ApiTransport { req ->
+                when {
+                    req.path.startsWith("/api/v1/conversations/c1/messages") -> {
+                        messageRequests += 1
+                        ok(MessagePage.serializer(), MessagePage(items = if (completedAvailable) listOf(completedReply) else emptyList()))
+                    }
+                    req.path.startsWith("/api/v1/conversations?") -> ok(ConversationPage.serializer(), ConversationPage(items = emptyList()))
+                    else -> TransportResponse(404)
+                }
+            }
+            var streamAttempts = 0
+            var messageRequestsAtSnapshot = 0
+            val connector = LiveSseConnector { _, _, _ ->
+                streamAttempts += 1
+                if (streamAttempts == 1) {
+                    kotlinx.coroutines.flow.flow<SseFrame> { throw IOException("network lost during reply") }
+                } else {
+                    kotlinx.coroutines.flow.flow {
+                        messageRequestsAtSnapshot = messageRequests
+                        completedAvailable = true
+                        emit(SseFrame(event = "turn_snapshot", data = """{"kind":"turn_snapshot","turnSnapshot":{}}"""))
+                        awaitCancellation()
+                    }
+                }
+            }
+            val coordinator = ConversationAndBoardCoordinator(
+                connectionId = "org-idle-snapshot-catch-up",
+                store = store,
+                transportProvider = { transport },
+                sseConnectorProvider = { connector },
+            )
+            coordinator.applyConversationStreamFrame(
+                "c1",
+                SseFrame(event = "text", data = """{"kind":"text","text":{"delta":"partial reply"}}"""),
+            )
+
+            val job = launch { coordinator.collectOrganisationConversationStreamWithRecovery("c1") }
+            runCurrent()
+            testScheduler.advanceTimeBy(1_000)
+            runCurrent()
+
+            assertEquals(2, streamAttempts)
+            assertEquals(1, messageRequestsAtSnapshot, "the pre-connect catch-up did not yet see the completion")
+            assertEquals(listOf("m_completed"), coordinator.readCachedMessages("c1").map { it.id }, "the idle snapshot triggers a durable message refresh")
+            assertTrue(messageRequests > messageRequestsAtSnapshot)
+            assertNull(coordinator.liveTurns.value["c1"], "the idle snapshot clears the stale partial after refreshing the reply")
             job.cancelAndJoin()
         } finally {
             tmpDir.deleteRecursively()
