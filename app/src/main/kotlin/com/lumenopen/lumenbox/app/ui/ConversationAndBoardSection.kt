@@ -730,8 +730,17 @@ private fun ImmersiveStreamingConversationScreen(
     var searchQuery by rememberSaveable(conversationId) { mutableStateOf("") }
     var activeMatchCursor by rememberSaveable(conversationId) { mutableIntStateOf(0) }
 
-    val searchMatches = remember(messages, searchQuery) {
-        ConversationKeywordSearch.search(messages, searchQuery)
+    // Virtualized timeline projection
+    val timelineItems = remember(messages, liveTurn, isHostReachable) {
+        ConversationNoiseReducer.projectTimeline(
+            messages = messages,
+            liveTurn = liveTurn,
+            isHostReachable = isHostReachable,
+        )
+    }
+
+    val searchMatches = remember(timelineItems, searchQuery) {
+        ConversationKeywordSearch.search(timelineItems, searchQuery)
     }
     val matchCursor = ConversationKeywordSearch.clampCursor(activeMatchCursor, searchMatches.size)
     LaunchedEffect(searchMatches.size, matchCursor) {
@@ -785,15 +794,6 @@ private fun ImmersiveStreamingConversationScreen(
         if (ConversationHapticMoment.FIRST_STREAMING_TOKEN in moments) {
             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         }
-    }
-
-    // Virtualized timeline projection
-    val timelineItems = remember(messages, liveTurn, isHostReachable) {
-        ConversationNoiseReducer.projectTimeline(
-            messages = messages,
-            liveTurn = liveTurn,
-            isHostReachable = isHostReachable,
-        )
     }
 
     // Smart auto-follow scroll anchor state machine

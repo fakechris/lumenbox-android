@@ -397,14 +397,15 @@ object ConversationKeywordSearch {
     fun clampCursor(cursor: Int, matchCount: Int): Int = cursor.coerceIn(0, (matchCount - 1).coerceAtLeast(0))
 
     fun search(
-        messages: List<CommittedMessage>,
+        timelineItems: List<VirtualizedChatTimelineItem>,
         query: String,
     ): List<ConversationSearchMatch> {
         val needle = query.trim()
         if (needle.isEmpty()) return emptyList()
 
         val results = mutableListOf<ConversationSearchMatch>()
-        messages.forEachIndexed { index, msg ->
+        timelineItems.forEachIndexed { index, item ->
+            val msg = (item as? VirtualizedChatTimelineItem.CommittedTurnItem)?.message ?: return@forEachIndexed
             val searchable = buildString {
                 append(msg.text)
                 for (tc in msg.toolCalls) {

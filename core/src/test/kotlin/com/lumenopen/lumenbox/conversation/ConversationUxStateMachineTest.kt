@@ -297,6 +297,13 @@ class ConversationUxStateMachineTest {
                 createdAt = "2026-11-28T01:00:00Z",
             ),
             CommittedMessage(
+                id = "m_empty",
+                conversationId = "c1",
+                role = OpenEnum.Known(MessageRole.ASSISTANT, "assistant"),
+                text = "",
+                createdAt = "2026-11-28T01:00:01Z",
+            ),
+            CommittedMessage(
                 id = "m2",
                 conversationId = "c1",
                 role = OpenEnum.Known(MessageRole.ASSISTANT, "assistant"),
@@ -307,11 +314,17 @@ class ConversationUxStateMachineTest {
                 ),
             ),
         )
-        val matches = ConversationKeywordSearch.search(messages, "noise_ik")
+        val timeline = ConversationNoiseReducer.projectTimeline(messages, liveTurn = null, isHostReachable = true)
+        val matches = ConversationKeywordSearch.search(timeline, "noise_ik")
         assertEquals(2, matches.size)
         assertEquals("m1", matches[0].messageId)
         assertEquals("m2", matches[1].messageId)
-        val remaining = ConversationKeywordSearch.search(messages.take(1), "noise_ik")
+        assertEquals(1, matches[1].timelineIndex)
+        assertEquals(
+            "m2",
+            (timeline[matches[1].timelineIndex] as VirtualizedChatTimelineItem.CommittedTurnItem).message.id,
+        )
+        val remaining = ConversationKeywordSearch.search(timeline.take(1), "noise_ik")
         assertEquals("m1", remaining[ConversationKeywordSearch.clampCursor(1, remaining.size)].messageId)
         assertEquals(0, ConversationKeywordSearch.clampCursor(1, 0))
 
