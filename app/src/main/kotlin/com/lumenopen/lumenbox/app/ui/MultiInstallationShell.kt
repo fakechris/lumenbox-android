@@ -868,7 +868,7 @@ private fun OrganisationInstallationPane(
 
     var activeDest by rememberSaveable(connectionId) { mutableStateOf(WorkspacePrimaryDestination.CONVERSATIONS) }
     val destinationStateHolder = rememberSaveableStateHolder()
-    val composerAttachmentDrafts = remember(connectionId) { ConversationComposerAttachmentDrafts() }
+    val composerAttachmentDrafts = remember(connectionId) { ConversationComposerAttachmentDrafts(connectionId) }
     var runtimeSubMode by rememberSaveable(connectionId) { mutableStateOf(RuntimeSubMode.DESKTOP) }
     var highlightedInboxId by remember(connectionId) { mutableStateOf<String?>(null) }
     var selectedConversationId by rememberSaveable(connectionId) { mutableStateOf<String?>(null) }
@@ -1021,7 +1021,9 @@ private fun OrganisationInstallationPane(
         ) {
             when (activeDest) {
                 WorkspacePrimaryDestination.CONVERSATIONS -> {
-                    destinationStateHolder.SaveableStateProvider("conversations-$connectionId") {
+                    destinationStateHolder.SaveableStateProvider(
+                        conversationComposerSaveableStateKey(connectionId, selectedConversationId),
+                    ) {
                         ConversationsSection(
                             connectionId = connectionId,
                             isOnline = isHostReachable,
@@ -1269,7 +1271,7 @@ private fun PersonalMacInstallationPane(
     }
     var activeDest by rememberSaveable(installationId) { mutableStateOf(WorkspacePrimaryDestination.CONVERSATIONS) }
     val destinationStateHolder = rememberSaveableStateHolder()
-    val composerAttachmentDrafts = remember(installationId) { ConversationComposerAttachmentDrafts() }
+    val composerAttachmentDrafts = remember(installationId) { ConversationComposerAttachmentDrafts(installationId) }
     var runtimeSubMode by rememberSaveable(installationId) { mutableStateOf(RuntimeSubMode.DESKTOP) }
     var highlightedInboxId by remember(installationId) { mutableStateOf<String?>(null) }
     var selectedConversationId by rememberSaveable(installationId) { mutableStateOf<String?>(null) }
@@ -1422,7 +1424,9 @@ private fun PersonalMacInstallationPane(
         ) {
             when (activeDest) {
                 WorkspacePrimaryDestination.CONVERSATIONS -> {
-                    destinationStateHolder.SaveableStateProvider("conversations-$installationId") {
+                    destinationStateHolder.SaveableStateProvider(
+                        conversationComposerSaveableStateKey(installationId, selectedConversationId),
+                    ) {
                         ConversationsSection(
                             connectionId = installationId,
                             isOnline = isOnline,

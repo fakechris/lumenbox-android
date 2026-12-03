@@ -21,7 +21,10 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.lumenopen.lumenbox.app.ui.ConversationComposerAttachmentDrafts
+import com.lumenopen.lumenbox.app.ui.conversationComposerSaveableStateKey
 import com.lumenopen.lumenbox.conversation.LocalUploadAttachment
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -33,7 +36,7 @@ class ConversationComposerDraftOnDeviceTest {
 
     @Test
     fun questionShortcutRetainsDraftAndAttachmentsWithoutCrossConversationLeak() {
-        val attachmentDrafts = ConversationComposerAttachmentDrafts()
+        val attachmentDrafts = ConversationComposerAttachmentDrafts("installation-a")
         val showingMessages = mutableStateOf(true)
         val conversationId = mutableStateOf("conversation-a")
         val attachments = mapOf(
@@ -45,8 +48,10 @@ class ConversationComposerDraftOnDeviceTest {
             composeRule.activity.setContent {
                 val stateHolder = rememberSaveableStateHolder()
                 if (showingMessages.value) {
-                    stateHolder.SaveableStateProvider("conversations") {
-                        val currentConversationId = conversationId.value
+                    val currentConversationId = conversationId.value
+                    stateHolder.SaveableStateProvider(
+                        conversationComposerSaveableStateKey("installation-a", currentConversationId),
+                    ) {
                         var draft by rememberSaveable(currentConversationId) { mutableStateOf("") }
                         var stagedAttachments by remember(currentConversationId) {
                             attachmentDrafts.forConversation(currentConversationId)
@@ -85,5 +90,92 @@ class ConversationComposerDraftOnDeviceTest {
         composeRule.onNodeWithText("Switch conversation").performClick()
         composeRule.onNodeWithTag("composer-draft").assertTextEquals("")
         composeRule.onNodeWithTag("staged-attachments").assertTextEquals("")
+    }
+
+    @Test
+    fun deliverableReentryDoesNotRestoreAnotherConversationDraft() {
+        val attachmentDrafts = ConversationComposerAttachmentDrafts("installation-a")
+        val activeDestination = mutableStateOf("messages")
+        val selectedConversationId = mutableStateOf<String?>("conversation-a")
+        val attachments = mapOf(
+            "conversation-a" to LocalUploadAttachment("a", "a.txt", "text/plain", bytes = byteArrayOf(1)),
+            "conversation-b" to LocalUploadAttachment("b", "b.txt", "text/plain", bytes = byteArrayOf(2)),
+        )
+
+        composeRule.runOnUiThread {
+            composeRule.activity.setContent {
+                val stateHolder = rememberSaveableStateHolder()
+                if (activeDestination.value == "messages") {
+                    val currentConversationId = selectedConversationId.value
+                    stateHolder.SaveableStateProvider(
+                        conversationComposerSaveableStateKey("installation-a", currentConversationId),
+                    ) {
+                        if (currentConversationId == null) {
+                            Button(onClick = { selectedConversationId.value = "conversation-b" }) {
+                                Text("Open conversation B")
+                            }
+                        } else {
+                            var draft by rememberSaveable(currentConversationId) { mutableStateOf("") }
+                            var stagedAttachments by remember(currentConversationId) {
+                                attachmentDrafts.forConversation(currentConversationId)
+                            }
+                            Column {
+                                OutlinedTextField(
+                                    value = draft,
+                                    onValueChange = { draft = it },
+                                    modifier = Modifier.testTag("composer-draft"),
+                                )
+                                Text(
+                                    stagedAttachments.joinToString { it.fileName },
+                                    modifier = Modifier.testTag("staged-attachments"),
+                                )
+                                Button(onClick = {
+                                    stagedAttachments = listOfNotNull(attachments[currentConversationId])
+                                }) {
+                                    Text("Stage attachment")
+                                }
+                                Button(onClick = {
+                                    selectedConversationId.value = null
+                                    activeDestination.value = "deliverable"
+                                }) {
+                                    Text("Open deliverable")
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    Button(onClick = { activeDestination.value = "messages" }) { Text("Messages") }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("composer-draft").performTextInput("Draft A")
+        composeRule.onNodeWithText("Stage attachment").performClick()
+        composeRule.onNodeWithText("Open deliverable").performClick()
+        composeRule.onNodeWithText("Messages").performClick()
+        composeRule.onNodeWithText("Open conversation B").performClick()
+
+        composeRule.onNodeWithTag("composer-draft").assertTextEquals("")
+        composeRule.onNodeWithTag("staged-attachments").assertTextEquals("")
+    }
+
+    @Test
+    fun composerStateIsScopedByInstallationAndConversation() {
+        val firstInstallationDrafts = ConversationComposerAttachmentDrafts("installation-a")
+        val secondInstallationDrafts = ConversationComposerAttachmentDrafts("installation-b")
+        firstInstallationDrafts.forConversation("conversation-a").value = listOf(
+            LocalUploadAttachment("a", "a.txt", "text/plain", bytes = byteArrayOf(1)),
+        )
+
+        assertTrue(secondInstallationDrafts.forConversation("conversation-a").value.isEmpty())
+        assertNotEquals(
+            conversationComposerSaveableStateKey("installation-a", "conversation-a"),
+            conversationComposerSaveableStateKey("installation-b", "conversation-a"),
+        )
+        assertNotEquals(
+            conversationComposerSaveableStateKey("installation-a", "conversation-a"),
+            conversationComposerSaveableStateKey("installation-a", "conversation-b"),
+        )
     }
 }

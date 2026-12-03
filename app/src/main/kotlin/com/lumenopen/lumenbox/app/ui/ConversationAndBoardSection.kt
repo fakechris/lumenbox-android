@@ -148,12 +148,29 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
 
-class ConversationComposerAttachmentDrafts {
-    private val attachmentsByConversation = mutableMapOf<String, MutableState<List<LocalUploadAttachment>>>()
+class ConversationComposerAttachmentDrafts(private val installationId: String) {
+    private val attachmentsByConversation =
+        mutableMapOf<Pair<String, String>, MutableState<List<LocalUploadAttachment>>>()
 
     fun forConversation(conversationId: String): MutableState<List<LocalUploadAttachment>> =
-        attachmentsByConversation.getOrPut(conversationId) { mutableStateOf(emptyList()) }
+        attachmentsByConversation.getOrPut(installationId to conversationId) { mutableStateOf(emptyList()) }
 }
+
+internal fun conversationComposerSaveableStateKey(installationId: String, conversationId: String?): String =
+    buildString {
+        append("conversation-composer:")
+        append(installationId.length)
+        append(':')
+        append(installationId)
+        append(':')
+        if (conversationId == null) {
+            append(-1)
+        } else {
+            append(conversationId.length)
+            append(':')
+            append(conversationId)
+        }
+    }
 
 /**
  * Virtualized conversation directory (`LazyColumn`) + dedicated full-screen immersive conversation
