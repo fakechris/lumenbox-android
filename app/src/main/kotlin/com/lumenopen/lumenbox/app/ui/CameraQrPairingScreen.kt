@@ -38,6 +38,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -67,6 +68,7 @@ fun CameraQrPairingScreen(
     externalError: String?,
     onPairRequested: (qrUri: String, macDisplayName: String, deviceName: String) -> Unit,
     onOrganisationOffer: (String) -> Unit,
+    onOrganisationConfirmed: (String) -> Unit,
     onCancel: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -326,7 +328,7 @@ fun CameraQrPairingScreen(
                 organisationDiscoveryConfirmationGate.continueToSignIn(confirmedServerUrl)?.let { confirmed ->
                     organisationDiscoveryServerUrl = null
                     scanGate.release()
-                    onOrganisationOffer(confirmed)
+                    onOrganisationConfirmed(confirmed)
                 }
             },
         )
@@ -533,7 +535,10 @@ private fun OrganisationDiscoveryConfirmationContent(
     Text(stringResource(R.string.organisation_discovery_confirm_title), style = MaterialTheme.typography.titleMedium)
     Text(stringResource(messageResourceId), style = MaterialTheme.typography.bodyMedium)
     Text(serverUrl, style = MaterialTheme.typography.bodyLarge)
-    Button(onClick = onContinue, modifier = Modifier.fillMaxWidth()) {
+    Button(
+        onClick = onContinue,
+        modifier = Modifier.fillMaxWidth().testTag("organisation-discovery-continue"),
+    ) {
         Text(stringResource(R.string.organisation_discovery_continue))
     }
     onScanAgain?.let { scanAgain ->

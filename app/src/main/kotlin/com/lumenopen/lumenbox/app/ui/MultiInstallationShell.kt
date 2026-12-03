@@ -432,6 +432,7 @@ fun MultiInstallationShell(
                                 R.string.organisation_pair_server_confirm_message,
                             )
                         },
+                        onOrganisationConfirmed = openOrganisationOffer,
                     )
                 }
 
