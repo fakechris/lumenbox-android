@@ -160,9 +160,19 @@ class PersonalPairingAndShellTest {
             assertTrue(rejected is QrScanOutcome.RejectedOffer, discoveryUri)
             assertEquals("invalid_organisation_discovery", (rejected as QrScanOutcome.RejectedOffer).code, discoveryUri)
         }
-        assertTrue(PairingQrDecoder.evaluateDecodedText(
-             "lumenbox://pair#server=https%3A%2F%2Forg.example%3Fx%3Dunsafe&code=fixture-code",
-        ) is QrScanOutcome.RejectedOffer)
+        for (legacyOrganisationUri in listOf(
+            "lumenbox://pair#server=http%3A%2F%2Forg.example&code=fixture-code",
+            "lumenbox://pair#server=https%3A%2F%2Fuser%3Asecret%40org.example&code=fixture-code",
+            "lumenbox://pair#server=https%3A%2F%2Forg.example%2Fpath&code=fixture-code",
+            "lumenbox://pair#server=https%3A%2F%2Forg.example%3Fx%3Dunsafe&code=fixture-code",
+            "lumenbox://pair#server=https%3A%2F%2Forg.example&code=",
+            "lumenbox://pair#server=https%3A%2F%2Forg.example&code=fixture-code&hostPub=personal",
+            "lumenbox://pair?code=fixture-code#server=https%3A%2F%2Forg.example&code=fixture-code",
+        )) {
+            val rejected = PairingQrDecoder.evaluateDecodedText(legacyOrganisationUri)
+            assertTrue(rejected is QrScanOutcome.RejectedOffer, legacyOrganisationUri)
+            assertTrue((rejected as QrScanOutcome.RejectedOffer).code.startsWith("invalid_organisation_"), legacyOrganisationUri)
+        }
 
         // Same QR scanned after expiration is rejected with expired_pairing_offer
         val expired = PairingQrDecoder.decodeYPlane(
@@ -227,6 +237,33 @@ class PersonalPairingAndShellTest {
         assertFalse(scanGate.accept(serverUrl, fromCamera = true))
         scanGate.release()
         assertTrue(scanGate.accept(serverUrl, fromCamera = true))
+    }
+
+    @Test
+    fun `new and legacy external organisation links require the same explicit confirmation`() {
+        val links = listOf(
+            "lumenbox://org#server=https%3A%2F%2Forg.example%3A8443" to "https://org.example:8443",
+            "lumenbox://pair#server=https%3A%2F%2Forg.example%3A8443&code=fixture-code" to "https://org.example:8443",
+        )
+
+        for ((uri, expectedServerUrl) in links) {
+            val outcome = PairingQrDecoder.evaluateDecodedText(uri)
+            val serverUrl = when (outcome) {
+                is QrScanOutcome.OrganisationDiscoveryOffer -> outcome.serverUrl
+                is QrScanOutcome.OrganisationOffer -> outcome.serverUrl
+                else -> error("Expected an organisation link for $uri, got $outcome")
+            }
+            assertEquals(expectedServerUrl, serverUrl)
+
+            val gate = OrganisationDiscoveryConfirmationGate()
+            gate.offer(serverUrl)
+            gate.cancel(serverUrl)
+            assertEquals(null, gate.continueToSignIn(serverUrl), "Cancel must not route $uri to sign-in")
+
+            gate.offer(serverUrl)
+            assertEquals(serverUrl, gate.continueToSignIn(serverUrl), "Continue should route only the confirmed destination")
+            assertEquals(null, gate.continueToSignIn(serverUrl), "Confirmation should be consumed once")
+        }
     }
 
     @Test

@@ -64,6 +64,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -97,6 +98,7 @@ import androidx.core.content.ContextCompat
 import com.lumenopen.lumenbox.app.R
 import com.lumenopen.lumenbox.app.sync.OutboundSyncWorker
 import com.lumenopen.lumenbox.contract.ApiEnvelopeException
+import com.lumenopen.lumenbox.contract.InboxDecisionItem
 import com.lumenopen.lumenbox.contract.OpenEnum
 import com.lumenopen.lumenbox.conversation.AttachmentMediaKind
 import com.lumenopen.lumenbox.conversation.BoardSnapshot
@@ -111,6 +113,7 @@ import com.lumenopen.lumenbox.conversation.ConversationHapticMoment
 import com.lumenopen.lumenbox.conversation.ConversationHapticTriggerDetector
 import com.lumenopen.lumenbox.conversation.ConversationKeywordSearch
 import com.lumenopen.lumenbox.conversation.ConversationNoiseReducer
+import com.lumenopen.lumenbox.conversation.ConversationQuestionInboxLinker
 import com.lumenopen.lumenbox.conversation.ConversationNotFoundException
 import com.lumenopen.lumenbox.conversation.ConversationSummary
 import com.lumenopen.lumenbox.conversation.DeliverableMetadata
@@ -145,6 +148,30 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
 
+class ConversationComposerAttachmentDrafts(private val installationId: String) {
+    private val attachmentsByConversation =
+        mutableMapOf<Pair<String, String>, MutableState<List<LocalUploadAttachment>>>()
+
+    fun forConversation(conversationId: String): MutableState<List<LocalUploadAttachment>> =
+        attachmentsByConversation.getOrPut(installationId to conversationId) { mutableStateOf(emptyList()) }
+}
+
+internal fun conversationComposerSaveableStateKey(installationId: String, conversationId: String?): String =
+    buildString {
+        append("conversation-composer:")
+        append(installationId.length)
+        append(':')
+        append(installationId)
+        append(':')
+        if (conversationId == null) {
+            append(-1)
+        } else {
+            append(conversationId.length)
+            append(':')
+            append(conversationId)
+        }
+    }
+
 /**
  * Virtualized conversation directory (`LazyColumn`) + dedicated full-screen immersive conversation
  * screen (`INV-2257`, `INV-2271`).
@@ -165,6 +192,9 @@ fun ConversationsSection(
     lightManagementCoordinator: LightManagementCoordinator? = null,
     selectedConversationId: String?,
     onSelectConversationId: (String?) -> Unit,
+    pendingQuestions: List<InboxDecisionItem.Question>,
+    composerAttachmentDrafts: ConversationComposerAttachmentDrafts,
+    onOpenQuestionInbox: (String?) -> Unit,
     onOpenDeliverableId: (String) -> Unit,
     onAccessRemoved: (() -> Unit)? = null,
     onReconnect: () -> Unit,
@@ -392,8 +422,10 @@ fun ConversationsSection(
         val activeLiveTurn = liveTurnsMap[selectedConversationId]
         ImmersiveStreamingConversationScreen(
             conversationId = selectedConversationId,
+            composerAttachmentDrafts = composerAttachmentDrafts,
             summary = summary,
             messages = messages,
+            pendingQuestions = pendingQuestions,
             liveTurn = activeLiveTurn,
             agents = agents,
             templates = templates,
@@ -479,6 +511,7 @@ fun ConversationsSection(
                 }
             },
             onOpenDeliverableId = onOpenDeliverableId,
+            onOpenQuestionInbox = onOpenQuestionInbox,
             modifier = modifier,
         )
     }
@@ -676,8 +709,10 @@ internal fun ConversationDirectoryScreen(
 @Composable
 private fun ImmersiveStreamingConversationScreen(
     conversationId: String,
+    composerAttachmentDrafts: ConversationComposerAttachmentDrafts,
     summary: ConversationSummary?,
     messages: List<CommittedMessage>,
+    pendingQuestions: List<InboxDecisionItem.Question>,
     liveTurn: LiveTurnDraft?,
     agents: List<AgentDesktopSummary>,
     templates: List<StarterTemplateSummary>,
@@ -692,6 +727,7 @@ private fun ImmersiveStreamingConversationScreen(
     onCardAction: (cardId: String, actionId: String) -> Unit,
     onSendPrompt: (text: String, attachments: List<LocalUploadAttachment>) -> Unit,
     onOpenDeliverableId: (String) -> Unit,
+    onOpenQuestionInbox: (String?) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     BackHandler(onBack = onBackToList)
@@ -714,7 +750,9 @@ private fun ImmersiveStreamingConversationScreen(
     val listState = rememberLazyListState()
 
     var inputDraft by rememberSaveable(conversationId) { mutableStateOf("") }
-    var stagedAttachments by remember(conversationId) { mutableStateOf<List<LocalUploadAttachment>>(emptyList()) }
+    var stagedAttachments by remember(conversationId, composerAttachmentDrafts) {
+        composerAttachmentDrafts.forConversation(conversationId)
+    }
     var localPickerError by remember(conversationId) { mutableStateOf<String?>(null) }
 
     // In-conversation keyword search state
@@ -722,8 +760,17 @@ private fun ImmersiveStreamingConversationScreen(
     var searchQuery by rememberSaveable(conversationId) { mutableStateOf("") }
     var activeMatchCursor by rememberSaveable(conversationId) { mutableIntStateOf(0) }
 
-    val searchMatches = remember(messages, searchQuery) {
-        ConversationKeywordSearch.search(messages, searchQuery)
+    // Virtualized timeline projection
+    val timelineItems = remember(messages, liveTurn, isHostReachable) {
+        ConversationNoiseReducer.projectTimeline(
+            messages = messages,
+            liveTurn = liveTurn,
+            isHostReachable = isHostReachable,
+        )
+    }
+
+    val searchMatches = remember(timelineItems, searchQuery) {
+        ConversationKeywordSearch.search(timelineItems, searchQuery)
     }
     val matchCursor = ConversationKeywordSearch.clampCursor(activeMatchCursor, searchMatches.size)
     LaunchedEffect(searchMatches.size, matchCursor) {
@@ -777,15 +824,6 @@ private fun ImmersiveStreamingConversationScreen(
         if (ConversationHapticMoment.FIRST_STREAMING_TOKEN in moments) {
             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         }
-    }
-
-    // Virtualized timeline projection
-    val timelineItems = remember(messages, liveTurn, isHostReachable) {
-        ConversationNoiseReducer.projectTimeline(
-            messages = messages,
-            liveTurn = liveTurn,
-            isHostReachable = isHostReachable,
-        )
     }
 
     // Smart auto-follow scroll anchor state machine
@@ -1088,6 +1126,7 @@ private fun ImmersiveStreamingConversationScreen(
                             is VirtualizedChatTimelineItem.CommittedTurnItem -> {
                                 CommittedMessageBubble(
                                     item = item,
+                                    conversationMessages = messages,
                                     searchHighlightQuery = searchQuery.trim().takeIf { isSearchOpen && it.isNotEmpty() },
                                     isFocusedSearchMatch = item.message.id == highlightedMessageId,
                                     onCopyCode = { code ->
@@ -1099,6 +1138,8 @@ private fun ImmersiveStreamingConversationScreen(
                                         onCardAction(cardId, actionId)
                                     },
                                     onOpenDeliverableId = onOpenDeliverableId,
+                                    pendingQuestions = pendingQuestions,
+                                    onOpenQuestionInbox = onOpenQuestionInbox,
                                     onUndeliveredAction = item.message.clientMessageId?.let { id ->
                                         { retry -> onUndeliveredAction(id, retry) }
                                     },
@@ -1503,16 +1544,25 @@ private fun ExpandableProcessDisclosurePillView(
 @Composable
 private fun CommittedMessageBubble(
     item: VirtualizedChatTimelineItem.CommittedTurnItem,
+    conversationMessages: List<CommittedMessage>,
     searchHighlightQuery: String?,
     isFocusedSearchMatch: Boolean,
     onCopyCode: (String) -> Unit,
     onCardAction: (String, String) -> Unit,
     onOpenDeliverableId: (String) -> Unit,
+    pendingQuestions: List<InboxDecisionItem.Question>,
+    onOpenQuestionInbox: (String?) -> Unit,
     onUndeliveredAction: ((Boolean) -> Unit)?,
     isHostReachable: Boolean,
 ) {
     val message = item.message
     val isUser = (message.role as? OpenEnum.Known)?.value == MessageRole.USER
+    val questionText = message.question?.takeIf { it.isNotBlank() }
+    val hasPendingQuestionInConversation = questionText != null &&
+        pendingQuestions.any { it.conversationId == message.conversationId }
+    val questionInboxId = questionText?.let {
+        ConversationQuestionInboxLinker.targetInboxId(message, conversationMessages, pendingQuestions)
+    }
     val roleLabel = when (val r = message.role) {
         is OpenEnum.Known -> when (r.value) {
             MessageRole.USER -> "我"
@@ -1568,6 +1618,16 @@ private fun CommittedMessageBubble(
                         highlightQuery = searchHighlightQuery,
                         onCopyCode = onCopyCode,
                     )
+                }
+                if (questionText != null) {
+                    if (questionText.trim() != message.text.trim()) {
+                        Text(questionText, style = MaterialTheme.typography.bodyLarge)
+                    }
+                    if (hasPendingQuestionInConversation) {
+                        OutlinedButton(onClick = { onOpenQuestionInbox(questionInboxId) }) {
+                            Text(if (questionInboxId != null) "回答此问题" else "查看待回答问题")
+                        }
+                    }
                 }
 
                 // Fixed-aspect-ratio attachment cards to prevent layout shift

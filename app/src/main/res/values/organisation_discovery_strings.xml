@@ -15,6 +15,8 @@
     <string name="organisation_discovery_continue">Continue to sign-in</string>
     <string name="organisation_discovery_scan_again">Scan again</string>
     <string name="organisation_discovery_invalid_qr">This is not a credential-free organisation server QR. Scan the QR shared by your administrator.</string>
+    <string name="organisation_pair_server_confirm_message">Only the HTTPS server address will be used. The pairing code in this legacy link will not be exchanged. Continuing does not sign you in or grant membership.</string>
+    <string name="organisation_external_link_invalid">This organisation link is invalid or unsafe. Ask your administrator to share a valid HTTPS server link.</string>
     <string name="organisation_discovery_prefilled">The organisation server address is filled in. Continue with the existing sign-in flow.</string>
     <string name="organisation_discovery_camera_needed">Allow camera access to scan the organisation server QR.</string>
     <string name="organisation_discovery_camera_allow">Allow camera access</string>
