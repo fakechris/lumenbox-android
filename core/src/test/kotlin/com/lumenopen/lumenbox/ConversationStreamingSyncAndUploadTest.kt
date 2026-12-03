@@ -1778,8 +1778,10 @@ class ConversationStreamingSyncAndUploadTest {
 
             apply("""{"kind":"turn_snapshot","turnSnapshot":{"activeTurnId":"turn-two"}}""")
             assertNull(coordinator.liveTurns.value["c1"], "a new active turn replaces the old partial")
+            apply("""{"kind":"turn","turn":{"state":"started"}}""")
             apply("""{"kind":"text","text":{"delta":"stale","turnId":"turn-one"}}""")
-            assertNull(coordinator.liveTurns.value["c1"], "a buffered old-turn event cannot recreate the partial")
+            assertEquals("turn-two", coordinator.liveTurns.value["c1"]?.turnId, "an untagged start retains the snapshot's known identity")
+            assertEquals("", coordinator.liveTurns.value["c1"]?.responseText, "a stale older turn cannot claim the current draft")
             apply("""{"kind":"text","text":{"delta":"new","turnId":"turn-two"}}""")
             assertEquals("new", coordinator.liveTurns.value["c1"]?.responseText)
             apply("""{"kind":"turn_snapshot","turnSnapshot":{}}""")

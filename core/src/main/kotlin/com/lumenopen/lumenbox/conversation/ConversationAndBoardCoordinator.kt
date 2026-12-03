@@ -1200,14 +1200,18 @@ class ConversationAndBoardCoordinator(
         val sameTurn = when (state) {
             TurnEventState.Idle -> false
             TurnEventState.ActiveUnknown -> true
-            is TurnEventState.ActiveKnown -> turnId != null && turnId == state.turnId
+            is TurnEventState.ActiveKnown -> turnId == null || turnId == state.turnId
             null -> current?.isRunning == true &&
                 (turnId == null || current.turnId == "turn_live" || current.turnId == turnId)
         }
         if (!sameTurn && current != null) clearLiveTurn(conversationId)
         if (turnId != null && sameTurn) bindLiveTurnIdentity(conversationId, turnId)
-        turnEventStates[conversationId] = turnId?.let(TurnEventState::ActiveKnown) ?: TurnEventState.ActiveUnknown
-        updateLiveTurn(conversationId, turnId) { it.copy(isRunning = true) }
+        turnEventStates[conversationId] = when {
+            turnId != null -> TurnEventState.ActiveKnown(turnId)
+            sameTurn && state is TurnEventState.ActiveKnown -> state
+            else -> TurnEventState.ActiveUnknown
+        }
+        updateLiveTurn(conversationId, turnId ?: (state as? TurnEventState.ActiveKnown)?.turnId) { it.copy(isRunning = true) }
     }
 
     private fun bindLiveTurnIdentity(conversationId: String, turnId: String) {
