@@ -64,6 +64,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -147,6 +148,13 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
 
+class ConversationComposerAttachmentDrafts {
+    private val attachmentsByConversation = mutableMapOf<String, MutableState<List<LocalUploadAttachment>>>()
+
+    fun forConversation(conversationId: String): MutableState<List<LocalUploadAttachment>> =
+        attachmentsByConversation.getOrPut(conversationId) { mutableStateOf(emptyList()) }
+}
+
 /**
  * Virtualized conversation directory (`LazyColumn`) + dedicated full-screen immersive conversation
  * screen (`INV-2257`, `INV-2271`).
@@ -168,6 +176,7 @@ fun ConversationsSection(
     selectedConversationId: String?,
     onSelectConversationId: (String?) -> Unit,
     pendingQuestions: List<InboxDecisionItem.Question>,
+    composerAttachmentDrafts: ConversationComposerAttachmentDrafts,
     onOpenQuestionInbox: (String?) -> Unit,
     onOpenDeliverableId: (String) -> Unit,
     onAccessRemoved: (() -> Unit)? = null,
@@ -396,6 +405,7 @@ fun ConversationsSection(
         val activeLiveTurn = liveTurnsMap[selectedConversationId]
         ImmersiveStreamingConversationScreen(
             conversationId = selectedConversationId,
+            composerAttachmentDrafts = composerAttachmentDrafts,
             summary = summary,
             messages = messages,
             pendingQuestions = pendingQuestions,
@@ -682,6 +692,7 @@ internal fun ConversationDirectoryScreen(
 @Composable
 private fun ImmersiveStreamingConversationScreen(
     conversationId: String,
+    composerAttachmentDrafts: ConversationComposerAttachmentDrafts,
     summary: ConversationSummary?,
     messages: List<CommittedMessage>,
     pendingQuestions: List<InboxDecisionItem.Question>,
@@ -722,7 +733,9 @@ private fun ImmersiveStreamingConversationScreen(
     val listState = rememberLazyListState()
 
     var inputDraft by rememberSaveable(conversationId) { mutableStateOf("") }
-    var stagedAttachments by remember(conversationId) { mutableStateOf<List<LocalUploadAttachment>>(emptyList()) }
+    var stagedAttachments by remember(conversationId, composerAttachmentDrafts) {
+        composerAttachmentDrafts.forConversation(conversationId)
+    }
     var localPickerError by remember(conversationId) { mutableStateOf<String?>(null) }
 
     // In-conversation keyword search state

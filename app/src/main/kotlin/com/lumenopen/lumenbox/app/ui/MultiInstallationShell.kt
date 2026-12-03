@@ -44,6 +44,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -865,6 +866,8 @@ private fun OrganisationInstallationPane(
     val connectionId = projection.installationId
 
     var activeDest by rememberSaveable(connectionId) { mutableStateOf(WorkspacePrimaryDestination.CONVERSATIONS) }
+    val destinationStateHolder = rememberSaveableStateHolder()
+    val composerAttachmentDrafts = remember(connectionId) { ConversationComposerAttachmentDrafts() }
     var runtimeSubMode by rememberSaveable(connectionId) { mutableStateOf(RuntimeSubMode.DESKTOP) }
     var highlightedInboxId by remember(connectionId) { mutableStateOf<String?>(null) }
     var selectedConversationId by rememberSaveable(connectionId) { mutableStateOf<String?>(null) }
@@ -1017,29 +1020,32 @@ private fun OrganisationInstallationPane(
         ) {
             when (activeDest) {
                 WorkspacePrimaryDestination.CONVERSATIONS -> {
-                    ConversationsSection(
-                        connectionId = connectionId,
-                        isOnline = isHostReachable,
-                        coordinator = conversationCoordinator,
-                        lightManagementCoordinator = lightManagementCoordinator,
-                        enableOrganisationStreamRecovery = true,
-                        selectedConversationId = selectedConversationId,
-                        onSelectConversationId = { selectedConversationId = it },
-                        pendingQuestions = inboxItems.filterIsInstance<InboxDecisionItem.Question>(),
-                        onOpenQuestionInbox = { itemId ->
-                            highlightedInboxId = itemId
-                            activeDest = WorkspacePrimaryDestination.NEEDS_YOU
-                        },
-                        onOpenDeliverableId = { delivId ->
-                            selectedConversationId = null
-                            requestedDeliverableId = delivId
-                            runtimeSubMode = RuntimeSubMode.BOARD_DELIVERABLES
-                            activeDest = WorkspacePrimaryDestination.RUNTIME
-                        },
-                        onAccessRemoved = { onAccessRemoved(projection.displayName) },
-                        onReconnect = { scope.launch { refreshAll() } },
-                        modifier = Modifier.fillMaxSize(),
-                    )
+                    destinationStateHolder.SaveableStateProvider("conversations-$connectionId") {
+                        ConversationsSection(
+                            connectionId = connectionId,
+                            isOnline = isHostReachable,
+                            coordinator = conversationCoordinator,
+                            lightManagementCoordinator = lightManagementCoordinator,
+                            enableOrganisationStreamRecovery = true,
+                            selectedConversationId = selectedConversationId,
+                            onSelectConversationId = { selectedConversationId = it },
+                            pendingQuestions = inboxItems.filterIsInstance<InboxDecisionItem.Question>(),
+                            composerAttachmentDrafts = composerAttachmentDrafts,
+                            onOpenQuestionInbox = { itemId ->
+                                highlightedInboxId = itemId
+                                activeDest = WorkspacePrimaryDestination.NEEDS_YOU
+                            },
+                            onOpenDeliverableId = { delivId ->
+                                selectedConversationId = null
+                                requestedDeliverableId = delivId
+                                runtimeSubMode = RuntimeSubMode.BOARD_DELIVERABLES
+                                activeDest = WorkspacePrimaryDestination.RUNTIME
+                            },
+                            onAccessRemoved = { onAccessRemoved(projection.displayName) },
+                            onReconnect = { scope.launch { refreshAll() } },
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
                 }
 
                 WorkspacePrimaryDestination.NEEDS_YOU -> {
@@ -1261,6 +1267,8 @@ private fun PersonalMacInstallationPane(
         )
     }
     var activeDest by rememberSaveable(installationId) { mutableStateOf(WorkspacePrimaryDestination.CONVERSATIONS) }
+    val destinationStateHolder = rememberSaveableStateHolder()
+    val composerAttachmentDrafts = remember(installationId) { ConversationComposerAttachmentDrafts() }
     var runtimeSubMode by rememberSaveable(installationId) { mutableStateOf(RuntimeSubMode.DESKTOP) }
     var highlightedInboxId by remember(installationId) { mutableStateOf<String?>(null) }
     var selectedConversationId by rememberSaveable(installationId) { mutableStateOf<String?>(null) }
@@ -1413,27 +1421,30 @@ private fun PersonalMacInstallationPane(
         ) {
             when (activeDest) {
                 WorkspacePrimaryDestination.CONVERSATIONS -> {
-                    ConversationsSection(
-                        connectionId = installationId,
-                        isOnline = isOnline,
-                        coordinator = conversationCoordinator,
-                        lightManagementCoordinator = lightManagementCoordinator,
-                        selectedConversationId = selectedConversationId,
-                        onSelectConversationId = { selectedConversationId = it },
-                        pendingQuestions = inboxItems.filterIsInstance<InboxDecisionItem.Question>(),
-                        onOpenQuestionInbox = { itemId ->
-                            highlightedInboxId = itemId
-                            activeDest = WorkspacePrimaryDestination.NEEDS_YOU
-                        },
-                        onReconnect = onReconnect,
-                        onOpenDeliverableId = { delivId ->
-                            selectedConversationId = null
-                            requestedDeliverableId = delivId
-                            runtimeSubMode = RuntimeSubMode.BOARD_DELIVERABLES
-                            activeDest = WorkspacePrimaryDestination.RUNTIME
-                        },
-                        modifier = Modifier.fillMaxSize(),
-                    )
+                    destinationStateHolder.SaveableStateProvider("conversations-$installationId") {
+                        ConversationsSection(
+                            connectionId = installationId,
+                            isOnline = isOnline,
+                            coordinator = conversationCoordinator,
+                            lightManagementCoordinator = lightManagementCoordinator,
+                            selectedConversationId = selectedConversationId,
+                            onSelectConversationId = { selectedConversationId = it },
+                            pendingQuestions = inboxItems.filterIsInstance<InboxDecisionItem.Question>(),
+                            composerAttachmentDrafts = composerAttachmentDrafts,
+                            onOpenQuestionInbox = { itemId ->
+                                highlightedInboxId = itemId
+                                activeDest = WorkspacePrimaryDestination.NEEDS_YOU
+                            },
+                            onReconnect = onReconnect,
+                            onOpenDeliverableId = { delivId ->
+                                selectedConversationId = null
+                                requestedDeliverableId = delivId
+                                runtimeSubMode = RuntimeSubMode.BOARD_DELIVERABLES
+                                activeDest = WorkspacePrimaryDestination.RUNTIME
+                            },
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
                 }
 
                 WorkspacePrimaryDestination.NEEDS_YOU -> {
