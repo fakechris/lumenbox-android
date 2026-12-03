@@ -8,11 +8,14 @@ import com.lumenopen.lumenbox.contract.HttpStatusException
 import com.lumenopen.lumenbox.contract.OpenEnum
 import com.lumenopen.lumenbox.conversation.AttachmentMediaKind
 import com.lumenopen.lumenbox.conversation.ConversationAndBoardCoordinator
+import com.lumenopen.lumenbox.conversation.ConversationNoiseReducer
+import com.lumenopen.lumenbox.conversation.ConversationSummary
 import com.lumenopen.lumenbox.conversation.LiveSseConnector
 import com.lumenopen.lumenbox.conversation.LocalUploadAttachment
 import com.lumenopen.lumenbox.conversation.MarkdownBlock
 import com.lumenopen.lumenbox.conversation.MarkdownBlockParser
 import com.lumenopen.lumenbox.conversation.SseFrame
+import com.lumenopen.lumenbox.conversation.VirtualizedChatTimelineItem
 import com.lumenopen.lumenbox.conversation.toDomain
 import com.lumenopen.lumenbox.conversation.WorkStateKind
 import com.lumenopen.lumenbox.generated.models.CardAction
@@ -312,6 +315,209 @@ class ConversationStreamingSyncAndUploadTest {
 
             clientMux.close(authenticated = true)
             hostMux.close(authenticated = true)
+        } finally {
+            tmpDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `a durable intermediate reply leaves only the same turn's unsaved suffix in the live bubble`() = runTest {
+        val tmpDir = Files.createTempDirectory("lumenbox-inv2660-intermediate").toFile()
+        try {
+            val store = InstallationStore(InMemoryKeyStoreVault(), File(tmpDir, "store"))
+            store.addConnection(connection("inv2660", InstallationConnection.Kind.ORGANISATION, "https://example.org"))
+            val priorTurnText = "Durable intermediate note."
+            val firstChunk = priorTurnText
+            val secondChunk = " Another durable chunk."
+            val unsavedSuffix = "VALID-PARTIAL"
+            var messageReads = 0
+            var turnCompleted = false
+            val baselineMessage = agentMessage("msg_prior", "conv_alpha", priorTurnText, 1_764_279_602L)
+            val firstCheckpoint = agentMessage("msg_intermediate_1", "conv_alpha", firstChunk, 1_764_279_603L)
+            val stepsMessage = Message(
+                id = "msg_steps_1",
+                conversationId = "conv_alpha",
+                kind = "steps",
+                at = at(1_764_279_604L),
+                steps = listOf("Searching error codes"),
+            )
+            val secondCheckpoint = agentMessage("msg_intermediate_2", "conv_alpha", secondChunk, 1_764_279_605L)
+            val finalMessage = agentMessage("msg_final", "conv_alpha", unsavedSuffix, 1_764_279_606L)
+            val transport = ApiTransport { req ->
+                if (req.path.startsWith("/api/v1/conversations/conv_alpha/messages")) {
+                    messageReads += 1
+                    val items = when {
+                        messageReads == 1 -> listOf(baselineMessage)
+                        messageReads == 2 -> listOf(baselineMessage, firstCheckpoint)
+                        turnCompleted -> listOf(baselineMessage, firstCheckpoint, stepsMessage, secondCheckpoint, finalMessage)
+                        else -> listOf(baselineMessage, firstCheckpoint, stepsMessage, secondCheckpoint)
+                    }
+                    ok(MessagePage.serializer(), MessagePage(items = items))
+                } else {
+                    TransportResponse(404)
+                }
+            }
+            val allowTurnEnd = kotlinx.coroutines.CompletableDeferred<Unit>()
+            val connector = LiveSseConnector { _, _, _ ->
+                kotlinx.coroutines.flow.flow {
+                    emit(SseFrame(event = "turn", data = """{"kind":"turn","turn":{"state":"started","turnId":"turn-1"}}"""))
+                    emit(SseFrame(event = "text", data = """{"kind":"text","text":{"delta":"$firstChunk","turnId":"turn-1"}}"""))
+                    emit(SseFrame(event = "message", data = """{"kind":"message","message":{"id":"msg_intermediate_1"}}"""))
+                    emit(SseFrame(event = "step", data = """{"kind":"step","step":{"phrase":"Searching error codes","state":"started","turnId":"turn-1"}}"""))
+                    emit(SseFrame(event = "step", data = """{"kind":"step","step":{"phrase":"Searching error codes","state":"ended","ok":true,"turnId":"turn-1"}}"""))
+                    emit(SseFrame(event = "text", data = """{"kind":"text","text":{"delta":"$secondChunk","turnId":"turn-1"}}"""))
+                    emit(SseFrame(event = "message", data = """{"kind":"message","message":{"id":"msg_intermediate_2"}}"""))
+                    emit(SseFrame(event = "text", data = """{"kind":"text","text":{"delta":"$unsavedSuffix","turnId":"turn-1"}}"""))
+                    allowTurnEnd.await()
+                    turnCompleted = true
+                    emit(SseFrame(event = "turn", data = """{"kind":"turn","turn":{"state":"ended","turnId":"turn-1"}}"""))
+                }
+            }
+            val coordinator = ConversationAndBoardCoordinator(
+                connectionId = "inv2660",
+                store = store,
+                transportProvider = { transport },
+                sseConnectorProvider = { connector },
+            )
+            assertEquals(listOf("msg_prior"), coordinator.refreshConversationMessages("conv_alpha").map { it.id })
+            val renderedSnapshots = mutableListOf<Triple<String, String, Boolean>>()
+            val streamJob = launch {
+                coordinator.collectConversationStream("conv_alpha") { draft ->
+                    val timeline = ConversationNoiseReducer.projectTimeline(
+                        messages = coordinator.readCachedMessages("conv_alpha"),
+                        liveTurn = draft,
+                        isHostReachable = true,
+                    )
+                    val committedText = timeline
+                        .filterIsInstance<VirtualizedChatTimelineItem.CommittedTurnItem>()
+                        .filter { it.message.kind == "agent" }
+                        .joinToString("") { it.message.text }
+                    val liveItem = timeline.filterIsInstance<VirtualizedChatTimelineItem.LiveStreamingTurnItem>().singleOrNull()
+                    renderedSnapshots.add(
+                        Triple(committedText, liveItem?.draft?.responseText.orEmpty(), liveItem?.draft?.isRunning == true),
+                    )
+                }
+            }
+            runCurrent()
+
+            val savedText = priorTurnText + firstChunk + secondChunk
+            assertTrue(
+                renderedSnapshots.any { (committed, live, running) ->
+                    committed == priorTurnText && live == firstChunk && running
+                },
+                renderedSnapshots.toString(),
+            )
+            assertTrue(
+                renderedSnapshots.any { (committed, live, running) ->
+                    committed == savedText && live == unsavedSuffix && running
+                },
+                renderedSnapshots.toString(),
+            )
+            assertEquals(3, messageReads)
+            assertEquals(savedText, coordinator.readCachedMessages("conv_alpha").filter { it.kind == "agent" }.joinToString("") { it.text })
+            assertEquals(unsavedSuffix, coordinator.liveTurns.value["conv_alpha"]?.responseText)
+
+            coordinator.refreshConversationMessages("conv_alpha")
+            coordinator.refreshConversationMessages("conv_alpha")
+            assertEquals(5, messageReads)
+            assertEquals(unsavedSuffix, coordinator.liveTurns.value["conv_alpha"]?.responseText)
+            assertEquals(
+                savedText + unsavedSuffix,
+                coordinator.readCachedMessages("conv_alpha").filter { it.kind == "agent" }.joinToString("") { it.text } +
+                    coordinator.liveTurns.value["conv_alpha"]?.responseText.orEmpty(),
+            )
+
+            allowTurnEnd.complete(Unit)
+            streamJob.join()
+            assertEquals(6, messageReads)
+            assertNull(coordinator.liveTurns.value["conv_alpha"])
+            val committedMessages = coordinator.readCachedMessages("conv_alpha")
+            assertEquals(listOf("msg_prior", "msg_intermediate_1", "msg_steps_1", "msg_intermediate_2", "msg_final"), committedMessages.map { it.id })
+            assertEquals(savedText + unsavedSuffix, committedMessages.filter { it.kind == "agent" }.joinToString("") { it.text })
+
+            coordinator.applyConversationStreamFrame(
+                "conv_alpha",
+                SseFrame(event = "turn", data = """{"kind":"turn","turn":{"state":"started","turnId":"turn-2"}}"""),
+            )
+            coordinator.applyConversationStreamFrame(
+                "conv_alpha",
+                SseFrame(event = "text", data = """{"kind":"text","text":{"delta":"$priorTurnText","turnId":"turn-2"}}"""),
+            )
+            val nextTurnTimeline = ConversationNoiseReducer.projectTimeline(
+                messages = coordinator.readCachedMessages("conv_alpha"),
+                liveTurn = coordinator.liveTurns.value["conv_alpha"],
+                isHostReachable = true,
+            )
+            val nextTurnDurableText = nextTurnTimeline
+                .filterIsInstance<VirtualizedChatTimelineItem.CommittedTurnItem>()
+                .filter { it.message.kind == "agent" }
+                .joinToString("") { it.message.text }
+            val nextTurnLiveText = nextTurnTimeline
+                .filterIsInstance<VirtualizedChatTimelineItem.LiveStreamingTurnItem>()
+                .single()
+                .draft
+                .responseText
+            assertEquals(priorTurnText, nextTurnLiveText)
+            assertEquals(savedText + unsavedSuffix + priorTurnText, nextTurnDurableText + nextTurnLiveText)
+        } finally {
+            tmpDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `missing conversation update time stays absent and sorts oldest`() = runTest {
+        val tmpDir = Files.createTempDirectory("lumenbox-inv2661-missing-updated-at").toFile()
+        try {
+            val store = InstallationStore(InMemoryKeyStoreVault(), File(tmpDir, "store"))
+            store.addConnection(connection("inv2661", InstallationConnection.Kind.ORGANISATION, "https://example.org"))
+            fun wireConversation(id: String, updatedAt: OffsetDateTime?) = Conversation(
+                id = id,
+                agentId = "ag_1",
+                agentName = "Builder",
+                kind = "main",
+                title = id,
+                updatedAt = updatedAt,
+                running = false,
+                canWrite = true,
+            )
+            val missing = wireConversation("conv_missing", null)
+            val epoch = wireConversation("conv_epoch", at(0L))
+            val older = wireConversation("conv_older", at(1L))
+            val newer = wireConversation("conv_newer", at(2L))
+            val transport = ApiTransport { req ->
+                if (req.path.startsWith("/api/v1/conversations?")) {
+                    ok(
+                        ConversationPage.serializer(),
+                        ConversationPage(items = listOf(missing, epoch, older, newer)),
+                    )
+                } else {
+                    TransportResponse(404)
+                }
+            }
+            val coordinator = ConversationAndBoardCoordinator(
+                connectionId = "inv2661",
+                store = store,
+                transportProvider = { transport },
+            )
+
+            val summaries = coordinator.refreshConversations()
+            assertEquals(listOf("conv_newer", "conv_older", "conv_epoch", "conv_missing"), summaries.map { it.id })
+            assertNull(summaries.single { it.id == "conv_missing" }.updatedAt)
+            assertEquals("1970-01-01T00:00:00Z", summaries.single { it.id == "conv_epoch" }.updatedAt)
+            assertEquals(at(1L).toInstant().toString(), summaries.single { it.id == "conv_older" }.updatedAt)
+            assertEquals(at(2L).toInstant().toString(), summaries.single { it.id == "conv_newer" }.updatedAt)
+            assertEquals(summaries, coordinator.readCachedConversations())
+
+            val legacyCacheEntry = LumenBoxJson.default.decodeFromString(
+                ConversationSummary.serializer(),
+                """{"id":"conv_legacy","title":"Cached","agentId":"ag_1","updatedAt":"2026-04-18T10:00:00Z"}""",
+            )
+            assertEquals("2026-04-18T10:00:00Z", legacyCacheEntry.updatedAt)
+            val cacheEntryWithoutDate = LumenBoxJson.default.decodeFromString(
+                ConversationSummary.serializer(),
+                """{"id":"conv_missing_cache","title":"Cached","agentId":"ag_1"}""",
+            )
+            assertNull(cacheEntryWithoutDate.updatedAt)
         } finally {
             tmpDir.deleteRecursively()
         }
@@ -1672,14 +1878,18 @@ class ConversationStreamingSyncAndUploadTest {
         try {
             val store = InstallationStore(InMemoryKeyStoreVault(), File(tmpDir, "store"))
             store.addConnection(connection("org-running-draft", InstallationConnection.Kind.ORGANISATION, "https://running.lumenbox.example"))
+            val firstSavedChunk = "Durable intermediate note."
+            val secondSavedChunk = " Another durable chunk."
+            val unsavedSuffix = "VALID-PARTIAL"
             val firstPageConversation = Conversation(id = "c2", agentId = "ag_1", agentName = "Builder", kind = "main", title = "Recent", running = false, canWrite = true)
             val selectedConversation = Conversation(id = "c1", agentId = "ag_1", agentName = "Builder", kind = "main", title = "Writer", running = true, canWrite = true)
             val conversationPageRequests = mutableListOf<String>()
+            var messageReads = 0
             val transport = ApiTransport { req ->
                 when {
                     req.path.startsWith("/api/v1/changes?") -> ok(
                         Changes.serializer(),
-                        Changes(items = listOf(change(1, "message", "m_partial", conversationId = "c1")), durableSeq = 1, hasMore = false, reset = false),
+                        Changes(items = listOf(change(1, "message", "m_checkpoint_2", conversationId = "c1")), durableSeq = 1, hasMore = false, reset = false),
                     )
                     req.path.startsWith("/api/v1/conversations?") -> {
                         conversationPageRequests += req.path
@@ -1690,10 +1900,16 @@ class ConversationStreamingSyncAndUploadTest {
                         }
                         ok(ConversationPage.serializer(), page)
                     }
-                    req.path.startsWith("/api/v1/conversations/c1/messages") -> ok(
-                        MessagePage.serializer(),
-                        MessagePage(items = listOf(agentMessage("m_partial", "c1", "partial response", 2))),
-                    )
+                    req.path.startsWith("/api/v1/conversations/c1/messages") -> {
+                        messageReads += 1
+                        ok(
+                            MessagePage.serializer(),
+                            MessagePage(items = listOf(
+                                agentMessage("m_checkpoint_1", "c1", firstSavedChunk, 2),
+                                agentMessage("m_checkpoint_2", "c1", secondSavedChunk, 3),
+                            )),
+                        )
+                    }
                     else -> TransportResponse(404)
                 }
             }
@@ -1721,16 +1937,33 @@ class ConversationStreamingSyncAndUploadTest {
             )
             coordinator.applyConversationStreamFrame(
                 "c1",
-                SseFrame(event = "text", data = """{"kind":"text","text":{"delta":"partial response","turnId":"turn-running"}}"""),
+                SseFrame(event = "text", data = """{"kind":"text","text":{"delta":"$firstSavedChunk$secondSavedChunk$unsavedSuffix","turnId":"turn-running"}}"""),
             )
             coordinator.syncDurableChanges()
+
+            assertEquals(
+                listOf("m_checkpoint_1", "m_checkpoint_2"),
+                coordinator.readCachedMessages("c1").filter { it.kind == "agent" }.map { it.id },
+            )
+            assertEquals(firstSavedChunk + secondSavedChunk, coordinator.readCachedMessages("c1").filter { it.kind == "agent" }.joinToString("") { it.text })
+            assertEquals(unsavedSuffix, coordinator.liveTurns.value["c1"]?.responseText)
 
             val job = launch { coordinator.collectOrganisationConversationStreamWithRecovery("c1") }
             runCurrent()
             testScheduler.advanceTimeBy(1_000)
             runCurrent()
 
-            assertEquals("partial response", coordinator.liveTurns.value["c1"]?.responseText)
+            assertEquals(unsavedSuffix, coordinator.liveTurns.value["c1"]?.responseText)
+            assertEquals(
+                firstSavedChunk + secondSavedChunk + unsavedSuffix,
+                coordinator.readCachedMessages("c1").filter { it.kind == "agent" }.joinToString("") { it.text } +
+                    coordinator.liveTurns.value["c1"]?.responseText.orEmpty(),
+            )
+            assertEquals(
+                listOf("m_checkpoint_1", "m_checkpoint_2"),
+                coordinator.readCachedMessages("c1").filter { it.kind == "agent" }.map { it.id },
+            )
+            assertTrue(messageReads >= 2, "recovery refreshes the same durable chunks")
             assertEquals("turn-running", coordinator.liveTurns.value["c1"]?.turnId)
             assertTrue(coordinator.liveTurns.value["c1"]?.isRunning == true)
             assertTrue(conversationPageRequests.any { it.contains("cursor=page-2") }, "recovery finds the selected conversation on a later page")

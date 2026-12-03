@@ -155,7 +155,7 @@ data class ConversationSummary(
     val title: String,
     val agentId: String,
     val agentName: String? = null,
-    val updatedAt: String,
+    val updatedAt: String? = null,
     val running: Boolean = false,
     /** `main`: the agent's own chat. `chat`: an outside chat's. `other`: another thread. */
     val kind: String? = null,
