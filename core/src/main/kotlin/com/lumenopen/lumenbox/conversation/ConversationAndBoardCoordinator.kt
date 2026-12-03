@@ -187,8 +187,12 @@ class ConversationAndBoardCoordinator(
     private val _liveTurns = MutableStateFlow<Map<String, LiveTurnDraft>>(emptyMap())
     val liveTurns: StateFlow<Map<String, LiveTurnDraft>> = _liveTurns.asStateFlow()
     private val liveTurnAgentMessageBaselines = mutableMapOf<String, Set<String>>()
-    private val activeTurnSnapshots = mutableMapOf<String, String?>()
-    private val untaggedTurnEventsAllowed = mutableSetOf<String>()
+    private sealed interface TurnEventState {
+        object Idle : TurnEventState
+        object ActiveUnknown : TurnEventState
+        data class ActiveKnown(val turnId: String) : TurnEventState
+    }
+    private val turnEventStates = mutableMapOf<String, TurnEventState>()
 
     // ---- Local Encrypted Cache Readers ----
 
@@ -576,8 +580,7 @@ class ConversationAndBoardCoordinator(
         onDraftUpdated: (LiveTurnDraft?) -> Unit = {},
     ) {
         val connector = sseConnectorProvider() ?: return
-        activeTurnSnapshots.remove(conversationId)
-        untaggedTurnEventsAllowed.remove(conversationId)
+        turnEventStates.remove(conversationId)
         try {
             connector.openSseStream(
                 target = StreamTarget.CONVERSATION_STREAM,
@@ -657,10 +660,9 @@ class ConversationAndBoardCoordinator(
 
         event.turnSnapshot?.let { snapshot ->
             val activeTurnId = snapshot.activeTurnId
-            activeTurnSnapshots[conversationId] = activeTurnId
-            untaggedTurnEventsAllowed.remove(conversationId)
+            turnEventStates[conversationId] = activeTurnId?.let(TurnEventState::ActiveKnown) ?: TurnEventState.Idle
             val current = _liveTurns.value[conversationId]
-            if (current != null && current.turnId != activeTurnId) {
+            if (current != null && (activeTurnId == null || current.turnId != activeTurnId)) {
                 clearLiveTurn(conversationId)
             } else if (current != null) {
                 _liveTurns.value = _liveTurns.value + (conversationId to current.copy(isRunning = true))
@@ -670,13 +672,13 @@ class ConversationAndBoardCoordinator(
 
         event.text?.let { text ->
             if (!isCurrentTurnEvent(conversationId, text.turnId)) return ConversationStreamEffect.NONE
-            val turnId = text.turnId ?: activeTurnSnapshots[conversationId]
+            val turnId = turnIdForEvent(conversationId, text.turnId)
             updateLiveTurn(conversationId, turnId) { prev -> prev.copy(responseText = prev.responseText + text.delta, isRunning = true) }
             return ConversationStreamEffect.NONE
         }
         event.step?.let { step ->
             if (!isCurrentTurnEvent(conversationId, step.turnId)) return ConversationStreamEffect.NONE
-            val turnId = step.turnId ?: activeTurnSnapshots[conversationId]
+            val turnId = turnIdForEvent(conversationId, step.turnId)
             val status = when (step.state) {
                 "started" -> ToolRunStatus.RUNNING
                 "ended" -> if (step.ok == false) ToolRunStatus.FAILED else ToolRunStatus.COMPLETED
@@ -694,26 +696,12 @@ class ConversationAndBoardCoordinator(
         event.turn?.let { turn ->
             when (turn.state) {
                 "started" -> {
-                    if (turn.turnId != null) {
-                        if (conversationId in activeTurnSnapshots && activeTurnSnapshots[conversationId] != turn.turnId) {
-                            clearLiveTurn(conversationId)
-                        }
-                        activeTurnSnapshots[conversationId] = turn.turnId
-                        untaggedTurnEventsAllowed.remove(conversationId)
-                        updateLiveTurn(conversationId, turn.turnId) { it.copy(isRunning = true) }
-                    } else {
-                        val activeTurnId = activeTurnSnapshots[conversationId]
-                        if (_liveTurns.value[conversationId]?.isRunning == false) clearLiveTurn(conversationId)
-                        if (conversationId in activeTurnSnapshots && activeTurnId == null) {
-                            untaggedTurnEventsAllowed.add(conversationId)
-                        }
-                        updateLiveTurn(conversationId, activeTurnId) { it.copy(isRunning = true) }
-                    }
+                    startTurn(conversationId, turn.turnId)
                 }
                 "ended", "failed" -> {
                     if (!isCurrentTurnEvent(conversationId, turn.turnId)) return ConversationStreamEffect.NONE
-                    if (conversationId in activeTurnSnapshots) activeTurnSnapshots[conversationId] = null
-                    untaggedTurnEventsAllowed.remove(conversationId)
+                    turnIdForEvent(conversationId, turn.turnId)
+                    turnEventStates[conversationId] = TurnEventState.Idle
                     _liveTurns.value[conversationId]?.let { current ->
                         _liveTurns.value = _liveTurns.value + (conversationId to current.copy(isRunning = false))
                     }
@@ -721,8 +709,8 @@ class ConversationAndBoardCoordinator(
                 }
                 "stopped" -> {
                     if (!isCurrentTurnEvent(conversationId, turn.turnId)) return ConversationStreamEffect.NONE
-                    if (conversationId in activeTurnSnapshots) activeTurnSnapshots[conversationId] = null
-                    untaggedTurnEventsAllowed.remove(conversationId)
+                    turnIdForEvent(conversationId, turn.turnId)
+                    turnEventStates[conversationId] = TurnEventState.Idle
                     _liveTurns.value[conversationId]?.let { current ->
                         _liveTurns.value = _liveTurns.value + (conversationId to current.copy(isRunning = false))
                     }
@@ -1187,18 +1175,49 @@ class ConversationAndBoardCoordinator(
     }
 
     private fun isCurrentTurnEvent(conversationId: String, turnId: String?): Boolean {
-        if (conversationId !in activeTurnSnapshots) return true
-        val activeTurnId = activeTurnSnapshots[conversationId]
-        return if (turnId != null) {
-            activeTurnId == turnId
-        } else {
-            activeTurnId != null || conversationId in untaggedTurnEventsAllowed
+        return when (val state = turnEventStates[conversationId]) {
+            null, TurnEventState.ActiveUnknown -> true
+            TurnEventState.Idle -> false
+            is TurnEventState.ActiveKnown -> turnId == null || state.turnId == turnId
         }
+    }
+
+    private fun turnIdForEvent(conversationId: String, turnId: String?): String? {
+        when (turnEventStates[conversationId]) {
+            null -> turnEventStates[conversationId] = turnId?.let(TurnEventState::ActiveKnown) ?: TurnEventState.ActiveUnknown
+            TurnEventState.ActiveUnknown -> if (turnId != null) {
+                bindLiveTurnIdentity(conversationId, turnId)
+                turnEventStates[conversationId] = TurnEventState.ActiveKnown(turnId)
+            }
+            else -> Unit
+        }
+        return turnId ?: (turnEventStates[conversationId] as? TurnEventState.ActiveKnown)?.turnId
+    }
+
+    private fun startTurn(conversationId: String, turnId: String?) {
+        val state = turnEventStates[conversationId]
+        val current = _liveTurns.value[conversationId]
+        val sameTurn = when (state) {
+            TurnEventState.Idle -> false
+            TurnEventState.ActiveUnknown -> true
+            is TurnEventState.ActiveKnown -> turnId != null && turnId == state.turnId
+            null -> current?.isRunning == true &&
+                (turnId == null || current.turnId == "turn_live" || current.turnId == turnId)
+        }
+        if (!sameTurn && current != null) clearLiveTurn(conversationId)
+        if (turnId != null && sameTurn) bindLiveTurnIdentity(conversationId, turnId)
+        turnEventStates[conversationId] = turnId?.let(TurnEventState::ActiveKnown) ?: TurnEventState.ActiveUnknown
+        updateLiveTurn(conversationId, turnId) { it.copy(isRunning = true) }
+    }
+
+    private fun bindLiveTurnIdentity(conversationId: String, turnId: String) {
+        val current = _liveTurns.value[conversationId] ?: return
+        if (current.turnId != "turn_live" || !current.isRunning) return
+        _liveTurns.value = _liveTurns.value + (conversationId to current.copy(turnId = turnId))
     }
 
     private fun clearLiveTurn(conversationId: String) {
         liveTurnAgentMessageBaselines.remove(conversationId)
-        untaggedTurnEventsAllowed.remove(conversationId)
         if (conversationId in _liveTurns.value) {
             _liveTurns.value = _liveTurns.value - conversationId
         }

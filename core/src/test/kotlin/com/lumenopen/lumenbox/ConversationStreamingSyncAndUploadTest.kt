@@ -1789,6 +1789,15 @@ class ConversationStreamingSyncAndUploadTest {
             apply("""{"kind":"text","text":{"delta":"late untagged"}}""")
             assertNull(coordinator.liveTurns.value["c1"], "untagged text cannot recreate an old turn after an idle snapshot")
 
+            apply("""{"kind":"turn","turn":{"state":"started"}}""")
+            apply("""{"kind":"text","text":{"delta":"new partial"}}""")
+            assertEquals("new partial", coordinator.liveTurns.value["c1"]?.responseText)
+            apply("""{"kind":"text","text":{"delta":" +tagged","turnId":"turn-four"}}""")
+            assertEquals("new partial +tagged", coordinator.liveTurns.value["c1"]?.responseText, "the first tagged event binds without losing untagged partial text")
+            assertEquals("turn-four", coordinator.liveTurns.value["c1"]?.turnId)
+            apply("""{"kind":"turn","turn":{"state":"ended","turnId":"turn-four"}}""")
+            assertEquals(false, coordinator.liveTurns.value["c1"]?.isRunning)
+
             apply("""{"kind":"turn_snapshot","turnSnapshot":{"activeTurnId":"turn-untagged"}}""")
             apply("""{"kind":"text","text":{"delta":"old partial"}}""")
             apply("""{"kind":"turn","turn":{"state":"ended"}}""")
@@ -1809,10 +1818,19 @@ class ConversationStreamingSyncAndUploadTest {
 
             coordinator.applyConversationStreamFrame(
                 "c_legacy",
+                SseFrame(event = "message", data = """{"kind":"turn","turn":{"state":"started"}}"""),
+            )
+            coordinator.applyConversationStreamFrame(
+                "c_legacy",
                 SseFrame(event = "message", data = """{"kind":"text","text":{"delta":"legacy"}}"""),
             )
             assertEquals("legacy", coordinator.liveTurns.value["c_legacy"]?.responseText, "an older server without snapshots keeps the draft path compatible")
             assertEquals("turn_live", coordinator.liveTurns.value["c_legacy"]?.turnId)
+            coordinator.applyConversationStreamFrame(
+                "c_legacy",
+                SseFrame(event = "message", data = """{"kind":"turn","turn":{"state":"ended"}}"""),
+            )
+            assertEquals(false, coordinator.liveTurns.value["c_legacy"]?.isRunning, "an old untagged terminal event closes its stream")
         } finally {
             tmpDir.deleteRecursively()
         }
