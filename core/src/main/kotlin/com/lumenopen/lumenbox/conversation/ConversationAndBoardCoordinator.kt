@@ -186,7 +186,14 @@ class ConversationAndBoardCoordinator(
 
     private val _liveTurns = MutableStateFlow<Map<String, LiveTurnDraft>>(emptyMap())
     val liveTurns: StateFlow<Map<String, LiveTurnDraft>> = _liveTurns.asStateFlow()
-    private val liveTurnAgentMessageBaselines = mutableMapOf<String, Set<String>>()
+    private data class LiveTurnTextReconciliation(
+        var turnId: String,
+        val baselineAgentMessageIds: Set<String>,
+        val reconciledAgentMessageIds: MutableSet<String> = mutableSetOf(),
+        var streamedResponseText: String = "",
+        var persistedResponseText: String = "",
+    )
+    private val liveTurnTextReconciliations = mutableMapOf<String, LiveTurnTextReconciliation>()
     private sealed interface TurnEventState {
         object Idle : TurnEventState
         object ActiveUnknown : TurnEventState
@@ -616,7 +623,7 @@ class ConversationAndBoardCoordinator(
             try {
                 if (catchUpBeforeReconnect) {
                     val liveDraft = _liveTurns.value[conversationId]
-                    val baselineAgentMessageIds = liveTurnAgentMessageBaselines[conversationId].orEmpty()
+                    val baselineAgentMessageIds = liveTurnTextReconciliations[conversationId]?.baselineAgentMessageIds.orEmpty()
                     val refreshedMessages = refreshConversationMessages(conversationId, requireConnection = true)
                     if (liveDraft != null && refreshedMessages.any { it.kind == "agent" && it.id !in baselineAgentMessageIds }) {
                         val conversation = refreshConversationSummary(conversationId)
@@ -673,7 +680,7 @@ class ConversationAndBoardCoordinator(
         event.text?.let { text ->
             if (!isCurrentTurnEvent(conversationId, text.turnId)) return ConversationStreamEffect.NONE
             val turnId = turnIdForEvent(conversationId, text.turnId)
-            updateLiveTurn(conversationId, turnId) { prev -> prev.copy(responseText = prev.responseText + text.delta, isRunning = true) }
+            appendLiveTurnText(conversationId, turnId, text.delta)
             return ConversationStreamEffect.NONE
         }
         event.step?.let { step ->
@@ -1151,6 +1158,7 @@ class ConversationAndBoardCoordinator(
         }
         val ordered = current.sortedWith(compareBy<CommittedMessage> { it.createdAt }.thenBy { it.id })
         offline.putJson(MESSAGES_TABLE, conversationId, ListSerializer(CommittedMessage.serializer()), ordered)
+        reconcileLiveTurnText(conversationId, ordered)
         return ordered
     }
 
@@ -1164,14 +1172,65 @@ class ConversationAndBoardCoordinator(
             clearLiveTurn(conversationId)
         }
         val prev = _liveTurns.value[conversationId] ?: run {
-            liveTurnAgentMessageBaselines[conversationId] = readCachedMessages(conversationId)
+            val baselineAgentMessageIds = readCachedMessages(conversationId)
                 .asSequence()
                 .filter { it.kind == "agent" }
                 .map { it.id }
                 .toSet()
+            liveTurnTextReconciliations[conversationId] = LiveTurnTextReconciliation(
+                turnId = turnId ?: "turn_live",
+                baselineAgentMessageIds = baselineAgentMessageIds,
+            )
             LiveTurnDraft(conversationId = conversationId, turnId = turnId ?: "turn_live")
         }
         _liveTurns.value = _liveTurns.value + (conversationId to transform(prev))
+    }
+
+    private fun appendLiveTurnText(conversationId: String, turnId: String?, delta: String) {
+        updateLiveTurn(conversationId, turnId) { prev ->
+            val reconciliation = checkNotNull(liveTurnTextReconciliations[conversationId])
+            reconciliation.streamedResponseText += delta
+            prev.copy(
+                responseText = reconciliation.streamedResponseText.removePrefix(reconciliation.persistedResponseText),
+                isRunning = true,
+            )
+        }
+        reconcileLiveTurnText(conversationId, readCachedMessages(conversationId))
+    }
+
+    private fun reconcileLiveTurnText(conversationId: String, messages: List<CommittedMessage>) {
+        val draft = _liveTurns.value[conversationId] ?: return
+        if (!draft.isRunning) return
+        val reconciliation = liveTurnTextReconciliations[conversationId] ?: return
+        if (draft.turnId != reconciliation.turnId) return
+
+        for (message in messages) {
+            if (message.kind != "agent" ||
+                message.id in reconciliation.baselineAgentMessageIds ||
+                message.id in reconciliation.reconciledAgentMessageIds
+            ) continue
+            if (message.text.isEmpty()) {
+                reconciliation.reconciledAgentMessageIds.add(message.id)
+                continue
+            }
+            val persisted = reconciliation.persistedResponseText
+            val appended = persisted + message.text
+            val nextPersisted = when {
+                appended.length > persisted.length && reconciliation.streamedResponseText.startsWith(appended) -> appended
+                message.text.length > persisted.length &&
+                    message.text.startsWith(persisted) &&
+                    reconciliation.streamedResponseText.startsWith(message.text) -> message.text
+                else -> break
+            }
+            reconciliation.persistedResponseText = nextPersisted
+            reconciliation.reconciledAgentMessageIds.add(message.id)
+        }
+
+        val current = _liveTurns.value[conversationId] ?: return
+        val unsavedSuffix = reconciliation.streamedResponseText.removePrefix(reconciliation.persistedResponseText)
+        if (current.responseText != unsavedSuffix) {
+            _liveTurns.value = _liveTurns.value + (conversationId to current.copy(responseText = unsavedSuffix))
+        }
     }
 
     private fun isCurrentTurnEvent(conversationId: String, turnId: String?): Boolean {
@@ -1218,10 +1277,13 @@ class ConversationAndBoardCoordinator(
         val current = _liveTurns.value[conversationId] ?: return
         if (current.turnId != "turn_live" || !current.isRunning) return
         _liveTurns.value = _liveTurns.value + (conversationId to current.copy(turnId = turnId))
+        liveTurnTextReconciliations[conversationId]?.let { reconciliation ->
+            if (reconciliation.turnId == "turn_live") reconciliation.turnId = turnId
+        }
     }
 
     private fun clearLiveTurn(conversationId: String) {
-        liveTurnAgentMessageBaselines.remove(conversationId)
+        liveTurnTextReconciliations.remove(conversationId)
         if (conversationId in _liveTurns.value) {
             _liveTurns.value = _liveTurns.value - conversationId
         }
