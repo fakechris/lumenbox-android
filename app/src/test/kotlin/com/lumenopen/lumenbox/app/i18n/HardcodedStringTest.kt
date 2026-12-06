@@ -3,8 +3,11 @@ package com.lumenopen.lumenbox.app.i18n
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.w3c.dom.Attr
+import org.w3c.dom.Element
 import java.nio.file.Files
 import java.nio.file.Path
+import javax.xml.parsers.DocumentBuilderFactory
 
 /**
  * No sentence a person reads is written into the code (`INV-2764`): it comes from the resources, in every
@@ -16,8 +19,6 @@ class HardcodedStringTest {
     private val sources: List<Path> = listOf("app/src/main/kotlin", "core/src/main/kotlin").map { RepoRoot.path.resolve(it) }
     private val baselineFile: Path = RepoRoot.path.resolve("app/src/test/resources/i18n/hardcoded-strings.tsv")
 
-    private val label = Regex("""android:label="([^"]*)"""")
-
     /** Every literal a person would read, as the baseline writes them: the file from the repository's root, a tab, the literal. */
     private fun writtenIntoTheCode(): Set<String> = sources.flatMap { root ->
         filesUnder(root, ".kt").flatMap { file ->
@@ -26,9 +27,9 @@ class HardcodedStringTest {
         }
     }.toSet()
 
-    /** The literals of a piece of code that a person reads, as the gate reads it over a file. */
+    /** The literals of the body of a function that a person reads, as the gate reads it over a file. */
     private fun sentences(code: String): List<String> =
-        KotlinStringLiterals.scan(Path.of("Example.kt"), code).filter(::shownToAPerson).map { it.text }
+        KotlinStringLiterals.scan(Path.of("Example.kt"), "fun example() {\n$code\n}\n").filter(::shownToAPerson).map { it.text }
 
     @Test
     fun `a literal is a person's when it has Chinese, or is handed as it is to what puts it on the screen`() {
@@ -46,6 +47,9 @@ class HardcodedStringTest {
         assertEquals(listOf("Send"), sentences("Text(content = { Box {} }, text = \"Send\")"))
         assertEquals(listOf("Send"), sentences("Text(\n    modifier = Modifier,\n    color = Color.Red,\n    text = \"Send\",\n)"))
         assertEquals(listOf("Send"), sentences("Text(modifier = Modifier.testTag(\"(\"), text = \"Send\")"))
+        assertEquals(listOf("Send"), sentences("Text(text = (\"Send\"))"))
+        assertEquals(listOf("Send"), sentences("Text /* the title */ (\"Send\")"))
+        assertEquals(listOf("Send"), sentences("Text(text = \"${dollar}{\"Send\"}\")"))
         assertEquals(listOf("a)", "Send"), sentences("Text(text = \"a)\" + \"Send\")"))
         assertEquals(listOf("Draft", "Send"), sentences("Text(text = if (editing) \"Draft\" else \"Send\")"))
         // What these calls are given, they put on the screen — and the name that shows what is
@@ -53,6 +57,8 @@ class HardcodedStringTest {
         assertEquals(listOf("Close"), sentences("Icon(contentDescription = \"Close\")"))
         assertEquals(listOf("Close"), sentences("Box(Modifier.clickable(onClick = onClick) { }.also { it.contentDescription(\"Close\") })"))
         assertEquals(listOf("Close"), sentences("val contentDescription = \"Close\""))
+        assertEquals(listOf("Open", "Close"), sentences("Icon(contentDescription = if (open) \"Open\" else \"Close\")"))
+        assertEquals(listOf("\\u53d1\\u9001"), sentences("Text(\"\\u53d1\\u9001\")"))
         assertEquals(listOf("Signed out"), sentences("Notification.Builder(context).setContentTitle(\"Signed out\")"))
         assertEquals(listOf("Allow"), sentences("AlertDialog(context).setPositiveButton(\"Allow\") { _, _ -> }"))
         // A toast's sentence is its text: the second argument, the context being the first — or by
@@ -76,9 +82,9 @@ class HardcodedStringTest {
         assertEquals(emptyList<String>(), sentences("fun Section(text: String = \"Send\")"))
         assertEquals(emptyList<String>(), sentences("val text: String = \"protocol_token\""))
         assertEquals(emptyList<String>(), sentences("val text = \"protocol_token\"\n"))
-        assertEquals(emptyList<String>(), sentences("MessageRole.ASSISTANT -> \"Agent\""))
+        assertEquals(emptyList<String>(), sentences("val role = when (kind) { MessageRole.ASSISTANT -> \"Agent\" else -> \"\" }"))
         assertEquals(emptyList<String>(), sentences("summary?.agentName ?: summary?.agentId ?: \"Agent\""))
-        assertEquals(emptyList<String>(), sentences("const val EXTRA_CONN_ID = \"connId\""))
+        assertEquals(emptyList<String>(), sentences("val EXTRA_CONN_ID = \"connId\""))
         assertEquals(emptyList<String>(), sentences("val page = get(\"/api/v1/conversations?limit=50\")"))
         assertEquals(emptyList<String>(), sentences("Text(\"${dollar}count\")"))
         assertEquals(emptyList<String>(), sentences("Text(\"· · ·\")"))
@@ -87,6 +93,7 @@ class HardcodedStringTest {
         // and one inside a lambda there is no call's at all.
         assertEquals(emptyList<String>(), sentences("Text(text = listOf(\"Send\").joinToString())"))
         assertEquals(emptyList<String>(), sentences("Text(text = remember { \"Send\" })"))
+        assertEquals(emptyList<String>(), sentences("Text(text = labels[\"status_key\"])"))
         assertEquals(emptyList<String>(), sentences("Toast.makeText(context, labelOf(\"Signed in\"), 1)"))
     }
 
@@ -113,9 +120,51 @@ class HardcodedStringTest {
 
     @Test
     fun `the app's name on the screen is a resource, not a word in the manifest`() {
-        val labels = label.findAll(readText(RepoRoot.path.resolve("app/src/main/AndroidManifest.xml"))).map { it.groupValues[1] }.toList()
+        val labels = labelsOf(Files.readAllBytes(RepoRoot.path.resolve("app/src/main/AndroidManifest.xml")).inputStream())
         assertTrue(labels.isNotEmpty(), "the application has a label")
         assertTrue(labels.all { it.startsWith("@string/") }) { "labels in AndroidManifest.xml: $labels" }
+    }
+
+    @Test
+    fun `every label in the manifest is read, of the application or of a component`() {
+        // Whatever the spacing, the quotes and the prefix — and only Android's `label`.
+        val manifest = """
+            <manifest xmlns:a="http://schemas.android.com/apk/res/android" xmlns:android="http://schemas.android.com/apk/res/android"
+                xmlns:tools="http://schemas.android.com/tools">
+              <application a:label = "@string/app_name" tools:label="not Android's">
+                <activity android:name=".MainActivity" android:label = 'Settings' />
+                <service android:name=".Service" android:label="LumenBox service" />
+              </application>
+            </manifest>
+        """.trimIndent()
+        assertEquals(listOf("@string/app_name", "Settings", "LumenBox service"), labelsOf(manifest.byteInputStream()))
+    }
+
+    /**
+     * Every label the manifest gives something — the application, an activity, a service — read as XML: by the
+     * attribute's namespace and name, not by how it happens to be written on the line.
+     */
+    private fun labelsOf(manifest: java.io.InputStream): List<String> {
+        val factory = DocumentBuilderFactory.newInstance()
+        factory.setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", false)
+        factory.isExpandEntityReferences = false
+        factory.isNamespaceAware = true
+        val labels = ArrayList<String>()
+        fun visit(element: Element) {
+            for (index in 0 until element.attributes.length) {
+                val attribute = element.attributes.item(index) as? Attr ?: continue
+                if (attribute.localName == "label" && attribute.namespaceURI == ANDROID) labels += attribute.value
+            }
+            for (index in 0 until element.childNodes.length) {
+                (element.childNodes.item(index) as? Element)?.let(::visit)
+            }
+        }
+        visit(factory.newDocumentBuilder().parse(manifest).documentElement)
+        return labels
+    }
+
+    private companion object {
+        const val ANDROID = "http://schemas.android.com/apk/res/android"
     }
 
     private fun escape(text: String): String = buildString {

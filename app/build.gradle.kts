@@ -102,8 +102,10 @@ dependencies {
     androidTestImplementation("androidx.compose.ui:ui-test-junit4")
 
     // The gates over the string resources and the sentences written into the code (INV-2764),
-    // `app/src/test`: they read files, nothing of Android.
+    // `app/src/test`: they read files, nothing of Android. The literals are read with the compiler's
+    // own reader, so the gate sees what the compiler sees.
     testImplementation(libs.junit.jupiter)
+    testImplementation(libs.kotlin.compiler.embeddable)
     testRuntimeOnly(libs.junit.platform.launcher)
 }
 
