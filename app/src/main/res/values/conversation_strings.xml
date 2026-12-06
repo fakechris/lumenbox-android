@@ -63,6 +63,7 @@
     <string name="conversation_microphone_needed">Allow microphone access to record voice messages.</string>
     <string name="conversation_read_image_failed">Could not read the image: %1$s</string>
     <string name="conversation_read_file_failed">Could not read the file: %1$s</string>
+    <string name="conversation_open_selected_failed">the selected item could not be opened</string>
     <string name="conversation_start_recording_failed">Could not start the recording: %1$s</string>
     <string name="conversation_finish_recording_failed">Could not finish the recording: %1$s</string>
     <string name="conversation_message_hint">Message the agent…</string>

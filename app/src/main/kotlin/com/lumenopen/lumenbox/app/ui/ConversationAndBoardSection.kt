@@ -2827,7 +2827,7 @@ private suspend fun readUriIntoAttachment(
             }
         }
         val bytes = resolver.openInputStream(uri)?.use { it.readBytes() }
-            ?: error("Could not open the selected content stream")
+            ?: error(context.getString(R.string.conversation_open_selected_failed))
         LocalUploadAttachment(
             localId = "att_${UUID.randomUUID()}",
             fileName = displayName,
