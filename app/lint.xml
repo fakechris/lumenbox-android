@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android Lint for this module (INV-2764). A string without a translation, a translation without its
+     string, or a format string whose arguments do not agree is an error; `./gradlew :app:lintDebug`
+     fails on any error. What is written straight into the code is watched by HardcodedStringTest. -->
+<lint>
+    <issue id="MissingTranslation" severity="error" />
+    <issue id="ExtraTranslation" severity="error" />
+    <issue id="StringFormatInvalid" severity="error" />
+    <issue id="StringFormatMatches" severity="error" />
+    <issue id="StringFormatCount" severity="error" />
+    <issue id="HardcodedText" severity="error" />
+    <issue id="UnusedResources" severity="warning" />
+</lint>

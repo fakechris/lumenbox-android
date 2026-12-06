@@ -1,0 +1,104 @@
+package com.lumenopen.lumenbox.app.i18n
+
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import java.nio.file.Path
+
+/**
+ * The string resources as a whole (`INV-2764`): every string in every language, each leaving the same blanks
+ * to be filled in.
+ */
+class StringResourceCatalogTest {
+    private val res: Path = RepoRoot.path.resolve("app/src/main/res")
+    private val directories = StringResources.directories(res)
+    private val default = StringResources.read(directories.getValue(""))
+    private val name = Regex("^[a-z][a-z0-9_]*$")
+    private val declaredLocale = Regex("""<locale android:name="([^"]+)"""")
+    private val languageOf = { tag: String -> tag.substringBefore('-') }
+
+    @Test
+    fun `there is a default language and Simplified Chinese beside it`() {
+        assertTrue(directories.containsKey(""), "values/ is the default language")
+        assertTrue(directories.keys.any { languageOf(it) == "zh" }, "a Chinese values directory; found ${directories.keys}")
+        assertTrue(default.values.any { it.kind == ResourceEntry.Kind.STRING }, "the default resources were read")
+    }
+
+    @Test
+    fun `every translatable string is in every language, and no language has one of its own`() {
+        val translatable = default.filterValues { it.translatable }.keys
+        for (language in directories.keys - "") {
+            val locale = StringResources.read(directories.getValue(language))
+            val missing = translatable - locale.keys
+            val extra = locale.keys - translatable
+            assertTrue(missing.isEmpty()) { "$language is missing: ${missing.sorted()}" }
+            assertTrue(extra.isEmpty()) { "$language has what the default does not have, or does not translate: ${extra.sorted()}" }
+            for ((name, entry) in locale) {
+                assertTrue(entry.translatable == default.getValue(name).translatable) { "$language/«$name» disagrees with the default on whether it is translated" }
+                assertTrue(entry.kind == default.getValue(name).kind) { "$language/«$name» is a ${entry.kind}, the default a ${default.getValue(name).kind}" }
+            }
+        }
+    }
+
+    @Test
+    fun `in the default language a string's blanks are the same in every form of it`() {
+        val problems = ArrayList<String>()
+        for ((name, entry) in default) {
+            val arguments = entry.texts.values.map { StringResources.formatArguments(it) }.distinct()
+            if (arguments.size > 1) problems += "values/«$name»: ${entry.texts}"
+            val mixed = entry.texts.values.any { text -> "%1${'$'}" in text && Regex("%[a-zA-Z]").containsMatchIn(text.replace("%%", "")) }
+            if (mixed) problems += "values/«$name» mixes positioned and unpositioned arguments"
+        }
+        assertTrue(problems.isEmpty()) { problems.joinToString("\n") }
+    }
+
+    @Test
+    fun `a string keeps its blanks, place for place, in every language`() {
+        val problems = ArrayList<String>()
+        for (language in directories.keys - "") {
+            for ((name, entry) in StringResources.read(directories.getValue(language))) {
+                val original = default.getValue(name).texts.mapValues { (_, text) -> StringResources.formatArguments(text) }
+                for ((form, text) in entry.texts) {
+                    val arguments = StringResources.formatArguments(text)
+                    val wanted = original[form] ?: original.values.first()
+                    if (arguments != wanted) {
+                        problems += "$language/«$name»${if (form.isNotEmpty()) " [$form]" else ""} leaves $arguments, the default leaves $wanted: «$text»"
+                    }
+                }
+            }
+        }
+        assertTrue(problems.isEmpty()) { problems.joinToString("\n") }
+    }
+
+    @Test
+    fun `every plural can be said in every language`() {
+        for (language in directories.keys) {
+            for ((name, entry) in StringResources.read(directories.getValue(language))) {
+                if (entry.kind != ResourceEntry.Kind.PLURAL) continue
+                assertTrue(entry.texts.containsKey("other")) { "$language/«$name» has no «other»: every language needs it" }
+                if (language == "") {
+                    assertTrue(entry.texts.containsKey("one")) { "values/«$name»: English separates one from the rest" }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `names are lower snake case`() {
+        for (language in directories.keys) {
+            for (name in StringResources.read(directories.getValue(language)).keys) {
+                assertTrue(this.name.matches(name)) { "$language/«$name»: lower snake case, like conversation_back_to_list" }
+            }
+        }
+    }
+
+    @Test
+    fun `the app declares exactly the languages it carries`() {
+        val manifest = readText(RepoRoot.path.resolve("app/src/main/AndroidManifest.xml"))
+        assertTrue("android:localeConfig=\"@xml/locales_config\"" in manifest) { "the application does not declare its locale config" }
+        val config = readText(RepoRoot.path.resolve("app/src/main/res/xml/locales_config.xml"))
+        val declared = declaredLocale.findAll(config).map { languageOf(it.groupValues[1]) }.toSet()
+        val carried = directories.keys.map { languageOf(it.ifEmpty { "en" }) }.toSet()
+        assertEquals(carried, declared, "locales_config.xml against the values directories")
+    }
+}

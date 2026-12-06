@@ -68,6 +68,12 @@ android {
         compose = true
     }
 
+    lint {
+        // A string without its translation fails the build (INV-2764); see lint.xml.
+        lintConfig = file("lint.xml")
+        abortOnError = true
+    }
+
     // The crypto lives in `:core`, a plain JVM module that cannot carry an Android test source set,
     // so its on-device checks run here against the same code and the same server vectors (INV-2290).
     sourceSets.getByName("androidTest").assets.srcDir(rootProject.file("core/src/test/resources"))
@@ -94,4 +100,13 @@ dependencies {
     androidTestImplementation(libs.androidx.test.ext.junit)
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation("androidx.compose.ui:ui-test-junit4")
+
+    // The gates over the string resources and the sentences written into the code (INV-2764),
+    // `app/src/test`: they read files, nothing of Android.
+    testImplementation(libs.junit.jupiter)
+    testRuntimeOnly(libs.junit.platform.launcher)
+}
+
+tasks.withType<Test>().configureEach {
+    useJUnitPlatform()
 }
