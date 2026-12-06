@@ -30,6 +30,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.pluralStringResource
@@ -303,7 +304,7 @@ fun NeedsYouInboxSection(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ToolApprovalCard(
+internal fun ToolApprovalCard(
     item: InboxDecisionItem.ToolApproval,
     busy: Boolean,
     onDecision: (ToolApprovalDecision) -> Unit,
@@ -364,7 +365,7 @@ private fun ToolApprovalCard(
 }
 
 @Composable
-private fun SecretPromptCard(
+internal fun SecretPromptCard(
     item: InboxDecisionItem.SecretPrompt,
     busy: Boolean,
     isOnline: Boolean,
@@ -391,7 +392,7 @@ private fun SecretPromptCard(
 }
 
 @Composable
-private fun OutboxDraftCard(
+internal fun OutboxDraftCard(
     item: InboxDecisionItem.OutboxDraft,
     busy: Boolean,
     onApprove: (Boolean) -> Unit,
@@ -422,12 +423,21 @@ private fun OutboxDraftCard(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun QuestionCard(
+internal fun QuestionCard(
     item: InboxDecisionItem.Question,
     busy: Boolean,
     onSubmitAnswer: (String) -> Unit,
+    draft: String? = null,
+    onDraftChange: ((String) -> Unit)? = null,
+    onTypingChange: ((Boolean) -> Unit)? = null,
 ) {
-    var freeText by remember(item.id) { mutableStateOf("") }
+    // A caller that keeps the answer outside the card (the need dock, which may put the card away
+    // while the keyboard is up) passes [draft]; anyone else keeps it here.
+    var ownText by remember(item.id) { mutableStateOf("") }
+    val freeText = draft ?: ownText
+    fun setFreeText(text: String) {
+        if (onDraftChange != null) onDraftChange(text) else ownText = text
+    }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(stringResource(R.string.inbox_question_title), style = MaterialTheme.typography.titleSmall)
         Text(item.summary, style = MaterialTheme.typography.bodyMedium)
@@ -449,11 +459,13 @@ private fun QuestionCard(
         if (item.allowFreeText) {
             OutlinedTextField(
                 value = freeText,
-                onValueChange = { freeText = it },
+                onValueChange = { setFreeText(it) },
                 placeholder = { Text(stringResource(R.string.inbox_reply_placeholder)) },
                 singleLine = true,
                 enabled = !busy,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .onFocusChanged { onTypingChange?.invoke(it.isFocused) },
             )
             Button(
                 onClick = { onSubmitAnswer(freeText) },
@@ -461,13 +473,16 @@ private fun QuestionCard(
             ) {
                 Text(stringResource(R.string.inbox_submit_answer))
             }
+            // The field leaving the screen takes the keyboard with it: whoever kept the card open
+            // for the typing is told the typing is over.
+            DisposableEffect(Unit) { onDispose { onTypingChange?.invoke(false) } }
         }
     }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun CloseProposalCard(
+internal fun CloseProposalCard(
     item: InboxDecisionItem.CloseProposal,
     busy: Boolean,
     onResolve: (WorkResolutionKind) -> Unit,
@@ -506,7 +521,7 @@ private fun CloseProposalCard(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ExceptionRecoveryCard(
+internal fun ExceptionRecoveryCard(
     item: InboxDecisionItem.ExceptionRecovery,
     busy: Boolean,
     onResolve: (WorkResolutionKind) -> Unit,
@@ -538,7 +553,7 @@ private fun ExceptionRecoveryCard(
 }
 
 @Composable
-private fun UnknownOtherCard(item: InboxDecisionItem.Other) {
+internal fun UnknownOtherCard(item: InboxDecisionItem.Other) {
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
         modifier = Modifier.fillMaxWidth(),
@@ -563,7 +578,7 @@ private fun UnknownOtherCard(item: InboxDecisionItem.Other) {
  * thumbnails never capture the secret value.
  */
 @Composable
-private fun AskSecretSecureDialog(
+internal fun AskSecretSecureDialog(
     item: InboxDecisionItem.SecretPrompt,
     busy: Boolean,
     onDismiss: () -> Unit,

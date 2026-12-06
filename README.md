@@ -91,18 +91,18 @@ and fails the build on any JDK call that `minSdk` does not have, such as `BigInt
 CI runs the same task on API 28 and API 33 emulators, in English and in Chinese (`instrumented` job
 in `.github/workflows/ci.yml`: the emulator's system language is set before the tests, and the
 language is passed to the run too — `LanguageOnDeviceTest` fails if the app did not show the
-language the run asked for). To do the same on an emulator of your own, where `adb root` works (an
-AOSP image):
+language the run asked for). CI runs `scripts/device-tests.sh <system locale> <language>`, which
+does the same on a running emulator of your own, where `adb root` works (an AOSP image):
 
 ```bash
-adb root && adb wait-for-device
-adb shell "setprop persist.sys.locale zh-CN && setprop ctl.restart zygote"   # the framework starts again
-until adb shell pm path android >/dev/null 2>&1; do sleep 2; done
-./gradlew :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.expectedLanguage=zh
+scripts/device-tests.sh zh-CN zh      # the system language is set first, then the tests
+scripts/device-tests.sh en-US en      # the emulator as it booted
 ```
 
 On Android 13 and later the app's language can be set on its own, with no root, once it is
-installed: `adb shell cmd locale set-app-locales com.lumenopen.lumenbox --locales zh-CN`.
+installed: `adb shell cmd locale set-app-locales com.lumenopen.lumenbox --locales zh-CN`, and taken
+away again with `--locales ""`. It comes before the system's language, so `scripts/device-tests.sh`
+takes it away first: a run asks for the system's language.
 
 ## Strings and languages
 

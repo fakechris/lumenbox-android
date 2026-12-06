@@ -81,8 +81,6 @@
     <string name="conversation_image_attachment">图片附件 · %1$s%2$s</string>
     <string name="conversation_voice_attachment">语音 · %1$s%2$s</string>
     <string name="conversation_file_attachment">文件 · %1$s%2$s</string>
-    <string name="conversation_deliverable_artifact">交付物产物</string>
-    <string name="conversation_preview">预览</string>
 
     <!-- 折叠的过程胶囊、工具运行、代码块与流式回合。 -->
     <string name="conversation_collapse">收起 ▾</string>
@@ -96,4 +94,5 @@
     <string name="conversation_tool_awaiting_approval">待确认</string>
     <string name="conversation_code_copied">✓ 已复制</string>
     <string name="conversation_copy_code">复制代码</string>
+    <string name="conversation_code_block_language_fallback">代码</string>
 </resources>

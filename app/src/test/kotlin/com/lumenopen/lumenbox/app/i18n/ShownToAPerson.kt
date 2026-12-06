@@ -2,28 +2,34 @@ package com.lumenopen.lumenbox.app.i18n
 
 /**
  * Whether a literal is a sentence a person reads on the screen (`INV-2764`): it has Chinese in
- * it, or it is handed, as it is, to a call that puts what it is given on the screen. A word put on
- * the screen some other way — a name chosen in a `when`, a value read from a field — is not known
- * here; `hardcoded-strings.tsv` and reading the code cover those.
+ * it, or it stands where what it is is put on the screen — Compose's own `Text(…)`, a call that
+ * shows what it is given, a name that shows what is assigned under it, a toast's sentence. Where
+ * a literal stands is read off the file's own brackets as it is read (`KotlinStringLiteral.call`),
+ * strings and comments skipped on the way: a bracket inside an earlier argument's string does not
+ * mislead. A word put on the screen some other way — a name chosen in a `when`, a value read from
+ * a field — is not known here; `hardcoded-strings.tsv` and reading the code cover those.
  */
 internal fun shownToAPerson(literal: KotlinStringLiteral): Boolean {
     if (!literal.saysSomething) return false
     if (HAN.containsMatchIn(literal.static)) return true
-    // Compose's own `Text(…)`: not the end of another name, as `ClipData.newPlainText(…)` is.
-    if (COMPOSE_TEXT.containsMatchIn(literal.before)) return true
-    return SHOWN_BY.any { literal.before.endsWith(it) } || TOAST.containsMatchIn(literal.before)
+    // The name that shows what is assigned under it, wherever it stands.
+    if (literal.argument == "contentDescription") return true
+    val call = literal.call ?: return false
+    // Compose's own `Text(…)`, its text — given in place, or by name after other arguments. Not
+    // another call whose name merely ends the same way, as `ClipData.newPlainText(…)` does.
+    if (call == "Text" && (literal.argument == null || literal.argument == "text")) return true
+    // What these calls are given, they put on the screen.
+    if (call.substringAfterLast('.') in SHOWING) return true
+    // A toast's sentence is its text: the second argument, the context being the first — or by its name.
+    return call == "Toast.makeText" && ((literal.argument == null && literal.index == 1) || literal.argument == "text")
 }
 
 private val HAN = Regex("""[\u3400-\u9fff]""")
-private val COMPOSE_TEXT = Regex("""(^|[^A-Za-z0-9_.])Text\($""")
 
-/** The assignments and calls that put what they are given on the screen. */
-private val SHOWN_BY = listOf(
-    "contentDescription =", "contentDescription(", "AnnotatedString(",
-    "setContentTitle(", "setContentText(", "setSubText(", "setContentInfo(", "setTicker(",
-    "setSummaryText(", "setBigContentTitle(", "setTitle(", "setMessage(", "setText(", "setHint(",
-    "setPositiveButton(", "setNegativeButton(", "setNeutralButton(",
+/** The calls that put what they are given on the screen, by the last of their name. */
+private val SHOWING = setOf(
+    "contentDescription", "AnnotatedString",
+    "setContentTitle", "setContentText", "setSubText", "setContentInfo", "setTicker",
+    "setSummaryText", "setBigContentTitle", "setTitle", "setMessage", "setText", "setHint",
+    "setPositiveButton", "setNegativeButton", "setNeutralButton",
 )
-
-/** A toast's second argument is its sentence: the context is the first, the literal is next. */
-private val TOAST = Regex("""Toast\.makeText\(\s*[^,()]+,\s*$""")

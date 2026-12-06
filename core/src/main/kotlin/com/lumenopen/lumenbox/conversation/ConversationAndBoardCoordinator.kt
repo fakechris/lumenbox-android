@@ -186,6 +186,14 @@ class ConversationAndBoardCoordinator(
 
     private val _liveTurns = MutableStateFlow<Map<String, LiveTurnDraft>>(emptyMap())
     val liveTurns: StateFlow<Map<String, LiveTurnDraft>> = _liveTurns.asStateFlow()
+
+    /**
+     * Moves whenever what is kept of the work changes — a durable change record followed to its
+     * work, a read of one piece of work, a refresh. A change of work alone moves no conversation,
+     * so this is what a screen showing work watches to know its copy is old.
+     */
+    private val _workRevision = MutableStateFlow(0)
+    val workRevision: StateFlow<Int> = _workRevision.asStateFlow()
     private data class LiveTurnTextReconciliation(
         var turnId: String,
         val baselineAgentMessageIds: Set<String>,
@@ -352,6 +360,7 @@ class ConversationAndBoardCoordinator(
     private fun putWorkItems(offline: ConnectionOfflineStore, items: List<WorkItemSummary>) {
         val sorted = items.sortedByDescending { it.updatedAt }
         offline.putJson(WORK_TABLE, WORK_ROW, ListSerializer(WorkItemSummary.serializer()), sorted)
+        _workRevision.value += 1
     }
 
     private suspend fun upsertDeliverable(offline: ConnectionOfflineStore, transport: ApiTransport, deliverableId: String) {

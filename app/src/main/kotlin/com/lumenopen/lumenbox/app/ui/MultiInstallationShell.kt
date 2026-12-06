@@ -1042,6 +1042,10 @@ private fun OrganisationInstallationPane(
                             selectedConversationId = selectedConversationId,
                             onSelectConversationId = { selectedConversationId = it },
                             pendingQuestions = inboxItems.filterIsInstance<InboxDecisionItem.Question>(),
+                            // INV-2761: the whole inbox, so a conversation's dock can answer what waits in it.
+                            inboxItems = inboxItems,
+                            inboxCoordinator = inboxCoordinator,
+                            onInboxItemsChanged = { inboxItems = it },
                             composerAttachmentDrafts = composerAttachmentDrafts,
                             onOpenQuestionInbox = { itemId ->
                                 highlightedInboxId = itemId
@@ -1451,6 +1455,10 @@ private fun PersonalMacInstallationPane(
                             selectedConversationId = selectedConversationId,
                             onSelectConversationId = { selectedConversationId = it },
                             pendingQuestions = inboxItems.filterIsInstance<InboxDecisionItem.Question>(),
+                            // INV-2761: the whole inbox, so a conversation's dock can answer what waits in it.
+                            inboxItems = inboxItems,
+                            inboxCoordinator = inboxCoordinator,
+                            onInboxItemsChanged = { inboxItems = it },
                             composerAttachmentDrafts = composerAttachmentDrafts,
                             onOpenQuestionInbox = { itemId ->
                                 highlightedInboxId = itemId

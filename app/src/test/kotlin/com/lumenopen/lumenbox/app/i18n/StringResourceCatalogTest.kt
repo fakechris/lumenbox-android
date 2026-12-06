@@ -1,6 +1,7 @@
 package com.lumenopen.lumenbox.app.i18n
 
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.nio.file.Path
@@ -46,10 +47,53 @@ class StringResourceCatalogTest {
         for ((name, entry) in default) {
             val arguments = entry.texts.values.map { StringResources.formatArguments(it) }.distinct()
             if (arguments.size > 1) problems += "values/«$name»: ${entry.texts}"
-            val mixed = entry.texts.values.any { text -> "%1${'$'}" in text && Regex("%[a-zA-Z]").containsMatchIn(text.replace("%%", "")) }
+            val mixed = entry.texts.values.any { StringResources.mixesPositionedAndUnpositioned(it) }
             if (mixed) problems += "values/«$name» mixes positioned and unpositioned arguments"
         }
         assertTrue(problems.isEmpty()) { problems.joinToString("\n") }
+    }
+
+    @Test
+    fun `a blank is read with its flags, width and precision, and a place used twice keeps both of its blanks`() {
+        val dollar = '$'
+        assertEquals(mapOf(1 to setOf('s'), 2 to setOf('d')), StringResources.formatArguments("%1${dollar}s of %2${dollar}d"))
+        assertEquals(mapOf(1 to setOf('s'), 2 to setOf('d')), StringResources.formatArguments("%2${dollar}d of %1${dollar}s"))
+        assertEquals(mapOf(1 to setOf('f')), StringResources.formatArguments("%1${dollar}.2f kg"))
+        assertEquals(mapOf(1 to setOf('d'), 2 to setOf('s')), StringResources.formatArguments("%,d kg (%-8s)"))
+        assertEquals(mapOf(1 to setOf('f'), 2 to setOf('d')), StringResources.formatArguments("%08.3f km in %5d min"))
+        // A percent that is words leaves nothing: `50% off`. One that is a sign is written twice.
+        assertEquals(emptyMap<Int, Set<Char>>(), StringResources.formatArguments("50% off"))
+        assertEquals(mapOf(1 to setOf('d')), StringResources.formatArguments("%d%%"))
+        assertEquals(emptyMap<Int, Set<Char>>(), StringResources.formatArguments("100%% sure"))
+        // A place used twice, either way round: the same blanks. A language that leaves one out is seen.
+        assertEquals(
+            StringResources.formatArguments("%1${dollar}d (%1${dollar}s)"),
+            StringResources.formatArguments("%1${dollar}s（%1${dollar}d）"),
+        )
+        assertTrue(StringResources.formatArguments("%1${dollar}s") != StringResources.formatArguments("%1${dollar}d %1${dollar}s"))
+        // The flag `<` fills its blank with the argument before it, and takes no place of its own.
+        assertEquals(mapOf(2 to setOf('d', 'x')), StringResources.formatArguments("%2${dollar}d (%<x)"))
+        assertEquals(mapOf(1 to setOf('s'), 2 to setOf('d', 'f')), StringResources.formatArguments("%s %2${dollar}d (%<f)"))
+        // `%n` is a line separator and `%%` a percent sign: neither is filled, neither takes a place.
+        assertEquals(mapOf(1 to setOf('d'), 2 to setOf('s')), StringResources.formatArguments("%d%n%s"))
+        assertEquals(mapOf(1 to setOf('d'), 2 to setOf('s')), StringResources.formatArguments("%d%% of %s"))
+    }
+
+    @Test
+    fun `blanks named by position and left in passing are told apart, from each other and from words`() {
+        val dollar = '$'
+        assertTrue(StringResources.mixesPositionedAndUnpositioned("%1${dollar}s and %d"))
+        assertTrue(StringResources.mixesPositionedAndUnpositioned("%2${dollar}s, %5d"))
+        assertFalse(StringResources.mixesPositionedAndUnpositioned("%1${dollar}s and %2${dollar}d"))
+        assertFalse(StringResources.mixesPositionedAndUnpositioned("%d and %s"))
+        assertFalse(StringResources.mixesPositionedAndUnpositioned("50% off, 100%% sure"))
+        // A percent sign and a line separator are not blanks left in passing; a blank filled by the
+        // argument before it is not one either.
+        assertFalse(StringResources.mixesPositionedAndUnpositioned("%1${dollar}s: %%s"))
+        assertFalse(StringResources.mixesPositionedAndUnpositioned("%2${dollar}d (%<x)"))
+        assertFalse(StringResources.mixesPositionedAndUnpositioned("%1${dollar}s%n"))
+        assertTrue(StringResources.mixesPositionedAndUnpositioned("%1${dollar}s: %s"))
+        assertTrue(StringResources.mixesPositionedAndUnpositioned("%1${dollar}s%n%d"))
     }
 
     @Test

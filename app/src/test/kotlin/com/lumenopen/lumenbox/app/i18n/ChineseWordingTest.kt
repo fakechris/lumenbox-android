@@ -1,5 +1,6 @@
 package com.lumenopen.lumenbox.app.i18n
 
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.nio.file.Path
@@ -46,11 +47,35 @@ class ChineseWordingTest {
     fun `a word with one right use is used only there`() {
         val problems = ArrayList<String>()
         val every = sentences()
-        for ((word, sentences) in oneRightUse) {
-            val saying = every.filter { (_, sentence) -> sentence.contains(word) }
-            val wrong = saying.filter { (_, sentence) -> sentences.none(sentence::contains) }
-            for ((name, sentence) in wrong) problems += "«$name» says «$word» where it is not the one right use: $sentence"
+        for ((word, rightUses) in oneRightUse) {
+            for ((name, sentence) in wrongUses(word, rightUses, every)) {
+                problems += "«$name» says «$word» where it is not the one right use: $sentence"
+            }
         }
         assertTrue(problems.isEmpty()) { problems.joinToString("\n") }
     }
+
+    @Test
+    fun `each use of a word is looked at on its own — a sentence may hold the right use and another one beside it`() {
+        val every = listOf(
+            "a" to "这次会话内都允许",
+            "b" to "会话内可打开其他会话",
+            "c" to "打开会话",
+            "d" to "成员身份和成员资格",
+            "e" to "团队成员",
+        )
+        assertEquals(
+            listOf("b" to "会话内可打开其他会话", "c" to "打开会话"),
+            wrongUses("会话", oneRightUse.getValue("会话"), every),
+        )
+        assertEquals(listOf("e" to "团队成员"), wrongUses("成员", oneRightUse.getValue("成员"), every))
+        assertEquals(emptyList<Pair<String, String>>(), wrongUses("批准", oneRightUse.getValue("批准"), every))
+    }
+
+    /**
+     * The sentences that say the word where it is not its one right use: what is left of each sentence
+     * once its right uses are taken out says it still. A sentence is not let go whole for holding one.
+     */
+    private fun wrongUses(word: String, rightUses: List<String>, every: List<Pair<String, String>>): List<Pair<String, String>> =
+        every.filter { (_, sentence) -> rightUses.fold(sentence) { rest, phrase -> rest.replace(phrase, "") }.contains(word) }
 }

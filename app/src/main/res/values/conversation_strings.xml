@@ -84,8 +84,6 @@
     <string name="conversation_image_attachment">Image attachment · %1$s%2$s</string>
     <string name="conversation_voice_attachment">Voice memo · %1$s%2$s</string>
     <string name="conversation_file_attachment">File · %1$s%2$s</string>
-    <string name="conversation_deliverable_artifact">Deliverable</string>
-    <string name="conversation_preview">Preview</string>
 
     <!-- Collapsed process pill, tool runs, code blocks, and the streaming turn. -->
     <string name="conversation_collapse">Collapse ▾</string>
@@ -99,4 +97,5 @@
     <string name="conversation_tool_awaiting_approval">Waiting for approval</string>
     <string name="conversation_code_copied">✓ Copied</string>
     <string name="conversation_copy_code">Copy code</string>
+    <string name="conversation_code_block_language_fallback">code</string>
 </resources>
