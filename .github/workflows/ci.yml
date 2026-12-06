@@ -67,16 +67,5 @@ jobs:
           arch: x86_64
           disable-animations: true
           emulator-options: -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect
-          script: |
-            if [ "${{ matrix.locale }}" != "en-US" ]; then
-              # The app follows the system's language where it has no language of its own (before
-              # Android 13): set as root, the framework starts again with it, and is waited for.
-              adb root
-              adb wait-for-device
-              adb shell "setprop persist.sys.locale ${{ matrix.locale }} && setprop ctl.restart zygote"
-              until timeout 10 adb shell pm path android >/dev/null 2>&1; do sleep 2; done
-              sleep 10
-              echo "system locale: $(adb shell getprop persist.sys.locale)"
-            fi
-            # The language is an argument too: a test fails if the app did not show it.
-            ./gradlew :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.expectedLanguage=${{ matrix.language }} --console=plain
+          # One line: the action joins a script's lines, so the steps are a script of the repository's.
+          script: bash scripts/device-tests.sh "${{ matrix.locale }}" "${{ matrix.language }}"
