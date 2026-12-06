@@ -33,6 +33,13 @@ class HardcodedStringTest {
         assertTrue(shownToAPerson(literal("\u0000 · 离线只读", "Text(", static = "\u0000 · 离线只读")))
         assertTrue(shownToAPerson(literal("Send", "Text(")))
         assertTrue(shownToAPerson(literal("Send", "title = {\n                Text(")))
+        // Compose's `Text(…)`, its text named after other arguments — on one line or on several,
+        // with a call among them.
+        assertTrue(shownToAPerson(literal("Send", "Text(text =")))
+        assertTrue(shownToAPerson(literal("Send", "Text(modifier = Modifier, text =")))
+        assertTrue(shownToAPerson(literal("Send", "Text(modifier = Modifier.padding(4.dp), text =")))
+        assertTrue(shownToAPerson(literal("Send", "Text(\n                modifier = Modifier,\n                color = Color.Red,\n                text =")))
+        assertTrue(shownToAPerson(literal("Close", "Text(content = { Box {} }, text =")))
         assertTrue(shownToAPerson(literal("Close", "contentDescription =")))
         assertTrue(shownToAPerson(literal("Close", "\n                .clickable(onClick = onClick) { }.also { it.contentDescription(")))
         assertTrue(shownToAPerson(literal("Signed out", "Toast.makeText(context, ")))
@@ -41,6 +48,11 @@ class HardcodedStringTest {
         // Not a person's: another call whose name merely ends the same way, a name chosen in a
         // `when`, a key, a path, a template alone, marks alone.
         assertFalse(shownToAPerson(literal("code", "cm.setPrimaryClip(ClipData.newPlainText(")))
+        // … nor is a `text` another call takes, or one assigned inside a block.
+        assertFalse(shownToAPerson(literal("Send", "Label(text =")))
+        assertFalse(shownToAPerson(literal("Send", "Label(modifier = Modifier, text =")))
+        assertFalse(shownToAPerson(literal("code", "cm.setPrimaryClip(ClipData.newPlainText(text =")))
+        assertFalse(shownToAPerson(literal("Send", "Box {\n    text =")))
         assertFalse(shownToAPerson(literal("Agent", "MessageRole.ASSISTANT ->")))
         assertFalse(shownToAPerson(literal("Agent", "summary?.agentName ?: summary?.agentId ?:")))
         assertFalse(shownToAPerson(literal("connId", "const val EXTRA_CONN_ID =")))

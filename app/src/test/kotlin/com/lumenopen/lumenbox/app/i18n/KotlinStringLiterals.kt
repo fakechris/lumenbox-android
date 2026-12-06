@@ -74,15 +74,14 @@ object KotlinStringLiterals {
         val raw = src.startsWith("\"\"\"", start)
         val contentStart = if (raw) start + 3 else start + 1
         var end = src.length
-        if (raw) {
-            val closing = src.indexOf("\"\"\"", contentStart)
-            if (closing >= 0) end = closing
-        }
         val static = StringBuilder()
         var i = contentStart
         while (i < end) {
             val c = src[i]
             when {
+                // A raw string closes on three quotes that end their run: a fourth is a quote inside it.
+                // Read forward, past the templates — a string inside one may hold three quotes of its own.
+                raw && src.startsWith("\"\"\"", i) && !src.startsWith("\"", i + 3) -> end = i
                 !raw && c == '\\' && i + 1 < end -> { static.append(src, i, i + 2); i += 2 }
                 !raw && (c == '"' || c == '\n') -> end = i
                 c == '$' && i + 1 < end && src[i + 1] == '{' -> {
@@ -103,14 +102,18 @@ object KotlinStringLiterals {
             text = src.substring(contentStart, end),
             raw = raw,
             static = static.toString(),
-            before = src.substring((start - 60).coerceAtLeast(0), start).trimEnd(),
+            before = src.substring((start - BEFORE).coerceAtLeast(0), start).trimEnd(),
         )
         return if (raw && end < src.length) end + 3 else if (!raw && end < src.length && src[end] == '"') end + 1 else end
     }
 
-    /** After a character literal: its closing quote, an escape allowed inside it. A stray quote stands for itself. */
-    private fun afterCharLiteral(src: String, start: Int): Int {
-        val close = src.indexOf('\'', start + 2)
-        return if (close in (start + 2)..(start + 8) && !src.substring(start, close).contains('\n')) close + 1 else start + 1
-    }
+    /** How much of the code before a literal is kept: a long call's arguments, and what opened them. */
+    private const val BEFORE = 400
+
+    /** A character literal: one character, or an escape of one — `'\n'`, `'\''`, `'\u0041'` — between quotes. */
+    private val CHAR_LITERAL = Regex("""'(?:[^'\\\n]|\\[^\n]|\\u[0-9a-fA-F]{4})'""")
+
+    /** After a character literal. A stray quote stands for itself. */
+    private fun afterCharLiteral(src: String, start: Int): Int =
+        CHAR_LITERAL.matchAt(src, start)?.range?.last?.plus(1) ?: start + 1
 }

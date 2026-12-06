@@ -21,7 +21,11 @@ object StringResources {
     private val LANGUAGE = Regex("^[a-z]{2,3}$")
     private val LANGUAGE_REGION = Regex("^([a-z]{2,3})-r([A-Z]{2})$")
     private val BCP47 = Regex("^b\\+([a-z]{2,3})(\\+[A-Za-z]{4})?(?:\\+([A-Za-z]{2}|\\d{3}))?$")
-    private val ARGUMENT = Regex("%(?:(\\d+)\\$)?([a-zA-Z])")
+    /**
+     * A blank to fill, as `java.util.Formatter` writes it: `%`, a position, flags, a width, a precision, the
+     * conversion — `%1$s`, `%,d`, `%08d`, `%1$.2f`. The space is not taken for a flag: in `50% off` it is words.
+     */
+    private val BLANK = Regex("%(?:(\\d+)\\$)?[-#+0,(<]*(?:\\d+)?(?:\\.\\d+)?([a-zA-Z])")
 
     /** Every `values*` directory by its language tag — `""` for the default — skipping the ones that are not about language. */
     fun directories(res: Path): Map<String, Path> {
@@ -91,24 +95,30 @@ object StringResources {
     }
 
     /**
-     * The format arguments of a string, by position: `%1$s` is `1 to 's'`, an unpositioned `%d` takes the next
-     * place. `%%` is a percent sign, not an argument.
+     * The blanks a string leaves to be filled, by position: `%1$s` is `1 to s`, an unpositioned `%d` takes the
+     * next place, and a position used twice keeps both of its blanks. `%%` is a percent sign, not a blank.
      */
-    fun formatArguments(text: String): Map<Int, Char> {
-        val arguments = LinkedHashMap<Int, Char>()
+    fun formatArguments(text: String): Map<Int, Set<Char>> {
+        val blanks = LinkedHashMap<Int, MutableSet<Char>>()
         var next = 1
         var i = 0
         while (i < text.length) {
             if (text[i] != '%') { i++; continue }
             if (i + 1 < text.length && text[i + 1] == '%') { i += 2; continue }
-            val match = ARGUMENT.matchAt(text, i)
+            val match = BLANK.matchAt(text, i)
             if (match == null) { i++; continue }
             val positioned = match.groupValues[1].toIntOrNull()
-            arguments[positioned ?: next] = match.groupValues[2][0]
+            blanks.getOrPut(positioned ?: next) { linkedSetOf() } += match.groupValues[2][0]
             if (positioned == null) next++
             i = match.range.last + 1
         }
-        return arguments
+        return blanks
+    }
+
+    /** Whether a string names some of its blanks by position and leaves others in passing (`%1$s … %d`): there is no telling which is which. */
+    fun mixesPositionedAndUnpositioned(text: String): Boolean {
+        val positioned = BLANK.findAll(text).map { it.groupValues[1].isNotEmpty() }.toList()
+        return positioned.any { it } && positioned.any { !it }
     }
 
     private fun Element.children(tag: String): List<Element> {
