@@ -36,6 +36,13 @@
     <string name="work_detail_state_done">已完成</string>
     <string name="work_detail_state_dropped">已放弃</string>
     <string name="work_detail_waits_on_me">等你：%1$s</string>
+    <string name="work_detail_wait_question">有问题要你回答</string>
+    <string name="work_detail_wait_review">有结果待你验收</string>
+    <string name="work_detail_wait_close_proposal">有结项提议待你确认</string>
+    <string name="work_detail_wait_reauthorize">有授权待你重新确认</string>
+    <string name="work_detail_wait_flagged">有内容被标记给你</string>
+    <string name="work_detail_wait_nudged">有一条提醒</string>
+    <string name="work_detail_wait_waiting">正在等你</string>
     <string name="work_detail_agent">智能体：%1$s</string>
     <string name="work_detail_request">请求原文</string>
     <string name="work_detail_progress">最新进展</string>

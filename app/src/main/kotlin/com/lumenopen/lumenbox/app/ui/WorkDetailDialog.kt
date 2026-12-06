@@ -79,7 +79,7 @@ internal fun WorkDetailDialog(
                             Text(
                                 text = stringResource(
                                     R.string.work_detail_waits_on_me,
-                                    work.waitKind ?: stringResource(R.string.need_dock_pin_needs_you),
+                                    waitKindLabel(work.waitKind),
                                 ),
                                 style = MaterialTheme.typography.bodyMedium,
                             )
@@ -101,25 +101,30 @@ internal fun WorkDetailDialog(
                             Text(stringResource(R.string.work_detail_progress), style = MaterialTheme.typography.labelLarge)
                             Text(progress, style = MaterialTheme.typography.bodyMedium)
                         }
-                        val deliverableRows = work.deliverables.map { it.id to it.title } +
-                            work.deliverableIds.filterNot { id -> work.deliverables.any { it.id == id } }.map { it to it }
-                        if (deliverableRows.isNotEmpty()) {
+                        // Only `work.deliverables[].id` is a deliverable's id (`GET /deliverables/{id}`
+                        // takes that one); `deliverableIds` are the work's own local names, shown
+                        // as they are, with nothing to open.
+                        val localOnly = work.deliverableIds.filterNot { id -> work.deliverables.any { it.id == id } }
+                        if (work.deliverables.isNotEmpty() || localOnly.isNotEmpty()) {
                             HorizontalDivider()
                             Text(stringResource(R.string.work_detail_deliverables), style = MaterialTheme.typography.labelLarge)
-                            for ((id, title) in deliverableRows) {
+                            for (deliverable in work.deliverables) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    Text(title, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                                    Text(deliverable.title, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
                                     OutlinedButton(
-                                        onClick = { onPreviewDeliverable(id) },
-                                        enabled = isOnline && busyDeliverableId != id,
+                                        onClick = { onPreviewDeliverable(deliverable.id) },
+                                        enabled = isOnline && busyDeliverableId != deliverable.id,
                                     ) {
                                         Text(stringResource(R.string.conversation_deliverable_card_preview))
                                     }
                                 }
+                            }
+                            for (name in localOnly) {
+                                Text(name, style = MaterialTheme.typography.bodyMedium)
                             }
                         }
                         work.conversationId?.takeIf { it.isNotBlank() }?.let { conversationId ->

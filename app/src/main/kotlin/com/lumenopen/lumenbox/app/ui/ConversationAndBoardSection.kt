@@ -50,6 +50,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -257,16 +258,28 @@ fun ConversationsSection(
     }
 
     // INV-2761: what the selected conversation's agent has not finished — the bar at the top of the
-    // page, the deliverable a sent file is, and the tasks its words name.
+    // page, the deliverable a sent file is, and the tasks its words name. Only this agent's work:
+    // what is kept is every agent's.
     var agentWork by remember(connectionId, selectedConversationId) {
-        mutableStateOf(coordinator.readCachedWorkItems())
+        mutableStateOf(emptyList<WorkItemSummary>())
+    }
+    val workRevision by coordinator.workRevision.collectAsState()
+    // A durable change of work alone moves no conversation, so the copy this page shows is read
+    // again whenever what is kept of the work moves — without asking the server again.
+    LaunchedEffect(connectionId, selectedConversationId, workRevision) {
+        val convId = selectedConversationId ?: return@LaunchedEffect
+        val agentId = conversations.firstOrNull { it.id == convId }?.agentId ?: return@LaunchedEffect
+        agentWork = coordinator.readCachedWorkItems().filter { it.agentId == agentId }
     }
     LaunchedEffect(connectionId, selectedConversationId, isOnline, conversations) {
         val convId = selectedConversationId ?: return@LaunchedEffect
         val agentId = conversations.firstOrNull { it.id == convId }?.agentId ?: return@LaunchedEffect
         agentWork = coordinator.readCachedWorkItems().filter { it.agentId == agentId }
         if (!isOnline) return@LaunchedEffect
-        runCatching { agentWork = coordinator.refreshWorkItems(agentId = agentId) }
+        runCatching {
+            // A read that finds no transport answers with all it keeps, of every agent.
+            agentWork = coordinator.refreshWorkItems(agentId = agentId).filter { it.agentId == agentId }
+        }
     }
 
     LaunchedEffect(connectionId, directoryRefreshRevision) {
@@ -552,7 +565,9 @@ fun ConversationsSection(
             agentWork = agentWork,
             otherConversations = otherConversations,
             onSelectConversation = { convId -> onSelectConversationId(convId) },
-            resolveDeliverablePreview = { delivId -> coordinator.resolveDeliverablePreview(delivId) },
+            resolveDeliverablePreview = { delivId, forceRefresh ->
+                coordinator.resolveDeliverablePreview(delivId, forceRefresh = forceRefresh)
+            },
             fetchWork = { workId -> coordinator.getWork(workId) },
             onAccessRemoved = onAccessRemoved,
             modifier = modifier,
@@ -779,7 +794,7 @@ internal fun ImmersiveStreamingConversationScreen(
     agentWork: List<WorkItemSummary> = emptyList(),
     otherConversations: List<ConversationSummary> = emptyList(),
     onSelectConversation: (String) -> Unit = {},
-    resolveDeliverablePreview: suspend (String) -> DeliverablePreviewTicket? = { null },
+    resolveDeliverablePreview: suspend (String, Boolean) -> DeliverablePreviewTicket? = { _, _ -> null },
     fetchWork: suspend (String) -> WorkItemSummary? = { null },
     onAccessRemoved: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
@@ -814,23 +829,43 @@ internal fun ImmersiveStreamingConversationScreen(
     var detailWork by remember { mutableStateOf<WorkItemSummary?>(null) }
     var detailWorkLoading by remember { mutableStateOf(false) }
     var detailWorkError by remember { mutableStateOf<String?>(null) }
+    // Which opening of a task's detail is the current one: an answer to an opening that was closed
+    // or replaced while it was still being read is not this page's to show.
+    var detailRequest by remember { mutableIntStateOf(0) }
     var activePreview by remember { mutableStateOf<DeliverablePreviewTicket?>(null) }
     var busyDeliverableId by remember { mutableStateOf<String?>(null) }
     var previewError by remember { mutableStateOf<String?>(null) }
+
+    // The answer being typed in the dock's own field, kept here so that putting the card away (the
+    // keyboard coming up for the composer, say) does not throw it away with the card.
+    var dockAnswerDraft by remember(conversationId) { mutableStateOf("") }
+    var dockAnswerItemId by remember(conversationId) { mutableStateOf<String?>(null) }
+    var dockAnswerTyping by remember { mutableStateOf(false) }
 
     val agentId = summary?.agentId
     val dockEntries = remember(needItems, conversationId, agentId) {
         NeedDock.entries(conversationId = conversationId, agentId = agentId, items = needItems)
     }
     val dockItem = dockEntries.firstOrNull()
-    // The keyboard's room comes first: with it up the dock is one line and the bar is put away.
+    // An answer belongs to the item it was typed for: another item starts with an empty one.
+    LaunchedEffect(dockItem?.id) {
+        if (dockAnswerItemId != dockItem?.id) {
+            dockAnswerItemId = dockItem?.id
+            dockAnswerDraft = ""
+        }
+    }
+    // The keyboard's room comes first: with it up the dock is one line and the bar is put away —
+    // unless the keyboard is up for the dock's own answer field, which needs its card.
     // Scrolling the stream never moves or resizes the dock — it is pinned above the composer.
     val keyboardUp = WindowInsets.ime.getBottom(density) > 0
+    val typingInDock = dockAnswerTyping && dockOpened &&
+        (dockItem as? InboxDecisionItem.Question)?.allowFreeText == true
     val dockLayout = NeedDockLayout.resolve(
         waiting = dockEntries.size,
         opened = dockOpened,
         keyboardUp = keyboardUp,
         scrolling = listState.isScrollInProgress,
+        typingInDock = typingInDock,
     )
     val unfinishedWork = remember(agentWork) { AgentWork.unfinished(agentWork) }
     val pinSummary = remember(agentWork) { AgentWork.summary(agentWork) }
@@ -838,12 +873,12 @@ internal fun ImmersiveStreamingConversationScreen(
         if (agentId == null) emptyList() else needItems.filter { it.agentId == agentId }
     }
 
-    fun openDeliverablePreview(deliverableId: String) {
+    fun openDeliverablePreview(deliverableId: String, forceRefresh: Boolean = false) {
         busyDeliverableId = deliverableId
         previewError = null
         scope.launch {
             try {
-                val ticket = runCatching { resolveDeliverablePreview(deliverableId) }.getOrNull()
+                val ticket = runCatching { resolveDeliverablePreview(deliverableId, forceRefresh) }.getOrNull()
                 if (ticket == null) {
                     // Nothing to preview from here (offline, or no reader): the board still opens it.
                     onOpenDeliverableId(deliverableId)
@@ -859,6 +894,8 @@ internal fun ImmersiveStreamingConversationScreen(
     }
 
     fun openWorkDetail(workId: String) {
+        val request = detailRequest + 1
+        detailRequest = request
         detailWorkId = workId
         detailWork = agentWork.firstOrNull { it.id == workId }
         detailWorkLoading = true
@@ -866,13 +903,22 @@ internal fun ImmersiveStreamingConversationScreen(
         scope.launch {
             try {
                 val fetched = fetchWork(workId)
-                if (fetched != null) detailWork = fetched
+                if (detailRequest == request && fetched != null) detailWork = fetched
             } catch (err: Throwable) {
-                detailWorkError = err.message
+                if (detailRequest == request) detailWorkError = err.message
             } finally {
-                detailWorkLoading = false
+                if (detailRequest == request) detailWorkLoading = false
             }
         }
+    }
+
+    fun closeWorkDetail() {
+        // A read still on its way now answers to an opening that is over.
+        detailRequest += 1
+        detailWorkId = null
+        detailWork = null
+        detailWorkLoading = false
+        detailWorkError = null
     }
 
     var inputDraft by rememberSaveable(conversationId) { mutableStateOf("") }
@@ -1138,7 +1184,15 @@ internal fun ImmersiveStreamingConversationScreen(
                         Text(stringResource(R.string.conversation_other_conversations))
                     }
                     AnimatedVisibility(visible = otherConversationsOpen) {
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        // Every conversation stays reachable: the list scrolls inside its own
+                        // share of the header instead of growing past the screen.
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 220.dp)
+                                .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
                             for (other in otherConversations) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -1377,6 +1431,12 @@ internal fun ImmersiveStreamingConversationScreen(
                 onSeeInNeedsYou = { itemId -> onOpenQuestionInbox(itemId) },
                 onRequestKeyboardDown = { focusManager.clearFocus() },
                 onAccessRemoved = onAccessRemoved,
+                answerDraft = if (dockAnswerItemId == dockItem?.id) dockAnswerDraft else "",
+                onAnswerDraftChange = { text ->
+                    dockAnswerItemId = dockItem?.id
+                    dockAnswerDraft = text
+                },
+                onAnswerTypingChange = { typing -> dockAnswerTyping = typing },
             )
         }
 
@@ -1570,16 +1630,16 @@ internal fun ImmersiveStreamingConversationScreen(
                 isOnline = isHostReachable,
                 onPreviewDeliverable = { delivId -> openDeliverablePreview(delivId) },
                 onOpenConversation = { convId ->
-                    detailWorkId = null
+                    closeWorkDetail()
                     onSelectConversation(convId)
                 },
-                onDismiss = { detailWorkId = null },
+                onDismiss = { closeWorkDetail() },
             )
         }
         activePreview?.let { ticket ->
             DeliverablePreviewDialog(
                 ticket = ticket,
-                onRefreshTicket = { openDeliverablePreview(ticket.id) },
+                onRefreshTicket = { openDeliverablePreview(ticket.id, forceRefresh = true) },
                 onOpenExternalUrl = { url ->
                     runCatching {
                         CustomTabsIntent.Builder()
@@ -1778,18 +1838,24 @@ private fun CommittedMessageBubble(
     onOpenWorkId: (String) -> Unit = {},
 ) {
     val message = item.message
+    val isUser = (message.role as? OpenEnum.Known)?.value == MessageRole.USER
+    val isAssistant = (message.role as? OpenEnum.Known)?.value == MessageRole.ASSISTANT
     // INV-2761: a file the agent sent opens as the deliverable a piece of this agent's work handed
     // over under that name (the contract's `Message` carries the name alone), and a task its words
-    // name by id opens that task.
-    val handedOverDeliverables = remember(message.attachments, agentWork, message.conversationId) {
-        message.attachments.mapNotNull { attachment ->
-            AgentWork.handedOver(attachment.name, agentWork, message.conversationId)
+    // name by id opens that task. A file the person sent is the one they sent, whatever the agent
+    // later handed over under the same name.
+    val handedOverDeliverables = remember(message.attachments, agentWork, message.conversationId, isAssistant) {
+        if (!isAssistant) {
+            emptyList()
+        } else {
+            message.attachments.mapNotNull { attachment ->
+                AgentWork.handedOver(attachment.name, agentWork, message.conversationId)
+            }
         }
     }
     val taskMentions = remember(message.text, agentWork) {
         AgentWork.mentions(message.text, agentWork).distinctBy { it.work.id }
     }
-    val isUser = (message.role as? OpenEnum.Known)?.value == MessageRole.USER
     val questionText = message.question?.takeIf { it.isNotBlank() }
     val hasPendingQuestionInConversation = questionText != null &&
         pendingQuestions.any { it.conversationId == message.conversationId }

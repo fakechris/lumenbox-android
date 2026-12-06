@@ -67,6 +67,38 @@ class NeedDockLayoutTest {
     }
 
     @Test
+    fun `a card being typed into stays open while the keyboard is up`() {
+        // Putting the card away would take the text being typed with it.
+        val layout = NeedDockLayout.resolve(
+            waiting = 1,
+            opened = true,
+            keyboardUp = true,
+            typingInDock = true,
+        )
+
+        assertEquals(NeedDockLayout.Height.OPEN, layout.dock)
+        assertFalse(layout.topBarShown)
+        assertTrue(layout.composerOneLine)
+    }
+
+    @Test
+    fun `the keyboard for the composer still puts the card away`() {
+        // Not opened, nothing waiting, or the keyboard is not the card's own field's.
+        assertEquals(
+            NeedDockLayout.Height.LINE,
+            NeedDockLayout.resolve(waiting = 1, opened = false, keyboardUp = true, typingInDock = true).dock,
+        )
+        assertEquals(
+            NeedDockLayout.Height.NONE,
+            NeedDockLayout.resolve(waiting = 0, opened = true, keyboardUp = true, typingInDock = true).dock,
+        )
+        assertEquals(
+            NeedDockLayout.Height.LINE,
+            NeedDockLayout.resolve(waiting = 1, opened = true, keyboardUp = true, typingInDock = false).dock,
+        )
+    }
+
+    @Test
     fun `scrolling the stream changes nothing`() {
         for (waiting in 0..2) {
             for (opened in listOf(false, true)) {

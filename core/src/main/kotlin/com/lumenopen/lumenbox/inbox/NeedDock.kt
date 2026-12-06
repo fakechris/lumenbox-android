@@ -50,6 +50,9 @@ object NeedDock {
  * - The keyboard has the room it needs first. With it up the dock is one line and the top bar is
  *   put away; the card that was open is put away with it, but the person's intent is kept, so it
  *   comes back when the keyboard goes down.
+ * - Except when the keyboard is up for the open card's own answer field ([typingInDock]): a card
+ *   that is put away takes the text being typed with it, so the card stays, the top bar is still
+ *   put away, and the composer keeps one line.
  * - With no keyboard and nothing waiting, there is no dock, and the top bar is shown.
  * - With no keyboard and something waiting, the dock is folded, or open when the person opened
  *   it; the composer keeps one line only while the dock is open.
@@ -93,13 +96,23 @@ object NeedDockLayout {
     /**
      * What the screen shows, given what waits, whether the person opened the card, and whether
      * the keyboard is up.
+     *
+     * [typingInDock] says the keyboard is up for the open card's own answer field rather than for
+     * the composer.
      */
     fun resolve(
         waiting: Int,
         opened: Boolean,
         keyboardUp: Boolean,
         scrolling: Boolean = false,
+        typingInDock: Boolean = false,
     ): Layout = when {
+        keyboardUp && typingInDock && opened && waiting > 0 -> Layout(
+            dock = Height.OPEN,
+            topBarShown = false,
+            composerOneLine = true,
+        )
+
         keyboardUp -> Layout(
             dock = if (waiting > 0) Height.LINE else Height.NONE,
             topBarShown = false,

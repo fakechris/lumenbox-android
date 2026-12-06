@@ -38,6 +38,13 @@
     <string name="work_detail_state_done">Done</string>
     <string name="work_detail_state_dropped">Dropped</string>
     <string name="work_detail_waits_on_me">What it waits on you for: %1$s</string>
+    <string name="work_detail_wait_question">A question to answer</string>
+    <string name="work_detail_wait_review">A result to accept</string>
+    <string name="work_detail_wait_close_proposal">A proposal to close the task</string>
+    <string name="work_detail_wait_reauthorize">An authorization to renew</string>
+    <string name="work_detail_wait_flagged">Something was flagged for you</string>
+    <string name="work_detail_wait_nudged">A reminder</string>
+    <string name="work_detail_wait_waiting">It is waiting on you</string>
     <string name="work_detail_agent">Agent: %1$s</string>
     <string name="work_detail_request">What was asked</string>
     <string name="work_detail_progress">Latest progress</string>

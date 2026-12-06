@@ -4,8 +4,10 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -27,6 +29,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -66,6 +69,9 @@ internal fun InboxDecisionCard(
     onOutboxDecision: (Boolean) -> Unit,
     onAnswer: (String) -> Unit,
     onResolveWork: (WorkResolutionKind) -> Unit,
+    answerDraft: String? = null,
+    onAnswerDraftChange: ((String) -> Unit)? = null,
+    onAnswerTypingChange: ((Boolean) -> Unit)? = null,
 ) {
     when (item) {
         is InboxDecisionItem.ToolApproval -> ToolApprovalCard(item = item, busy = busy, onDecision = onToolApproval)
@@ -76,7 +82,14 @@ internal fun InboxDecisionCard(
             onOpenSecureSheet = onOpenSecretSheet,
         )
         is InboxDecisionItem.OutboxDraft -> OutboxDraftCard(item = item, busy = busy, onApprove = onOutboxDecision)
-        is InboxDecisionItem.Question -> QuestionCard(item = item, busy = busy, onSubmitAnswer = onAnswer)
+        is InboxDecisionItem.Question -> QuestionCard(
+            item = item,
+            busy = busy,
+            onSubmitAnswer = onAnswer,
+            draft = answerDraft,
+            onDraftChange = onAnswerDraftChange,
+            onTypingChange = onAnswerTypingChange,
+        )
         is InboxDecisionItem.CloseProposal -> CloseProposalCard(item = item, busy = busy, onResolve = onResolveWork)
         is InboxDecisionItem.ExceptionRecovery -> ExceptionRecoveryCard(item = item, busy = busy, onResolve = onResolveWork)
         is InboxDecisionItem.Other -> UnknownOtherCard(item = item)
@@ -92,7 +105,8 @@ internal fun InboxDecisionCard(
  * - [layout] comes from `NeedDockLayout.resolve`: with the keyboard up the dock is one line, folded
  *   it is two, opened it holds the whole card inside a share of the height on show.
  * - [opened] is whether the person opened the card; the keyboard puts it away for now without
- *   undoing it.
+ *   undoing it — unless the keyboard is up for the card's own answer field, in which case the card
+ *   stays and [answerDraft] keeps what is being typed.
  */
 @Composable
 internal fun ConversationNeedDock(
@@ -106,6 +120,9 @@ internal fun ConversationNeedDock(
     onSeeInNeedsYou: (String) -> Unit,
     onRequestKeyboardDown: () -> Unit,
     onAccessRemoved: (() -> Unit)? = null,
+    answerDraft: String? = null,
+    onAnswerDraftChange: ((String) -> Unit)? = null,
+    onAnswerTypingChange: ((Boolean) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     if (item == null || layout.dock == NeedDockLayout.Height.NONE) return
@@ -116,6 +133,13 @@ internal fun ConversationNeedDock(
     var feedback by remember { mutableStateOf<String?>(null) }
     var showEnrollScreenLockCta by remember { mutableStateOf(false) }
     var activeSecretPrompt by remember { mutableStateOf<InboxDecisionItem.SecretPrompt?>(null) }
+
+    // The opened dock stands inside its share of what is left once the keyboard has its room.
+    val density = LocalDensity.current
+    val imeBottomDp = with(density) { WindowInsets.ime.getBottom(density).toDp() }
+    val openAtMost = NeedDockLayout.openAtMost(
+        (LocalConfiguration.current.screenHeightDp - imeBottomDp.value.toInt()).coerceAtLeast(0)
+    ).dp
 
     val cancelledText = stringResource(R.string.need_dock_step_up_cancelled)
     val failedText = stringResource(R.string.need_dock_action_failed)
@@ -216,11 +240,16 @@ internal fun ConversationNeedDock(
                     }
                 }
 
-                NeedDockLayout.Height.OPEN -> Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                NeedDockLayout.Height.OPEN -> Column(
+                    // The whole opened dock — card, feedback and the two buttons — stands inside
+                    // the share; the card takes what the rest leaves it and scrolls in that.
+                    modifier = Modifier.heightIn(max = openAtMost),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(max = NeedDockLayout.openAtMost(LocalConfiguration.current.screenHeightDp).dp)
+                            .weight(1f, fill = false)
                             .verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
@@ -247,6 +276,9 @@ internal fun ConversationNeedDock(
                             onResolveWork = { kind ->
                                 execute(item.id) { coordinator.resolveWorkItem(item.id, item.workId.orEmpty(), kind) }
                             },
+                            answerDraft = answerDraft,
+                            onAnswerDraftChange = onAnswerDraftChange,
+                            onAnswerTypingChange = onAnswerTypingChange,
                         )
                     }
                     feedback?.let { message ->
@@ -333,12 +365,12 @@ internal fun AgentWorkPinBar(
     } else {
         null
     }
-    val waiting = if (summary.waiting > 0 || inboxItems.isNotEmpty()) {
-        pluralStringResource(
-            R.plurals.need_dock_pin_waiting,
-            summary.waiting + inboxItems.size,
-            summary.waiting + inboxItems.size,
-        )
+    // An inbox item that concerns a task already counted as waiting is that task, not a second
+    // thing: it is counted once, with the task.
+    val waitingWorkIds = unfinishedWork.filter { it.waitsOnMe }.map { it.id }.toSet()
+    val waitingTotal = summary.waiting + inboxItems.count { it.workId.isNullOrBlank() || it.workId !in waitingWorkIds }
+    val waiting = if (waitingTotal > 0) {
+        pluralStringResource(R.plurals.need_dock_pin_waiting, waitingTotal, waitingTotal)
     } else {
         null
     }
@@ -366,57 +398,66 @@ internal fun AgentWorkPinBar(
                 )
             }
             if (expanded) {
-                for (work in unfinishedWork) {
-                    HorizontalDivider()
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onOpenWork(work.id) }
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = stringResource(R.string.need_dock_pin_task),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Text(
-                            text = work.title,
-                            style = MaterialTheme.typography.bodyMedium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Text(
-                            text = workStateLabel(state = work.state, waitsOnMe = work.waitsOnMe),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                // Every row stays reachable: the list scrolls inside its own share of the screen,
+                // and the header above it keeps the way back.
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 280.dp)
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    for (work in unfinishedWork) {
+                        HorizontalDivider()
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onOpenWork(work.id) }
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = stringResource(R.string.need_dock_pin_task),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Text(
+                                text = work.title,
+                                style = MaterialTheme.typography.bodyMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(
+                                text = workStateLabel(state = work.state, waitsOnMe = work.waitsOnMe),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
-                }
-                for (item in inboxItems) {
-                    HorizontalDivider()
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onOpenInboxItem(item.id) }
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = stringResource(R.string.need_dock_pin_needs_you),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Text(
-                            text = item.summary,
-                            style = MaterialTheme.typography.bodyMedium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
+                    for (item in inboxItems) {
+                        HorizontalDivider()
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onOpenInboxItem(item.id) }
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = stringResource(R.string.need_dock_pin_needs_you),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Text(
+                                text = item.summary,
+                                style = MaterialTheme.typography.bodyMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
                     }
                 }
             }
@@ -440,6 +481,23 @@ internal fun workStateLabel(state: OpenEnum<WorkStateKind>, waitsOnMe: Boolean):
         WorkStateKind.DROPPED -> stringResource(R.string.work_detail_state_dropped)
     }
     is OpenEnum.Other -> state.rawValue
+}
+
+/**
+ * What a task waits on the person for, as this app says it. The contract's `waitKind` is an
+ * extensible enum: a kind this client was not built with is shown as the server sent it.
+ */
+@Composable
+internal fun waitKindLabel(waitKind: String?): String = when (waitKind) {
+    null, "" -> stringResource(R.string.need_dock_pin_needs_you)
+    "question" -> stringResource(R.string.work_detail_wait_question)
+    "review" -> stringResource(R.string.work_detail_wait_review)
+    "close-proposal" -> stringResource(R.string.work_detail_wait_close_proposal)
+    "reauthorize" -> stringResource(R.string.work_detail_wait_reauthorize)
+    "flagged" -> stringResource(R.string.work_detail_wait_flagged)
+    "nudged" -> stringResource(R.string.work_detail_wait_nudged)
+    "waiting" -> stringResource(R.string.work_detail_wait_waiting)
+    else -> waitKind
 }
 
 private fun formatDockDeadline(raw: String?): String {

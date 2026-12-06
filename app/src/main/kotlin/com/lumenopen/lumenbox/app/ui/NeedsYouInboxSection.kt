@@ -30,6 +30,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
@@ -423,8 +424,17 @@ internal fun QuestionCard(
     item: InboxDecisionItem.Question,
     busy: Boolean,
     onSubmitAnswer: (String) -> Unit,
+    draft: String? = null,
+    onDraftChange: ((String) -> Unit)? = null,
+    onTypingChange: ((Boolean) -> Unit)? = null,
 ) {
-    var freeText by remember(item.id) { mutableStateOf("") }
+    // A caller that keeps the answer outside the card (the need dock, which may put the card away
+    // while the keyboard is up) passes [draft]; anyone else keeps it here.
+    var ownText by remember(item.id) { mutableStateOf("") }
+    val freeText = draft ?: ownText
+    fun setFreeText(text: String) {
+        if (onDraftChange != null) onDraftChange(text) else ownText = text
+    }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text("问题确认", style = MaterialTheme.typography.titleSmall)
         Text(item.summary, style = MaterialTheme.typography.bodyMedium)
@@ -446,11 +456,13 @@ internal fun QuestionCard(
         if (item.allowFreeText) {
             OutlinedTextField(
                 value = freeText,
-                onValueChange = { freeText = it },
+                onValueChange = { setFreeText(it) },
                 placeholder = { Text("输入回复…") },
                 singleLine = true,
                 enabled = !busy,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .onFocusChanged { onTypingChange?.invoke(it.isFocused) },
             )
             Button(
                 onClick = { onSubmitAnswer(freeText) },
@@ -458,6 +470,9 @@ internal fun QuestionCard(
             ) {
                 Text("提交回答")
             }
+            // The field leaving the screen takes the keyboard with it: whoever kept the card open
+            // for the typing is told the typing is over.
+            DisposableEffect(Unit) { onDispose { onTypingChange?.invoke(false) } }
         }
     }
 }
