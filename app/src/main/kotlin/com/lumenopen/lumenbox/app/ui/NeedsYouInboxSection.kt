@@ -300,7 +300,7 @@ fun NeedsYouInboxSection(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ToolApprovalCard(
+internal fun ToolApprovalCard(
     item: InboxDecisionItem.ToolApproval,
     busy: Boolean,
     onDecision: (ToolApprovalDecision) -> Unit,
@@ -361,7 +361,7 @@ private fun ToolApprovalCard(
 }
 
 @Composable
-private fun SecretPromptCard(
+internal fun SecretPromptCard(
     item: InboxDecisionItem.SecretPrompt,
     busy: Boolean,
     isOnline: Boolean,
@@ -388,7 +388,7 @@ private fun SecretPromptCard(
 }
 
 @Composable
-private fun OutboxDraftCard(
+internal fun OutboxDraftCard(
     item: InboxDecisionItem.OutboxDraft,
     busy: Boolean,
     onApprove: (Boolean) -> Unit,
@@ -419,7 +419,7 @@ private fun OutboxDraftCard(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun QuestionCard(
+internal fun QuestionCard(
     item: InboxDecisionItem.Question,
     busy: Boolean,
     onSubmitAnswer: (String) -> Unit,
@@ -464,7 +464,7 @@ private fun QuestionCard(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun CloseProposalCard(
+internal fun CloseProposalCard(
     item: InboxDecisionItem.CloseProposal,
     busy: Boolean,
     onResolve: (WorkResolutionKind) -> Unit,
@@ -503,7 +503,7 @@ private fun CloseProposalCard(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ExceptionRecoveryCard(
+internal fun ExceptionRecoveryCard(
     item: InboxDecisionItem.ExceptionRecovery,
     busy: Boolean,
     onResolve: (WorkResolutionKind) -> Unit,
@@ -535,7 +535,7 @@ private fun ExceptionRecoveryCard(
 }
 
 @Composable
-private fun UnknownOtherCard(item: InboxDecisionItem.Other) {
+internal fun UnknownOtherCard(item: InboxDecisionItem.Other) {
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
         modifier = Modifier.fillMaxWidth(),
@@ -560,7 +560,7 @@ private fun UnknownOtherCard(item: InboxDecisionItem.Other) {
  * thumbnails never capture the secret value.
  */
 @Composable
-private fun AskSecretSecureDialog(
+internal fun AskSecretSecureDialog(
     item: InboxDecisionItem.SecretPrompt,
     busy: Boolean,
     onDismiss: () -> Unit,

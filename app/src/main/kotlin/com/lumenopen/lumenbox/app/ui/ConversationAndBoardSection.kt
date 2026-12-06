@@ -34,11 +34,14 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -81,6 +84,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -100,6 +105,7 @@ import com.lumenopen.lumenbox.app.sync.OutboundSyncWorker
 import com.lumenopen.lumenbox.contract.ApiEnvelopeException
 import com.lumenopen.lumenbox.contract.InboxDecisionItem
 import com.lumenopen.lumenbox.contract.OpenEnum
+import com.lumenopen.lumenbox.conversation.AgentWork
 import com.lumenopen.lumenbox.conversation.AttachmentMediaKind
 import com.lumenopen.lumenbox.conversation.BoardSnapshot
 import com.lumenopen.lumenbox.conversation.ChatScrollAnchorMachine
@@ -140,6 +146,9 @@ import com.lumenopen.lumenbox.conversation.ToolTimelineEntry
 import com.lumenopen.lumenbox.conversation.VirtualizedChatTimelineItem
 import com.lumenopen.lumenbox.conversation.WorkItemSummary
 import com.lumenopen.lumenbox.conversation.WorkStateKind
+import com.lumenopen.lumenbox.inbox.NeedDock
+import com.lumenopen.lumenbox.inbox.NeedDockLayout
+import com.lumenopen.lumenbox.inbox.NeedsYouInboxCoordinator
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -196,6 +205,10 @@ fun ConversationsSection(
     composerAttachmentDrafts: ConversationComposerAttachmentDrafts,
     onOpenQuestionInbox: (String?) -> Unit,
     onOpenDeliverableId: (String) -> Unit,
+    // INV-2761: the whole inbox, so a conversation's dock can answer what waits in it.
+    inboxItems: List<InboxDecisionItem> = emptyList(),
+    inboxCoordinator: NeedsYouInboxCoordinator? = null,
+    onInboxItemsChanged: (List<InboxDecisionItem>) -> Unit = {},
     onAccessRemoved: (() -> Unit)? = null,
     onReconnect: () -> Unit,
     modifier: Modifier = Modifier,
@@ -241,6 +254,19 @@ fun ConversationsSection(
     }
     var undeliveredConversations by remember(connectionId) {
         mutableStateOf(lightManagementCoordinator?.undeliveredConversations().orEmpty())
+    }
+
+    // INV-2761: what the selected conversation's agent has not finished — the bar at the top of the
+    // page, the deliverable a sent file is, and the tasks its words name.
+    var agentWork by remember(connectionId, selectedConversationId) {
+        mutableStateOf(coordinator.readCachedWorkItems())
+    }
+    LaunchedEffect(connectionId, selectedConversationId, isOnline, conversations) {
+        val convId = selectedConversationId ?: return@LaunchedEffect
+        val agentId = conversations.firstOrNull { it.id == convId }?.agentId ?: return@LaunchedEffect
+        agentWork = coordinator.readCachedWorkItems().filter { it.agentId == agentId }
+        if (!isOnline) return@LaunchedEffect
+        runCatching { agentWork = coordinator.refreshWorkItems(agentId = agentId) }
     }
 
     LaunchedEffect(connectionId, directoryRefreshRevision) {
@@ -427,6 +453,7 @@ fun ConversationsSection(
     } else {
         val summary = conversations.firstOrNull { it.id == selectedConversationId }
         val activeLiveTurn = liveTurnsMap[selectedConversationId]
+        val otherConversations = conversations.filter { it.agentId == summary?.agentId && it.id != selectedConversationId }
         ImmersiveStreamingConversationScreen(
             conversationId = selectedConversationId,
             composerAttachmentDrafts = composerAttachmentDrafts,
@@ -519,6 +546,15 @@ fun ConversationsSection(
             },
             onOpenDeliverableId = onOpenDeliverableId,
             onOpenQuestionInbox = onOpenQuestionInbox,
+            needItems = inboxItems,
+            inboxCoordinator = inboxCoordinator,
+            onInboxItemsChanged = onInboxItemsChanged,
+            agentWork = agentWork,
+            otherConversations = otherConversations,
+            onSelectConversation = { convId -> onSelectConversationId(convId) },
+            resolveDeliverablePreview = { delivId -> coordinator.resolveDeliverablePreview(delivId) },
+            fetchWork = { workId -> coordinator.getWork(workId) },
+            onAccessRemoved = onAccessRemoved,
             modifier = modifier,
         )
     }
@@ -714,7 +750,7 @@ internal fun ConversationDirectoryScreen(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ImmersiveStreamingConversationScreen(
+internal fun ImmersiveStreamingConversationScreen(
     conversationId: String,
     composerAttachmentDrafts: ConversationComposerAttachmentDrafts,
     summary: ConversationSummary?,
@@ -735,6 +771,17 @@ private fun ImmersiveStreamingConversationScreen(
     onSendPrompt: (text: String, attachments: List<LocalUploadAttachment>) -> Unit,
     onOpenDeliverableId: (String) -> Unit,
     onOpenQuestionInbox: (String?) -> Unit,
+    // INV-2761: what this conversation stands on — the items that wait in it, this agent's work,
+    // its other conversations, and the two reads a card or a task opens.
+    needItems: List<InboxDecisionItem> = emptyList(),
+    inboxCoordinator: NeedsYouInboxCoordinator? = null,
+    onInboxItemsChanged: (List<InboxDecisionItem>) -> Unit = {},
+    agentWork: List<WorkItemSummary> = emptyList(),
+    otherConversations: List<ConversationSummary> = emptyList(),
+    onSelectConversation: (String) -> Unit = {},
+    resolveDeliverablePreview: suspend (String) -> DeliverablePreviewTicket? = { null },
+    fetchWork: suspend (String) -> WorkItemSummary? = { null },
+    onAccessRemoved: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     BackHandler(onBack = onBackToList)
@@ -755,6 +802,78 @@ private fun ImmersiveStreamingConversationScreen(
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
+    val focusManager = LocalFocusManager.current
+    val density = LocalDensity.current
+
+    // INV-2761: the need dock above the composer, the bar of this agent's unfinished work at the
+    // top, a task's detail and a deliverable's preview — all opened from inside the conversation.
+    var dockOpened by rememberSaveable(conversationId) { mutableStateOf(false) }
+    var pinBarExpanded by rememberSaveable(conversationId) { mutableStateOf(false) }
+    var otherConversationsOpen by remember { mutableStateOf(false) }
+    var detailWorkId by remember { mutableStateOf<String?>(null) }
+    var detailWork by remember { mutableStateOf<WorkItemSummary?>(null) }
+    var detailWorkLoading by remember { mutableStateOf(false) }
+    var detailWorkError by remember { mutableStateOf<String?>(null) }
+    var activePreview by remember { mutableStateOf<DeliverablePreviewTicket?>(null) }
+    var busyDeliverableId by remember { mutableStateOf<String?>(null) }
+    var previewError by remember { mutableStateOf<String?>(null) }
+
+    val agentId = summary?.agentId
+    val dockEntries = remember(needItems, conversationId, agentId) {
+        NeedDock.entries(conversationId = conversationId, agentId = agentId, items = needItems)
+    }
+    val dockItem = dockEntries.firstOrNull()
+    // The keyboard's room comes first: with it up the dock is one line and the bar is put away.
+    // Scrolling the stream never moves or resizes the dock — it is pinned above the composer.
+    val keyboardUp = WindowInsets.ime.getBottom(density) > 0
+    val dockLayout = NeedDockLayout.resolve(
+        waiting = dockEntries.size,
+        opened = dockOpened,
+        keyboardUp = keyboardUp,
+        scrolling = listState.isScrollInProgress,
+    )
+    val unfinishedWork = remember(agentWork) { AgentWork.unfinished(agentWork) }
+    val pinSummary = remember(agentWork) { AgentWork.summary(agentWork) }
+    val agentInboxItems = remember(needItems, agentId) {
+        if (agentId == null) emptyList() else needItems.filter { it.agentId == agentId }
+    }
+
+    fun openDeliverablePreview(deliverableId: String) {
+        busyDeliverableId = deliverableId
+        previewError = null
+        scope.launch {
+            try {
+                val ticket = runCatching { resolveDeliverablePreview(deliverableId) }.getOrNull()
+                if (ticket == null) {
+                    // Nothing to preview from here (offline, or no reader): the board still opens it.
+                    onOpenDeliverableId(deliverableId)
+                } else {
+                    activePreview = ticket
+                }
+            } catch (err: Throwable) {
+                previewError = err.message
+            } finally {
+                busyDeliverableId = null
+            }
+        }
+    }
+
+    fun openWorkDetail(workId: String) {
+        detailWorkId = workId
+        detailWork = agentWork.firstOrNull { it.id == workId }
+        detailWorkLoading = true
+        detailWorkError = null
+        scope.launch {
+            try {
+                val fetched = fetchWork(workId)
+                if (fetched != null) detailWork = fetched
+            } catch (err: Throwable) {
+                detailWorkError = err.message
+            } finally {
+                detailWorkLoading = false
+            }
+        }
+    }
 
     var inputDraft by rememberSaveable(conversationId) { mutableStateOf("") }
     var stagedAttachments by remember(conversationId, composerAttachmentDrafts) {
@@ -934,7 +1053,7 @@ private fun ImmersiveStreamingConversationScreen(
         }
     }
 
-    Column(modifier = modifier.fillMaxSize()) {
+    Column(modifier = modifier.fillMaxSize().imePadding()) {
         // 1. Immersive conversation top header + Honest Working Indicator
         Surface(
             tonalElevation = 2.dp,
@@ -1013,6 +1132,39 @@ private fun ImmersiveStreamingConversationScreen(
                     }
                 }
 
+                // INV-2761: this agent's other conversations, from the title.
+                if (otherConversations.isNotEmpty()) {
+                    TextButton(onClick = { otherConversationsOpen = !otherConversationsOpen }) {
+                        Text(stringResource(R.string.conversation_other_conversations))
+                    }
+                    AnimatedVisibility(visible = otherConversationsOpen) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            for (other in otherConversations) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = other.title,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        maxLines = 1,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    TextButton(
+                                        onClick = {
+                                            otherConversationsOpen = false
+                                            onSelectConversation(other.id)
+                                        },
+                                    ) {
+                                        Text(stringResource(R.string.conversation_other_conversations_switch))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 // In-conversation keyword search bar
                 AnimatedVisibility(visible = isSearchOpen) {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1074,10 +1226,21 @@ private fun ImmersiveStreamingConversationScreen(
             }
         }
 
-        HorizontalDivider()
+        if (dockLayout.topBarShown) {
+            AgentWorkPinBar(
+                summary = pinSummary,
+                expanded = pinBarExpanded,
+                unfinishedWork = unfinishedWork,
+                inboxItems = agentInboxItems,
+                onToggleExpanded = { pinBarExpanded = !pinBarExpanded },
+                onOpenWork = { workId -> openWorkDetail(workId) },
+                onOpenInboxItem = { itemId -> onOpenQuestionInbox(itemId) },
+            )
+            HorizontalDivider()
+        }
 
         // Error feedback banner if any
-        val errText = feedback ?: localPickerError
+        val errText = feedback ?: localPickerError ?: previewError
         if (!errText.isNullOrBlank()) {
             Card(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
@@ -1144,13 +1307,15 @@ private fun ImmersiveStreamingConversationScreen(
                                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                         onCardAction(cardId, actionId)
                                     },
-                                    onOpenDeliverableId = onOpenDeliverableId,
+                                    onOpenDeliverableId = { delivId -> openDeliverablePreview(delivId) },
                                     pendingQuestions = pendingQuestions,
                                     onOpenQuestionInbox = onOpenQuestionInbox,
                                     onUndeliveredAction = item.message.clientMessageId?.let { id ->
                                         { retry -> onUndeliveredAction(id, retry) }
                                     },
                                     isHostReachable = isHostReachable,
+                                    agentWork = agentWork,
+                                    onOpenWorkId = { workId -> openWorkDetail(workId) },
                                 )
                             }
 
@@ -1198,6 +1363,22 @@ private fun ImmersiveStreamingConversationScreen(
         }
 
         HorizontalDivider()
+
+        // INV-2761: the need dock — what waits in this conversation, above the composer.
+        if (inboxCoordinator != null) {
+            ConversationNeedDock(
+                item = dockItem,
+                layout = dockLayout,
+                opened = dockOpened,
+                onOpenedChange = { dockOpened = it },
+                isOnline = isHostReachable,
+                coordinator = inboxCoordinator,
+                onItemsChanged = onInboxItemsChanged,
+                onSeeInNeedsYou = { itemId -> onOpenQuestionInbox(itemId) },
+                onRequestKeyboardDown = { focusManager.clearFocus() },
+                onAccessRemoved = onAccessRemoved,
+            )
+        }
 
         // 3. Docked Bottom Composer Bar
         Surface(
@@ -1355,7 +1536,7 @@ private fun ImmersiveStreamingConversationScreen(
                         placeholder = {
                             Text(if (isHostReachable) "发消息给 Agent…" else "离线输入（重连自动幂等发送）…")
                         },
-                        maxLines = 5,
+                        maxLines = if (dockLayout.composerOneLine) 1 else 5,
                         modifier = Modifier.weight(1f),
                     )
                     Button(
@@ -1377,6 +1558,38 @@ private fun ImmersiveStreamingConversationScreen(
                     }
                 }
             }
+        }
+
+        // INV-2761: a task's detail and a deliverable's preview open here, inside the conversation.
+        if (detailWorkId != null) {
+            WorkDetailDialog(
+                work = detailWork,
+                loading = detailWorkLoading,
+                errorMessage = detailWorkError,
+                busyDeliverableId = busyDeliverableId,
+                isOnline = isHostReachable,
+                onPreviewDeliverable = { delivId -> openDeliverablePreview(delivId) },
+                onOpenConversation = { convId ->
+                    detailWorkId = null
+                    onSelectConversation(convId)
+                },
+                onDismiss = { detailWorkId = null },
+            )
+        }
+        activePreview?.let { ticket ->
+            DeliverablePreviewDialog(
+                ticket = ticket,
+                onRefreshTicket = { openDeliverablePreview(ticket.id) },
+                onOpenExternalUrl = { url ->
+                    runCatching {
+                        CustomTabsIntent.Builder()
+                            .setShareState(CustomTabsIntent.SHARE_STATE_OFF)
+                            .build()
+                            .launchUrl(context, Uri.parse(url))
+                    }.onFailure { err -> previewError = err.message }
+                },
+                onDismiss = { activePreview = null },
+            )
         }
     }
 }
@@ -1561,8 +1774,21 @@ private fun CommittedMessageBubble(
     onOpenQuestionInbox: (String?) -> Unit,
     onUndeliveredAction: ((Boolean) -> Unit)?,
     isHostReachable: Boolean,
+    agentWork: List<WorkItemSummary> = emptyList(),
+    onOpenWorkId: (String) -> Unit = {},
 ) {
     val message = item.message
+    // INV-2761: a file the agent sent opens as the deliverable a piece of this agent's work handed
+    // over under that name (the contract's `Message` carries the name alone), and a task its words
+    // name by id opens that task.
+    val handedOverDeliverables = remember(message.attachments, agentWork, message.conversationId) {
+        message.attachments.mapNotNull { attachment ->
+            AgentWork.handedOver(attachment.name, agentWork, message.conversationId)
+        }
+    }
+    val taskMentions = remember(message.text, agentWork) {
+        AgentWork.mentions(message.text, agentWork).distinctBy { it.work.id }
+    }
     val isUser = (message.role as? OpenEnum.Known)?.value == MessageRole.USER
     val questionText = message.question?.takeIf { it.isNotBlank() }
     val hasPendingQuestionInConversation = questionText != null &&
@@ -1669,6 +1895,34 @@ private fun CommittedMessageBubble(
                         }
                     }
                 }
+
+                // INV-2761: what the agent sent, as the deliverable it is; and the tasks it named.
+                if (handedOverDeliverables.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        for (ref in handedOverDeliverables) {
+                            InlineDeliverableCard(
+                                deliverableId = ref.id,
+                                title = ref.title,
+                                onOpenDeliverableId = onOpenDeliverableId,
+                            )
+                        }
+                    }
+                }
+                if (taskMentions.isNotEmpty()) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        for (mention in taskMentions) {
+                            AssistChip(
+                                onClick = { onOpenWorkId(mention.work.id) },
+                                label = {
+                                    Text(stringResource(R.string.conversation_task_reference, mention.work.title))
+                                },
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -1730,6 +1984,7 @@ private fun FixedAspectAttachmentFrame(
 private fun InlineDeliverableCard(
     deliverableId: String,
     onOpenDeliverableId: (String) -> Unit,
+    title: String? = null,
 ) {
     Surface(
         color = MaterialTheme.colorScheme.secondaryContainer,
@@ -1747,18 +2002,18 @@ private fun InlineDeliverableCard(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    "交付物产物",
+                    stringResource(R.string.conversation_deliverable_card_title),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSecondaryContainer,
                 )
                 Text(
-                    deliverableId,
+                    title ?: deliverableId,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSecondaryContainer,
                 )
             }
             OutlinedButton(onClick = { onOpenDeliverableId(deliverableId) }) {
-                Text("预览")
+                Text(stringResource(R.string.conversation_deliverable_card_preview))
             }
         }
     }
