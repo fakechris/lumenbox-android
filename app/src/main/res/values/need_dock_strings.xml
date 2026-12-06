@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <plurals name="need_dock_pin_underway">
+        <item quantity="one">%d in progress</item>
+        <item quantity="other">%d in progress</item>
+    </plurals>
+    <plurals name="need_dock_pin_waiting">
+        <item quantity="one">%d waiting on you</item>
+        <item quantity="other">%d waiting on you</item>
+    </plurals>
+    <string name="need_dock_pin_expand">Show what this agent has not finished</string>
+    <string name="need_dock_pin_collapse">Hide what this agent has not finished</string>
+    <string name="need_dock_pin_task">Task</string>
+    <string name="need_dock_pin_needs_you">Needs you</string>
+    <string name="need_dock_expand">Open</string>
+    <string name="need_dock_collapse">Fold</string>
+    <string name="need_dock_see_in_needs_you">See it in Needs you</string>
+    <string name="need_dock_fact_identity">It asks to verify that it is you</string>
+    <string name="need_dock_fact_deadline">Deadline %1$s</string>
+    <string name="need_dock_step_up_cancelled">Identity check cancelled; nothing was sent.</string>
+    <string name="need_dock_submit_failed">Not submitted (%1$s): %2$s</string>
+    <string name="need_dock_action_failed">The action did not go through.</string>
+    <string name="need_dock_enroll_screen_lock">Turn on a screen lock or fingerprint in system settings</string>
+    <string name="conversation_deliverable_card_title">Deliverable</string>
+    <string name="conversation_deliverable_card_preview">Preview</string>
+    <string name="conversation_task_reference">Task · %1$s</string>
+    <string name="conversation_other_conversations">Other conversations with this agent</string>
+    <string name="conversation_other_conversations_empty">No other conversations.</string>
+    <string name="conversation_other_conversations_switch">Switch</string>
+    <string name="work_detail_title">Task</string>
+    <string name="work_detail_loading">Reading the task…</string>
+    <string name="work_detail_error">The task could not be read.</string>
+    <string name="work_detail_state_open">Not started</string>
+    <string name="work_detail_state_doing">In progress</string>
+    <string name="work_detail_state_blocked_waiting">Waiting on you</string>
+    <string name="work_detail_state_blocked">Blocked</string>
+    <string name="work_detail_state_review">Waiting to be accepted</string>
+    <string name="work_detail_state_done">Done</string>
+    <string name="work_detail_state_dropped">Dropped</string>
+    <string name="work_detail_waits_on_me">What it waits on you for: %1$s</string>
+    <string name="work_detail_wait_question">A question to answer</string>
+    <string name="work_detail_wait_review">A result to accept</string>
+    <string name="work_detail_wait_close_proposal">A proposal to close the task</string>
+    <string name="work_detail_wait_reauthorize">An authorization to renew</string>
+    <string name="work_detail_wait_flagged">Something was flagged for you</string>
+    <string name="work_detail_wait_nudged">A reminder</string>
+    <string name="work_detail_wait_waiting">It is waiting on you</string>
+    <string name="work_detail_agent">Agent: %1$s</string>
+    <string name="work_detail_request">What was asked</string>
+    <string name="work_detail_progress">Latest progress</string>
+    <string name="work_detail_deliverables">Deliverables</string>
+    <string name="work_detail_open_conversation">Open the conversation</string>
+    <string name="work_detail_close">Close</string>
+</resources>

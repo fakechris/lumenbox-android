@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <plurals name="need_dock_pin_underway">
+        <item quantity="other">%d 件进行中</item>
+    </plurals>
+    <plurals name="need_dock_pin_waiting">
+        <item quantity="other">%d 件等你</item>
+    </plurals>
+    <string name="need_dock_pin_expand">展开这个智能体没做完的事</string>
+    <string name="need_dock_pin_collapse">收起这个智能体没做完的事</string>
+    <string name="need_dock_pin_task">任务</string>
+    <string name="need_dock_pin_needs_you">需要你</string>
+    <string name="need_dock_expand">展开</string>
+    <string name="need_dock_collapse">收起</string>
+    <string name="need_dock_see_in_needs_you">在「需要你」里查看</string>
+    <string name="need_dock_fact_identity">需要验证是你本人</string>
+    <string name="need_dock_fact_deadline">截止 %1$s</string>
+    <string name="need_dock_step_up_cancelled">已取消身份验证，未发送。</string>
+    <string name="need_dock_submit_failed">提交失败（%1$s）：%2$s</string>
+    <string name="need_dock_action_failed">操作没有成功。</string>
+    <string name="need_dock_enroll_screen_lock">前往系统设置启用锁屏密码 / 指纹</string>
+    <string name="conversation_deliverable_card_title">交付物</string>
+    <string name="conversation_deliverable_card_preview">预览</string>
+    <string name="conversation_task_reference">任务 · %1$s</string>
+    <string name="conversation_other_conversations">这个智能体的其他对话</string>
+    <string name="conversation_other_conversations_empty">没有其他对话。</string>
+    <string name="conversation_other_conversations_switch">切换</string>
+    <string name="work_detail_title">任务</string>
+    <string name="work_detail_loading">正在读取任务…</string>
+    <string name="work_detail_error">读取任务失败。</string>
+    <string name="work_detail_state_open">待启动</string>
+    <string name="work_detail_state_doing">进行中</string>
+    <string name="work_detail_state_blocked_waiting">等你处理</string>
+    <string name="work_detail_state_blocked">受阻</string>
+    <string name="work_detail_state_review">待验收</string>
+    <string name="work_detail_state_done">已完成</string>
+    <string name="work_detail_state_dropped">已放弃</string>
+    <string name="work_detail_waits_on_me">等你：%1$s</string>
+    <string name="work_detail_wait_question">有问题要你回答</string>
+    <string name="work_detail_wait_review">有结果待你验收</string>
+    <string name="work_detail_wait_close_proposal">有结项提议待你确认</string>
+    <string name="work_detail_wait_reauthorize">有授权待你重新确认</string>
+    <string name="work_detail_wait_flagged">有内容被标记给你</string>
+    <string name="work_detail_wait_nudged">有一条提醒</string>
+    <string name="work_detail_wait_waiting">正在等你</string>
+    <string name="work_detail_agent">智能体：%1$s</string>
+    <string name="work_detail_request">请求原文</string>
+    <string name="work_detail_progress">最新进展</string>
+    <string name="work_detail_deliverables">交付物</string>
+    <string name="work_detail_open_conversation">进入对话</string>
+    <string name="work_detail_close">关闭</string>
+</resources>
