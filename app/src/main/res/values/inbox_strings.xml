@@ -2,4 +2,63 @@
     <string name="step_up_prompt_title">Confirm sensitive action</string>
     <string name="step_up_prompt_subtitle">Verify your identity</string>
     <string name="inbox_approval_confirmed">Allowed.</string>
+
+    <!-- The inbox of what waits for the person. -->
+    <string name="inbox_title">Needs you (%1$d)</string>
+    <string name="inbox_sync">Sync</string>
+    <string name="inbox_empty">Nothing waits on you.</string>
+    <string name="inbox_deeplink_chip">Opened from a link · %1$s</string>
+    <plurals name="inbox_offline_queue">
+        <item quantity="one">%1$d decision waits in the offline replay queue</item>
+        <item quantity="other">%1$d decisions wait in the offline replay queue</item>
+    </plurals>
+    <string name="inbox_enroll_screen_lock">Turn on a screen lock or fingerprint in system settings</string>
+
+    <!-- Feedback after a decision is sent. -->
+    <string name="inbox_step_up_cancelled">Identity verification was cancelled. Nothing was sent.</string>
+    <string name="inbox_submit_failed">Could not submit (%1$s): %2$s</string>
+    <string name="inbox_action_failed">The action failed.</string>
+
+    <!-- A tool use that waits for consent. -->
+    <string name="inbox_tool_approval_title">Waiting for your confirmation · %1$s</string>
+    <string name="inbox_step_up_chip">Requires a biometric identity check</string>
+    <string name="inbox_allow_once">Allow once</string>
+    <string name="inbox_allow_once_step_up">Verify identity · Allow once</string>
+    <string name="inbox_allow_session">Allow for this session</string>
+    <string name="inbox_refuse">Refuse</string>
+    <string name="inbox_handle_on_page">This item must be handled on the page.</string>
+
+    <!-- A secret that waits to be provided into the vault. -->
+    <string name="inbox_secret_request_title">Waiting for you to provide · %1$s</string>
+    <string name="inbox_secret_enter">Enter the secret in the screenshot-protected panel</string>
+    <string name="inbox_secret_offline">The secret cannot be entered offline. Reconnect first.</string>
+    <string name="inbox_handle_on_page_admin">This item must be handled on the page. Only an admin can save secrets.</string>
+    <string name="inbox_secret_dialog_title">Write-only vault secret · %1$s</string>
+    <string name="inbox_secret_dialog_explanation">FLAG_SECURE blocks screenshots and screen recordings. The secret is written encrypted straight into the server vault, never into this phone\'s cache or the conversation.</string>
+    <string name="inbox_save_to_vault">Save straight to the vault</string>
+
+    <!-- A draft that waits to be sent. -->
+    <string name="inbox_outbox_title">Waiting for you to confirm sending · %1$s</string>
+    <string name="inbox_recipient">To: %1$s</string>
+    <string name="inbox_confirm_sending">Confirm sending</string>
+    <string name="inbox_confirm_sending_step_up">Verify identity · Confirm sending</string>
+    <string name="inbox_refuse_sending">Refuse sending</string>
+
+    <!-- A question that waits for an answer. -->
+    <string name="inbox_question_title">Waiting for your answer</string>
+    <string name="inbox_reply_placeholder">Type a reply…</string>
+    <string name="inbox_submit_answer">Submit answer</string>
+
+    <!-- A task that waits to be closed, or that stopped and waits to be recovered. -->
+    <string name="inbox_close_title">Waiting for your decision</string>
+    <string name="inbox_count_as_done">Count as done</string>
+    <string name="inbox_keep_open">Keep open</string>
+    <string name="inbox_put_off">Put off</string>
+    <string name="inbox_stop_task">Stop task</string>
+    <string name="inbox_stop">Stop</string>
+    <string name="inbox_exception_title">Stuck%1$s</string>
+
+    <!-- A decision the phone cannot make. -->
+    <string name="inbox_unknown_title">Needs you (kind: %1$s)</string>
+    <string name="inbox_unknown_hint">The phone shows a summary only. Finish this on the desktop or in the web app.</string>
 </resources>

@@ -46,10 +46,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.lumenopen.lumenbox.app.R
 import com.lumenopen.lumenbox.contract.ApiEnvelopeException
 import com.lumenopen.lumenbox.conversation.ComposerLexicalTrigger
 import com.lumenopen.lumenbox.conversation.ComposerLexicalTriggerKind
@@ -112,10 +115,10 @@ fun NewConversationRosterSheet(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("发起新会话", style = MaterialTheme.typography.titleMedium)
+                    Text(stringResource(R.string.management_new_title), style = MaterialTheme.typography.titleMedium)
                     Text(
-                        if (multiAgentMode) "多 Agent 协同模式：先选主责 Agent，再勾选协作成员"
-                        else "选择 1 位专职 Agent 直聊，或切换多 Agent 协同",
+                        if (multiAgentMode) stringResource(R.string.management_multi_hint)
+                        else stringResource(R.string.management_single_hint),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -126,7 +129,7 @@ fun NewConversationRosterSheet(
                         multiAgentMode = !multiAgentMode
                         if (!multiAgentMode) extraParticipantIds = emptySet()
                     },
-                    label = { Text("多 @Agent 协作") },
+                    label = { Text(stringResource(R.string.management_multi_chip)) },
                 )
             }
 
@@ -144,12 +147,12 @@ fun NewConversationRosterSheet(
                         modifier = Modifier.padding(12.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        Text("暂未同步到 Agent 名册", style = MaterialTheme.typography.bodyMedium)
+                        Text(stringResource(R.string.management_roster_missing), style = MaterialTheme.typography.bodyMedium)
                         OutlinedTextField(
                             value = selectedPrimaryId,
                             onValueChange = { selectedPrimaryId = it },
                             singleLine = true,
-                            label = { Text("输入目标 Agent ID（如 main / coder）") },
+                            label = { Text(stringResource(R.string.management_agent_id_label)) },
                             modifier = Modifier.fillMaxWidth(),
                         )
                     }
@@ -207,7 +210,7 @@ fun NewConversationRosterSheet(
                                         )
                                         if (agent.hasDesktop) {
                                             Text(
-                                                "🖥 桌面",
+                                                stringResource(R.string.management_desktop_badge),
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = MaterialTheme.colorScheme.primary,
                                             )
@@ -231,13 +234,13 @@ fun NewConversationRosterSheet(
                                 }
                                 if (isPrimary) {
                                     Text(
-                                        "主责",
+                                        stringResource(R.string.management_primary_badge),
                                         style = MaterialTheme.typography.labelMedium,
                                         color = MaterialTheme.colorScheme.primary,
                                     )
                                 } else if (multiAgentMode && isCollaborator) {
                                     Text(
-                                        "+ 协同",
+                                        stringResource(R.string.management_collab_badge),
                                         style = MaterialTheme.typography.labelMedium,
                                         color = MaterialTheme.colorScheme.secondary,
                                     )
@@ -249,7 +252,7 @@ fun NewConversationRosterSheet(
                                         },
                                         contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
                                     ) {
-                                        Text("设为主责", style = MaterialTheme.typography.labelSmall)
+                                        Text(stringResource(R.string.management_make_primary), style = MaterialTheme.typography.labelSmall)
                                     }
                                 }
                             }
@@ -259,7 +262,7 @@ fun NewConversationRosterSheet(
             }
 
             if (templates.isNotEmpty()) {
-                Text("快速套用启动模板（可选）", style = MaterialTheme.typography.labelMedium)
+                Text(stringResource(R.string.management_templates_label), style = MaterialTheme.typography.labelMedium)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -292,7 +295,7 @@ fun NewConversationRosterSheet(
                 value = customTitle,
                 onValueChange = { customTitle = it },
                 singleLine = true,
-                placeholder = { Text("会话标题（留空将自动按首句或成员生成）") },
+                placeholder = { Text(stringResource(R.string.management_title_placeholder)) },
                 modifier = Modifier.fillMaxWidth(),
             )
 
@@ -300,7 +303,7 @@ fun NewConversationRosterSheet(
                 value = initialPrompt,
                 onValueChange = { initialPrompt = it },
                 maxLines = 4,
-                placeholder = { Text("首条任务说明（可留空先进入空会话挑模板）…") },
+                placeholder = { Text(stringResource(R.string.management_prompt_placeholder)) },
                 modifier = Modifier.fillMaxWidth(),
             )
 
@@ -316,7 +319,7 @@ fun NewConversationRosterSheet(
                 onClick = onDismiss,
                 modifier = Modifier.weight(1f),
             ) {
-                Text("取消")
+                Text(stringResource(R.string.pairing_cancel))
             }
             Button(
                 onClick = {
@@ -337,7 +340,7 @@ fun NewConversationRosterSheet(
                 enabled = selectedPrimaryId.isNotBlank() && !isSubmitting,
                 modifier = Modifier.weight(1f),
             ) {
-                Text(if (isHostReachable) "立即创建" else "离线创建并入队")
+                Text(if (isHostReachable) stringResource(R.string.management_create_now) else stringResource(R.string.management_create_offline))
             }
         }
     }
@@ -358,9 +361,9 @@ fun EmptyConversationStarterTemplatesView(
             .padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Text("从常用任务模板快速开始", style = MaterialTheme.typography.titleSmall)
+        Text(stringResource(R.string.management_starter_title), style = MaterialTheme.typography.titleSmall)
         Text(
-            "点选下方卡片将结构化提示词填入输入框，也可输入 / 唤起技能目录或 @ 提及协同 Agent。",
+            stringResource(R.string.management_starter_hint),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -432,7 +435,7 @@ fun ComposerAutocompleteSuggestionBar(
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Text(
-                        "提及协同 Agent (@${trigger.query})",
+                        stringResource(R.string.management_mention_label, trigger.query),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSecondaryContainer,
                     )
@@ -471,9 +474,9 @@ fun ComposerAutocompleteSuggestionBar(
                 ) {
                     Text(
                         text = if (matches.isEmpty()) {
-                            "未找到匹配 /${trigger.query} 的技能（可直接发送斜杠指令）"
+                            stringResource(R.string.management_no_skill_match, trigger.query)
                         } else {
-                            "可用斜杠技能 (${matches.size})"
+                            stringResource(R.string.management_skills_available, matches.size)
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSecondaryContainer,
@@ -513,7 +516,7 @@ fun ComposerAutocompleteSuggestionBar(
                                             }
                                         }
                                         Text(
-                                            "填入",
+                                            stringResource(R.string.management_fill_in),
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.primary,
                                         )
@@ -542,6 +545,7 @@ fun RoutineLightManagementSection(
 ) {
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
 
     var routines by remember(connectionId) { mutableStateOf(coordinator.readCachedRoutines()) }
     var busyRoutineId by remember { mutableStateOf<String?>(null) }
@@ -577,11 +581,15 @@ fun RoutineLightManagementSection(
                 if (err.envelope.isAccessRemoved) {
                     onAccessRemoved?.invoke()
                 } else {
-                    errorMessage = "更新定时任务失败（${err.envelope.code}）：${err.envelope.error}（已回滚开关状态）"
+                    errorMessage = context.getString(
+                        R.string.management_routine_update_failed_rolled_back,
+                        err.envelope.code,
+                        err.envelope.error,
+                    )
                 }
             } catch (err: Throwable) {
                 routines = coordinator.readCachedRoutines()
-                errorMessage = err.message ?: "更新定时任务失败，已回滚本地状态"
+                errorMessage = err.message ?: context.getString(R.string.management_routine_update_failed)
             } finally {
                 busyRoutineId = null
             }
@@ -599,9 +607,9 @@ fun RoutineLightManagementSection(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("定时任务 Routine (${routines.size})", style = MaterialTheme.typography.titleMedium)
+                    Text(stringResource(R.string.management_automations_title, routines.size), style = MaterialTheme.typography.titleMedium)
                     Text(
-                        "外出时可随时查看下次触发时间，或一键暂停异常刷屏任务",
+                        stringResource(R.string.management_automations_subtitle),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -623,7 +631,7 @@ fun RoutineLightManagementSection(
                             }
                         }
                     ) {
-                        Text("刷新")
+                        Text(stringResource(R.string.management_refresh))
                     }
                 }
             }
@@ -645,7 +653,7 @@ fun RoutineLightManagementSection(
 
             if (routines.isEmpty()) {
                 Text(
-                    "当前暂无可见的定时任务（Routine）。",
+                    stringResource(R.string.management_automations_empty),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -689,7 +697,7 @@ private fun RoutineItemCardRow(
                 Text(
                     listOfNotNull(
                         item.agentName ?: item.agentId,
-                        "计划：${item.schedule}",
+                        stringResource(R.string.management_schedule, item.schedule),
                     ).joinToString(" · "),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -708,9 +716,13 @@ private fun RoutineItemCardRow(
                 shape = RoundedCornerShape(8.dp),
                 modifier = Modifier.fillMaxWidth(),
             ) {
+                val spendGuardReason = item.spendGuardReason?.takeIf { it.isNotBlank() }
                 Text(
-                    text = "⚠ 预算熔断已暂停（Spend Guard）" +
-                        (item.spendGuardReason?.takeIf { it.isNotBlank() }?.let { "：$it" } ?: ""),
+                    text = if (spendGuardReason == null) {
+                        stringResource(R.string.management_spend_guard)
+                    } else {
+                        stringResource(R.string.management_spend_guard_reason, spendGuardReason)
+                    },
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onTertiaryContainer,
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -725,12 +737,12 @@ private fun RoutineItemCardRow(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 item.nextRunAt?.takeIf { it.isNotBlank() }?.let { next ->
-                    Text("下次触发：$next", style = MaterialTheme.typography.labelSmall)
+                    Text(stringResource(R.string.management_next_run, next), style = MaterialTheme.typography.labelSmall)
                 }
                 item.lastStatus?.takeIf { it.isNotBlank() }?.let { status ->
                     val lastTime = item.lastRunAt?.takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
                     Text(
-                        "上次结果：$status$lastTime",
+                        stringResource(R.string.management_last_result, status, lastTime),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -740,7 +752,7 @@ private fun RoutineItemCardRow(
                 selected = item.muted,
                 enabled = isOnline && !isBusy,
                 onClick = { onToggleMuted(!item.muted) },
-                label = { Text(if (item.muted) "已静音通知" else "静音通知") },
+                label = { Text(if (item.muted) stringResource(R.string.management_muted) else stringResource(R.string.management_mute)) },
             )
         }
     }

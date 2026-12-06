@@ -2,4 +2,62 @@
     <string name="step_up_prompt_title">高危操作验证</string>
     <string name="step_up_prompt_subtitle">请验证你的身份</string>
     <string name="inbox_approval_confirmed">已允许。</string>
+
+    <!-- 等这个人处理的收件箱。 -->
+    <string name="inbox_title">需要你（%1$d）</string>
+    <string name="inbox_sync">同步</string>
+    <string name="inbox_empty">没有需要你处理的事。</string>
+    <string name="inbox_deeplink_chip">深链定位的项 · %1$s</string>
+    <plurals name="inbox_offline_queue">
+        <item quantity="other">离线待重放幂等决策队列：%1$d 项</item>
+    </plurals>
+    <string name="inbox_enroll_screen_lock">前往系统设置启用锁屏密码 / 指纹</string>
+
+    <!-- 决策发出后的反馈。 -->
+    <string name="inbox_step_up_cancelled">已取消身份验证，确认未发送。</string>
+    <string name="inbox_submit_failed">提交失败（%1$s）：%2$s</string>
+    <string name="inbox_action_failed">操作执行失败</string>
+
+    <!-- 等你确认的工具使用。 -->
+    <string name="inbox_tool_approval_title">等你确认 · %1$s</string>
+    <string name="inbox_step_up_chip">需生物识别步进签名</string>
+    <string name="inbox_allow_once">允许一次</string>
+    <string name="inbox_allow_once_step_up">验证身份 · 允许一次</string>
+    <string name="inbox_allow_session">这次会话内都允许</string>
+    <string name="inbox_refuse">拒绝</string>
+    <string name="inbox_handle_on_page">此项需在页面上处理</string>
+
+    <!-- 等你提供进保险库的密钥。 -->
+    <string name="inbox_secret_request_title">等你提供 · %1$s</string>
+    <string name="inbox_secret_enter">在防截屏安全面板中输入密钥</string>
+    <string name="inbox_secret_offline">离线时不可缓存密钥（请恢复连接）</string>
+    <string name="inbox_handle_on_page_admin">此项需在页面上处理（只有管理员能保存密钥）</string>
+    <string name="inbox_secret_dialog_title">只写保险库密钥 · %1$s</string>
+    <string name="inbox_secret_dialog_explanation">已启用 FLAG_SECURE 防截屏/防录屏保护。密钥将直接加密写入服务器保险库，绝不写入手机本地缓存或对话记录。</string>
+    <string name="inbox_save_to_vault">直投保险库</string>
+
+    <!-- 等你确认发送的草稿。 -->
+    <string name="inbox_outbox_title">等你确认发送 · %1$s</string>
+    <string name="inbox_recipient">收件人：%1$s</string>
+    <string name="inbox_confirm_sending">确认发送</string>
+    <string name="inbox_confirm_sending_step_up">验证身份 · 确认发送</string>
+    <string name="inbox_refuse_sending">拒绝发送</string>
+
+    <!-- 等你回答的问题。 -->
+    <string name="inbox_question_title">等你回答</string>
+    <string name="inbox_reply_placeholder">输入回复…</string>
+    <string name="inbox_submit_answer">提交回答</string>
+
+    <!-- 等你决定如何结束的任务，以及停下待恢复的任务。 -->
+    <string name="inbox_close_title">等你决定</string>
+    <string name="inbox_count_as_done">确认完成</string>
+    <string name="inbox_keep_open">暂不结项</string>
+    <string name="inbox_put_off">推迟</string>
+    <string name="inbox_stop_task">停止任务</string>
+    <string name="inbox_stop">停止</string>
+    <string name="inbox_exception_title">卡住了%1$s</string>
+
+    <!-- 手机上做不了的决策。 -->
+    <string name="inbox_unknown_title">需要你处理的项（类型：%1$s）</string>
+    <string name="inbox_unknown_hint">当前手机端版本仅展示摘要，请前往桌面端或网页端完成该操作。</string>
 </resources>

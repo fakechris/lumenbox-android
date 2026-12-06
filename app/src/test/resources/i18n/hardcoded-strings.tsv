@@ -7,40 +7,6 @@
 app/src/main/kotlin/com/lumenopen/lumenbox/app/LumenBoxMessagingService.kt	LumenBox 待决与任务唤醒
 app/src/main/kotlin/com/lumenopen/lumenbox/app/LumenBoxMessagingService.kt	零明文唤醒后由本机直连服务器拉取的待决审批与完成提醒
 app/src/main/kotlin/com/lumenopen/lumenbox/app/security/AndroidKeystoreStepUpSigner.kt	当前设备未设置系统锁屏，请先设置锁屏密码。
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/LightManagementSection.kt	+ 协同
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/LightManagementSection.kt	⚠ 预算熔断已暂停（Spend Guard）
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/LightManagementSection.kt	上次结果：$status$lastTime
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/LightManagementSection.kt	下次触发：$next
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/LightManagementSection.kt	主责
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/LightManagementSection.kt	从常用任务模板快速开始
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/LightManagementSection.kt	会话标题（留空将自动按首句或成员生成）
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/LightManagementSection.kt	刷新
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/LightManagementSection.kt	发起新会话
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/LightManagementSection.kt	取消
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/LightManagementSection.kt	可用斜杠技能 (${matches.size})
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/LightManagementSection.kt	填入
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/LightManagementSection.kt	外出时可随时查看下次触发时间，或一键暂停异常刷屏任务
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/LightManagementSection.kt	多 @Agent 协作
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/LightManagementSection.kt	多 Agent 协同模式：先选主责 Agent，再勾选协作成员
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/LightManagementSection.kt	定时任务 Routine (${routines.size})
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/LightManagementSection.kt	已静音通知
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/LightManagementSection.kt	当前暂无可见的定时任务（Routine）。
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/LightManagementSection.kt	快速套用启动模板（可选）
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/LightManagementSection.kt	提及协同 Agent (@${trigger.query})
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/LightManagementSection.kt	暂未同步到 Agent 名册
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/LightManagementSection.kt	更新定时任务失败（${err.envelope.code}）：${err.envelope.error}（已回滚开关状态）
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/LightManagementSection.kt	更新定时任务失败，已回滚本地状态
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/LightManagementSection.kt	未找到匹配 /${trigger.query} 的技能（可直接发送斜杠指令）
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/LightManagementSection.kt	点选下方卡片将结构化提示词填入输入框，也可输入 / 唤起技能目录或 @ 提及协同 Agent。
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/LightManagementSection.kt	离线创建并入队
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/LightManagementSection.kt	立即创建
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/LightManagementSection.kt	计划：${item.schedule}
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/LightManagementSection.kt	设为主责
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/LightManagementSection.kt	输入目标 Agent ID（如 main / coder）
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/LightManagementSection.kt	选择 1 位专职 Agent 直聊，或切换多 Agent 协同
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/LightManagementSection.kt	静音通知
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/LightManagementSection.kt	首条任务说明（可留空先进入空会话挑模板）…
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/LightManagementSection.kt	🖥 桌面
 app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/MultiInstallationShell.kt	${projection.displayName} 当前连接不可达，显示本机加密缓存
 app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/MultiInstallationShell.kt	${state.displayName} 已在线
 app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/MultiInstallationShell.kt	${state.displayName} 当前离线
@@ -87,47 +53,6 @@ app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/MultiInstallationShell.kt	退�
 app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/MultiInstallationShell.kt	重试
 app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/MultiInstallationShell.kt	重连
 app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/MultiInstallationShell.kt	（本机）
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/NeedsYouInboxSection.kt	Needs you 待决收件箱（${items.size}）
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/NeedsYouInboxSection.kt	保险库密钥请求 · ${item.secretName}
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/NeedsYouInboxSection.kt	停止
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/NeedsYouInboxSection.kt	停止任务
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/NeedsYouInboxSection.kt	允许一次
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/NeedsYouInboxSection.kt	前往系统设置启用锁屏密码 / 指纹
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/NeedsYouInboxSection.kt	发给：$it
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/NeedsYouInboxSection.kt	取消
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/NeedsYouInboxSection.kt	只写保险库密钥 · ${item.secretName}
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/NeedsYouInboxSection.kt	同步
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/NeedsYouInboxSection.kt	在防截屏安全面板中输入密钥
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/NeedsYouInboxSection.kt	外发草稿确认 · ${item.channel}
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/NeedsYouInboxSection.kt	工具审批 · ${item.toolName}
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/NeedsYouInboxSection.kt	已取消身份验证，审批未发送。
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/NeedsYouInboxSection.kt	已启用 FLAG_SECURE 防截屏/防录屏保护。密钥将直接加密写入服务器保险库，绝不写入手机本地缓存或对话记录。
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/NeedsYouInboxSection.kt	异常 / 暂停待恢复$codeSuffix
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/NeedsYouInboxSection.kt	当前手机端版本仅展示摘要，请前往桌面端或网页端完成该操作。
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/NeedsYouInboxSection.kt	当前没有等待你处理的决策。
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/NeedsYouInboxSection.kt	待决项（类型：${item.rawKind}）
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/NeedsYouInboxSection.kt	批准发送
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/NeedsYouInboxSection.kt	拒绝
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/NeedsYouInboxSection.kt	拒绝发送
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/NeedsYouInboxSection.kt	推迟
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/NeedsYouInboxSection.kt	提交回答
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/NeedsYouInboxSection.kt	提交失败（${err.envelope.code}）：${err.envelope.error}
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/NeedsYouInboxSection.kt	操作执行失败
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/NeedsYouInboxSection.kt	暂不结项
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/NeedsYouInboxSection.kt	本回合允许
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/NeedsYouInboxSection.kt	此项需在页面上处理
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/NeedsYouInboxSection.kt	此项需在页面上处理（只有管理员能保存密钥）
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/NeedsYouInboxSection.kt	深链定位待决项 · ${item.id}
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/NeedsYouInboxSection.kt	直投保险库
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/NeedsYouInboxSection.kt	确认完成
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/NeedsYouInboxSection.kt	离线待重放幂等决策队列：$pendingOfflineActions 项
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/NeedsYouInboxSection.kt	离线时不可缓存密钥（请恢复连接）
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/NeedsYouInboxSection.kt	结项确认
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/NeedsYouInboxSection.kt	输入回复…
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/NeedsYouInboxSection.kt	问题确认
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/NeedsYouInboxSection.kt	需生物识别步进签名
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/NeedsYouInboxSection.kt	验证身份 · 允许一次
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/NeedsYouInboxSection.kt	验证身份 · 批准发送
 app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/PushPreferencesSectionCard.kt	仅 Needs you 待决
 app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/PushPreferencesSectionCard.kt	仅通过网关转发 { connId, seq } 唤醒信封；本机收到后先秒弹通用兜底通知，再直连服务器拉取真实标题并支持锁屏脱敏。
 app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/PushPreferencesSectionCard.kt	偏好已本地保存（待原生推送令牌就绪后自动上报）
