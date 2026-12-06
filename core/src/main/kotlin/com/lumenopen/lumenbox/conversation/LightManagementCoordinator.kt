@@ -563,7 +563,7 @@ class LightManagementCoordinator(
             title = parsed.conversation.title,
             agentId = parsed.conversation.agentId,
             agentName = parsed.conversation.agentName ?: record.primaryAgentName,
-            updatedAt = parsed.conversation.updatedAt ?: EARLIEST_INSTANT,
+            updatedAt = parsed.conversation.updatedAt,
             running = parsed.conversation.running ?: false,
         )
 
