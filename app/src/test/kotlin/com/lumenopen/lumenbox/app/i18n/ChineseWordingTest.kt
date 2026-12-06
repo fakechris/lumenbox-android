@@ -72,6 +72,25 @@ class ChineseWordingTest {
         assertEquals(emptyList<Pair<String, String>>(), wrongUses("批准", oneRightUse.getValue("批准"), every))
     }
 
+    /** The tabs, as the Mac and the iPhone call them; 「需要你」 is a tab of its own on this phone. */
+    private val tabs = listOf("shell_tab_conversations", "shell_tab_needs_you", "shell_tab_matters", "shell_tab_me")
+
+    @Test
+    fun `the tabs are called by the product's words`() {
+        val english = StringResources.read(res.resolve("values"))
+        val chinese = StringResources.read(res.resolve("values-zh"))
+        val word = { catalog: Map<String, ResourceEntry>, name: String -> catalog.getValue(name).texts.getValue("") }
+        assertEquals(listOf("Conversations", "Needs you", "Matters", "Me"), tabs.map { word(english, it) })
+        assertEquals(listOf("对话", "需要你", "事", "我"), tabs.map { word(chinese, it) })
+    }
+
+    @Test
+    fun `what cannot be done here says so, and that nothing was changed`() {
+        // Not "go and handle it": the sentence says what came up, and that nothing changed.
+        val problems = sentences().filter { (_, sentence) -> sentence.contains("这里做不了") && !sentence.contains("什么都没有改动") }
+        assertTrue(problems.isEmpty()) { problems.joinToString("\n") { "«${it.first}»: ${it.second}" } }
+    }
+
     /**
      * The sentences that say the word where it is not its one right use: what is left of each sentence
      * once its right uses are taken out says it still. A sentence is not let go whole for holding one.

@@ -2,8 +2,8 @@
     <!-- The shell's bottom navigation tabs (transitional; a later milestone renames them). -->
     <string name="shell_tab_conversations">Conversations</string>
     <string name="shell_tab_needs_you">Needs you</string>
-    <string name="shell_tab_running">Running</string>
-    <string name="shell_tab_settings">Settings</string>
+    <string name="shell_tab_matters">Matters</string>
+    <string name="shell_tab_me">Me</string>
 
     <!-- Sub-modes of the Running tab. -->
     <string name="shell_runtime_live_desktop">Live desktop</string>

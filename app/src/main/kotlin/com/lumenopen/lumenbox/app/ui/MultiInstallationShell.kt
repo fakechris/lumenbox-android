@@ -109,16 +109,16 @@ private data class PendingOrganisationDestinationConfirmation(
  * Primary consumer-grade bottom navigation destinations (`INV-2271`):
  * 1. `CONVERSATIONS` ("对话/Conversations")
  * 2. `NEEDS_YOU` ("需要你/Needs you")
- * 3. `RUNTIME` ("运行/Running" — switches cleanly between live desktop viewer and board/deliverables)
- * 4. `SETTINGS` ("设置/Settings")
+ * 3. `MATTERS` ("事/Matters" — switches cleanly between live desktop viewer, board/deliverables and automations)
+ * 4. `ME` ("我/Me")
  *
- * Transitional labels: a later milestone renames these tabs 对话 / 事 / 我.
+ * The words are the Mac's and the iPhone's (`INV-2764`): 对话 / 事 / 我, with 需要你 a tab of its own here.
  */
 enum class WorkspacePrimaryDestination(@StringRes val label: Int, val glyph: String) {
     CONVERSATIONS(R.string.shell_tab_conversations, "💬"),
     NEEDS_YOU(R.string.shell_tab_needs_you, "⚡"),
-    RUNTIME(R.string.shell_tab_running, "🖥"),
-    SETTINGS(R.string.shell_tab_settings, "⚙"),
+    MATTERS(R.string.shell_tab_matters, "🖥"),
+    ME(R.string.shell_tab_me, "⚙"),
 }
 
 private enum class RuntimeSubMode(@StringRes val label: Int) {
@@ -930,7 +930,7 @@ private fun OrganisationInstallationPane(
                 }
                 OpenDeepLinkTarget.FocusTab.BOARD_DELIVERABLES -> {
                     selectedConversationId = null
-                    activeDest = WorkspacePrimaryDestination.RUNTIME
+                    activeDest = WorkspacePrimaryDestination.MATTERS
                     runtimeSubMode = RuntimeSubMode.BOARD_DELIVERABLES
                 }
             }
@@ -1055,7 +1055,7 @@ private fun OrganisationInstallationPane(
                                 selectedConversationId = null
                                 requestedDeliverableId = delivId
                                 runtimeSubMode = RuntimeSubMode.BOARD_DELIVERABLES
-                                activeDest = WorkspacePrimaryDestination.RUNTIME
+                                activeDest = WorkspacePrimaryDestination.MATTERS
                             },
                             onAccessRemoved = { onAccessRemoved(projection.displayName) },
                             onReconnect = { scope.launch { refreshAll() } },
@@ -1084,7 +1084,7 @@ private fun OrganisationInstallationPane(
                     }
                 }
 
-                WorkspacePrimaryDestination.RUNTIME -> {
+                WorkspacePrimaryDestination.MATTERS -> {
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
@@ -1133,7 +1133,7 @@ private fun OrganisationInstallationPane(
                     }
                 }
 
-                WorkspacePrimaryDestination.SETTINGS -> {
+                WorkspacePrimaryDestination.ME -> {
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
@@ -1339,7 +1339,7 @@ private fun PersonalMacInstallationPane(
                 }
                 OpenDeepLinkTarget.FocusTab.BOARD_DELIVERABLES -> {
                     selectedConversationId = null
-                    activeDest = WorkspacePrimaryDestination.RUNTIME
+                    activeDest = WorkspacePrimaryDestination.MATTERS
                     runtimeSubMode = RuntimeSubMode.BOARD_DELIVERABLES
                 }
             }
@@ -1469,7 +1469,7 @@ private fun PersonalMacInstallationPane(
                                 selectedConversationId = null
                                 requestedDeliverableId = delivId
                                 runtimeSubMode = RuntimeSubMode.BOARD_DELIVERABLES
-                                activeDest = WorkspacePrimaryDestination.RUNTIME
+                                activeDest = WorkspacePrimaryDestination.MATTERS
                             },
                             modifier = Modifier.fillMaxSize(),
                         )
@@ -1496,7 +1496,7 @@ private fun PersonalMacInstallationPane(
                     }
                 }
 
-                WorkspacePrimaryDestination.RUNTIME -> {
+                WorkspacePrimaryDestination.MATTERS -> {
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
@@ -1542,7 +1542,7 @@ private fun PersonalMacInstallationPane(
                     }
                 }
 
-                WorkspacePrimaryDestination.SETTINGS -> {
+                WorkspacePrimaryDestination.ME -> {
                     Column(
                         modifier = Modifier
                             .fillMaxSize()

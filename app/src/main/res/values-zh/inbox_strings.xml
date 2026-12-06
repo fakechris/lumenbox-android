@@ -25,13 +25,13 @@
     <string name="inbox_allow_once_step_up">验证身份 · 允许一次</string>
     <string name="inbox_allow_session">这次会话内都允许</string>
     <string name="inbox_refuse">拒绝</string>
-    <string name="inbox_handle_on_page">此项需在页面上处理</string>
+    <string name="inbox_handle_on_page">这里做不了：这一类事项只能在网页上处理。什么都没有改动。</string>
 
     <!-- 等你提供进保险库的密钥。 -->
     <string name="inbox_secret_request_title">等你提供 · %1$s</string>
     <string name="inbox_secret_enter">在防截屏安全面板中输入密钥</string>
     <string name="inbox_secret_offline">离线时不可缓存密钥（请恢复连接）</string>
-    <string name="inbox_handle_on_page_admin">此项需在页面上处理（只有管理员能保存密钥）</string>
+    <string name="inbox_handle_on_page_admin">这里做不了：只有管理员能保存密钥。什么都没有改动。</string>
     <string name="inbox_secret_dialog_title">只写保险库密钥 · %1$s</string>
     <string name="inbox_secret_dialog_explanation">已启用 FLAG_SECURE 防截屏/防录屏保护。密钥将直接加密写入服务器保险库，绝不写入手机本地缓存或对话记录。</string>
     <string name="inbox_save_to_vault">直投保险库</string>
@@ -59,5 +59,5 @@
 
     <!-- 手机上做不了的决策。 -->
     <string name="inbox_unknown_title">需要你处理的项（类型：%1$s）</string>
-    <string name="inbox_unknown_hint">当前手机端版本仅展示摘要，请前往桌面端或网页端完成该操作。</string>
+    <string name="inbox_unknown_hint">这里做不了：它是这个 app 还不认识的一类，所以只显示它的摘要。什么都没有改动。</string>
 </resources>

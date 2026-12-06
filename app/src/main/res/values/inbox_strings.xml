@@ -26,13 +26,13 @@
     <string name="inbox_allow_once_step_up">Verify identity · Allow once</string>
     <string name="inbox_allow_session">Allow for this session</string>
     <string name="inbox_refuse">Refuse</string>
-    <string name="inbox_handle_on_page">This item must be handled on the page.</string>
+    <string name="inbox_handle_on_page">This cannot be done here: this kind of item can only be handled on the web. Nothing was changed.</string>
 
     <!-- A secret that waits to be provided into the vault. -->
     <string name="inbox_secret_request_title">Waiting for you to provide · %1$s</string>
     <string name="inbox_secret_enter">Enter the secret in the screenshot-protected panel</string>
     <string name="inbox_secret_offline">The secret cannot be entered offline. Reconnect first.</string>
-    <string name="inbox_handle_on_page_admin">This item must be handled on the page. Only an admin can save secrets.</string>
+    <string name="inbox_handle_on_page_admin">This cannot be done here: only an admin can save secrets. Nothing was changed.</string>
     <string name="inbox_secret_dialog_title">Write-only vault secret · %1$s</string>
     <string name="inbox_secret_dialog_explanation">FLAG_SECURE blocks screenshots and screen recordings. The secret is written encrypted straight into the server vault, never into this phone\'s cache or the conversation.</string>
     <string name="inbox_save_to_vault">Save straight to the vault</string>
@@ -60,5 +60,5 @@
 
     <!-- A decision the phone cannot make. -->
     <string name="inbox_unknown_title">Needs you (kind: %1$s)</string>
-    <string name="inbox_unknown_hint">The phone shows a summary only. Finish this on the desktop or in the web app.</string>
+    <string name="inbox_unknown_hint">This cannot be done here: it is a kind this app was not built with, so only its summary is shown. Nothing was changed.</string>
 </resources>

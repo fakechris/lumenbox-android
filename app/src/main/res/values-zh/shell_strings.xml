@@ -2,8 +2,8 @@
     <!-- 底部导航的四个标签（过渡用；后续里程碑会改名为 对话 / 事 / 我）。 -->
     <string name="shell_tab_conversations">对话</string>
     <string name="shell_tab_needs_you">需要你</string>
-    <string name="shell_tab_running">运行</string>
-    <string name="shell_tab_settings">设置</string>
+    <string name="shell_tab_matters">事</string>
+    <string name="shell_tab_me">我</string>
 
     <!-- 「运行」标签下的三个子模式。 -->
     <string name="shell_runtime_live_desktop">实时桌面</string>
