@@ -1,0 +1,28 @@
+<resources>
+    <!-- The work board and its states. -->
+    <string name="board_title">Work board (/api/v1/board)</string>
+    <string name="board_waits_on_me_filter">Waiting on me</string>
+    <string name="board_refresh">Refresh</string>
+    <string name="board_no_cards">No in-progress or completed work cards.</string>
+    <string name="board_state_open">Open</string>
+    <string name="board_state_in_progress">In progress</string>
+    <string name="board_state_waiting_on_you">Waiting for you</string>
+    <string name="board_state_blocked">Blocked</string>
+    <string name="board_state_in_review">In review</string>
+    <string name="board_state_done">Done</string>
+    <string name="board_state_dropped">Dropped</string>
+    <string name="board_open_conversation">Open conversation</string>
+    <string name="board_view_deliverable">View deliverable</string>
+
+    <!-- Deliverables and their short-lived preview links. -->
+    <string name="board_deliverable_list_title">Deliverables (%1$d)</string>
+    <string name="board_deliverable_list_empty">Tap a deliverable in a conversation or on the board, or sync to see them here.</string>
+    <string name="board_preview_link">Short-link preview</string>
+    <string name="board_preview_type_and_expiry">Type: %1$s · Short-lived link valid until %2$s</string>
+    <string name="board_renew_link">Renew link</string>
+    <string name="board_open_securely">Open securely</string>
+    <string name="board_close">Close</string>
+    <string name="board_open_deliverable_failed">Could not open the deliverable (%1$s): %2$s</string>
+    <string name="board_signed_link_unavailable">Could not get a short-lived signed link for the deliverable</string>
+    <string name="board_open_preview_link_failed">Could not open the preview link: %1$s</string>
+</resources>

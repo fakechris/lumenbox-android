@@ -1,0 +1,28 @@
+<resources>
+    <!-- 工作看板及其状态。 -->
+    <string name="board_title">工作看板 (/api/v1/board)</string>
+    <string name="board_waits_on_me_filter">仅看等我处理</string>
+    <string name="board_refresh">刷新</string>
+    <string name="board_no_cards">暂无进行中或已完成工作卡片。</string>
+    <string name="board_state_open">待开始</string>
+    <string name="board_state_in_progress">进行中</string>
+    <string name="board_state_waiting_on_you">待你处理</string>
+    <string name="board_state_blocked">受阻</string>
+    <string name="board_state_in_review">待验收</string>
+    <string name="board_state_done">已完成</string>
+    <string name="board_state_dropped">已放弃</string>
+    <string name="board_open_conversation">进入对话</string>
+    <string name="board_view_deliverable">查看交付物</string>
+
+    <!-- 交付物与短时预览链接。 -->
+    <string name="board_deliverable_list_title">交付物列表 (%1$d)</string>
+    <string name="board_deliverable_list_empty">从对话或看板中点击交付物，或同步增量后在此查看。</string>
+    <string name="board_preview_link">短链预览</string>
+    <string name="board_preview_type_and_expiry">类型：%1$s · 短时链接有效期至：%2$s</string>
+    <string name="board_renew_link">续期链接</string>
+    <string name="board_open_securely">安全打开</string>
+    <string name="board_close">关闭</string>
+    <string name="board_open_deliverable_failed">打开交付物失败（%1$s）：%2$s</string>
+    <string name="board_signed_link_unavailable">无法获取交付物短时签名链接</string>
+    <string name="board_open_preview_link_failed">打开预览链接失败：%1$s</string>
+</resources>

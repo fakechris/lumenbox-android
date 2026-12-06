@@ -8,6 +8,7 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.lumenopen.lumenbox.app.MainActivity
+import com.lumenopen.lumenbox.app.R
 import com.lumenopen.lumenbox.app.ui.ConversationDirectoryScreen
 import com.lumenopen.lumenbox.conversation.ConversationLoad
 import com.lumenopen.lumenbox.conversation.ConversationSummary
@@ -48,8 +49,9 @@ class ConversationDirectoryOnDeviceTest {
                 drafts.value = listOf(UndeliveredConversation("draft", "Rejected creation draft"))
             }
             assertVisible("Rejected creation draft")
-            assertVisible("重试")
-            assertVisible("删除")
+            val resources = InstrumentationRegistry.getInstrumentation().targetContext.resources
+            assertVisible(resources.getString(R.string.organisation_discovery_retry))
+            assertVisible(resources.getString(R.string.conversation_delete))
         }
     }
 

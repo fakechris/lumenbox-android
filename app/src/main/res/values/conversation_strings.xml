@@ -3,4 +3,100 @@
     <string name="conversation_back_to_list">Back to conversations</string>
     <string name="conversation_copy_message">Copy message</string>
     <string name="conversation_message_copied">Message copied</string>
+
+    <!-- Conversation directory: the title line, its sync status, and the list. -->
+    <string name="conversation_directory_title">Messages &amp; conversations (%1$d)</string>
+    <string name="conversation_ledger_position">Ledger position #%1$d</string>
+    <string name="conversation_offline_read_only">Offline: read-only, sends queue once</string>
+    <plurals name="conversation_pending_sync_count">
+        <item quantity="one">%1$d to sync</item>
+        <item quantity="other">%1$d to sync</item>
+    </plurals>
+    <string name="conversation_sync">Sync</string>
+    <string name="conversation_no_history">No conversations yet.</string>
+    <string name="conversation_running_chip">Working</string>
+    <string name="conversation_disconnected_paused_chip">Paused (disconnected)</string>
+    <string name="conversation_kind_chat">External conversation</string>
+    <string name="conversation_kind_other">Other thread</string>
+    <string name="conversation_new_conversation">+ New conversation</string>
+
+    <!-- Load and send feedback for a conversation. -->
+    <string name="conversation_action_failed">Could not complete the action. Check your connection and try again.</string>
+    <string name="conversation_create_failed_draft">Could not create the conversation. The draft was not delivered.</string>
+    <string name="conversation_create_failed">Could not create the conversation</string>
+    <string name="conversation_send_failed">Send failed (%1$s): %2$s</string>
+    <string name="conversation_load_failed">Could not load the conversation. Check your connection and try again.</string>
+    <string name="conversation_stream_disconnected">The live connection disconnected.</string>
+    <string name="conversation_offline_load">You are offline. Reconnect to load the conversation.</string>
+
+    <!-- An open conversation: header, offline banner, and search. -->
+    <string name="conversation_back">← Back</string>
+    <string name="conversation_untitled">Conversation %1$s</string>
+    <string name="conversation_role_me">Me</string>
+    <string name="conversation_role_agent">Agent</string>
+    <string name="conversation_role_system">System</string>
+    <string name="conversation_search">Search</string>
+    <string name="conversation_hide_search">Hide search</string>
+    <string name="conversation_stop">Stop</string>
+    <string name="conversation_offline_banner">The connection is down or the Mac is asleep, so live work is paused; you are viewing the encrypted local history, and messages you send are queued encrypted and resent once the connection is back.</string>
+    <string name="conversation_search_hint">Search keywords, tool output, or cards in this conversation…</string>
+    <string name="conversation_no_matches">No matches</string>
+    <plurals name="conversation_match_count">
+        <item quantity="one">%1$d matching message (at %2$d of %1$d)</item>
+        <item quantity="other">%1$d matching messages (at %2$d of %1$d)</item>
+    </plurals>
+    <string name="conversation_previous_match">Previous match</string>
+    <string name="conversation_next_match">Next match</string>
+    <string name="conversation_jump_to_bottom">↓ Back to bottom</string>
+    <plurals name="conversation_new_messages">
+        <item quantity="one">%1$d new message</item>
+        <item quantity="other">%1$d new messages</item>
+    </plurals>
+
+    <!-- Composer: trigger chips, pickers, voice recording, and sending. -->
+    <string name="conversation_mention_chip">@ Mention</string>
+    <string name="conversation_skill_chip">/ Skill</string>
+    <string name="conversation_image_chip">+ Image</string>
+    <string name="conversation_file_chip">+ File</string>
+    <string name="conversation_voice_chip">+ Voice</string>
+    <string name="conversation_finish_recording">● Finish recording</string>
+    <string name="conversation_microphone_needed">Allow microphone access to record voice messages.</string>
+    <string name="conversation_read_image_failed">Could not read the image: %1$s</string>
+    <string name="conversation_read_file_failed">Could not read the file: %1$s</string>
+    <string name="conversation_start_recording_failed">Could not start the recording: %1$s</string>
+    <string name="conversation_finish_recording_failed">Could not finish the recording: %1$s</string>
+    <string name="conversation_message_hint">Message the agent…</string>
+    <string name="conversation_offline_hint">Offline input (sent once on reconnect)…</string>
+    <string name="conversation_send">Send</string>
+    <string name="conversation_queue">Queue</string>
+
+    <!-- The agent's honest working indicator beside the title. -->
+    <string name="conversation_working_status">● %1$s · Working</string>
+    <string name="conversation_recently_completed">✓ %1$s · Just finished</string>
+    <string name="conversation_offline_cache">○ %1$s · Offline cache mode</string>
+    <string name="conversation_idle_online">● %1$s · Online</string>
+
+    <!-- A message bubble and its actions. -->
+    <string name="conversation_answer_question">Answer this question</string>
+    <string name="conversation_view_questions">View pending questions</string>
+    <string name="conversation_not_delivered">Message not delivered</string>
+    <string name="conversation_delete">Delete</string>
+    <string name="conversation_image_attachment">Image attachment · %1$s%2$s</string>
+    <string name="conversation_voice_attachment">Voice memo · %1$s%2$s</string>
+    <string name="conversation_file_attachment">File · %1$s%2$s</string>
+    <string name="conversation_deliverable_artifact">Deliverable</string>
+    <string name="conversation_preview">Preview</string>
+
+    <!-- Collapsed process pill, tool runs, code blocks, and the streaming turn. -->
+    <string name="conversation_collapse">Collapse ▾</string>
+    <string name="conversation_details">Details ▸</string>
+    <string name="conversation_generating_chip">Generating</string>
+    <string name="conversation_disconnected_waiting">Disconnected · Waiting to resume</string>
+    <string name="conversation_stopped">Stopped</string>
+    <string name="conversation_tool_running">Running</string>
+    <string name="conversation_tool_completed">Completed</string>
+    <string name="conversation_tool_failed">Failed</string>
+    <string name="conversation_tool_awaiting_approval">Waiting for approval</string>
+    <string name="conversation_code_copied">✓ Copied</string>
+    <string name="conversation_copy_code">Copy code</string>
 </resources>

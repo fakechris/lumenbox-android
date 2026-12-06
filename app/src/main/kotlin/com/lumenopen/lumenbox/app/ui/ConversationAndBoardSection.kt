@@ -15,6 +15,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.StringRes
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.RepeatMode
@@ -82,6 +83,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
@@ -205,6 +207,9 @@ fun ConversationsSection(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val liveTurnsMap by coordinator.liveTurns.collectAsState()
+    val actionFailedMessage = stringResource(R.string.conversation_action_failed)
+    val createFailedMessage = stringResource(R.string.conversation_create_failed)
+    val createFailedDraftMessage = stringResource(R.string.conversation_create_failed_draft)
 
     var conversations by remember(connectionId) {
         mutableStateOf(coordinator.readCachedConversations())
@@ -360,7 +365,7 @@ fun ConversationsSection(
                     } catch (err: Exception) {
                         if (err is CancellationException) throw err
                         if (err is ApiEnvelopeException && err.envelope.isAccessRemoved) onAccessRemoved?.invoke()
-                        else feedback = "未能完成操作。请检查连接后重试。"
+                        else feedback = actionFailedMessage
                     } finally {
                         canCreate = lightManagementCoordinator?.canCreateConversation() == true
                         undeliveredConversations = lightManagementCoordinator?.undeliveredConversations().orEmpty()
@@ -409,12 +414,12 @@ fun ConversationsSection(
                                 onAccessRemoved?.invoke()
                             } else {
                                 showNewConversationSheet = false
-                                feedback = "创建会话失败。草稿未送达。"
+                                feedback = createFailedDraftMessage
                             }
                         } catch (err: Exception) {
                             if (err is CancellationException) throw err
                             showNewConversationSheet = false
-                            feedback = err.message ?: "创建会话失败"
+                            feedback = err.message ?: createFailedMessage
                         } finally {
                             canCreate = lightManagementCoordinator.canCreateConversation()
                             undeliveredConversations = lightManagementCoordinator.undeliveredConversations()
@@ -449,7 +454,7 @@ fun ConversationsSection(
                     } catch (err: Exception) {
                         if (err is CancellationException) throw err
                         if (err is ApiEnvelopeException && err.envelope.isAccessRemoved) onAccessRemoved?.invoke()
-                        else feedback = "未能完成操作。请检查连接后重试。"
+                        else feedback = actionFailedMessage
                     } finally {
                         messages = coordinator.readCachedMessages(selectedConversationId)
                     }
@@ -508,7 +513,7 @@ fun ConversationsSection(
                             onAccessRemoved?.invoke()
                         } else {
                             messages = coordinator.readCachedMessages(selectedConversationId)
-                            feedback = "发送失败（${err.envelope.code}）：${err.envelope.error}"
+                            feedback = context.getString(R.string.conversation_send_failed, err.envelope.code, err.envelope.error)
                         }
                     } catch (err: Throwable) {
                         OutboundSyncWorker.enqueueForConnection(context, connectionId)
@@ -536,14 +541,14 @@ private fun ConversationLoadStatus(load: ConversationLoad, onRetry: () -> Unit) 
         ) {
             Text(
                 when (load) {
-                    ConversationLoad.Failed -> "无法加载会话。请检查连接后重试。"
-                    ConversationLoad.StreamDisconnected -> "实时连接已断开。"
-                    else -> "当前离线。重新连接后可加载会话。"
+                    ConversationLoad.Failed -> stringResource(R.string.conversation_load_failed)
+                    ConversationLoad.StreamDisconnected -> stringResource(R.string.conversation_stream_disconnected)
+                    else -> stringResource(R.string.conversation_offline_load)
                 },
                 modifier = Modifier.weight(1f),
                 color = MaterialTheme.colorScheme.error,
             )
-            OutlinedButton(onClick = onRetry) { Text("重试") }
+            OutlinedButton(onClick = onRetry) { Text(stringResource(R.string.organisation_discovery_retry)) }
         }
     }
 }
@@ -582,20 +587,24 @@ internal fun ConversationDirectoryScreen(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                Text("消息与会话 (${conversations.size})", style = MaterialTheme.typography.titleMedium)
+                Text(stringResource(R.string.conversation_directory_title, conversations.size), style = MaterialTheme.typography.titleMedium)
                 Text(
-                    buildString {
-                        append("账本水位 #$durableSeq")
-                        if (!isHostReachable) append(" · 离线只读/幂等入队")
-                        if (pendingPromptCount > 0) append(" · 待同步 $pendingPromptCount 条")
-                    },
+                    listOf(
+                        stringResource(R.string.conversation_ledger_position, durableSeq),
+                        if (!isHostReachable) stringResource(R.string.conversation_offline_read_only) else null,
+                        if (pendingPromptCount > 0) {
+                            pluralStringResource(R.plurals.conversation_pending_sync_count, pendingPromptCount, pendingPromptCount)
+                        } else {
+                            null
+                        },
+                    ).joinToString(" · "),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
             if (isHostReachable) {
                 OutlinedButton(onClick = onRefresh) {
-                    Text("同步")
+                    Text(stringResource(R.string.conversation_sync))
                 }
             }
         }
@@ -613,7 +622,7 @@ internal fun ConversationDirectoryScreen(
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    "暂无会话记录。",
+                    stringResource(R.string.conversation_no_history),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -664,19 +673,19 @@ internal fun ConversationDirectoryScreen(
                                     modifier = Modifier.weight(1f),
                                 )
                                 if (honestRunning) {
-                                    BreathingStatusChip(label = "执行中")
+                                    BreathingStatusChip(label = stringResource(R.string.conversation_running_chip))
                                 } else if (conv.running && !isHostReachable) {
                                     AssistChip(
                                         onClick = {},
                                         enabled = false,
-                                        label = { Text("已断连暂停") },
+                                        label = { Text(stringResource(R.string.conversation_disconnected_paused_chip)) },
                                     )
                                 }
                             }
                             // `Conversation.kind`: `main` is the agent's own chat, `chat` an outside chat's, `other` another thread.
                             val kindTag = when (conv.kind) {
-                                "chat" -> "外部会话"
-                                "other" -> "其他线程"
+                                "chat" -> stringResource(R.string.conversation_kind_chat)
+                                "other" -> stringResource(R.string.conversation_kind_other)
                                 else -> null
                             }
                             Text(
@@ -706,7 +715,7 @@ internal fun ConversationDirectoryScreen(
                 .align(Alignment.BottomEnd)
                 .padding(16.dp),
         ) {
-            Text("+ 新建会话")
+            Text(stringResource(R.string.conversation_new_conversation))
         }
     }
     }
@@ -761,6 +770,7 @@ private fun ImmersiveStreamingConversationScreen(
         composerAttachmentDrafts.forConversation(conversationId)
     }
     var localPickerError by remember(conversationId) { mutableStateOf<String?>(null) }
+    val microphoneNeededMessage = stringResource(R.string.conversation_microphone_needed)
 
     // In-conversation keyword search state
     var isSearchOpen by rememberSaveable(conversationId) { mutableStateOf(false) }
@@ -903,7 +913,7 @@ private fun ImmersiveStreamingConversationScreen(
             scope.launch {
                 readUriIntoAttachment(context, uri, AttachmentMediaKind.IMAGE)
                     .onSuccess { stagedAttachments = stagedAttachments + it }
-                    .onFailure { localPickerError = "读取图片失败：${it.message}" }
+                    .onFailure { localPickerError = context.getString(R.string.conversation_read_image_failed, it.message) }
             }
         }
     }
@@ -921,7 +931,7 @@ private fun ImmersiveStreamingConversationScreen(
             scope.launch {
                 readUriIntoAttachment(context, uri, null)
                     .onSuccess { stagedAttachments = stagedAttachments + it }
-                    .onFailure { localPickerError = "读取文件失败：${it.message}" }
+                    .onFailure { localPickerError = context.getString(R.string.conversation_read_file_failed, it.message) }
             }
         }
     }
@@ -930,7 +940,7 @@ private fun ImmersiveStreamingConversationScreen(
         contract = ActivityResultContracts.RequestPermission(),
     ) { granted ->
         if (!granted) {
-            localPickerError = "需要麦克风权限以录制语音消息。"
+            localPickerError = microphoneNeededMessage
         }
     }
 
@@ -957,16 +967,16 @@ private fun ImmersiveStreamingConversationScreen(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         TextButton(onClick = onBackToList) {
-                            Text("← 返回")
+                            Text(stringResource(R.string.conversation_back))
                         }
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = summary?.title ?: "会话 $conversationId",
+                                text = summary?.title ?: stringResource(R.string.conversation_untitled, conversationId),
                                 style = MaterialTheme.typography.titleMedium,
                                 maxLines = 1,
                             )
                             HonestWorkingSubtitleRow(
-                                agentLabel = summary?.agentName ?: summary?.agentId ?: "Agent",
+                                agentLabel = summary?.agentName ?: summary?.agentId ?: stringResource(R.string.conversation_role_agent),
                                 indicatorState = workingState,
                             )
                         }
@@ -982,7 +992,7 @@ private fun ImmersiveStreamingConversationScreen(
                                 if (!isSearchOpen) searchQuery = ""
                             }
                         ) {
-                            Text(if (isSearchOpen) "收起搜索" else "搜索")
+                            Text(if (isSearchOpen) stringResource(R.string.conversation_hide_search) else stringResource(R.string.conversation_search))
                         }
                         if (workingState.isBreathingWorking) {
                             OutlinedButton(
@@ -991,7 +1001,7 @@ private fun ImmersiveStreamingConversationScreen(
                                     onStopTurn()
                                 }
                             ) {
-                                Text("停止")
+                                Text(stringResource(R.string.conversation_stop))
                             }
                         }
                     }
@@ -1005,7 +1015,7 @@ private fun ImmersiveStreamingConversationScreen(
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text(
-                            text = "连接已断开或宿主机休眠，实时工作态已暂停；当前浏览本地加密历史，你发送的消息将加密入队并在重连后幂等重发。",
+                            text = stringResource(R.string.conversation_offline_banner),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onTertiaryContainer,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -1023,7 +1033,7 @@ private fun ImmersiveStreamingConversationScreen(
                                 activeMatchCursor = 0
                             },
                             singleLine = true,
-                            placeholder = { Text("搜索当前会话关键词、工具输出或卡片…") },
+                            placeholder = { Text(stringResource(R.string.conversation_search_hint)) },
                             modifier = Modifier.fillMaxWidth(),
                         )
                         if (searchQuery.isNotBlank()) {
@@ -1034,9 +1044,14 @@ private fun ImmersiveStreamingConversationScreen(
                             ) {
                                 Text(
                                     text = if (searchMatches.isEmpty()) {
-                                        "未找到匹配项"
+                                        stringResource(R.string.conversation_no_matches)
                                     } else {
-                                        "找到 ${searchMatches.size} 条匹配消息（当前 ${matchCursor + 1}/${searchMatches.size}）"
+                                        pluralStringResource(
+                                            R.plurals.conversation_match_count,
+                                            searchMatches.size,
+                                            searchMatches.size,
+                                            matchCursor + 1,
+                                        )
                                     },
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1052,7 +1067,7 @@ private fun ImmersiveStreamingConversationScreen(
                                                 }
                                             }
                                         ) {
-                                            Text("上一处")
+                                            Text(stringResource(R.string.conversation_previous_match))
                                         }
                                         TextButton(
                                             onClick = {
@@ -1063,7 +1078,7 @@ private fun ImmersiveStreamingConversationScreen(
                                                 }
                                             }
                                         ) {
-                                            Text("下一处")
+                                            Text(stringResource(R.string.conversation_next_match))
                                         }
                                     }
                                 }
@@ -1187,12 +1202,15 @@ private fun ImmersiveStreamingConversationScreen(
                         .align(Alignment.BottomCenter)
                         .padding(bottom = 12.dp),
                 ) {
-                    val unreadSuffix = if (scrollAnchor.unreadCountWhilePaused > 0) {
-                        " · ${scrollAnchor.unreadCountWhilePaused} 条新消息"
-                    } else {
-                        ""
-                    }
-                    Text("↓ 回到底部$unreadSuffix")
+                    val unreadCount = scrollAnchor.unreadCountWhilePaused
+                    Text(
+                        if (unreadCount > 0) {
+                            stringResource(R.string.conversation_jump_to_bottom) + " · " +
+                                pluralStringResource(R.plurals.conversation_new_messages, unreadCount, unreadCount)
+                        } else {
+                            stringResource(R.string.conversation_jump_to_bottom)
+                        },
+                    )
                 }
             }
         }
@@ -1240,7 +1258,7 @@ private fun ImmersiveStreamingConversationScreen(
                             val prefix = if (inputDraft.isEmpty() || inputDraft.endsWith(" ")) "@" else " @"
                             inputDraft += prefix
                         },
-                        label = { Text("@ 提及") },
+                        label = { Text(stringResource(R.string.conversation_mention_chip)) },
                     )
                     AssistChip(
                         onClick = {
@@ -1248,7 +1266,7 @@ private fun ImmersiveStreamingConversationScreen(
                                 inputDraft = "/$inputDraft"
                             }
                         },
-                        label = { Text("/ 技能") },
+                        label = { Text(stringResource(R.string.conversation_skill_chip)) },
                     )
                     AssistChip(
                         onClick = {
@@ -1257,14 +1275,14 @@ private fun ImmersiveStreamingConversationScreen(
                                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                             )
                         },
-                        label = { Text("+ 图片") },
+                        label = { Text(stringResource(R.string.conversation_image_chip)) },
                     )
                     AssistChip(
                         onClick = {
                             localPickerError = null
                             documentPickerLauncher.launch(arrayOf("*/*"))
                         },
-                        label = { Text("+ 文件") },
+                        label = { Text(stringResource(R.string.conversation_file_chip)) },
                     )
                     AssistChip(
                         onClick = {
@@ -1288,7 +1306,7 @@ private fun ImmersiveStreamingConversationScreen(
                                         )
                                     }
                                 } catch (err: Throwable) {
-                                    localPickerError = "完成录音失败：${err.message}"
+                                    localPickerError = context.getString(R.string.conversation_finish_recording_failed, err.message)
                                 } finally {
                                     outFile?.delete()
                                 }
@@ -1306,12 +1324,17 @@ private fun ImmersiveStreamingConversationScreen(
                                             activeRecordingFile = file
                                         }
                                         .onFailure { err ->
-                                            localPickerError = "启动录音失败：${err.message}"
+                                            localPickerError = context.getString(R.string.conversation_start_recording_failed, err.message)
                                         }
                                 }
                             }
                         },
-                        label = { Text(if (isRecording) "● 完成录音" else "+ 语音") },
+                        label = {
+                            Text(
+                                if (isRecording) stringResource(R.string.conversation_finish_recording)
+                                else stringResource(R.string.conversation_voice_chip)
+                            )
+                        },
                     )
                 }
 
@@ -1353,7 +1376,10 @@ private fun ImmersiveStreamingConversationScreen(
                         value = inputDraft,
                         onValueChange = { inputDraft = it },
                         placeholder = {
-                            Text(if (isHostReachable) "发消息给 Agent…" else "离线输入（重连自动幂等发送）…")
+                            Text(
+                                if (isHostReachable) stringResource(R.string.conversation_message_hint)
+                                else stringResource(R.string.conversation_offline_hint)
+                            )
                         },
                         maxLines = 5,
                         modifier = Modifier.weight(1f),
@@ -1373,7 +1399,7 @@ private fun ImmersiveStreamingConversationScreen(
                         },
                         enabled = inputDraft.isNotBlank() || stagedAttachments.isNotEmpty(),
                     ) {
-                        Text(if (isHostReachable) "发送" else "入队")
+                        Text(if (isHostReachable) stringResource(R.string.conversation_send) else stringResource(R.string.conversation_queue))
                     }
                 }
             }
@@ -1399,7 +1425,7 @@ private fun HonestWorkingSubtitleRow(
                 label = "pulse_alpha",
             )
             Text(
-                text = "● $agentLabel · 正在执行中",
+                text = stringResource(R.string.conversation_working_status, agentLabel),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.alpha(pulseAlpha),
@@ -1408,7 +1434,7 @@ private fun HonestWorkingSubtitleRow(
 
         HonestWorkingPhase.RECENTLY_COMPLETED -> {
             Text(
-                text = "✓ $agentLabel · 刚刚完成",
+                text = stringResource(R.string.conversation_recently_completed, agentLabel),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.secondary,
             )
@@ -1416,7 +1442,7 @@ private fun HonestWorkingSubtitleRow(
 
         HonestWorkingPhase.OFFLINE -> {
             Text(
-                text = "○ $agentLabel · 离线缓存模式",
+                text = stringResource(R.string.conversation_offline_cache, agentLabel),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -1424,7 +1450,7 @@ private fun HonestWorkingSubtitleRow(
 
         HonestWorkingPhase.IDLE_ONLINE -> {
             Text(
-                text = "● $agentLabel · 在线就绪",
+                text = stringResource(R.string.conversation_idle_online, agentLabel),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -1522,7 +1548,7 @@ private fun ExpandableProcessDisclosurePillView(
                     modifier = Modifier.weight(1f),
                 )
                 Text(
-                    text = if (expanded) "收起 ▾" else "详情 ▸",
+                    text = if (expanded) stringResource(R.string.conversation_collapse) else stringResource(R.string.conversation_details),
                     style = MaterialTheme.typography.labelSmall,
                     color = contentColor,
                 )
@@ -1571,11 +1597,7 @@ private fun CommittedMessageBubble(
         ConversationQuestionInboxLinker.targetInboxId(message, conversationMessages, pendingQuestions)
     }
     val roleLabel = when (val r = message.role) {
-        is OpenEnum.Known -> when (r.value) {
-            MessageRole.USER -> "我"
-            MessageRole.ASSISTANT -> "Agent"
-            MessageRole.SYSTEM -> "系统"
-        }
+        is OpenEnum.Known -> stringResource(messageRoleLabelRes(r.value))
         is OpenEnum.Other -> r.rawValue
     }
 
@@ -1632,7 +1654,10 @@ private fun CommittedMessageBubble(
                     }
                     if (hasPendingQuestionInConversation) {
                         OutlinedButton(onClick = { onOpenQuestionInbox(questionInboxId) }) {
-                            Text(if (questionInboxId != null) "回答此问题" else "查看待回答问题")
+                            Text(
+                                if (questionInboxId != null) stringResource(R.string.conversation_answer_question)
+                                else stringResource(R.string.conversation_view_questions)
+                            )
                         }
                     }
                 }
@@ -1674,12 +1699,19 @@ private fun CommittedMessageBubble(
     }
 }
 
+@StringRes
+private fun messageRoleLabelRes(value: MessageRole): Int = when (value) {
+    MessageRole.USER -> R.string.conversation_role_me
+    MessageRole.ASSISTANT -> R.string.conversation_role_agent
+    MessageRole.SYSTEM -> R.string.conversation_role_system
+}
+
 @Composable
 private fun UndeliveredActions(canRetry: Boolean, onAction: (Boolean) -> Unit) {
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text("未送达", color = MaterialTheme.colorScheme.error)
-        TextButton(enabled = canRetry, onClick = { onAction(true) }) { Text("重试") }
-        TextButton(onClick = { onAction(false) }) { Text("删除") }
+        Text(stringResource(R.string.conversation_not_delivered), color = MaterialTheme.colorScheme.error)
+        TextButton(enabled = canRetry, onClick = { onAction(true) }) { Text(stringResource(R.string.organisation_discovery_retry)) }
+        TextButton(onClick = { onAction(false) }) { Text(stringResource(R.string.conversation_delete)) }
     }
 }
 
@@ -1705,7 +1737,7 @@ private fun FixedAspectAttachmentFrame(
                 contentAlignment = Alignment.BottomStart,
             ) {
                 Text(
-                    text = "图片附件 · $name$sizeSuffix",
+                    text = stringResource(R.string.conversation_image_attachment, name, sizeSuffix),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -1718,7 +1750,12 @@ private fun FixedAspectAttachmentFrame(
             modifier = Modifier.fillMaxWidth(),
         ) {
             Text(
-                text = "${if (kind == AttachmentMediaKind.VOICE) "语音" else "文件"} · $name$sizeSuffix",
+                text = stringResource(
+                    if (kind == AttachmentMediaKind.VOICE) R.string.conversation_voice_attachment
+                    else R.string.conversation_file_attachment,
+                    name,
+                    sizeSuffix,
+                ),
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
             )
@@ -1747,7 +1784,7 @@ private fun InlineDeliverableCard(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    "交付物产物",
+                    stringResource(R.string.conversation_deliverable_artifact),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSecondaryContainer,
                 )
@@ -1758,7 +1795,7 @@ private fun InlineDeliverableCard(
                 )
             }
             OutlinedButton(onClick = { onOpenDeliverableId(deliverableId) }) {
-                Text("预览")
+                Text(stringResource(R.string.conversation_preview))
             }
         }
     }
@@ -1786,12 +1823,13 @@ private fun LiveTurnStreamingBubble(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("Agent", style = MaterialTheme.typography.labelLarge)
+                Text(stringResource(R.string.conversation_role_agent), style = MaterialTheme.typography.labelLarge)
                 if (item.showBreathingIndicator) {
-                    BreathingStatusChip(label = "生成中")
+                    BreathingStatusChip(label = stringResource(R.string.conversation_generating_chip))
                 } else {
                     Text(
-                        if (draft.isRunning) "连接中断 · 等待恢复" else "已停止",
+                        if (draft.isRunning) stringResource(R.string.conversation_disconnected_waiting)
+                        else stringResource(R.string.conversation_stopped),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -1821,12 +1859,7 @@ private fun ToolProgressTimeline(entries: List<ToolTimelineEntry>) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         for (tool in entries) {
             val statusBadge = when (val st = tool.status) {
-                is OpenEnum.Known -> when (st.value) {
-                    ToolRunStatus.RUNNING -> "运行中"
-                    ToolRunStatus.COMPLETED -> "完成"
-                    ToolRunStatus.FAILED -> "失败"
-                    ToolRunStatus.AWAITING_APPROVAL -> "待审批"
-                }
+                is OpenEnum.Known -> stringResource(toolRunStatusBadgeRes(st.value))
                 is OpenEnum.Other -> st.rawValue
             }
             val summarySuffix = tool.summary?.takeIf { it.isNotBlank() }?.let { " — $it" }.orEmpty()
@@ -1837,6 +1870,14 @@ private fun ToolProgressTimeline(entries: List<ToolTimelineEntry>) {
             )
         }
     }
+}
+
+@StringRes
+private fun toolRunStatusBadgeRes(value: ToolRunStatus): Int = when (value) {
+    ToolRunStatus.RUNNING -> R.string.conversation_tool_running
+    ToolRunStatus.COMPLETED -> R.string.conversation_tool_completed
+    ToolRunStatus.FAILED -> R.string.conversation_tool_failed
+    ToolRunStatus.AWAITING_APPROVAL -> R.string.conversation_tool_awaiting_approval
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -2004,7 +2045,7 @@ private fun SyntaxHighlightedCodeBlockView(
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                 ) {
                     Text(
-                        text = if (copiedRecently) "✓ 已复制" else "复制代码",
+                        text = if (copiedRecently) stringResource(R.string.conversation_code_copied) else stringResource(R.string.conversation_copy_code),
                         style = MaterialTheme.typography.labelSmall,
                     )
                 }
@@ -2159,10 +2200,10 @@ fun WorkBoardAndDeliverablesSection(
                 if (err.envelope.isAccessRemoved) {
                     onAccessRemoved?.invoke()
                 } else {
-                    errorMessage = "打开交付物失败（${err.envelope.code}）：${err.envelope.error}"
+                    errorMessage = context.getString(R.string.board_open_deliverable_failed, err.envelope.code, err.envelope.error)
                 }
             } catch (err: Throwable) {
-                errorMessage = err.message ?: "无法获取交付物短时签名链接"
+                errorMessage = err.message ?: context.getString(R.string.board_signed_link_unavailable)
             } finally {
                 busyDeliverableId = null
             }
@@ -2202,12 +2243,12 @@ fun WorkBoardAndDeliverablesSection(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("工作看板 (/api/v1/board)", style = MaterialTheme.typography.titleMedium)
+                    Text(stringResource(R.string.board_title), style = MaterialTheme.typography.titleMedium)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilterChip(
                             selected = waitsOnMeOnly,
                             onClick = { waitsOnMeOnly = !waitsOnMeOnly },
-                            label = { Text("仅看等我处理") },
+                            label = { Text(stringResource(R.string.board_waits_on_me_filter)) },
                         )
                         if (isOnline) {
                             OutlinedButton(
@@ -2231,7 +2272,7 @@ fun WorkBoardAndDeliverablesSection(
                                     }
                                 },
                             ) {
-                                Text("刷新")
+                                Text(stringResource(R.string.board_refresh))
                             }
                         }
                     }
@@ -2258,7 +2299,7 @@ fun WorkBoardAndDeliverablesSection(
                 } else {
                     val visibleWork = if (waitsOnMeOnly) workItems.filter { it.waitsOnMe } else workItems
                     if (visibleWork.isEmpty()) {
-                        Text("暂无进行中或已完成工作卡片。", style = MaterialTheme.typography.bodyMedium)
+                        Text(stringResource(R.string.board_no_cards), style = MaterialTheme.typography.bodyMedium)
                     } else {
                         for (item in visibleWork) {
                             HorizontalDivider()
@@ -2279,9 +2320,9 @@ fun WorkBoardAndDeliverablesSection(
                 modifier = Modifier.padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text("交付物列表 (${deliverables.size})", style = MaterialTheme.typography.titleMedium)
+                Text(stringResource(R.string.board_deliverable_list_title, deliverables.size), style = MaterialTheme.typography.titleMedium)
                 if (deliverables.isEmpty()) {
-                    Text("从对话或看板中点击交付物，或同步增量后在此查看。", style = MaterialTheme.typography.bodySmall)
+                    Text(stringResource(R.string.board_deliverable_list_empty), style = MaterialTheme.typography.bodySmall)
                 } else {
                     for (deliv in deliverables) {
                         HorizontalDivider()
@@ -2308,7 +2349,7 @@ fun WorkBoardAndDeliverablesSection(
                         .build()
                         .launchUrl(context, Uri.parse(url))
                 }.onFailure { err ->
-                    errorMessage = "打开预览链接失败：${err.message}"
+                    errorMessage = context.getString(R.string.board_open_preview_link_failed, err.message)
                 }
             },
             onDismiss = { activePreview = null },
@@ -2326,14 +2367,7 @@ private fun WorkCardRow(
 ) {
     val stateLabel = when (val st = item.state) {
         // The board's states (`Work.state`); `waitsOnMe` says whether the person is what it waits on.
-        is OpenEnum.Known -> when (st.value) {
-            WorkStateKind.OPEN -> "待启动"
-            WorkStateKind.DOING -> "进行中"
-            WorkStateKind.BLOCKED -> if (item.waitsOnMe) "待你处理" else "受阻"
-            WorkStateKind.REVIEW -> "待验收"
-            WorkStateKind.DONE -> "已完成"
-            WorkStateKind.DROPPED -> "已放弃"
-        }
+        is OpenEnum.Known -> stringResource(workStateLabelRes(st.value, item.waitsOnMe))
         is OpenEnum.Other -> st.rawValue
     }
     Surface(
@@ -2355,7 +2389,7 @@ private fun WorkCardRow(
             ) {
                 item.conversationId?.takeIf { it.isNotBlank() }?.let { convId ->
                     OutlinedButton(onClick = { onJumpToConversation(convId) }) {
-                        Text("进入会话")
+                        Text(stringResource(R.string.board_open_conversation))
                     }
                 }
                 for (delivId in item.deliverableIds) {
@@ -2363,12 +2397,22 @@ private fun WorkCardRow(
                         onClick = { onPreviewDeliverable(delivId) },
                         enabled = busyDeliverableId != delivId,
                     ) {
-                        Text("查看交付物")
+                        Text(stringResource(R.string.board_view_deliverable))
                     }
                 }
             }
         }
     }
+}
+
+@StringRes
+private fun workStateLabelRes(state: WorkStateKind, waitsOnMe: Boolean): Int = when (state) {
+    WorkStateKind.OPEN -> R.string.board_state_open
+    WorkStateKind.DOING -> R.string.board_state_in_progress
+    WorkStateKind.BLOCKED -> if (waitsOnMe) R.string.board_state_waiting_on_you else R.string.board_state_blocked
+    WorkStateKind.REVIEW -> R.string.board_state_in_review
+    WorkStateKind.DONE -> R.string.board_state_done
+    WorkStateKind.DROPPED -> R.string.board_state_dropped
 }
 
 @Composable
@@ -2392,7 +2436,7 @@ private fun DeliverableMetadataRow(
             )
         }
         Button(onClick = onPreview, enabled = !busy && isOnline) {
-            Text("短链预览")
+            Text(stringResource(R.string.board_preview_link))
         }
     }
 }
@@ -2412,7 +2456,7 @@ private fun DeliverablePreviewDialog(
             ) {
                 Text(ticket.title, style = MaterialTheme.typography.titleMedium)
                 Text(
-                    "类型：${ticket.mimeType} · 短时链接有效期至：${ticket.expiresAt}",
+                    stringResource(R.string.board_preview_type_and_expiry, ticket.mimeType, ticket.expiresAt),
                     style = MaterialTheme.typography.bodySmall,
                 )
                 ticket.inlinePreviewText?.takeIf { it.isNotBlank() }?.let { preview ->
@@ -2428,16 +2472,16 @@ private fun DeliverablePreviewDialog(
                         onClick = onRefreshTicket,
                         modifier = Modifier.padding(end = 6.dp),
                     ) {
-                        Text("续期链接")
+                        Text(stringResource(R.string.board_renew_link))
                     }
                     Button(
                         onClick = { onOpenExternalUrl(ticket.url) },
                         modifier = Modifier.padding(end = 6.dp),
                     ) {
-                        Text("安全打开")
+                        Text(stringResource(R.string.board_open_securely))
                     }
                     OutlinedButton(onClick = onDismiss) {
-                        Text("关闭")
+                        Text(stringResource(R.string.board_close))
                     }
                 }
             }
@@ -2465,7 +2509,7 @@ private suspend fun readUriIntoAttachment(
             }
         }
         val bytes = resolver.openInputStream(uri)?.use { it.readBytes() }
-            ?: error("无法打开所选内容流")
+            ?: error("Could not open the selected content stream")
         LocalUploadAttachment(
             localId = "att_${UUID.randomUUID()}",
             fileName = displayName,
