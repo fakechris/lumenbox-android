@@ -40,28 +40,55 @@ class KotlinStringLiteralsTest {
     @Test
     fun `says what stands right before the literal`() {
         val source = "Text(\"Settings\")\n  contentDescription = \"Close\"\nval title = \"unused\""
-        // What stands right before each: the code up to the quote — only its last stretch, 400
-        // characters at most, a long call's arguments and what opened them — its trailing spaces
-        // let go of, so that what hands the literal over is at the end.
+        // What stands right before each: the code up to the quote — only its last stretch, 60
+        // characters at most — its trailing spaces let go of, so that what hands the literal over
+        // is at the end.
         val found = KotlinStringLiterals.scan(Path.of("Example.kt"), source)
         assertEquals(listOf("Settings", "Close", "unused"), found.map { it.text })
         assertEquals("Text(", found[0].before)
         assertEquals("Text(\"Settings\")\n  contentDescription =", found[1].before)
         assertEquals("Text(\"Settings\")\n  contentDescription = \"Close\"\nval title =", found[2].before)
+        // A longer run of code before: only its last stretch is kept — a name at its start whole.
         val far = KotlinStringLiterals.scan(Path.of("Example.kt"), "val a = \"one\"\n".repeat(8) + "Button(onClick = onClick) {\n    Text(\"Send\")").last().before
-        assertTrue(far.length <= 400 && far.endsWith("Button(onClick = onClick) {\n    Text("), "only its last stretch, with what hands the literal over at the end: <$far>")
-        // A long call: the call's name is still there, further back than a short stretch would keep.
-        val head = "Text(\n" +
-            "        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),\n" +
-            "        color = MaterialTheme.colorScheme.onBackground,\n" +
-            "        style = MaterialTheme.typography.bodyMedium,\n" +
-            "        text = "
-        val named = KotlinStringLiterals.scan(Path.of("Example.kt"), head + "\"Send\")\n)").single()
-        assertEquals(head.trimEnd(), named.before)
-        assertTrue(shownToAPerson(named), "Compose's `Text(…)`, its text named after other arguments")
+        assertTrue(far.endsWith("Button(onClick = onClick) {\n    Text(") && far.length <= KotlinStringLiteral.BEFORE + 3, "only its last stretch, with what hands the literal over at the end: <$far>")
+        // …and a name at its start is kept whole, so that its remainder cannot read as a shorter one.
+        val name = "n".repeat(70)
+        val named = KotlinStringLiterals.scan(Path.of("Example.kt"), "val a = 1\nval $name = \"token\"\n").last()
+        assertEquals("$name =", named.before)
+        assertEquals(name, named.argument)
         assertTrue(found[0].saysSomething)
         assertFalse(KotlinStringLiteral(Path.of("x"), 1, "·", false, "·", "").saysSomething, "a mark is not a word")
         assertFalse(KotlinStringLiteral(Path.of("x"), 1, "${'$'}count", false, "$template", "").saysSomething, "a template alone says nothing of its own")
+    }
+
+    @Test
+    fun `says which call a literal stands in, at which place, and under what name`() {
+        // Read off the file's brackets as the file is read — strings and comments skipped — so that
+        // a bracket inside an earlier argument's string is not counted, and a call inside another
+        // call's argument is the one the literal is in.
+        val source = "Text(\"Send\")\n" +
+            "Text(\n" +
+            "    modifier = Modifier.testTag(\"(\"),\n" +
+            "    text = \"Send\",\n" +
+            ")\n" +
+            "Toast.makeText(context, \"Signed out\", Toast.LENGTH_SHORT)\n" +
+            "val key = \"connId\"\n" +
+            "Box { text = \"Send\" }\n" +
+            "cm.setPrimaryClip(ClipData.newPlainText(\"code\", code))\n" +
+            "list.joinToString(\", \")\n" +
+            "fun Label(text: String = \"\") {}\n" +
+            "Label(nested = listOf(1), text = \"Send\")\n"
+        val found = KotlinStringLiterals.scan(Path.of("Example.kt"), source)
+        assertEquals(listOf("Send", "(", "Send", "Signed out", "connId", "Send", "code", ", ", "", "Send"), found.map { it.text })
+        assertEquals(listOf("Text", "Modifier.testTag", "Text", "Toast.makeText", null, null, "ClipData.newPlainText", "list.joinToString", null, "Label"), found.map { it.call })
+        assertEquals(listOf(0, 0, 1, 1, -1, -1, 0, 0, -1, 1), found.map { it.index })
+        assertEquals(listOf(null, null, "text", null, "key", "text", null, null, null, "text"), found.map { it.argument })
+        // A string with brackets of its own before the literal, and a comment with a call in it:
+        // neither moves the literal out of its call.
+        val noisy = KotlinStringLiterals.scan(Path.of("Example.kt"), "Text(\n    // (Text( \"not this one\"\n    text = \"Send\",\n)\n").last()
+        assertEquals("Text", noisy.call)
+        assertEquals(0, noisy.index)
+        assertEquals("text", noisy.argument)
     }
 
     @Test

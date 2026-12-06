@@ -71,6 +71,12 @@ class StringResourceCatalogTest {
             StringResources.formatArguments("%1${dollar}s（%1${dollar}d）"),
         )
         assertTrue(StringResources.formatArguments("%1${dollar}s") != StringResources.formatArguments("%1${dollar}d %1${dollar}s"))
+        // The flag `<` fills its blank with the argument before it, and takes no place of its own.
+        assertEquals(mapOf(2 to setOf('d', 'x')), StringResources.formatArguments("%2${dollar}d (%<x)"))
+        assertEquals(mapOf(1 to setOf('s'), 2 to setOf('d', 'f')), StringResources.formatArguments("%s %2${dollar}d (%<f)"))
+        // `%n` is a line separator and `%%` a percent sign: neither is filled, neither takes a place.
+        assertEquals(mapOf(1 to setOf('d'), 2 to setOf('s')), StringResources.formatArguments("%d%n%s"))
+        assertEquals(mapOf(1 to setOf('d'), 2 to setOf('s')), StringResources.formatArguments("%d%% of %s"))
     }
 
     @Test
@@ -81,6 +87,13 @@ class StringResourceCatalogTest {
         assertFalse(StringResources.mixesPositionedAndUnpositioned("%1${dollar}s and %2${dollar}d"))
         assertFalse(StringResources.mixesPositionedAndUnpositioned("%d and %s"))
         assertFalse(StringResources.mixesPositionedAndUnpositioned("50% off, 100%% sure"))
+        // A percent sign and a line separator are not blanks left in passing; a blank filled by the
+        // argument before it is not one either.
+        assertFalse(StringResources.mixesPositionedAndUnpositioned("%1${dollar}s: %%s"))
+        assertFalse(StringResources.mixesPositionedAndUnpositioned("%2${dollar}d (%<x)"))
+        assertFalse(StringResources.mixesPositionedAndUnpositioned("%1${dollar}s%n"))
+        assertTrue(StringResources.mixesPositionedAndUnpositioned("%1${dollar}s: %s"))
+        assertTrue(StringResources.mixesPositionedAndUnpositioned("%1${dollar}s%n%d"))
     }
 
     @Test

@@ -100,7 +100,9 @@ scripts/device-tests.sh en-US en      # the emulator as it booted
 ```
 
 On Android 13 and later the app's language can be set on its own, with no root, once it is
-installed: `adb shell cmd locale set-app-locales com.lumenopen.lumenbox --locales zh-CN`.
+installed: `adb shell cmd locale set-app-locales com.lumenopen.lumenbox --locales zh-CN`, and taken
+away again with `--locales ""`. It comes before the system's language, so `scripts/device-tests.sh`
+takes it away first: a run asks for the system's language.
 
 ## Strings and languages
 

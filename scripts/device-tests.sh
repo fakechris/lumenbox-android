@@ -43,4 +43,13 @@ else
   echo "[device-tests] system locale: $(adb shell getprop persist.sys.locale | tr -d '\r')"
 fi
 
+# From Android 13 the app can have a language of its own, chosen for it in the system's settings or
+# set from the shell (README), and it comes before the system's. The run asks for the system's, so the
+# app's own is taken away first — where the app is installed, and so can have one.
+sdk="$(adb shell getprop ro.build.version.sdk | tr -d '\r')"
+if [[ "$sdk" -ge 33 ]] && adb shell pm path com.lumenopen.lumenbox >/dev/null 2>&1; then
+  adb shell cmd locale set-app-locales com.lumenopen.lumenbox --locales ""
+  echo "[device-tests] the app's own language: cleared"
+fi
+
 ./gradlew :app:connectedDebugAndroidTest "-Pandroid.testInstrumentationRunnerArguments.expectedLanguage=$LANGUAGE" --console=plain

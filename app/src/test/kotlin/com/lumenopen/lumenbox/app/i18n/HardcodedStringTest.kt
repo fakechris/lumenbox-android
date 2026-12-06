@@ -1,6 +1,6 @@
 package com.lumenopen.lumenbox.app.i18n
 
-import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.nio.file.Files
@@ -26,39 +26,68 @@ class HardcodedStringTest {
         }
     }.toSet()
 
+    /** The literals of a piece of code that a person reads, as the gate reads it over a file. */
+    private fun sentences(code: String): List<String> =
+        KotlinStringLiterals.scan(Path.of("Example.kt"), code).filter(::shownToAPerson).map { it.text }
+
     @Test
     fun `a literal is a person's when it has Chinese, or is handed as it is to what puts it on the screen`() {
-        fun literal(text: String, before: String, static: String = text) = KotlinStringLiteral(Path.of("x"), 1, text, false, static, before)
-        assertTrue(shownToAPerson(literal("发送", "Button {")))
-        assertTrue(shownToAPerson(literal("\u0000 · 离线只读", "Text(", static = "\u0000 · 离线只读")))
-        assertTrue(shownToAPerson(literal("Send", "Text(")))
-        assertTrue(shownToAPerson(literal("Send", "title = {\n                Text(")))
-        // Compose's `Text(…)`, its text named after other arguments — on one line or on several,
-        // with a call among them.
-        assertTrue(shownToAPerson(literal("Send", "Text(text =")))
-        assertTrue(shownToAPerson(literal("Send", "Text(modifier = Modifier, text =")))
-        assertTrue(shownToAPerson(literal("Send", "Text(modifier = Modifier.padding(4.dp), text =")))
-        assertTrue(shownToAPerson(literal("Send", "Text(\n                modifier = Modifier,\n                color = Color.Red,\n                text =")))
-        assertTrue(shownToAPerson(literal("Close", "Text(content = { Box {} }, text =")))
-        assertTrue(shownToAPerson(literal("Close", "contentDescription =")))
-        assertTrue(shownToAPerson(literal("Close", "\n                .clickable(onClick = onClick) { }.also { it.contentDescription(")))
-        assertTrue(shownToAPerson(literal("Signed out", "Toast.makeText(context, ")))
-        assertTrue(shownToAPerson(literal("Signed out", "Toast.makeText(this@MainActivity, ")))
+        val dollar = '$'
+        // Chinese, wherever the literal stands — in a call that shows nothing too.
+        assertEquals(listOf("发送"), sentences("val draft = \"发送\""))
+        assertEquals(listOf("发送"), sentences("Button(onClick = onClick) {\n    Text(\"发送\")\n}"))
+        assertEquals(listOf("${dollar}name · 离线只读"), sentences("val hint = \"${dollar}name · 离线只读\""))
+        // Compose's `Text(…)`, its text in place or by name — on one line or on several, with a call
+        // among the arguments, with a bracket of its own inside an earlier argument's string.
+        assertEquals(listOf("Send"), sentences("Text(\"Send\")"))
+        assertEquals(listOf("Send"), sentences("Text(text = \"Send\")"))
+        assertEquals(listOf("Send"), sentences("Text(modifier = Modifier, text = \"Send\")"))
+        assertEquals(listOf("Send"), sentences("Text(modifier = Modifier.padding(4.dp), text = \"Send\")"))
+        assertEquals(listOf("Send"), sentences("Text(content = { Box {} }, text = \"Send\")"))
+        assertEquals(listOf("Send"), sentences("Text(\n    modifier = Modifier,\n    color = Color.Red,\n    text = \"Send\",\n)"))
+        assertEquals(listOf("Send"), sentences("Text(modifier = Modifier.testTag(\"(\"), text = \"Send\")"))
+        assertEquals(listOf("a)", "Send"), sentences("Text(text = \"a)\" + \"Send\")"))
+        assertEquals(listOf("Draft", "Send"), sentences("Text(text = if (editing) \"Draft\" else \"Send\")"))
+        // What these calls are given, they put on the screen — and the name that shows what is
+        // assigned under it.
+        assertEquals(listOf("Close"), sentences("Icon(contentDescription = \"Close\")"))
+        assertEquals(listOf("Close"), sentences("Box(Modifier.clickable(onClick = onClick) { }.also { it.contentDescription(\"Close\") })"))
+        assertEquals(listOf("Close"), sentences("val contentDescription = \"Close\""))
+        assertEquals(listOf("Signed out"), sentences("Notification.Builder(context).setContentTitle(\"Signed out\")"))
+        assertEquals(listOf("Allow"), sentences("AlertDialog(context).setPositiveButton(\"Allow\") { _, _ -> }"))
+        // A toast's sentence is its text: the second argument, the context being the first — or by
+        // its name. A string where the context goes is not the sentence.
+        assertEquals(listOf("Signed out"), sentences("Toast.makeText(context, \"Signed out\", Toast.LENGTH_SHORT).show()"))
+        assertEquals(listOf("Signed out"), sentences("Toast.makeText(this@MainActivity, \"Signed out\", Toast.LENGTH_SHORT).show()"))
+        assertEquals(listOf("Signed out"), sentences("with(Toast.makeText(context, \"Signed out\", 0)) { show() }"))
+        assertEquals(listOf("Signed out"), sentences("Toast.makeText(context, text = \"Signed out\", duration = Toast.LENGTH_SHORT).show()"))
+        assertEquals(listOf("Signed out"), sentences("Toast.makeText(\"context\", \"Signed out\", 1)"))
 
-        // Not a person's: another call whose name merely ends the same way, a name chosen in a
-        // `when`, a key, a path, a template alone, marks alone.
-        assertFalse(shownToAPerson(literal("code", "cm.setPrimaryClip(ClipData.newPlainText(")))
-        // … nor is a `text` another call takes, or one assigned inside a block.
-        assertFalse(shownToAPerson(literal("Send", "Label(text =")))
-        assertFalse(shownToAPerson(literal("Send", "Label(modifier = Modifier, text =")))
-        assertFalse(shownToAPerson(literal("code", "cm.setPrimaryClip(ClipData.newPlainText(text =")))
-        assertFalse(shownToAPerson(literal("Send", "Box {\n    text =")))
-        assertFalse(shownToAPerson(literal("Agent", "MessageRole.ASSISTANT ->")))
-        assertFalse(shownToAPerson(literal("Agent", "summary?.agentName ?: summary?.agentId ?:")))
-        assertFalse(shownToAPerson(literal("connId", "const val EXTRA_CONN_ID =")))
-        assertFalse(shownToAPerson(literal("/api/v1/conversations?limit=50", "try await get(")))
-        assertFalse(shownToAPerson(literal("\${count}", "\${count}", static = "\u0000")))
-        assertFalse(shownToAPerson(literal("· · ·", "Text(")))
+        // Not a person's: another call whose name merely ends the same way; a `text` another call
+        // takes, or one assigned inside a block; a name chosen in a `when`; a key; a path; a
+        // template alone; marks alone.
+        assertEquals(emptyList<String>(), sentences("cm.setPrimaryClip(ClipData.newPlainText(\"code\", code))"))
+        assertEquals(emptyList<String>(), sentences("cm.setPrimaryClip(ClipData.newPlainText(text = \"code\", code))"))
+        assertEquals(emptyList<String>(), sentences("Label(text = \"Send\")"))
+        assertEquals(emptyList<String>(), sentences("Label(modifier = Modifier, text = \"Send\")"))
+        assertEquals(emptyList<String>(), sentences("Box {\n    text = \"Send\"\n}"))
+        // …nor a declaration's default, which is no call — nor a value a name was given in a file
+        // that has no call in it at all.
+        assertEquals(emptyList<String>(), sentences("fun Section(text: String = \"Send\")"))
+        assertEquals(emptyList<String>(), sentences("val text: String = \"protocol_token\""))
+        assertEquals(emptyList<String>(), sentences("val text = \"protocol_token\"\n"))
+        assertEquals(emptyList<String>(), sentences("MessageRole.ASSISTANT -> \"Agent\""))
+        assertEquals(emptyList<String>(), sentences("summary?.agentName ?: summary?.agentId ?: \"Agent\""))
+        assertEquals(emptyList<String>(), sentences("const val EXTRA_CONN_ID = \"connId\""))
+        assertEquals(emptyList<String>(), sentences("val page = get(\"/api/v1/conversations?limit=50\")"))
+        assertEquals(emptyList<String>(), sentences("Text(\"${dollar}count\")"))
+        assertEquals(emptyList<String>(), sentences("Text(\"· · ·\")"))
+        assertEquals(emptyList<String>(), sentences("Text(modifier = Modifier.testTag(\"(\"), text = \"\")"))
+        // A literal given to a call inside the text's own argument is that call's, not the text's —
+        // and one inside a lambda there is no call's at all.
+        assertEquals(emptyList<String>(), sentences("Text(text = listOf(\"Send\").joinToString())"))
+        assertEquals(emptyList<String>(), sentences("Text(text = remember { \"Send\" })"))
+        assertEquals(emptyList<String>(), sentences("Toast.makeText(context, labelOf(\"Signed in\"), 1)"))
     }
 
     private fun baseline(): Set<String> = if (Files.exists(baselineFile)) {
