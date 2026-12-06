@@ -1,7 +1,10 @@
 package com.lumenopen.lumenbox.app.ui
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
@@ -9,11 +12,22 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.outlined.List
+import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -27,6 +41,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -107,6 +124,10 @@ internal fun InboxDecisionCard(
  * - [opened] is whether the person opened the card; the keyboard puts it away for now without
  *   undoing it — unless the keyboard is up for the card's own answer field, in which case the card
  *   stays and [answerDraft] keeps what is being typed.
+ *
+ * It is drawn as one card standing on the page rather than as a band of the page: a rounded
+ * container with its own edge and shadow, a badge that says what it is, one primary action and the
+ * way out beside it.
  */
 @Composable
 internal fun ConversationNeedDock(
@@ -133,13 +154,6 @@ internal fun ConversationNeedDock(
     var feedback by remember { mutableStateOf<String?>(null) }
     var showEnrollScreenLockCta by remember { mutableStateOf(false) }
     var activeSecretPrompt by remember { mutableStateOf<InboxDecisionItem.SecretPrompt?>(null) }
-
-    // The opened dock stands inside its share of what is left once the keyboard has its room.
-    val density = LocalDensity.current
-    val imeBottomDp = with(density) { WindowInsets.ime.getBottom(density).toDp() }
-    val openAtMost = NeedDockLayout.openAtMost(
-        (LocalConfiguration.current.screenHeightDp - imeBottomDp.value.toInt()).coerceAtLeast(0)
-    ).dp
 
     val cancelledText = stringResource(R.string.need_dock_step_up_cancelled)
     val failedText = stringResource(R.string.need_dock_action_failed)
@@ -183,52 +197,89 @@ internal fun ConversationNeedDock(
         else -> null
     }
 
-    Surface(tonalElevation = 3.dp, modifier = modifier.fillMaxWidth().testTag("need-dock")) {
+    // The whole dock — card, feedback and buttons — stands inside its share of what is left once
+    // the keyboard has its room.
+    val density = LocalDensity.current
+    val imeBottomDp = with(density) { WindowInsets.ime.getBottom(density).toDp() }
+    val dockAtMost = NeedDockLayout.openAtMost(
+        (LocalConfiguration.current.screenHeightDp - imeBottomDp.value.toInt()).coerceAtLeast(0)
+    ).dp
+
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        shadowElevation = 6.dp,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 8.dp)
+            .heightIn(max = dockAtMost)
+            .testTag("need-dock"),
+    ) {
         Column(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             when (layout.dock) {
                 NeedDockLayout.Height.LINE -> Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            onOpenedChange(true)
+                            onRequestKeyboardDown()
+                        },
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    DockBadge(icon = Icons.Outlined.Notifications, contentDescription = null)
                     Text(
                         text = item.summary,
                         style = MaterialTheme.typography.bodyMedium,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier
-                            .weight(1f)
-                            .clickable {
-                                onOpenedChange(true)
-                                onRequestKeyboardDown()
-                            },
+                        modifier = Modifier.weight(1f),
                     )
-                    TextButton(onClick = { onSeeInNeedsYou(item.id) }) {
-                        Text(stringResource(R.string.need_dock_see_in_needs_you))
-                    }
+                    Icon(
+                        imageVector = Icons.Filled.KeyboardArrowDown,
+                        contentDescription = stringResource(R.string.need_dock_expand),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp),
+                    )
                 }
 
-                NeedDockLayout.Height.FOLDED -> Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        text = item.summary,
-                        style = MaterialTheme.typography.bodyMedium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    factText?.let {
-                        Text(
-                            text = it,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                NeedDockLayout.Height.FOLDED -> {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.Top,
+                    ) {
+                        DockBadge(icon = Icons.Outlined.Notifications, contentDescription = null)
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = item.summary,
+                                style = MaterialTheme.typography.titleSmall,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            factText?.let {
+                                Text(
+                                    text = it,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TextButton(
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        FilledTonalButton(
                             onClick = { onOpenedChange(true) },
                             modifier = Modifier.testTag("need-dock-expand"),
                         ) {
@@ -240,18 +291,36 @@ internal fun ConversationNeedDock(
                     }
                 }
 
-                NeedDockLayout.Height.OPEN -> Column(
-                    // The whole opened dock — card, feedback and the two buttons — stands inside
-                    // the share; the card takes what the rest leaves it and scrolls in that.
-                    modifier = Modifier.heightIn(max = openAtMost),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
+                NeedDockLayout.Height.OPEN -> {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        DockBadge(icon = Icons.Outlined.Notifications, contentDescription = null)
+                        Text(
+                            text = stringResource(R.string.need_dock_pin_needs_you),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.weight(1f),
+                        )
+                        IconButton(
+                            onClick = { onOpenedChange(false) },
+                            modifier = Modifier.testTag("need-dock-collapse"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.KeyboardArrowUp,
+                                contentDescription = stringResource(R.string.need_dock_collapse),
+                            )
+                        }
+                    }
+                    // The card takes what the header, the feedback and the way out leave it, and
+                    // scrolls inside that.
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f, fill = false)
                             .verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         InboxDecisionCard(
                             item = item,
@@ -309,13 +378,10 @@ internal fun ConversationNeedDock(
                             }
                         }
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TextButton(
-                            onClick = { onOpenedChange(false) },
-                            modifier = Modifier.testTag("need-dock-collapse"),
-                        ) {
-                            Text(stringResource(R.string.need_dock_collapse))
-                        }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                    ) {
                         TextButton(onClick = { onSeeInNeedsYou(item.id) }) {
                             Text(stringResource(R.string.need_dock_see_in_needs_you))
                         }
@@ -346,6 +412,9 @@ internal fun ConversationNeedDock(
  * The bar at the top of a conversation (INV-2761): what this agent has not finished, and of that
  * what waits on the person. Opened, it lists them; a task opens its detail, an inbox item opens
  * where it stands in `Needs you`. The counts are `:core`'s (`AgentWork.summary`).
+ *
+ * It is a pill standing on the page, not a band of it: one line of counts, a chevron that says
+ * whether there is more, and rows that carry a mark, a title and a state.
  */
 @Composable
 internal fun AgentWorkPinBar(
@@ -375,31 +444,70 @@ internal fun AgentWorkPinBar(
         null
     }
 
-    Surface(tonalElevation = 1.dp, modifier = modifier.fillMaxWidth()) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+    ) {
         Column {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable(onClick = onToggleExpanded)
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                    .padding(start = 12.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text = listOfNotNull(underway, waiting).joinToString(" · "),
-                    style = MaterialTheme.typography.labelLarge,
+                DockBadge(
+                    icon = Icons.Outlined.List,
+                    contentDescription = null,
+                    container = MaterialTheme.colorScheme.secondaryContainer,
+                    onContainer = MaterialTheme.colorScheme.onSecondaryContainer,
                 )
-                Text(
-                    text = stringResource(
+                Row(
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    underway?.let {
+                        Text(
+                            text = it,
+                            style = MaterialTheme.typography.labelLarge,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (underway != null && waiting != null) {
+                        Text(
+                            text = "·",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    waiting?.let {
+                        Text(
+                            text = it,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                Icon(
+                    imageVector = if (expanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
+                    contentDescription = stringResource(
                         if (expanded) R.string.need_dock_pin_collapse else R.string.need_dock_pin_expand,
                     ),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp),
                 )
             }
             if (expanded) {
                 // Every row stays reachable: the list scrolls inside its own share of the screen,
-                // and the header above it keeps the way back.
+                // and the counts above it keep the way back.
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -407,19 +515,20 @@ internal fun AgentWorkPinBar(
                         .verticalScroll(rememberScrollState()),
                 ) {
                     for (work in unfinishedWork) {
-                        HorizontalDivider()
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable { onOpenWork(work.id) }
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text(
-                                text = stringResource(R.string.need_dock_pin_task),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            Icon(
+                                imageVector = Icons.Outlined.List,
+                                contentDescription = stringResource(R.string.need_dock_pin_task),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp),
                             )
                             Text(
                                 text = work.title,
@@ -428,27 +537,27 @@ internal fun AgentWorkPinBar(
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f),
                             )
-                            Text(
+                            StatePill(
                                 text = workStateLabel(state = work.state, waitsOnMe = work.waitsOnMe),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                emphasized = work.waitsOnMe,
                             )
                         }
                     }
                     for (item in inboxItems) {
-                        HorizontalDivider()
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable { onOpenInboxItem(item.id) }
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text(
-                                text = stringResource(R.string.need_dock_pin_needs_you),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            Icon(
+                                imageVector = Icons.Outlined.Notifications,
+                                contentDescription = stringResource(R.string.need_dock_pin_needs_you),
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp),
                             )
                             Text(
                                 text = item.summary,
@@ -462,6 +571,55 @@ internal fun AgentWorkPinBar(
                 }
             }
         }
+    }
+}
+
+/** The round mark a row or a dock starts with: an icon on a tonal disc. */
+@Composable
+private fun DockBadge(
+    icon: ImageVector,
+    contentDescription: String?,
+    container: Color = MaterialTheme.colorScheme.primaryContainer,
+    onContainer: Color = MaterialTheme.colorScheme.onPrimaryContainer,
+) {
+    Box(
+        modifier = Modifier
+            .size(28.dp)
+            .clip(CircleShape)
+            .background(container),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = onContainer,
+            modifier = Modifier.size(16.dp),
+        )
+    }
+}
+
+/** A state as a pill: tonal when it waits on the person, quiet when it does not. */
+@Composable
+private fun StatePill(text: String, emphasized: Boolean) {
+    Surface(
+        shape = RoundedCornerShape(percent = 50),
+        color = if (emphasized) {
+            MaterialTheme.colorScheme.primaryContainer
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerHighest
+        },
+        contentColor = if (emphasized) {
+            MaterialTheme.colorScheme.onPrimaryContainer
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        },
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall,
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+        )
     }
 }
 

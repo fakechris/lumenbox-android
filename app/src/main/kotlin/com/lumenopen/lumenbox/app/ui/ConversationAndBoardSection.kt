@@ -1290,7 +1290,6 @@ internal fun ImmersiveStreamingConversationScreen(
                 onOpenWork = { workId -> openWorkDetail(workId) },
                 onOpenInboxItem = { itemId -> onOpenQuestionInbox(itemId) },
             )
-            HorizontalDivider()
         }
 
         // Error feedback banner if any
@@ -1415,8 +1414,6 @@ internal fun ImmersiveStreamingConversationScreen(
                 }
             }
         }
-
-        HorizontalDivider()
 
         // INV-2761: the need dock — what waits in this conversation, above the composer.
         if (inboxCoordinator != null) {
