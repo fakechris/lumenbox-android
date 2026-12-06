@@ -1,0 +1,60 @@
+<resources>
+    <!-- 底部导航的四个标签（过渡用；后续里程碑会改名为 对话 / 事 / 我）。 -->
+    <string name="shell_tab_conversations">对话</string>
+    <string name="shell_tab_needs_you">需要你</string>
+    <string name="shell_tab_running">运行</string>
+    <string name="shell_tab_settings">设置</string>
+
+    <!-- 「运行」标签下的三个子模式。 -->
+    <string name="shell_runtime_live_desktop">实时桌面</string>
+    <string name="shell_runtime_board_deliverables">看板与交付物</string>
+    <string name="shell_runtime_automations">自动化</string>
+
+    <!-- 安装切换条上组织安装的标签。 -->
+    <string name="shell_installation_kind_organisation">组织</string>
+
+    <!-- 整个外壳的全局横幅。 -->
+    <string name="shell_banner_deep_link_not_signed_in">收到钉钉/飞书卡片深链，但这台手机尚未登录对应服务器连接。</string>
+    <string name="shell_banner_access_removed">你在「%1$s」的访问权限已变更或设备已被移除，该组织的本地凭据与离线缓存已自动安全擦除。</string>
+    <string name="shell_close">关闭</string>
+
+    <!-- 手机未设锁屏时的两位防误触确认对话框。 -->
+    <string name="shell_step_up_no_screen_lock_body">这台手机没有锁屏密码，请输入下方两位防误触确认码（%1$s）以放行高危操作：</string>
+    <string name="shell_step_up_enter_code">输入 %1$s</string>
+    <string name="shell_step_up_confirm">确认放行</string>
+
+    <!-- 组织安装：同步、传输与登录设备。 -->
+    <string name="shell_sync_failed">同步失败（%1$s）：%2$s</string>
+    <string name="shell_offline_cache_banner">%1$s 当前连接不可达，显示手机上的加密缓存</string>
+    <string name="shell_sync">同步</string>
+    <string name="shell_org_transport_summary">HTTPS + 15m 内存令牌 · /changes 持久增量同步</string>
+    <string name="shell_my_devices">我的登录设备 (/api/v1/devices)</string>
+    <string name="shell_no_registered_devices">暂无已登记设备记录。</string>
+    <string name="shell_device_this_phone">（这台手机）</string>
+    <string name="shell_device_sign_out_this_phone">在这台手机上退出登录</string>
+    <string name="shell_device_revoke">吊销</string>
+    <string name="shell_org_sign_out">退出该组织并擦除本地加密缓存</string>
+
+    <!-- 个人 Mac：连接状态与解除配对。 -->
+    <string name="shell_unpair_title">解除与 %1$s 的配对？</string>
+    <string name="shell_unpair_message">此操作会从这台手机删除该 Mac 的配对凭据、离线缓存和未同步操作。Mac 上的数据不会被删除。</string>
+    <string name="shell_unpair_confirm">解除配对</string>
+    <string name="shell_mac_offline">%1$s 当前离线</string>
+    <string name="shell_last_online">最后在线：%1$s</string>
+    <string name="shell_reconnect">重连</string>
+    <string name="shell_mac_reconnecting">正在重连 %1$s（Noise_IK）…</string>
+    <string name="shell_mac_pairing">正在配对 %1$s…</string>
+    <string name="shell_transport_direct">局域网 / Tailnet 直连 (Noise_IK)</string>
+    <string name="shell_transport_relay">端到端加密中继 (Noise_IK)</string>
+    <string name="shell_mac_online">%1$s 已在线</string>
+    <string name="shell_encrypted_path">加密传输路径：%1$s</string>
+    <string name="shell_unpair_personal_mac_button">解除这台手机与该个人 Mac 的配对并擦除本地缓存</string>
+    <string name="shell_paired_devices">已配对设备</string>
+    <string name="shell_refresh">刷新</string>
+    <string name="shell_remove">移除</string>
+
+    <!-- Mac 已休眠；期间手机浏览自己的加密离线缓存。 -->
+    <string name="shell_mac_asleep_title">Mac 已休眠（最后在线时间：%1$s）</string>
+    <string name="shell_mac_asleep_body">已收到 Mac 休眠通知（%1$s），当前正在浏览手机上的 256-bit 加密离线缓存；Mac 唤醒后将通过 Noise_IK 自动恢复同步。</string>
+    <string name="shell_check_wake">检查是否已唤醒</string>
+</resources>

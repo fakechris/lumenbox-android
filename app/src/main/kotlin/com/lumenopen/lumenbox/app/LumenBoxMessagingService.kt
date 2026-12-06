@@ -39,7 +39,6 @@ import java.util.concurrent.atomic.AtomicInteger
  */
 object LumenBoxMessagingBridge {
     const val CHANNEL_ID = "lumenbox_needs_you"
-    const val CHANNEL_NAME = "LumenBox 待决与任务唤醒"
     const val ACTION_PUSH_WAKE = "com.lumenopen.lumenbox.action.PUSH_WAKE"
     const val ACTION_PUSH_NEW_TOKEN = "com.lumenopen.lumenbox.action.PUSH_NEW_TOKEN"
     const val EXTRA_CONN_ID = "connId"
@@ -51,10 +50,10 @@ object LumenBoxMessagingBridge {
         val mgr = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val channel = NotificationChannel(
             CHANNEL_ID,
-            CHANNEL_NAME,
+            context.getString(R.string.push_channel_name),
             NotificationManager.IMPORTANCE_HIGH,
         ).apply {
-            description = "零明文唤醒后由本机直连服务器拉取的待决审批与完成提醒"
+            description = context.getString(R.string.push_channel_description)
             lockscreenVisibility = Notification.VISIBILITY_PRIVATE
         }
         mgr.createNotificationChannel(channel)

@@ -1,0 +1,21 @@
+<resources>
+    <!-- 系统通知渠道（名称与描述显示在系统通知设置里）。 -->
+    <string name="push_channel_name">LumenBox 需要你与任务唤醒</string>
+    <string name="push_channel_description">零明文唤醒后由手机直连服务器拉取的需要你确认与完成提醒</string>
+
+    <!-- 零明文唤醒推送设置区。 -->
+    <string name="push_wake_only_title">零明文唤醒推送 (Wake-Only Push)</string>
+    <string name="push_wake_only_description">仅通过网关转发 { connId, seq } 唤醒信封；手机收到后先秒弹通用兜底通知，再直连服务器拉取真实标题并支持锁屏脱敏。</string>
+    <string name="push_level_needs_you_and_completions">需要你 + 任务完成</string>
+    <string name="push_level_needs_you_only">仅需要你</string>
+    <string name="push_level_off">关闭推送</string>
+    <string name="push_synced_api">已同步至 /api/v1/devices/self/push</string>
+    <string name="push_saved_local">偏好已本地保存（待原生推送令牌就绪后自动上报）</string>
+    <string name="push_sync_success">已成功同步 LumenPushToken 能力令牌与偏好</string>
+    <string name="push_sync_no_token">当前环境未返回原生推送码，钉钉/飞书卡片 lumenbox://open/... 深链仍可直接唤起</string>
+    <string name="push_sync_now">立即同步推送配置</string>
+
+    <!-- 锁屏通知脱敏。 -->
+    <string name="push_redact_title">锁屏通知脱敏</string>
+    <string name="push_redact_description">锁屏仅显示连接名称与通用提示，隐藏具体确认与任务标题</string>
+</resources>

@@ -21,7 +21,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import com.lumenopen.lumenbox.app.R
 import com.lumenopen.lumenbox.push.ConnectionPushPreferences
 import com.lumenopen.lumenbox.push.DevicePushSyncCoordinator
 import com.lumenopen.lumenbox.push.PushNotificationLevel
@@ -45,15 +47,19 @@ fun PushPreferencesSectionCard(
         mutableStateOf(store.findById(connectionId)?.redactLockScreenNotifications ?: false)
     }
     var syncNotice by remember(connectionId) { mutableStateOf<String?>(null) }
+    val syncedToApi = stringResource(R.string.push_synced_api)
+    val savedLocally = stringResource(R.string.push_saved_local)
+    val syncedWithToken = stringResource(R.string.push_sync_success)
+    val noNativeToken = stringResource(R.string.push_sync_no_token)
 
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Text("零明文唤醒推送 (Wake-Only Push)", style = MaterialTheme.typography.titleMedium)
+            Text(stringResource(R.string.push_wake_only_title), style = MaterialTheme.typography.titleMedium)
             Text(
-                "仅通过网关转发 { connId, seq } 唤醒信封；本机收到后先秒弹通用兜底通知，再直连服务器拉取真实标题并支持锁屏脱敏。",
+                stringResource(R.string.push_wake_only_description),
                 style = MaterialTheme.typography.bodySmall,
             )
 
@@ -62,9 +68,9 @@ fun PushPreferencesSectionCard(
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 val options = listOf(
-                    PushNotificationLevel.NEEDS_YOU_AND_COMPLETIONS to "待决 + 任务完成",
-                    PushNotificationLevel.NEEDS_YOU_ONLY to "仅 Needs you 待决",
-                    PushNotificationLevel.OFF to "关闭推送",
+                    PushNotificationLevel.NEEDS_YOU_AND_COMPLETIONS to stringResource(R.string.push_level_needs_you_and_completions),
+                    PushNotificationLevel.NEEDS_YOU_ONLY to stringResource(R.string.push_level_needs_you_only),
+                    PushNotificationLevel.OFF to stringResource(R.string.push_level_off),
                 )
                 for ((lvl, label) in options) {
                     FilterChip(
@@ -79,9 +85,9 @@ fun PushPreferencesSectionCard(
                                         pushSyncCoordinator.syncConnectionPush(connectionId, updated)
                                     }.getOrDefault(false)
                                     syncNotice = if (synced) {
-                                        "已同步至 /api/v1/devices/self/push"
+                                        syncedToApi
                                     } else {
-                                        "偏好已本地保存（待原生推送令牌就绪后自动上报）"
+                                        savedLocally
                                     }
                                 }
                             }
@@ -97,8 +103,8 @@ fun PushPreferencesSectionCard(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("锁屏通知脱敏", style = MaterialTheme.typography.bodyMedium)
-                    Text("锁屏仅显示连接名称与通用提示，隐藏具体审批与任务标题", style = MaterialTheme.typography.bodySmall)
+                    Text(stringResource(R.string.push_redact_title), style = MaterialTheme.typography.bodyMedium)
+                    Text(stringResource(R.string.push_redact_description), style = MaterialTheme.typography.bodySmall)
                 }
                 Switch(
                     checked = redactLockScreen,
@@ -116,14 +122,14 @@ fun PushPreferencesSectionCard(
                             val ok = runCatching { pushSyncCoordinator.syncConnectionPush(connectionId, prefs) }
                                 .getOrDefault(false)
                             syncNotice = if (ok) {
-                                "已成功同步 LumenPushToken 能力令牌与偏好"
+                                syncedWithToken
                             } else {
-                                "当前环境未返回原生推送码，钉钉/飞书卡片 lumenbox://open/... 深链仍可直接唤起"
+                                noNativeToken
                             }
                         }
                     },
                 ) {
-                    Text("立即同步推送配置")
+                    Text(stringResource(R.string.push_sync_now))
                 }
             }
 

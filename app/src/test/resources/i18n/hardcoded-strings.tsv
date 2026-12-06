@@ -4,67 +4,6 @@
 # HardcodedStringTest fails on a sentence not listed here, and on a line nothing in the code
 # says any more — cut it down as sentences go into res/values and values-zh (README, Strings
 # and languages).
-app/src/main/kotlin/com/lumenopen/lumenbox/app/LumenBoxMessagingService.kt	LumenBox 待决与任务唤醒
-app/src/main/kotlin/com/lumenopen/lumenbox/app/LumenBoxMessagingService.kt	零明文唤醒后由本机直连服务器拉取的待决审批与完成提醒
-app/src/main/kotlin/com/lumenopen/lumenbox/app/security/AndroidKeystoreStepUpSigner.kt	当前设备未设置系统锁屏，请先设置锁屏密码。
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/MultiInstallationShell.kt	${projection.displayName} 当前连接不可达，显示本机加密缓存
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/MultiInstallationShell.kt	${state.displayName} 已在线
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/MultiInstallationShell.kt	${state.displayName} 当前离线
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/MultiInstallationShell.kt	HTTPS + 15m 内存令牌 · /changes 持久增量同步
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/MultiInstallationShell.kt	LumenBox
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/MultiInstallationShell.kt	Mac 已休眠（最后在线时间：$lastSeenAt）
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/MultiInstallationShell.kt	你在「$orgName」的访问权限已变更或设备已被移除，该组织的本地凭据与离线缓存已自动安全擦除。
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/MultiInstallationShell.kt	关闭
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/MultiInstallationShell.kt	刷新
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/MultiInstallationShell.kt	加密传输路径：$pathLabel
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/MultiInstallationShell.kt	取消
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/MultiInstallationShell.kt	吊销
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/MultiInstallationShell.kt	同步
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/MultiInstallationShell.kt	同步失败（${err.envelope.code}）：${err.envelope.error}
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/MultiInstallationShell.kt	定时任务
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/MultiInstallationShell.kt	实时桌面
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/MultiInstallationShell.kt	局域网 / Tailnet 直连 (Noise_IK)
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/MultiInstallationShell.kt	已收到宿主机休眠通知（$reason），当前正在浏览本机 256-bit 加密离线缓存；Mac 唤醒后将通过 Noise_IK 自动恢复同步。
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/MultiInstallationShell.kt	已配对设备
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/MultiInstallationShell.kt	当前手机未开启系统锁屏，请输入下方两位防误触确认码（${prompt.expectedCode}）以放行高危操作：
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/MultiInstallationShell.kt	待你决定
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/MultiInstallationShell.kt	我的登录设备 (/api/v1/devices)
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/MultiInstallationShell.kt	收到钉钉/飞书卡片深链，但本机尚未登录对应服务器连接。
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/MultiInstallationShell.kt	暂无已登记设备记录。
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/MultiInstallationShell.kt	最后在线：$it
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/MultiInstallationShell.kt	检查是否已唤醒
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/MultiInstallationShell.kt	正在配对 ${state.displayName}…
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/MultiInstallationShell.kt	正在重连 ${state.displayName}（Noise_IK）…
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/MultiInstallationShell.kt	此操作会从本机删除该 Mac 的配对凭据、离线缓存和未同步操作。Mac 上的数据不会被删除。
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/MultiInstallationShell.kt	消息
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/MultiInstallationShell.kt	看板与交付物
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/MultiInstallationShell.kt	确认放行
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/MultiInstallationShell.kt	移除
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/MultiInstallationShell.kt	端到端加密中继 (Noise_IK)
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/MultiInstallationShell.kt	组织
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/MultiInstallationShell.kt	解除与 $installationName 的配对？
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/MultiInstallationShell.kt	解除本机与该个人 Mac 的配对并擦除本地缓存
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/MultiInstallationShell.kt	解除配对
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/MultiInstallationShell.kt	设置
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/MultiInstallationShell.kt	输入 ${prompt.expectedCode}
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/MultiInstallationShell.kt	运行态
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/MultiInstallationShell.kt	退出本机
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/MultiInstallationShell.kt	退出该组织并擦除本地加密缓存
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/MultiInstallationShell.kt	重试
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/MultiInstallationShell.kt	重连
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/MultiInstallationShell.kt	（本机）
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/PushPreferencesSectionCard.kt	仅 Needs you 待决
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/PushPreferencesSectionCard.kt	仅通过网关转发 { connId, seq } 唤醒信封；本机收到后先秒弹通用兜底通知，再直连服务器拉取真实标题并支持锁屏脱敏。
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/PushPreferencesSectionCard.kt	偏好已本地保存（待原生推送令牌就绪后自动上报）
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/PushPreferencesSectionCard.kt	关闭推送
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/PushPreferencesSectionCard.kt	已同步至 /api/v1/devices/self/push
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/PushPreferencesSectionCard.kt	已成功同步 LumenPushToken 能力令牌与偏好
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/PushPreferencesSectionCard.kt	当前环境未返回原生推送码，钉钉/飞书卡片 lumenbox://open/... 深链仍可直接唤起
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/PushPreferencesSectionCard.kt	待决 + 任务完成
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/PushPreferencesSectionCard.kt	立即同步推送配置
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/PushPreferencesSectionCard.kt	锁屏仅显示连接名称与通用提示，隐藏具体审批与任务标题
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/PushPreferencesSectionCard.kt	锁屏通知脱敏
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/PushPreferencesSectionCard.kt	零明文唤醒推送 (Wake-Only Push)
 core/src/main/kotlin/com/lumenopen/lumenbox/auth/OrganisationTokenManager.kt	刷新响应缺少 accessToken
 core/src/main/kotlin/com/lumenopen/lumenbox/auth/OrganisationTokenManager.kt	刷新响应缺少 refreshToken
 core/src/main/kotlin/com/lumenopen/lumenbox/auth/OrganisationTokenManager.kt	刷新设备令牌失败（HTTP ${response.statusCode}）
