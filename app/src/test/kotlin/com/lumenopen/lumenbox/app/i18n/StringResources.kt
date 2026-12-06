@@ -28,13 +28,21 @@ object StringResources {
      */
     private val BLANK = Regex("%(?:(\\d+)\\$)?([-#+0,(<]*)(?:\\d+)?(?:\\.\\d+)?([a-zA-Z])")
 
-    /** Every `values*` directory by its language tag — `""` for the default — skipping the ones that are not about language. */
+    /**
+     * Every language's catalog — its `values…` directory by language tag, `""` for the default — and nothing else:
+     * not a directory that is not about language, and not one that is a language in a single configuration
+     * (`values-zh-night`), which overrides the catalog for that configuration and is not the catalog. One directory
+     * for a language; two that say the same tag are a mistake, whichever the file system lists first.
+     */
     fun directories(res: Path): Map<String, Path> {
         val found = LinkedHashMap<String, Path>()
         Files.list(res).use { listed ->
             for (dir in listed.iterator()) {
                 val tag = if (Files.isDirectory(dir)) languageTag(dir.fileName.toString()) else null
-                if (tag != null) found[tag] = dir
+                if (tag != null) {
+                    val other = found.put(tag, dir)
+                    check(other == null) { "two directories are the ${tag.ifEmpty { "default" }} catalog: ${other?.fileName} and ${dir.fileName}" }
+                }
             }
         }
         return found
@@ -43,7 +51,8 @@ object StringResources {
     /**
      * The language a `values…` directory name stands for: `""` for `values`, `"zh"` for `values-zh`,
      * `"zh-CN"` for `values-zh-rCN`, `"zh-Hans"` for `values-b+zh+Hans`. Null where the name says nothing
-     * about language (`values-night`, `values-sw600dp`, …).
+     * about language (`values-night`, `values-sw600dp`, …), and where the language is only part of the name
+     * (`values-zh-night`, `values-en-rUS-w600dp`, `values-b+zh+Hans-v21`).
      */
     fun languageTag(directoryName: String): String? {
         if (directoryName == "values") return ""
@@ -53,10 +62,13 @@ object StringResources {
         when {
             first.startsWith("b+") -> {
                 val match = BCP47.matchEntire(first) ?: return null
+                if (qualifiers.size > 1) return null
                 return listOfNotNull(match.groupValues[1], match.groupValues[2].takeIf { it.isNotEmpty() }?.let { it.removePrefix("+") }, match.groupValues[3].takeIf { it.isNotEmpty() }).joinToString("-")
             }
             LANGUAGE.matches(first) -> {
                 val region = qualifiers.getOrNull(1)?.let { LANGUAGE_REGION.matchEntire("$first-$it") }
+                // The language and its region are a catalog; anything more names one configuration of it.
+                if (qualifiers.size > if (region != null) 2 else 1) return null
                 return if (region != null) "${region.groupValues[1]}-${region.groupValues[2]}" else first
             }
             else -> return null

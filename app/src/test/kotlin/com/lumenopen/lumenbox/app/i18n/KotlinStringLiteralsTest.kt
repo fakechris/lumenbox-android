@@ -10,9 +10,15 @@ import java.nio.file.Path
 class KotlinStringLiteralsTest {
     private val template = KotlinStringLiteral.TEMPLATE
 
+    /** The literals of the body of a function, as the gate reads it over a file. */
+    private fun scan(body: String): List<KotlinStringLiteral> = KotlinStringLiterals.scan(Path.of("Example.kt"), "fun example() {\n$body\n}\n")
+
+    /** A call, the place in it, and the name under which the literal stands: one triple for each literal. */
+    private fun places(code: String): List<Triple<String?, Int, String?>> = scan(code).map { Triple(it.call, it.index, it.argument) }
+
     @Test
     fun `reads literals past comments, escapes, character literals and nested templates`() {
-        val source = "// \"commented out\"\n" +
+        val found = scan("// \"commented out\"\n" +
             "/* \"block ${'$'}x\" */\n" +
             "val a = \"plain\"\n" +
             "val b = \"quote \\\" and newline \\n and a dollar \\${'$'}\"\n" +
@@ -21,16 +27,16 @@ class KotlinStringLiteralsTest {
             "val e = \"\"\"raw \"with\" quotes ${'$'}{1 + 1}\"\"\"\n" +
             "val f = 'x'\n" +
             "val g = \"中文句子\"\n" +
-            "Text(\"Settings\")\n"
-        val found = KotlinStringLiterals.scan(Path.of("Example.kt"), source)
+            "Text(\"Settings\")")
 
         assertEquals(
             listOf("plain", "quote \\\" and newline \\n and a dollar \\${'$'}", ", ", "count: ${'$'}{list.joinToString { \", \" }}", "${'$'}name is here", "raw \"with\" quotes ${'$'}{1 + 1}", "中文句子", "Settings"),
             found.map { it.text },
         )
-        assertEquals(listOf(3, 4, 5, 5, 6, 7, 9, 10), found.map { it.line })
+        assertEquals(listOf(4, 5, 6, 6, 7, 8, 10, 11), found.map { it.line })
         assertEquals(listOf(false, false, false, false, false, true, false, false), found.map { it.raw })
         assertEquals("plain", found[0].static)
+        assertEquals("quote \" and newline \n and a dollar ${'$'}", found[1].static)
         assertEquals("count: $template", found[3].static)
         assertEquals("$template is here", found[4].static)
         assertEquals("raw \"with\" quotes $template", found[5].static)
@@ -38,35 +44,22 @@ class KotlinStringLiteralsTest {
     }
 
     @Test
-    fun `says what stands right before the literal`() {
-        val source = "Text(\"Settings\")\n  contentDescription = \"Close\"\nval title = \"unused\""
-        // What stands right before each: the code up to the quote — only its last stretch, 60
-        // characters at most — its trailing spaces let go of, so that what hands the literal over
-        // is at the end.
-        val found = KotlinStringLiterals.scan(Path.of("Example.kt"), source)
-        assertEquals(listOf("Settings", "Close", "unused"), found.map { it.text })
-        assertEquals("Text(", found[0].before)
-        assertEquals("Text(\"Settings\")\n  contentDescription =", found[1].before)
-        assertEquals("Text(\"Settings\")\n  contentDescription = \"Close\"\nval title =", found[2].before)
-        // A longer run of code before: only its last stretch is kept — a name at its start whole.
-        val far = KotlinStringLiterals.scan(Path.of("Example.kt"), "val a = \"one\"\n".repeat(8) + "Button(onClick = onClick) {\n    Text(\"Send\")").last().before
-        assertTrue(far.endsWith("Button(onClick = onClick) {\n    Text(") && far.length <= KotlinStringLiteral.BEFORE + 3, "only its last stretch, with what hands the literal over at the end: <$far>")
-        // …and a name at its start is kept whole, so that its remainder cannot read as a shorter one.
-        val name = "n".repeat(70)
-        val named = KotlinStringLiterals.scan(Path.of("Example.kt"), "val a = 1\nval $name = \"token\"\n").last()
-        assertEquals("$name =", named.before)
-        assertEquals(name, named.argument)
-        assertTrue(found[0].saysSomething)
-        assertFalse(KotlinStringLiteral(Path.of("x"), 1, "·", false, "·", "").saysSomething, "a mark is not a word")
-        assertFalse(KotlinStringLiteral(Path.of("x"), 1, "${'$'}count", false, "$template", "").saysSomething, "a template alone says nothing of its own")
-    }
+    fun `escapes are read as the compiler reads them`() {
+        // As written between the quotes, and as read: a Chinese character written as an escape is Chinese.
+        val found = scan("""val a = "\u4e2d\u6587 \n\t\\ \" \$ "
+    Text("\u53d1\u9001")
+    val b = "\u0020"""")
+        assertEquals(listOf("""\u4e2d\u6587 \n\t\\ \" \$ """, """\u53d1\u9001""", """\u0020"""), found.map { it.text })
+        assertEquals("中文 \n\t\\ \" \$ ", found[0].static)
+        assertEquals("发送", found[1].static)
+        assertTrue(shownToAPerson(found[1]), "a sentence written in escapes is not hidden from the gate")
+        assertFalse(found[2].saysSomething, "an escaped space is a space")    }
 
     @Test
     fun `says which call a literal stands in, at which place, and under what name`() {
-        // Read off the file's brackets as the file is read — strings and comments skipped — so that
-        // a bracket inside an earlier argument's string is not counted, and a call inside another
-        // call's argument is the one the literal is in.
-        val source = "Text(\"Send\")\n" +
+        // Read off the tree the compiler builds, so that a bracket inside an earlier argument's string
+        // is not counted, and a call inside another call's argument is the one the literal is in.
+        val found = scan("Text(\"Send\")\n" +
             "Text(\n" +
             "    modifier = Modifier.testTag(\"(\"),\n" +
             "    text = \"Send\",\n" +
@@ -77,31 +70,49 @@ class KotlinStringLiteralsTest {
             "cm.setPrimaryClip(ClipData.newPlainText(\"code\", code))\n" +
             "list.joinToString(\", \")\n" +
             "fun Label(text: String = \"\") {}\n" +
-            "Label(nested = listOf(1), text = \"Send\")\n"
-        val found = KotlinStringLiterals.scan(Path.of("Example.kt"), source)
+            "Label(nested = listOf(1), text = \"Send\")\n")
         assertEquals(listOf("Send", "(", "Send", "Signed out", "connId", "Send", "code", ", ", "", "Send"), found.map { it.text })
         assertEquals(listOf("Text", "Modifier.testTag", "Text", "Toast.makeText", null, null, "ClipData.newPlainText", "list.joinToString", null, "Label"), found.map { it.call })
         assertEquals(listOf(0, 0, 1, 1, -1, -1, 0, 0, -1, 1), found.map { it.index })
         assertEquals(listOf(null, null, "text", null, "key", "text", null, null, null, "text"), found.map { it.argument })
-        // A string with brackets of its own before the literal, and a comment with a call in it:
-        // neither moves the literal out of its call.
-        val noisy = KotlinStringLiterals.scan(Path.of("Example.kt"), "Text(\n    // (Text( \"not this one\"\n    text = \"Send\",\n)\n").last()
-        assertEquals("Text", noisy.call)
-        assertEquals(0, noisy.index)
-        assertEquals("text", noisy.argument)
+        assertEquals(listOf(true, false, true, true, false, false, false, false, false, false), found.map(::shownToAPerson))
+    }
+
+    @Test
+    fun `a wrapper does not hide where a literal stands, and a boundary does not lend it a call`() {
+        // Wrappers, passed through: parentheses, a comment, a branch of an `if` or a `when`, an `?:`.
+        assertEquals(listOf(Triple("Text", 0, "text")), places("Text(text = (\"Send\"))"))
+        assertEquals(listOf(Triple("Text", 0, null)), places("Text /* the title */ (\"Send\")"))
+        assertEquals(listOf(Triple("Text", 0, "text")), places("Text(\n    text = /* the sentence */ \"Send\",\n)"))
+        assertEquals(
+            listOf(Triple("Icon", 0, "contentDescription"), Triple("Icon", 0, "contentDescription")),
+            places("Icon(contentDescription = if (open) \"Open\" else \"Close\")"),
+        )
+        assertEquals(listOf(Triple("Text", 0, "text")), places("Text(text = title ?: \"Send\")"))
+        assertEquals(
+            listOf(Triple("Text", 1, "text"), Triple("Text", 1, "text")),
+            places("Text(modifier = Modifier, text = when (state) { 1 -> \"One\" else -> \"Other\" })"),
+        )
+        // Boundaries: an index, a lambda, another string's template.
+        assertEquals(listOf(Triple(null, -1, null)), places("Text(text = labels[\"status_key\"])"))
+        assertEquals(listOf(Triple(null, -1, null), Triple(null, -1, null)), places("labels[\"status_key\"] = \"Status\""))
+        assertEquals(listOf(Triple(null, -1, null)), places("Text(text = remember { \"Send\" })"))
+        assertEquals(listOf(Triple(null, -1, null), Triple("Text", 0, "text")), places("Text(text = \"${'$'}{labels[\"status_key\"]}\")"))
+        // A string that is itself the template's expression is what the outer string says.
+        assertEquals(listOf(Triple("Text", 0, "text"), Triple("Text", 0, "text")), places("Text(text = \"${'$'}{\"Send\"}\")"))
+        // A name it is assigned to, wherever it stands.
+        assertEquals(listOf(Triple(null, -1, "text")), places("text = \"Send\""))
     }
 
     @Test
     fun `the escapes inside a character literal do not end it early`() {
         // An escaped quote, a newline, a unicode escape and a backslash: each is one character, and
-        // the literal ends at its own closing quote — not at the quote inside it, nor at the one after.
-        val source = "val apostrophe = '\\'';Text(\"'Save'\")\n" +
-            "val newline = '\\n';Text(\"Close\")\n" +
-            "val letter = '\\u0041';Text(\"中\")\n" +
-            "val backslash = '\\\\';Text(\"Back\")"
-        val found = KotlinStringLiterals.scan(Path.of("Example.kt"), source)
+        // the literal after it is still a literal.
+        val found = scan("val apostrophe = '\\''; Text(\"'Save'\")\n" +
+            "val newline = '\\n'; Text(\"Close\")\n" +
+            "val letter = '\\u0041'; Text(\"中\")\n" +
+            "val backslash = '\\\\'; Text(\"Back\")")
         assertEquals(listOf("'Save'", "Close", "中", "Back"), found.map { it.text })
-        assertEquals(listOf("Text(", "Text(", "Text(", "Text("), found.map { it.before.substringAfterLast(';') })
     }
 
     @Test
@@ -110,25 +121,35 @@ class KotlinStringLiteralsTest {
         // A raw string inside a template of a raw string: its quotes close it, not the outer string.
         // At the end, six quotes are an empty string and seven a string of one quote.
         val quotes = "\""
-        val source = "Text(\"\"\"${dollar}{\"\"\"token\"\"\"}Send\"\"\")\n" +
+        val found = scan("Text(\"\"\"${dollar}{\"\"\"token\"\"\"}Send\"\"\")\n" +
             "val four = \"\"\"\"a\"\"\"\"\n" +
             "val six = ${quotes.repeat(6)}\n" +
-            "val seven = ${quotes.repeat(7)}\n"
-        val found = KotlinStringLiterals.scan(Path.of("Example.kt"), source)
+            "val seven = ${quotes.repeat(7)}\n")
         // The string inside the template is read while the outer one is: it comes first.
         assertEquals(listOf("token", "${dollar}{\"\"\"token\"\"\"}Send", "\"a\"", "", "\""), found.map { it.text })
         assertEquals(listOf(true, true, true, true, true), found.map { it.raw })
         val outer = found[1]
         assertEquals("$template" + "Send", outer.static)
-        assertEquals("Text(", outer.before)
-        // What the person reads — `Send` — is the outer literal's, handed to Compose's `Text(…)`.
+        assertEquals("Text", outer.call)
+        // What the person reads — `tokenSend` — is the outer literal's, handed to Compose's `Text(…)`, and the
+        // word inside its template is read as it is: it has the outer literal's place.
         assertTrue(shownToAPerson(outer), "the sentence inside the template's string is not hidden from the gate")
-        assertFalse(shownToAPerson(found[0]), "a word inside the template is filled in, not read as it is")
+        assertEquals("Text", found[0].call)
+        assertTrue(shownToAPerson(found[0]), "a word inside a shown string's template is shown too")
     }
 
     @Test
     fun `an unterminated literal ends at its line`() {
-        val found = KotlinStringLiterals.scan(Path.of("Example.kt"), "val a = \"open\nval b = 1")
+        val found = scan("val a = \"open\nval b = 1")
         assertEquals(listOf("open"), found.map { it.text })
+        assertEquals("open", found[0].static)
+    }
+
+    @Test
+    fun `where a literal is, for a message`() {
+        val found = scan("val a = 1\n    Text(\"Send\")")
+        val literal = found.single().let { it.copy(file = Path.of("app/Example.kt")) }
+        assertEquals(3, literal.line)
+        assertEquals("Example.kt:3", literal.where(Path.of("app")))
     }
 }

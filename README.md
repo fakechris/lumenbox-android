@@ -116,7 +116,8 @@ in both languages, and never from the code:
   can change their order.
 - Counts are `<plurals>`, with an `other` item in every language and a `one` item in English.
 - Read them with `stringResource(R.string.…)` and `pluralStringResource(…)` in Compose, with
-  `getString(…)` everywhere else. A brand name is a `translatable="false"` string.
+  `getString(…)` — and `resources.getQuantityString(R.plurals.…, count, …)` for a plural — everywhere
+  else. A brand name is a `translatable="false"` string.
 - `res/xml/locales_config.xml` declares both languages, so from Android 13 on a person can choose
   this app's language in the system settings apart from the phone's.
 - One concept, one word, in both languages, as `docs/glossary.md` in the server's repository keeps
