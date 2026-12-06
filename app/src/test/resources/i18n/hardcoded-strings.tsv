@@ -140,42 +140,6 @@ app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/PushPreferencesSectionCard.kt	
 app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/PushPreferencesSectionCard.kt	锁屏仅显示连接名称与通用提示，隐藏具体审批与任务标题
 app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/PushPreferencesSectionCard.kt	锁屏通知脱敏
 app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/PushPreferencesSectionCard.kt	零明文唤醒推送 (Wake-Only Push)
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/ReadOnlyDesktopVncSection.kt	60 秒单次观看票据 · 不发送触控或键盘输入
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/ReadOnlyDesktopVncSection.kt	Agent 桌面
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/ReadOnlyDesktopVncSection.kt	仅观看
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/ReadOnlyDesktopVncSection.kt	从桌面复制
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/ReadOnlyDesktopVncSection.kt	你已无法访问此桌面。请选择其他桌面，或请管理员授予访问权限。
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/ReadOnlyDesktopVncSection.kt	全帧刷新
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/ReadOnlyDesktopVncSection.kt	双指缩放 / 单指平移（不向远端发送点击或按键）
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/ReadOnlyDesktopVncSection.kt	只读桌面实时画面 (${snapshot.desktopName})
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/ReadOnlyDesktopVncSection.kt	只读桌面观看 (RFB 3.8)
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/ReadOnlyDesktopVncSection.kt	启动桌面观看失败
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/ReadOnlyDesktopVncSection.kt	已复制
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/ReadOnlyDesktopVncSection.kt	已手动停止观看桌面
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/ReadOnlyDesktopVncSection.kt	已粘贴到桌面。
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/ReadOnlyDesktopVncSection.kt	帧
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/ReadOnlyDesktopVncSection.kt	应用进入后台，已释放只读桌面流
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/ReadOnlyDesktopVncSection.kt	当前安装暂无可用桌面 Agent。
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/ReadOnlyDesktopVncSection.kt	当前离线，连接恢复后可选择 Agent 观看实时桌面。
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/ReadOnlyDesktopVncSection.kt	手机剪贴板没有文字。请先复制文字。
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/ReadOnlyDesktopVncSection.kt	文字已放到桌面剪贴板。更新沙盒后即可直接粘贴。
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/ReadOnlyDesktopVncSection.kt	断开连接
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/ReadOnlyDesktopVncSection.kt	无法使用桌面剪贴板。请检查连接后重试。
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/ReadOnlyDesktopVncSection.kt	无法建立只读桌面连接
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/ReadOnlyDesktopVncSection.kt	桌面不可用。请启动沙盒或重新连接，然后重试。
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/ReadOnlyDesktopVncSection.kt	桌面剪贴板
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/ReadOnlyDesktopVncSection.kt	桌面剪贴板为空。
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/ReadOnlyDesktopVncSection.kt	正在为 ${st.agentId} 申请 60 秒单次只读票据…
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/ReadOnlyDesktopVncSection.kt	正在连接只读桌面…
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/ReadOnlyDesktopVncSection.kt	此设备没有剪贴板权限。请管理员更新服务器，然后重新配对手机。
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/ReadOnlyDesktopVncSection.kt	离开桌面页面，已释放只读桌面流
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/ReadOnlyDesktopVncSection.kt	粘贴到桌面
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/ReadOnlyDesktopVncSection.kt	观看实时桌面
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/ReadOnlyDesktopVncSection.kt	请更新 LumenBox 服务器以使用桌面剪贴板。
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/ReadOnlyDesktopVncSection.kt	请管理员授予可操作角色，以使用桌面剪贴板。
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/ReadOnlyDesktopVncSection.kt	读取 Agent 列表失败
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/ReadOnlyDesktopVncSection.kt	重新连接
-app/src/main/kotlin/com/lumenopen/lumenbox/app/ui/ReadOnlyDesktopVncSection.kt	重置缩放
 core/src/main/kotlin/com/lumenopen/lumenbox/auth/OrganisationTokenManager.kt	刷新响应缺少 accessToken
 core/src/main/kotlin/com/lumenopen/lumenbox/auth/OrganisationTokenManager.kt	刷新响应缺少 refreshToken
 core/src/main/kotlin/com/lumenopen/lumenbox/auth/OrganisationTokenManager.kt	刷新设备令牌失败（HTTP ${response.statusCode}）

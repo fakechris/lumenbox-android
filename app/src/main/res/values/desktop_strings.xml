@@ -1,0 +1,45 @@
+<resources>
+    <!-- Watching an agent's desktop read-only: the header and the empty states. -->
+    <string name="desktop_read_only_viewing">Read-only desktop (RFB 3.8)</string>
+    <string name="desktop_ticket_note">Single-use 60-second view ticket · Sends no touch or keyboard input</string>
+    <string name="desktop_view_only">View only</string>
+    <string name="desktop_no_agents">None of the available agents currently has a desktop.</string>
+    <string name="desktop_offline">You are offline. Reconnect to choose an agent and watch its live desktop.</string>
+
+    <!-- Starting, stopping and the reason the stream ended. -->
+    <string name="desktop_watch_live">Watch live desktop</string>
+    <string name="desktop_reconnect">Reconnect</string>
+    <string name="desktop_disconnect">Disconnect</string>
+    <string name="desktop_full_frame_refresh">Refresh</string>
+    <string name="desktop_reset_zoom">Reset view</string>
+    <string name="desktop_requesting_ticket">Requesting a 60-second view ticket for %1$s…</string>
+    <string name="desktop_connecting">Connecting to the read-only desktop…</string>
+    <string name="desktop_agent_list_load_failed">Could not load the agent list</string>
+    <string name="desktop_watch_start_failed">Could not start watching the desktop</string>
+    <string name="desktop_watch_connect_failed">Could not connect to the read-only desktop.</string>
+    <string name="desktop_watch_stopped">You stopped watching the desktop</string>
+    <string name="desktop_stream_released_background">The app went to the background; the read-only stream was released</string>
+    <string name="desktop_stream_released_on_leave">You left the desktop page; the read-only stream was released</string>
+
+    <!-- The live frame: zoom and pan. -->
+    <string name="desktop_default_title">Agent desktop</string>
+    <string name="desktop_frame">Frame</string>
+    <string name="desktop_gesture_hint">Pinch to zoom or drag to pan. No clicks or keystrokes are sent.</string>
+    <string name="desktop_live_view_description">Live read-only desktop (%1$s)</string>
+
+    <!-- The desktop clipboard. -->
+    <string name="desktop_clipboard_failed">The desktop clipboard could not be used. Check the connection and try again.</string>
+    <string name="desktop_phone_clipboard_empty">The phone\'s clipboard is empty. Copy text first.</string>
+    <string name="desktop_pasted">Pasted into the desktop.</string>
+    <string name="desktop_pasted_to_clipboard">Text is on the desktop\'s clipboard. Update the sandbox there for it to paste directly.</string>
+    <string name="desktop_clipboard_empty">The desktop clipboard is empty.</string>
+    <string name="desktop_clipboard_label">Desktop clipboard</string>
+    <string name="desktop_copied">Copied</string>
+    <string name="desktop_clipboard_scope_refused">This device does not include the desktop clipboard. Ask your admin to update the server, then pair your phone again.</string>
+    <string name="desktop_clipboard_role_refused">Ask your admin for a driver role to use the desktop clipboard.</string>
+    <string name="desktop_clipboard_unavailable">The desktop is unavailable. Start the sandbox or reconnect, then try again.</string>
+    <string name="desktop_clipboard_not_found">This desktop can no longer be reached. Choose another, or ask your admin for access.</string>
+    <string name="desktop_clipboard_unsupported">Update the LumenBox server to use the desktop clipboard.</string>
+    <string name="desktop_paste_to_desktop">Paste to desktop</string>
+    <string name="desktop_copy_from_desktop">Copy from desktop</string>
+</resources>
