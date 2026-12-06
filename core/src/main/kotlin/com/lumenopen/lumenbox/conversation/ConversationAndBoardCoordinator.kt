@@ -192,6 +192,8 @@ class ConversationAndBoardCoordinator(
         val reconciledAgentMessageIds: MutableSet<String> = mutableSetOf(),
         var streamedResponseText: String = "",
         var persistedResponseText: String = "",
+        /** Counted once per text delta from the stream: what reconciliation trims is not stream progress. */
+        var streamRevision: Long = 0,
     )
     private val liveTurnTextReconciliations = mutableMapOf<String, LiveTurnTextReconciliation>()
     private sealed interface TurnEventState {
@@ -623,11 +625,20 @@ class ConversationAndBoardCoordinator(
             try {
                 if (catchUpBeforeReconnect) {
                     val liveDraft = _liveTurns.value[conversationId]
-                    val baselineAgentMessageIds = liveTurnTextReconciliations[conversationId]?.baselineAgentMessageIds.orEmpty()
+                    val reconciliation = liveTurnTextReconciliations[conversationId]
+                    val baselineAgentMessageIds = reconciliation?.baselineAgentMessageIds.orEmpty()
+                    val streamRevision = reconciliation?.streamRevision
                     val refreshedMessages = refreshConversationMessages(conversationId, requireConnection = true)
                     if (liveDraft != null && refreshedMessages.any { it.kind == "agent" && it.id !in baselineAgentMessageIds }) {
                         val conversation = refreshConversationSummary(conversationId)
-                        if (conversation?.running == false && _liveTurns.value[conversationId] == liveDraft) {
+                        // The catch-up itself trims what the server has saved from the draft, so the draft is
+                        // not the object it was. Still the same turn, and nothing come from the stream since
+                        // the catch-up began: the server's word that it has ended stands.
+                        val standing = liveTurnTextReconciliations[conversationId]
+                        if (conversation?.running == false &&
+                            standing === reconciliation &&
+                            standing?.streamRevision == streamRevision
+                        ) {
                             clearLiveTurn(conversationId)
                         }
                     }
@@ -1190,6 +1201,7 @@ class ConversationAndBoardCoordinator(
         updateLiveTurn(conversationId, turnId) { prev ->
             val reconciliation = checkNotNull(liveTurnTextReconciliations[conversationId])
             reconciliation.streamedResponseText += delta
+            reconciliation.streamRevision += 1
             prev.copy(
                 responseText = reconciliation.streamedResponseText.removePrefix(reconciliation.persistedResponseText),
                 isRunning = true,

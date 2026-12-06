@@ -2131,4 +2131,66 @@ class ConversationStreamingSyncAndUploadTest {
             tmpDir.deleteRecursively()
         }
     }
+
+    @Test
+    fun `a reply saved by the catch-up ends its turn after a reconnect that brings no frame`() = runTest {
+        val tmpDir = Files.createTempDirectory("lumenbox-catch-up-ended-turn").toFile()
+        try {
+            val store = InstallationStore(InMemoryKeyStoreVault(), File(tmpDir, "store"))
+            store.addConnection(connection("org-catch-up-ended-turn", InstallationConnection.Kind.ORGANISATION, "https://catch-up-ended.lumenbox.example"))
+            val reply = "complete answer"
+            val completedReply = agentMessage("m_completed", "c1", reply, 2)
+            val finishedConversation = Conversation(id = "c1", agentId = "ag_1", agentName = "Builder", kind = "main", title = "Writer", running = false, canWrite = true)
+            var completedAvailable = false
+            val transport = ApiTransport { req ->
+                when {
+                    req.path.startsWith("/api/v1/conversations/c1/messages") ->
+                        ok(MessagePage.serializer(), MessagePage(items = if (completedAvailable) listOf(completedReply) else emptyList()))
+                    req.path.startsWith("/api/v1/conversations?") ->
+                        ok(ConversationPage.serializer(), ConversationPage(items = listOf(finishedConversation)))
+                    else -> TransportResponse(404)
+                }
+            }
+            var streamAttempts = 0
+            val connector = LiveSseConnector { _, _, _ ->
+                streamAttempts += 1
+                if (streamAttempts == 1) {
+                    // The reply was saved whole; the connection went before the turn's last frame arrived.
+                    completedAvailable = true
+                    kotlinx.coroutines.flow.flow<SseFrame> { throw IOException("network lost after the last text, before the turn ended") }
+                } else {
+                    kotlinx.coroutines.flow.flow {
+                        // Nothing is left to send: no text, no snapshot.
+                        awaitCancellation()
+                    }
+                }
+            }
+            val coordinator = ConversationAndBoardCoordinator(
+                connectionId = "org-catch-up-ended-turn",
+                store = store,
+                transportProvider = { transport },
+                sseConnectorProvider = { connector },
+            )
+            coordinator.applyConversationStreamFrame(
+                "c1",
+                SseFrame(event = "text", data = """{"kind":"text","text":{"delta":"$reply"}}"""),
+            )
+            assertEquals(reply, coordinator.liveTurns.value["c1"]?.responseText)
+
+            val job = launch { coordinator.collectOrganisationConversationStreamWithRecovery("c1") }
+            runCurrent()
+            testScheduler.advanceTimeBy(1_000)
+            runCurrent()
+
+            assertEquals(2, streamAttempts)
+            assertEquals(listOf("m_completed"), coordinator.readCachedMessages("c1").map { it.id }, "the catch-up found the saved reply")
+            assertNull(
+                coordinator.liveTurns.value["c1"],
+                "a turn the server says has ended is not left live because the catch-up trimmed what it had saved",
+            )
+            job.cancelAndJoin()
+        } finally {
+            tmpDir.deleteRecursively()
+        }
+    }
 }
