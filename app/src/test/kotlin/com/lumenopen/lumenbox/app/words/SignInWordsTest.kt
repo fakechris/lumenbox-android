@@ -1,0 +1,42 @@
+package com.lumenopen.lumenbox.app.words
+
+import com.lumenopen.lumenbox.app.R
+import com.lumenopen.lumenbox.app.i18n.RepoRoot
+import com.lumenopen.lumenbox.app.i18n.StringResources
+import com.lumenopen.lumenbox.auth.AuthProblem
+import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Test
+import java.nio.file.Path
+
+/**
+ * Every sign-in reason core names has its sentence here, in the default language and in Chinese
+ * (`INV-2764`). That the mapping covers the whole enum the compiler checks (`when` without an
+ * `else`); this test checks the resources it names exist in both catalogs.
+ */
+class SignInWordsTest {
+    private val res: Path = RepoRoot.path.resolve("app/src/main/res")
+    private val english = StringResources.read(res.resolve("values"))
+    private val chinese = StringResources.read(res.resolve("values-zh"))
+
+    /** Each `R.string` name read back from the compiled class: the name by its id. */
+    private val nameById: Map<Int, String> =
+        R.string::class.java.fields.associate { it.getInt(null) to it.name }
+
+    @Test
+    fun `every sign-in reason has a sentence in the default language and in Chinese`() {
+        for (problem in AuthProblem.entries) {
+            val (id, _) = problem.res(argument = null, httpStatus = null)
+            val name = nameById[id] ?: error("${problem.name} maps to no resource this app declares")
+            assertNotNull(english[name], "${problem.name} has no English sentence ($name)")
+            assertNotNull(chinese[name], "${problem.name} has no Chinese sentence ($name)")
+        }
+    }
+
+    @Test
+    fun `the vendors' names and the asked-to-join words are there too`() {
+        for (name in listOf("sign_in_provider_dingtalk", "sign_in_provider_feishu", "sign_in_asked_to_join_default")) {
+            assertNotNull(english[name], "$name has no English sentence")
+            assertNotNull(chinese[name], "$name has no Chinese sentence")
+        }
+    }
+}
