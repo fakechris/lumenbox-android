@@ -22,6 +22,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -799,6 +800,12 @@ fun MultiInstallationShell(
     }
 }
 
+/**
+ * The installation switcher at the top (`INV-2760`): the current installation's name with its
+ * presence dot, and the others one tap away in a dropdown — instead of the row of chips it was,
+ * which ran off the screen once there were a few installations.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TopLevelInstallationSwitcherBar(
     projections: List<NeedsYouProjection>,
@@ -807,44 +814,98 @@ fun TopLevelInstallationSwitcherBar(
 ) {
     if (projections.isEmpty()) return
     val organisationKindTag = stringResource(R.string.shell_installation_kind_organisation)
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
+    val active = projections.firstOrNull { it.installationId == activeInstallationId } ?: projections.first()
+    var expanded by remember { mutableStateOf(false) }
+    ExposedDropdownMenuBox(
+        expanded = expanded,
+        onExpandedChange = { expanded = it },
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
     ) {
-        for (item in projections) {
-            val isSelected = item.installationId == activeInstallationId
-            val statusDot = when (item.presence) {
-                InstallationPresence.OnlineDirect, InstallationPresence.OnlineRelay -> "●"
-                is InstallationPresence.HostSleeping -> "◐"
-                is InstallationPresence.Disconnected -> "○"
+        val activeDot = presenceDot(active.presence)
+        val activeKindTag = when (active.kind) {
+            InstallationConnection.Kind.PERSONAL_MAC -> "Mac"
+            InstallationConnection.Kind.ORGANISATION -> organisationKindTag
+        }
+        Surface(
+            shape = MaterialTheme.shapes.small,
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            modifier = Modifier
+                .fillMaxWidth()
+                .menuAnchor(),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = activeDot,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = presenceColor(active.presence),
+                )
+                Text(
+                    text = active.displayName,
+                    style = MaterialTheme.typography.titleSmall,
+                    maxLines = 1,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = activeKindTag,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(text = "▾", style = MaterialTheme.typography.titleSmall)
             }
-            val kindTag = when (item.kind) {
-                InstallationConnection.Kind.PERSONAL_MAC -> "Mac"
-                InstallationConnection.Kind.ORGANISATION -> organisationKindTag
-            }
-            FilterChip(
-                selected = isSelected,
-                onClick = { onSelectInstallation(item.installationId) },
-                label = {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text("$statusDot ${item.displayName} ($kindTag)")
-                        if (item.needsYouCount > 0) {
-                            Badge {
-                                Text(item.needsYouCount.toString())
+        }
+        ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            for (item in projections) {
+                val kindTag = when (item.kind) {
+                    InstallationConnection.Kind.PERSONAL_MAC -> "Mac"
+                    InstallationConnection.Kind.ORGANISATION -> organisationKindTag
+                }
+                DropdownMenuItem(
+                    text = {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = presenceDot(item.presence),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = presenceColor(item.presence),
+                            )
+                            Text("${item.displayName} ($kindTag)", maxLines = 1)
+                            if (item.needsYouCount > 0) {
+                                Badge {
+                                    Text(item.needsYouCount.toString())
+                                }
                             }
                         }
-                    }
-                },
-            )
+                    },
+                    onClick = {
+                        expanded = false
+                        onSelectInstallation(item.installationId)
+                    },
+                )
+            }
         }
     }
+}
+
+/** The switcher's presence dot: full for online, half for a sleeping host, empty for unreachable. */
+private fun presenceDot(presence: InstallationPresence): String = when (presence) {
+    InstallationPresence.OnlineDirect, InstallationPresence.OnlineRelay -> "●"
+    is InstallationPresence.HostSleeping -> "◐"
+    is InstallationPresence.Disconnected -> "○"
+}
+
+@Composable
+private fun presenceColor(presence: InstallationPresence) = when (presence) {
+    InstallationPresence.OnlineDirect, InstallationPresence.OnlineRelay -> MaterialTheme.colorScheme.primary
+    is InstallationPresence.HostSleeping -> MaterialTheme.colorScheme.tertiary
+    is InstallationPresence.Disconnected -> MaterialTheme.colorScheme.outline
 }
 
 @Composable
