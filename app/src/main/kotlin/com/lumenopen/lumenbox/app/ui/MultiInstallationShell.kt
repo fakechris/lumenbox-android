@@ -121,7 +121,7 @@ enum class WorkspacePrimaryDestination(@StringRes val label: Int, val glyph: Str
     ME(R.string.shell_tab_me, "⚙"),
 }
 
-private enum class RuntimeSubMode(@StringRes val label: Int) {
+internal enum class RuntimeSubMode(@StringRes val label: Int) {
     DESKTOP(R.string.shell_runtime_live_desktop),
     BOARD_DELIVERABLES(R.string.shell_runtime_board_deliverables),
     ROUTINES(R.string.shell_runtime_automations),
@@ -872,10 +872,11 @@ private fun OrganisationInstallationPane(
     val context = LocalContext.current
     val connectionId = projection.installationId
 
-    var activeDest by rememberSaveable(connectionId) { mutableStateOf(WorkspacePrimaryDestination.CONVERSATIONS) }
+    // Kept by name: a tab this version no longer has comes back as the first screen (SavedTabs.kt).
+    var activeDest by rememberSaveable(connectionId, stateSaver = destinationSaver) { mutableStateOf(WorkspacePrimaryDestination.CONVERSATIONS) }
     val destinationStateHolder = rememberSaveableStateHolder()
     val composerAttachmentDrafts = remember(connectionId) { ConversationComposerAttachmentDrafts(connectionId) }
-    var runtimeSubMode by rememberSaveable(connectionId) { mutableStateOf(RuntimeSubMode.DESKTOP) }
+    var runtimeSubMode by rememberSaveable(connectionId, stateSaver = runtimeSubModeSaver) { mutableStateOf(RuntimeSubMode.DESKTOP) }
     var highlightedInboxId by remember(connectionId) { mutableStateOf<String?>(null) }
     var selectedConversationId by rememberSaveable(connectionId) { mutableStateOf<String?>(null) }
     var requestedDeliverableId by remember(connectionId) { mutableStateOf<String?>(null) }
@@ -1291,10 +1292,10 @@ private fun PersonalMacInstallationPane(
             },
         )
     }
-    var activeDest by rememberSaveable(installationId) { mutableStateOf(WorkspacePrimaryDestination.CONVERSATIONS) }
+    var activeDest by rememberSaveable(installationId, stateSaver = destinationSaver) { mutableStateOf(WorkspacePrimaryDestination.CONVERSATIONS) }
     val destinationStateHolder = rememberSaveableStateHolder()
     val composerAttachmentDrafts = remember(installationId) { ConversationComposerAttachmentDrafts(installationId) }
-    var runtimeSubMode by rememberSaveable(installationId) { mutableStateOf(RuntimeSubMode.DESKTOP) }
+    var runtimeSubMode by rememberSaveable(installationId, stateSaver = runtimeSubModeSaver) { mutableStateOf(RuntimeSubMode.DESKTOP) }
     var highlightedInboxId by remember(installationId) { mutableStateOf<String?>(null) }
     var selectedConversationId by rememberSaveable(installationId) { mutableStateOf<String?>(null) }
     var requestedDeliverableId by remember(installationId) { mutableStateOf<String?>(null) }

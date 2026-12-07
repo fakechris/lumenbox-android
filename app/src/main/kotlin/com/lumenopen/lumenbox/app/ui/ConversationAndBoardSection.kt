@@ -148,6 +148,7 @@ import com.lumenopen.lumenbox.conversation.ProcessDisclosurePill
 import com.lumenopen.lumenbox.conversation.ShowUiCard
 import com.lumenopen.lumenbox.conversation.SlashSkillSummary
 import com.lumenopen.lumenbox.conversation.StarterTemplateSummary
+import com.lumenopen.lumenbox.conversation.statusLine
 import com.lumenopen.lumenbox.conversation.ToolRunStatus
 import com.lumenopen.lumenbox.desktop.AgentDesktopSummary
 import com.lumenopen.lumenbox.conversation.ToolTimelineEntry
@@ -654,7 +655,8 @@ internal fun ConversationDirectoryScreen(
             Column(modifier = Modifier.weight(1f)) {
                 Text(stringResource(R.string.conversation_directory_title, conversations.size), style = MaterialTheme.typography.titleMedium)
                 Text(
-                    listOf(
+                    // What is not true right now (reachable, nothing to sync) leaves no trace.
+                    statusLine(
                         stringResource(R.string.conversation_ledger_position, durableSeq),
                         if (!isHostReachable) stringResource(R.string.conversation_offline_read_only) else null,
                         if (pendingPromptCount > 0) {
@@ -662,7 +664,7 @@ internal fun ConversationDirectoryScreen(
                         } else {
                             null
                         },
-                    ).joinToString(" · "),
+                    ),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
