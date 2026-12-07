@@ -49,29 +49,55 @@ object StringResources {
     }
 
     /**
-     * The language a `values…` directory name stands for: `""` for `values`, `"zh"` for `values-zh`,
+     * Every directory that says a language, with the language it says — its catalog and each configuration that
+     * overrides it: `values-zh`, `values-zh-night` and `values-b+zh+Hans-v21` are all Chinese. What a person reads
+     * in one configuration is read by the same rules as what they read in the catalog, so the words in it are
+     * looked at too. `""` for `values`; a directory that says no language (`values-night`, `values-sw600dp`) is not
+     * listed.
+     */
+    fun sayingALanguage(res: Path): List<Pair<String, Path>> = Files.list(res).use { listed ->
+        listed.iterator().asSequence()
+            .filter { Files.isDirectory(it) }
+            .map { it.fileName.toString() to it }
+            .mapNotNull { (name, directory) -> languageOf(name).first?.let { it to directory } }
+            .toList()
+    }
+
+    /**
+     * The language a `values…` directory is the catalog of: `""` for `values`, `"zh"` for `values-zh`,
      * `"zh-CN"` for `values-zh-rCN`, `"zh-Hans"` for `values-b+zh+Hans`. Null where the name says nothing
      * about language (`values-night`, `values-sw600dp`, …), and where the language is only part of the name
-     * (`values-zh-night`, `values-en-rUS-w600dp`, `values-b+zh+Hans-v21`).
+     * (`values-zh-night`, `values-en-rUS-w600dp`, `values-b+zh+Hans-v21`): that directory is one configuration
+     * of the language, not its catalog.
      */
-    fun languageTag(directoryName: String): String? {
-        if (directoryName == "values") return ""
-        if (!directoryName.startsWith("values-")) return null
+    fun languageTag(directoryName: String): String? = languageOf(directoryName).let { (language, catalog) -> if (catalog) language else null }
+
+    /**
+     * What a `values…` directory name says: the language (`""` for the default), and whether it says only that —
+     * then the directory is the language's catalog — or more, which names one configuration of the language.
+     */
+    private fun languageOf(directoryName: String): Pair<String?, Boolean> {
+        if (directoryName == "values") return "" to true
+        if (!directoryName.startsWith("values-")) return null to false
         val qualifiers = directoryName.removePrefix("values-").split('-')
         val first = qualifiers.first()
-        when {
+        return when {
             first.startsWith("b+") -> {
-                val match = BCP47.matchEntire(first) ?: return null
-                if (qualifiers.size > 1) return null
-                return listOfNotNull(match.groupValues[1], match.groupValues[2].takeIf { it.isNotEmpty() }?.let { it.removePrefix("+") }, match.groupValues[3].takeIf { it.isNotEmpty() }).joinToString("-")
+                val match = BCP47.matchEntire(first) ?: return null to false
+                val language = listOfNotNull(
+                    match.groupValues[1],
+                    match.groupValues[2].takeIf { it.isNotEmpty() }?.let { it.removePrefix("+") },
+                    match.groupValues[3].takeIf { it.isNotEmpty() },
+                ).joinToString("-")
+                language to (qualifiers.size == 1)
             }
             LANGUAGE.matches(first) -> {
                 val region = qualifiers.getOrNull(1)?.let { LANGUAGE_REGION.matchEntire("$first-$it") }
                 // The language and its region are a catalog; anything more names one configuration of it.
-                if (qualifiers.size > if (region != null) 2 else 1) return null
-                return if (region != null) "${region.groupValues[1]}-${region.groupValues[2]}" else first
+                val catalog = qualifiers.size <= if (region != null) 2 else 1
+                (if (region != null) "${region.groupValues[1]}-${region.groupValues[2]}" else first) to catalog
             }
-            else -> return null
+            else -> null to false
         }
     }
 

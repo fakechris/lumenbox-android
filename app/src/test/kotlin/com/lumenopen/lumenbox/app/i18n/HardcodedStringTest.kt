@@ -52,6 +52,9 @@ class HardcodedStringTest {
         assertEquals(listOf("Send"), sentences("Text(text = \"${dollar}{\"Send\"}\")"))
         assertEquals(listOf("a)", "Send"), sentences("Text(text = \"a)\" + \"Send\")"))
         assertEquals(listOf("Draft", "Send"), sentences("Text(text = if (editing) \"Draft\" else \"Send\")"))
+        // A word a comparison looks at is not shown; the words around it are.
+        assertEquals(emptyList<String>(), sentences("Text(text = \"${dollar}{kind == \"assistant\"}\")"))
+        assertEquals(listOf("Draft ${dollar}{kind == \"assistant\"}"), sentences("Text(text = \"Draft ${dollar}{kind == \"assistant\"}\")"))
         // What these calls are given, they put on the screen — and the name that shows what is
         // assigned under it.
         assertEquals(listOf("Close"), sentences("Icon(contentDescription = \"Close\")"))
