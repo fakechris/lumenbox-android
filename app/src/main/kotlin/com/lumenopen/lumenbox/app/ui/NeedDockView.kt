@@ -1,5 +1,6 @@
 package com.lumenopen.lumenbox.app.ui
 
+import android.content.Context
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -68,8 +69,6 @@ import com.lumenopen.lumenbox.security.StepUpCancelledException
 import com.lumenopen.lumenbox.security.StepUpScreenLockRequiredException
 import kotlinx.coroutines.launch
 import java.time.OffsetDateTime
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 
 /**
  * One inbox item's card and buttons, exactly as `Needs you` draws it (INV-2761): the list and a
@@ -192,7 +191,7 @@ internal fun ConversationNeedDock(
     val busy = busyItemId == item.id
     val factText = when {
         item.stepUpRequired -> stringResource(R.string.need_dock_fact_identity)
-        !item.deadline.isNullOrBlank() -> stringResource(R.string.need_dock_fact_deadline, formatDockDeadline(item.deadline))
+        !item.deadline.isNullOrBlank() -> stringResource(R.string.need_dock_fact_deadline, formatDockDeadline(context, item.deadline))
         item.detail.isNotBlank() -> item.detail
         else -> null
     }
@@ -658,11 +657,8 @@ internal fun waitKindLabel(waitKind: String?): String = when (waitKind) {
     else -> waitKind
 }
 
-private fun formatDockDeadline(raw: String?): String {
+/** The deadline as this phone writes a moment, in its time zone; the text as it came when it is not a moment. */
+private fun formatDockDeadline(context: Context, raw: String?): String {
     if (raw.isNullOrBlank()) return ""
-    return runCatching {
-        OffsetDateTime.parse(raw)
-            .atZoneSameInstant(ZoneId.systemDefault())
-            .format(DateTimeFormatter.ofPattern("MM-dd HH:mm"))
-    }.getOrDefault(raw)
+    return runCatching { LocalFormats.moment(context, OffsetDateTime.parse(raw).toInstant()) }.getOrDefault(raw)
 }

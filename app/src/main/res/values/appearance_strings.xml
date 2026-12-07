@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 「我 › 外观」: the language this app speaks (INV-2764). `appearance_language_self` is the catalog naming itself,
+     so its value differs by design: each language says its own name, the way the system's settings do. -->
+<resources>
+    <string name="appearance_title">Appearance</string>
+    <string name="appearance_language">Language</string>
+    <string name="appearance_language_self">English</string>
+    <string name="appearance_language_hint">The language is chosen in the system\'s settings for this app.</string>
+</resources>
