@@ -10,7 +10,7 @@
     <!-- 发起对话或暂停自动化为什么失败。 -->
     <string name="conversation_problem_primary_agent_required">至少选择 1 位主责智能体</string>
     <string name="conversation_problem_creation_unsupported">这里做不了：这台服务器还不支持新建对话。什么都没有改动。</string>
-    <string name="conversation_problem_creation_undelivered">未送达。你可以重试或删除这条草稿。</string>
+    <string name="conversation_problem_creation_undelivered">这条草稿没有发出去。你可以重试或删除它。</string>
     <string name="conversation_problem_routine_not_found">未找到这条自动化（%1$s）。</string>
     <string name="conversation_problem_routine_toggle_offline">这里做不了：现在离线，改不了这台安装上自动化的开关，手机上的开关已经改回去了。什么都没有改动。</string>
 

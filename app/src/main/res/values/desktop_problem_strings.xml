@@ -7,7 +7,7 @@
     <string name="desktop_problem_stream_closed_by_peer">The desktop stream was closed.</string>
     <string name="desktop_problem_relay_mux_offline">The Mac\'s encrypted channel is not connected, so the read-only desktop stream cannot open.</string>
     <string name="desktop_problem_offline_ticket_unavailable">You are offline, so a 60-second single-use view ticket cannot be requested.</string>
-    <string name="desktop_problem_stream_opener_missing">The desktop stream channel is not ready.</string>
+    <string name="desktop_problem_stream_opener_missing">The desktop stream is not ready yet. Try again in a moment.</string>
     <string name="desktop_watch_ended_line">%1$s · %2$s</string>
 
     <!-- The personal Mac session. -->

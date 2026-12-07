@@ -7,7 +7,7 @@
     <string name="desktop_problem_stream_closed_by_peer">桌面画面流已关闭。</string>
     <string name="desktop_problem_relay_mux_offline">个人 Mac 的加密通道未在线，无法打开只读桌面流。</string>
     <string name="desktop_problem_offline_ticket_unavailable">当前处于离线状态，无法申请 60 秒单次桌面观看票据。</string>
-    <string name="desktop_problem_stream_opener_missing">桌面二进制流通道未就绪。</string>
+    <string name="desktop_problem_stream_opener_missing">桌面画面的通道还没有准备好，请稍后再试。</string>
     <string name="desktop_watch_ended_line">%1$s · %2$s</string>
 
     <!-- 个人 Mac 的会话。 -->

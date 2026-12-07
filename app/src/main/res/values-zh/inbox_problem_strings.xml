@@ -16,7 +16,7 @@
     <string name="inbox_problem_step_up_code_mismatch">两次输入的确认数字不一样，这次操作没有放行。没有签署，也没有发送任何内容。</string>
     <string name="inbox_problem_step_up_authenticator_unavailable">这个敏感操作需要硬件身份验证（指纹、面容或锁屏密码），这台手机现在还不能做。没有签署，也没有发送任何内容。</string>
     <string name="inbox_problem_step_up_device_id_missing">这台手机没有可以用来签名的凭据。请重新登录后再试。没有签署，也没有发送任何内容。</string>
-    <string name="inbox_problem_step_up_empty_proof">签名结果为空，已拒绝发送。</string>
+    <string name="inbox_problem_step_up_empty_proof">没能完成身份验证，这次操作没有放行。没有签署，也没有发送任何内容。</string>
     <string name="inbox_problem_step_up_key_missing">这台手机上找不到身份验证密钥。没有签署，也没有发送任何内容。</string>
     <string name="inbox_problem_step_up_auth_failed">身份验证没有成功，没有签署，也没有发送任何内容。</string>
 </resources>

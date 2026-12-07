@@ -16,7 +16,7 @@
     <string name="inbox_problem_step_up_code_mismatch">The two confirmation digits did not match, so this was not allowed. Nothing was signed or sent.</string>
     <string name="inbox_problem_step_up_authenticator_unavailable">This sensitive action needs a hardware identity check (fingerprint, face, or screen lock), and this phone is not ready for it. Nothing was signed or sent.</string>
     <string name="inbox_problem_step_up_device_id_missing">This phone has no credential to sign with. Sign in again and try. Nothing was signed or sent.</string>
-    <string name="inbox_problem_step_up_empty_proof">The signature came back empty, so nothing was sent.</string>
+    <string name="inbox_problem_step_up_empty_proof">The identity check did not complete, so this was not allowed. Nothing was signed or sent.</string>
     <string name="inbox_problem_step_up_key_missing">The identity key is missing on this phone. Nothing was signed or sent.</string>
     <string name="inbox_problem_step_up_auth_failed">Identity verification did not go through. Nothing was signed or sent.</string>
 </resources>

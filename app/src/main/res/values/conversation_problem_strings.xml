@@ -10,7 +10,7 @@
     <!-- Why starting a conversation or pausing an automation failed. -->
     <string name="conversation_problem_primary_agent_required">Choose at least one lead agent</string>
     <string name="conversation_problem_creation_unsupported">This cannot be done here: this server does not support creating conversations yet. Nothing was changed.</string>
-    <string name="conversation_problem_creation_undelivered">Not delivered. You can retry, or delete this draft.</string>
+    <string name="conversation_problem_creation_undelivered">This draft was not sent. You can retry, or delete it.</string>
     <string name="conversation_problem_routine_not_found">Could not find the automation (%1$s).</string>
     <string name="conversation_problem_routine_toggle_offline">This cannot be done here: you are offline, so the automation\'s switch could not be changed, and the switch on this phone was put back. Nothing was changed.</string>
 
