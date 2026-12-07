@@ -5,7 +5,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
@@ -479,5 +481,49 @@ class MattersOnDeviceTest {
             .performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("Another person already decided this task.", useUnmergedTree = true)
             .assertIsDisplayed()
+    }
+
+    @Test
+    fun anAnswerTheInstallationRefusesKeepsItsWordsInTheField() {
+        // Answered in the row and refused: the words stay in the field, to be changed and sent again.
+        val question = InboxItem(
+            id = "question:q_1",
+            kind = "question",
+            title = "Which region?",
+            detail = "One word is enough.",
+            decision = true,
+            actions = listOf("answer"),
+            stepUpRequired = false,
+            deadline = OffsetDateTime.now().plusHours(2),
+        )
+        seededPane(
+            inbox = listOf(question),
+            work = emptyList(),
+            postAnswer = { request ->
+                posts.add(request.path to request.body?.toString(StandardCharsets.UTF_8).orEmpty())
+                TransportResponse(
+                    409,
+                    emptyMap(),
+                    "{\"code\":\"answer-refused\",\"error\":\"The question was closed.\"}".toByteArray(StandardCharsets.UTF_8),
+                )
+            },
+        )
+        openMattersSegment()
+
+        composeRule.onNodeWithTag("inbox-row-answer-question:q_1", useUnmergedTree = true)
+            .performScrollTo().performTextInput("keep me")
+        composeRule.onNodeWithTag("inbox-row-answer-submit-question:q_1", useUnmergedTree = true)
+            .performScrollTo().fetchSemanticsNode().config[SemanticsActions.OnClick]?.action?.invoke()
+        composeRule.waitUntil(timeoutMillis = 10_000) {
+            posts.any { it.first.startsWith("/api/v1/inbox/") && it.first.endsWith("/answer") && it.second.contains("keep me") }
+        }
+        // The refusal came back — the row is no longer busy, its way out is enabled again — and the
+        // words are still where they were typed.
+        composeRule.waitUntil(timeoutMillis = 10_000) {
+            composeRule.onNodeWithTag("inbox-row-answer-submit-question:q_1", useUnmergedTree = true)
+                .fetchSemanticsNode().config.contains(SemanticsProperties.Disabled).not()
+        }
+        composeRule.onNodeWithTag("inbox-row-answer-question:q_1", useUnmergedTree = true)
+            .assertTextContains("keep me")
     }
 }

@@ -83,6 +83,17 @@ class InboxKindWordsTest {
     }
 
     @Test
+    fun `whoever made a change without leaving a name has a word in both languages`() {
+        assertCovered(
+            listOf(
+                "a person" to R.string.work_detail_history_by_person,
+                "an agent" to R.string.work_detail_history_by_agent,
+                "the installation itself" to R.string.work_detail_history_by_system,
+            ),
+        )
+    }
+
+    @Test
     fun `none of the Chinese says a retired word`() {
         val covered = InboxKind.entries.map { it.name to it.res() } +
             InboxGroup.entries.map { it.name to it.res() } +

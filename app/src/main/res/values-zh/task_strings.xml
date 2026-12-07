@@ -13,6 +13,9 @@
     <string name="work_detail_history">历史</string>
     <string name="work_detail_history_empty">还没有发生过什么。</string>
     <string name="work_detail_history_by_system">安装本身</string>
+    <!-- 改动的人既没有名字也没有 id 时，按种类说的那句。 -->
+    <string name="work_detail_history_by_person">某个人</string>
+    <string name="work_detail_history_by_agent">某个智能体</string>
     <string name="work_detail_history_moved_to">状态改为 %1$s</string>
     <string name="work_detail_history_handed_to">转给了 %1$s</string>
     <string name="work_detail_decide_done">算完成</string>

@@ -300,8 +300,14 @@ fun NeedsYouInboxSection(
                                     executeDecision(draft.id) { coordinator.editOutboxDraft(draft, newBody) }
                                 }
                             },
-                            onAnswer = { answer ->
-                                executeDecision(item.id) { coordinator.answer(item, answer) }
+                            onAnswer = { answer, accepted ->
+                                executeDecision(item.id) {
+                                    coordinator.answer(item, answer)
+                                    // Only now, with the answer taken (or put in the queue), is
+                                    // the field cleared: a refused answer keeps its words to be
+                                    // changed and sent again.
+                                    accepted()
+                                }
                             },
                             onOpenSecretSheet = { activeSecretPrompt = item as? InboxDecisionItem.SecretPrompt },
                             onDismissItem = {
@@ -383,7 +389,7 @@ private fun InboxGroupRow(
     onToolApproval: (ToolApprovalDecision) -> Unit,
     onOutboxDecision: (Boolean) -> Unit,
     onEditDraft: (String) -> Unit,
-    onAnswer: (String) -> Unit,
+    onAnswer: (String, () -> Unit) -> Unit,
     onOpenSecretSheet: () -> Unit,
     onDismissItem: () -> Unit,
     onResolveWork: (WorkResolutionKind) -> Unit,
@@ -508,7 +514,7 @@ private fun InboxRowActions(
     onToolApproval: (ToolApprovalDecision) -> Unit,
     onOutboxDecision: (Boolean) -> Unit,
     onEditDraft: (String) -> Unit,
-    onAnswer: (String) -> Unit,
+    onAnswer: (String, () -> Unit) -> Unit,
     onOpenSecretSheet: () -> Unit,
     onDismissItem: () -> Unit,
     onResolveWork: (WorkResolutionKind) -> Unit,
@@ -606,14 +612,16 @@ private fun InboxRowActions(
 
 /**
  * The answer a row takes in place (INV-2762): a question's own options as buttons, and — for a
- * question or anything else that offers `answer` — a field and its way out.
+ * question or anything else that offers `answer` — a field and its way out. The field is cleared
+ * only once the answer was taken, through [onAnswer]'s second argument; an answer the installation
+ * refused keeps its words where they were typed.
  */
 @Composable
-private fun AnswerInRow(item: InboxDecisionItem, busy: Boolean, onAnswer: (String) -> Unit) {
+private fun AnswerInRow(item: InboxDecisionItem, busy: Boolean, onAnswer: (String, () -> Unit) -> Unit) {
     var text by remember(item.id) { mutableStateOf("") }
     val options = (item as? InboxDecisionItem.Question)?.options.orEmpty()
     for (option in options) {
-        OutlinedButton(onClick = { onAnswer(option) }, enabled = !busy) {
+        OutlinedButton(onClick = { onAnswer(option) {} }, enabled = !busy) {
             Text(option)
         }
     }
@@ -628,11 +636,7 @@ private fun AnswerInRow(item: InboxDecisionItem, busy: Boolean, onAnswer: (Strin
             .testTag("inbox-row-answer-${item.id}"),
     )
     Button(
-        onClick = {
-            val answer = text
-            text = ""
-            onAnswer(answer)
-        },
+        onClick = { onAnswer(text) { text = "" } },
         enabled = !busy && text.isNotBlank(),
         modifier = Modifier.testTag("inbox-row-answer-submit-${item.id}"),
     ) {

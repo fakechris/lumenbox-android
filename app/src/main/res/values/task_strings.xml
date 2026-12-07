@@ -13,6 +13,9 @@
     <string name="work_detail_history">History</string>
     <string name="work_detail_history_empty">Nothing has happened yet.</string>
     <string name="work_detail_history_by_system">The installation itself</string>
+    <!-- For a change whose author carries neither a name nor an id: the kind, in words. -->
+    <string name="work_detail_history_by_person">Someone</string>
+    <string name="work_detail_history_by_agent">An agent</string>
     <string name="work_detail_history_moved_to">Moved to %1$s</string>
     <string name="work_detail_history_handed_to">Handed to %1$s</string>
     <string name="work_detail_decide_done">Count as done</string>

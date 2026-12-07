@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.annotation.StringRes
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -37,6 +38,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import android.net.Uri
+import android.util.Log
 import com.lumenopen.lumenbox.app.R
 import com.lumenopen.lumenbox.app.words.decideText
 import com.lumenopen.lumenbox.app.words.text
@@ -50,7 +52,6 @@ import com.lumenopen.lumenbox.conversation.WorkStateKind
 import com.lumenopen.lumenbox.conversation.WorkTree
 import com.lumenopen.lumenbox.generated.models.WorkChange
 import com.lumenopen.lumenbox.inbox.NeedsYouInboxCoordinator
-import com.lumenopen.lumenbox.inbox.WorkDecisionRefusedException
 import com.lumenopen.lumenbox.inbox.WorkResolutionKind
 import kotlinx.coroutines.launch
 
@@ -143,21 +144,22 @@ internal fun WorkDetailDialog(
         queuedOffline = false
         decisionError = null
         scope.launch {
-            try {
-                val delivered = inbox.decideWork(workId, kind, note = null, until = until)
-                queuedOffline = !delivered
+            val result = runWorkDecision { inbox.decideWork(workId, kind, note = null, until = until) }
+            // Only the failure's kind: an exception's message may carry more than a log should hold.
+            if (result is DecisionResult.Failed) Log.w(TAG_WORK_DETAIL, "work decision failed: " + result.cause::class.java.simpleName)
+            refusedReason = (result as? DecisionResult.Refused)?.reason
+            queuedOffline = result is DecisionResult.Queued
+            decisionError = if (result is DecisionResult.Failed) decisionFailedFeedback else null
+            if (result !is DecisionResult.Failed) onWorkChanged()
+            // A decision that went — or that waits in the queue — is followed by a read of what it
+            // changed. That the read fails (offline, it always does) says nothing about the decision.
+            afterWorkDecision(result) {
                 request += 1
                 val currentRequest = request
                 readAll(currentRequest)
                 onInboxItemsChanged(inbox.refreshInbox())
-                onWorkChanged()
-            } catch (err: WorkDecisionRefusedException) {
-                refusedReason = err.reason
-            } catch (err: Throwable) {
-                decisionError = decisionFailedFeedback
-            } finally {
-                busyDecision = false
             }
+            busyDecision = false
         }
     }
 
@@ -479,14 +481,12 @@ private fun HistoryRow(change: WorkChange) {
             .padding(vertical = 2.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
+        // Who: their name, else their id, else the kind itself in this app's words — never the
+        // server's own word for it. What is neither a person nor an agent is the installation itself
+        // (a reminder, a check, a restart).
         val who = change.byName?.takeIf { it.isNotBlank() }
-            ?: if (change.byKind == "person" || change.byKind == "agent") {
-                change.byId?.takeIf { it.isNotBlank() } ?: change.byKind
-            } else {
-                // Not a person and not an agent: the installation itself — a reminder, a check,
-                // a restart — named as the app names it.
-                stringResource(R.string.work_detail_history_by_system)
-            }
+            ?: change.byId?.takeIf { it.isNotBlank() }
+            ?: stringResource(historyWhoRes(change.byKind))
         val moment = runCatching { LocalFormats.moment(LocalContext.current, change.at.toInstant()) }.getOrDefault("")
         val line = listOfNotNull(who, moment.takeIf { it.isNotBlank() }).joinToString(" · ")
         Text(line, style = MaterialTheme.typography.bodySmall)
@@ -518,3 +518,14 @@ private fun HistoryRow(change: WorkChange) {
 @Composable
 private fun historyStateWord(raw: String): String =
     workStateLabel(state = WorkStateKind.fromWire(raw), waitsOnMe = false)
+
+/** The word for whoever made a change that carries neither a name nor an id (`INV-2762`). */
+@StringRes
+internal fun historyWhoRes(byKind: String): Int = when (byKind) {
+    "person" -> R.string.work_detail_history_by_person
+    "agent" -> R.string.work_detail_history_by_agent
+    // Not a person and not an agent: the installation itself — a reminder, a check, a restart.
+    else -> R.string.work_detail_history_by_system
+}
+
+private const val TAG_WORK_DETAIL = "WorkDetail"
