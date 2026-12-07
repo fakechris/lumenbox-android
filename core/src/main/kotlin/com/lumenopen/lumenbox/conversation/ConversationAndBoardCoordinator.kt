@@ -1080,6 +1080,8 @@ class ConversationAndBoardCoordinator(
         agentId: String? = null,
         waitsOnMe: Boolean? = null,
         limit: Int = 50,
+        // What was made for one top-level work (`GET /work?topLevelId=`): the breakdown of a task (`INV-2762`).
+        topLevelId: String? = null,
     ): List<WorkItemSummary> {
         val transport = transportProvider() ?: return readCachedWorkItems()
         val query = buildList {
@@ -1087,10 +1089,11 @@ class ConversationAndBoardCoordinator(
             if (!stateFilter.isNullOrBlank()) add("state=${urlEncode(stateFilter)}")
             if (!agentId.isNullOrBlank()) add("agentId=${urlEncode(agentId)}")
             if (waitsOnMe != null) add("waitsOnMe=$waitsOnMe")
+            if (!topLevelId.isNullOrBlank()) add("topLevelId=${urlEncode(topLevelId)}")
         }.joinToString("&")
         val page = fetch(transport, "/api/v1/work?$query", WorkPage.serializer()) ?: return readCachedWorkItems()
         val items = page.items.map { it.toDomain() }
-        if (stateFilter == null && agentId == null && waitsOnMe == null) {
+        if (stateFilter == null && agentId == null && waitsOnMe == null && topLevelId == null) {
             putWorkItems(store.openOfflineStore(connectionId), items)
         }
         return items
@@ -1104,7 +1107,10 @@ class ConversationAndBoardCoordinator(
         return work.toDomain()
     }
 
-    /** `GET /api/v1/work/{id}/history`: who did what to it, newest first. */
+    /**
+     * `GET /api/v1/work/{id}/history`: who did what to it, oldest first, as the contract orders a
+     * page of it — the story reads down the page (`INV-2762`).
+     */
     suspend fun getWorkHistory(workId: String, limit: Int = 50, cursor: String? = null): List<WorkChange> {
         val transport = transportProvider() ?: return emptyList()
         val query = buildList {

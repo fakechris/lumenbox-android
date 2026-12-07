@@ -100,6 +100,9 @@ fun Work.toDomain(): WorkItemSummary = WorkItemSummary(
     description = description,
     deliverableIds = deliverableIds,
     deliverables = deliverables.orEmpty().map { it.toDomain(workId = id) },
+    parentId = parentId,
+    topLevelId = topLevelId,
+    due = due,
     createdAt = createdAt.isoInstantOrNull(),
     updatedAt = updatedAt.isoInstant(),
 )

@@ -78,6 +78,9 @@ enum class InboxRefusal {
     /** The draft does not offer `edit`, so rewriting it is not asked for here. */
     EDIT_NOT_OFFERED,
 
+    /** The item does not offer `dismiss`, so putting it aside is not asked for here. */
+    DISMISS_NOT_OFFERED,
+
     /** The secret is not saved here: only an admin can save it, on the page. */
     SECRET_NOT_OFFERED_HERE,
 
@@ -90,6 +93,13 @@ enum class InboxRefusal {
 
 /** A decision the phone refuses to make here; `message` names the reason, for logs and tests. */
 class InboxRefusedException(val reason: InboxRefusal) : RuntimeException("inbox: ${reason.name}")
+
+/**
+ * The server refused a decision about work — `decision-refused`, HTTP 409 (`INV-2762`). [reason]
+ * is the server's own sentence, in the person's language already; it is shown as it is.
+ */
+class WorkDecisionRefusedException(val reason: String, val statusCode: Int) :
+    RuntimeException("work decision refused (HTTP $statusCode)")
 
 fun interface StepUpChallengeAuthenticator {
     /**
@@ -306,6 +316,42 @@ class NeedsYouInboxCoordinator(
         note: String? = null,
         until: String? = null,
     ) {
+        submitWorkDecision(inboxItemId, workId, resolution, note, until)
+    }
+
+    /**
+     * Decides about a piece of work from its detail, where there is no inbox item to take off the
+     * list (`INV-2762`): the same four decisions, made the same way. `false` when it waits for the
+     * network, as an answer here does. A refusal comes back as [WorkDecisionRefusedException].
+     */
+    suspend fun decideWork(
+        workId: String,
+        resolution: WorkResolutionKind,
+        note: String? = null,
+        until: String? = null,
+    ): Boolean = submitWorkDecision(inboxItemId = null, workId, resolution, note, until)
+
+    /**
+     * Puts a thing aside as read (`InboxAnswer { action: dismiss }`), for what offers `dismiss`
+     * (`INV-2762`). `false` when it waits for the network.
+     */
+    suspend fun dismissItem(item: InboxDecisionItem): Boolean {
+        if (!item.may("dismiss")) throw InboxRefusedException(InboxRefusal.DISMISS_NOT_OFFERED)
+        return submitDurableAction(
+            itemIdToRemove = item.id,
+            kind = "inbox_dismiss",
+            path = "/api/v1/inbox/${urlEncodePath(item.id)}/answer",
+            payloadJson = encode(InboxAnswer.serializer(), InboxAnswer(action = "dismiss")),
+        )
+    }
+
+    private suspend fun submitWorkDecision(
+        inboxItemId: String?,
+        workId: String,
+        resolution: WorkResolutionKind,
+        note: String?,
+        until: String?,
+    ): Boolean {
         require(workId.isNotBlank()) { "workId must not be blank" }
         // `WorkDecision.until` is a time; asked again tomorrow when none is given.
         val putOffUntil = if (resolution == WorkResolutionKind.PUT_OFF) {
@@ -315,8 +361,8 @@ class NeedsYouInboxCoordinator(
             null
         }
         val request = WorkDecision(decision = resolution.wireName, until = putOffUntil, note = note)
-        submitDurableAction(
-            itemIdToRemove = inboxItemId,
+        return submitDurableAction(
+            itemIdToRemove = inboxItemId.orEmpty(),
             kind = "work_decision",
             path = "/api/v1/work/${urlEncodePath(workId)}/decisions",
             payloadJson = encode(WorkDecision.serializer(), request),
@@ -462,6 +508,13 @@ class NeedsYouInboxCoordinator(
                 idempotencyKey = idempotencyKey,
             )
         )
+        // A decision the server refuses (`decision-refused`) is refused for good: it is not left to be
+        // sent again, and the server's own sentence comes back whole, to be shown as it is (INV-2762).
+        val refusal = if (res.statusCode == 409) ApiErrorEnvelope.inBody(res.body)?.takeIf { it.code == "decision-refused" } else null
+        if (refusal != null) {
+            offline.acknowledgeOutboundAction(clientMessageId)
+            throw WorkDecisionRefusedException(refusal.error, res.statusCode)
+        }
         throwIfError(res.statusCode, res.body)
         offline.acknowledgeOutboundAction(clientMessageId)
         removeItemFromCache(itemIdToRemove)
