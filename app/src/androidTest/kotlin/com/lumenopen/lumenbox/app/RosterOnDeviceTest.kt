@@ -1,0 +1,363 @@
+package com.lumenopen.lumenbox.app
+
+import androidx.activity.compose.setContent
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.lumenopen.lumenbox.app.ui.InstallationContext
+import com.lumenopen.lumenbox.app.ui.InstallationPane
+import com.lumenopen.lumenbox.contract.LumenBoxJson
+import com.lumenopen.lumenbox.conversation.ConversationAndBoardCoordinator
+import com.lumenopen.lumenbox.conversation.LightManagementCoordinator
+import com.lumenopen.lumenbox.desktop.ReadOnlyDesktopSessionCoordinator
+import com.lumenopen.lumenbox.generated.models.Agent
+import com.lumenopen.lumenbox.generated.models.AgentPage
+import com.lumenopen.lumenbox.generated.models.Conversation
+import com.lumenopen.lumenbox.generated.models.ConversationPage
+import com.lumenopen.lumenbox.generated.models.InboxItem
+import com.lumenopen.lumenbox.generated.models.InboxPage
+import com.lumenopen.lumenbox.generated.models.Work
+import com.lumenopen.lumenbox.generated.models.WorkPage
+import com.lumenopen.lumenbox.inbox.InboxCache
+import com.lumenopen.lumenbox.inbox.NeedsYouInboxCoordinator
+import com.lumenopen.lumenbox.relay.TransportPathMode
+import com.lumenopen.lumenbox.session.PersonalMacSessionState
+import com.lumenopen.lumenbox.storage.InMemoryKeyStoreVault
+import com.lumenopen.lumenbox.storage.InstallationConnection
+import com.lumenopen.lumenbox.storage.InstallationStore
+import com.lumenopen.lumenbox.transport.ApiTransport
+import com.lumenopen.lumenbox.transport.TransportResponse
+import kotlinx.coroutines.runBlocking
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.File
+import java.nio.charset.StandardCharsets
+import java.nio.file.Files
+import java.time.OffsetDateTime
+
+/**
+ * The roster, the first screen (INV-2760), on a device: the three tabs of the shell, one row per
+ * agent of the installation with its status sentence as the row's second line, and the needs-you
+ * box that adds every installation's share up — three rows, then the overflow line, the rest of
+ * what waits kept out of sight. The store is seeded and a transport answers as the contract says,
+ * exactly as `NeedDockOnDeviceTest` does; nothing here reads a word of the interface in any one
+ * language — the items' own words and the test tags only.
+ */
+@RunWith(AndroidJUnit4::class)
+class RosterOnDeviceTest {
+    @get:Rule
+    val composeRule = createAndroidComposeRule<MainActivity>()
+
+    @Test
+    fun theRosterShowsTheTabsOneRowPerAgentAndTheBoxOverEveryInstallation() {
+        val tmpDir = Files.createTempDirectory("lumenbox-roster").toFile()
+        val store = InstallationStore(InMemoryKeyStoreVault(), File(tmpDir, "store"))
+        store.addConnection(
+            InstallationConnection(
+                id = "org-a",
+                connId = "c_a",
+                kind = InstallationConnection.Kind.ORGANISATION,
+                displayName = "Roster Corp",
+                serverOriginOrRelayUrl = "https://a.lumenbox.example",
+            ),
+        )
+        store.addConnection(
+            InstallationConnection(
+                id = "org-b",
+                connId = "c_b",
+                kind = InstallationConnection.Kind.ORGANISATION,
+                displayName = "Other Corp",
+                serverOriginOrRelayUrl = "https://b.lumenbox.example",
+            ),
+        )
+
+        // Five things wait: the box's three, then two beyond it — one of them on another
+        // installation, read from that installation's own cache.
+        val waitingHere = listOf(
+            InboxItem(
+                id = "outbox:o_1",
+                kind = "outbox",
+                title = "Send weekly report",
+                detail = "A draft waits to be sent.",
+                decision = true,
+                actions = listOf("approve", "reject"),
+                stepUpRequired = false,
+                agentId = "agent-1",
+                agentName = "Nova",
+                conversationId = "conv-a",
+            ),
+            InboxItem(
+                id = "approval:ap_1",
+                kind = "approval",
+                title = "Run shell command",
+                detail = "A tool call waits for consent.",
+                decision = true,
+                actions = listOf("allow", "deny"),
+                stepUpRequired = false,
+                agentId = "agent-2",
+                agentName = "Ora",
+                conversationId = "conv-b",
+            ),
+            InboxItem(
+                id = "question:q_1",
+                kind = "question",
+                title = "Which region?",
+                detail = "One word is enough.",
+                decision = true,
+                actions = listOf("answer"),
+                stepUpRequired = false,
+                agentId = "agent-1",
+                agentName = "Nova",
+                conversationId = "conv-a",
+            ),
+            InboxItem(
+                id = "question:q_2",
+                kind = "question",
+                title = "Deploy on Friday?",
+                detail = "A yes or a no.",
+                decision = true,
+                actions = listOf("answer"),
+                stepUpRequired = false,
+                agentId = "agent-2",
+                agentName = "Ora",
+                conversationId = "conv-b",
+            ),
+        )
+        val waitingElsewhere = InboxItem(
+            id = "question:q_9",
+            kind = "question",
+            title = "Other server question",
+            detail = "It waits on the other installation.",
+            decision = true,
+            actions = listOf("answer"),
+            stepUpRequired = false,
+            agentId = "agent-9",
+            agentName = "Elsewhere",
+        )
+
+        val now = OffsetDateTime.now()
+        val agents = listOf(
+            Agent(
+                id = "agent-1",
+                name = "Nova",
+                boxId = "box-1",
+                boxName = "Box 1",
+                teams = listOf("release"),
+                status = "idle",
+                isHome = false,
+                title = "release manager",
+                hasDesktop = true,
+            ),
+            Agent(
+                id = "agent-2",
+                name = "Ora",
+                boxId = "box-1",
+                boxName = "Box 1",
+                teams = listOf("release"),
+                status = "idle",
+                isHome = false,
+                title = "bookkeeper",
+                hasDesktop = false,
+            ),
+            Agent(
+                id = "agent-3",
+                name = "Rex",
+                boxId = "box-2",
+                boxName = "Box 2",
+                teams = listOf("support", "release"),
+                status = "working",
+                isHome = false,
+                title = null,
+                hasDesktop = true,
+            ),
+        )
+        val conversations = listOf(
+            Conversation(
+                id = "conv-a",
+                agentId = "agent-1",
+                agentName = "Nova",
+                kind = "main",
+                title = "Nova's chat",
+                running = false,
+                canWrite = true,
+                updatedAt = now.minusMinutes(5),
+            ),
+            Conversation(
+                id = "conv-b",
+                agentId = "agent-2",
+                agentName = "Ora",
+                kind = "main",
+                title = "Ora's chat",
+                running = false,
+                canWrite = true,
+                updatedAt = now.minusMinutes(30),
+            ),
+            Conversation(
+                id = "conv-c",
+                agentId = "agent-3",
+                agentName = "Rex",
+                kind = "main",
+                title = "Rex's chat",
+                running = false,
+                canWrite = true,
+                updatedAt = now.minusMinutes(60),
+            ),
+        )
+        val doingWork = listOf(
+            Work(
+                id = "w_1",
+                title = "Doing one",
+                state = "doing",
+                topLevelId = "t_1",
+                waitsOnMe = false,
+                deliverableIds = emptyList(),
+                createdAt = now,
+                updatedAt = now,
+                agentId = "agent-3",
+            ),
+            Work(
+                id = "w_2",
+                title = "Doing two",
+                state = "doing",
+                topLevelId = "t_2",
+                waitsOnMe = false,
+                deliverableIds = emptyList(),
+                createdAt = now,
+                updatedAt = now,
+                agentId = "agent-3",
+            ),
+        )
+        val transport = ApiTransport { request ->
+            val body = when {
+                request.path.startsWith("/api/v1/inbox") ->
+                    LumenBoxJson.default.encodeToString(
+                        InboxPage.serializer(),
+                        InboxPage(items = waitingHere),
+                    )
+                request.path.startsWith("/api/v1/agents") ->
+                    LumenBoxJson.default.encodeToString(AgentPage.serializer(), AgentPage(items = agents))
+                request.path.startsWith("/api/v1/conversations") ->
+                    LumenBoxJson.default.encodeToString(
+                        ConversationPage.serializer(),
+                        ConversationPage(items = conversations),
+                    )
+                request.path.startsWith("/api/v1/work") ->
+                    LumenBoxJson.default.encodeToString(WorkPage.serializer(), WorkPage(items = doingWork))
+                else -> "{}"
+            }
+            TransportResponse(200, mapOf("etag" to "\"etag-roster\""), body.toByteArray(StandardCharsets.UTF_8))
+        }
+
+        // The other installation's share, as its own cache keeps it — nothing refreshes it here,
+        // exactly as the box reads an installation this pane is not the pane of.
+        InboxCache.write(
+            store.openOfflineStore("org-b"),
+            listOf(waitingElsewhere),
+        )
+
+        val inboxCoordinator = NeedsYouInboxCoordinator(
+            connectionId = "org-a",
+            store = store,
+            transportProvider = { transport },
+        )
+        val conversationCoordinator = ConversationAndBoardCoordinator(
+            connectionId = "org-a",
+            store = store,
+            transportProvider = { transport },
+        )
+        val lightManagementCoordinator = LightManagementCoordinator(
+            connectionId = "org-a",
+            store = store,
+            transportProvider = { transport },
+        )
+        val desktopCoordinator = ReadOnlyDesktopSessionCoordinator(
+            connectionId = "org-a",
+            store = store,
+            transportProvider = { transport },
+            streamOpenerProvider = { null },
+        )
+        runBlocking { inboxCoordinator.refreshInbox() }
+
+        composeRule.runOnUiThread {
+            composeRule.activity.setContent {
+                MaterialTheme {
+                    val projections by store.projections.collectAsState()
+                    InstallationPane(
+                        installationId = "org-a",
+                        installationName = "Roster Corp",
+                        store = store,
+                        projections = projections,
+                        installation = InstallationContext.PersonalMac(
+                            state = PersonalMacSessionState.Online(
+                                installationId = "org-a",
+                                displayName = "Roster Corp",
+                                deviceId = "dev-test",
+                                mode = TransportPathMode.DIRECT,
+                                selectedUrl = "https://a.lumenbox.example",
+                                scopes = emptyList(),
+                                connectedAt = now.toString(),
+                            ),
+                            pendingOfflineActions = 0,
+                            pairedDevices = emptyList(),
+                            onReconnect = {},
+                            onRefreshDevices = {},
+                            onRevokeDevice = {},
+                            onUnpairMac = {},
+                        ),
+                        inboxCoordinator = inboxCoordinator,
+                        conversationCoordinator = conversationCoordinator,
+                        lightManagementCoordinator = lightManagementCoordinator,
+                        desktopCoordinator = desktopCoordinator,
+                        pushSyncCoordinator = null,
+                        routedOpenTarget = null,
+                        onConsumeRoutedOpenTarget = {},
+                        onImmersiveConversationChanged = {},
+                        onOpenNeedsYouEntry = {},
+                    )
+                }
+            }
+        }
+
+        // The three tabs of the shell stand.
+        composeRule.onNodeWithTag("shell-tab-conversations").assertIsDisplayed()
+        composeRule.onNodeWithTag("shell-tab-matters").assertIsDisplayed()
+        composeRule.onNodeWithTag("shell-tab-me").assertIsDisplayed()
+
+        // One row per agent, each with its status sentence as the second line.
+        composeRule.waitUntil(timeoutMillis = 10_000) {
+            composeRule.onAllNodesWithTag("roster-row-agent-1", useUnmergedTree = true)
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("roster-row-agent-1", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("roster-row-agent-2", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("roster-row-agent-3", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("roster-row-status-agent-1", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("roster-row-status-agent-2", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("roster-row-status-agent-3", useUnmergedTree = true).assertIsDisplayed()
+        // The rows carry the agents' own words, and agent-1's desktop is offered.
+        composeRule.onNodeWithText("Nova").assertIsDisplayed()
+        composeRule.onNodeWithText("Ora").assertIsDisplayed()
+        composeRule.onNodeWithText("Rex").assertIsDisplayed()
+        composeRule.onNodeWithTag("roster-row-desktop-agent-1", useUnmergedTree = true).assertExists()
+
+        // The box: the three tightest, then the overflow line; the rest stays out of sight.
+        composeRule.onNodeWithTag("roster-needs-you-box", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Send weekly report").assertIsDisplayed()
+        composeRule.onNodeWithText("Run shell command").assertIsDisplayed()
+        composeRule.onNodeWithText("Which region?").assertIsDisplayed()
+        composeRule.onNodeWithTag("roster-box-row-0", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("roster-box-row-1", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("roster-box-row-2", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("roster-box-more", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Deploy on Friday?").assertDoesNotExist()
+        composeRule.onNodeWithText("Other server question").assertDoesNotExist()
+    }
+}
