@@ -61,12 +61,16 @@ import com.lumenopen.lumenbox.contract.OpenEnum
 import com.lumenopen.lumenbox.conversation.AgentWork
 import com.lumenopen.lumenbox.conversation.WorkItemSummary
 import com.lumenopen.lumenbox.conversation.WorkStateKind
+import com.lumenopen.lumenbox.inbox.InboxRefusedException
 import com.lumenopen.lumenbox.inbox.NeedDockLayout
 import com.lumenopen.lumenbox.inbox.NeedsYouInboxCoordinator
 import com.lumenopen.lumenbox.inbox.ToolApprovalDecision
 import com.lumenopen.lumenbox.inbox.WorkResolutionKind
+import com.lumenopen.lumenbox.app.words.text
+import com.lumenopen.lumenbox.security.StepUpAuthenticationException
 import com.lumenopen.lumenbox.security.StepUpCancelledException
 import com.lumenopen.lumenbox.security.StepUpScreenLockRequiredException
+import android.util.Log
 import kotlinx.coroutines.launch
 import java.time.OffsetDateTime
 
@@ -168,8 +172,12 @@ internal fun ConversationNeedDock(
             } catch (_: StepUpCancelledException) {
                 feedback = cancelledText
             } catch (err: StepUpScreenLockRequiredException) {
-                feedback = err.message
+                feedback = err.problem.text(context)
                 showEnrollScreenLockCta = true
+            } catch (err: InboxRefusedException) {
+                feedback = err.reason.text(context)
+            } catch (err: StepUpAuthenticationException) {
+                feedback = err.problem.text(context)
             } catch (err: ApiEnvelopeException) {
                 if (err.envelope.isAccessRemoved) {
                     onAccessRemoved?.invoke()
@@ -181,7 +189,8 @@ internal fun ConversationNeedDock(
                     )
                 }
             } catch (err: Throwable) {
-                feedback = err.message ?: failedText
+                Log.w(TAG_NEED_DOCK, "need dock decision failed", err)
+                feedback = failedText
             } finally {
                 busyItemId = null
             }
@@ -662,3 +671,5 @@ private fun formatDockDeadline(context: Context, raw: String?): String {
     if (raw.isNullOrBlank()) return ""
     return runCatching { LocalFormats.moment(context, OffsetDateTime.parse(raw).toInstant()) }.getOrDefault(raw)
 }
+
+private const val TAG_NEED_DOCK = "NeedDockView"

@@ -88,6 +88,35 @@ private data class StagedPromptBundle(
 
 internal const val LEGACY_CONVERSATION_PREFIX = "local_conv_"
 
+/**
+ * Why a conversation, board or deliverable step failed, as a kind (`INV-2764`): the words a person
+ * reads the app supplies from its resources.
+ */
+enum class ConversationBoardProblem {
+    /** A message was sent with neither text nor attachments. */
+    MESSAGE_EMPTY,
+
+    /** Offline: the stop command was not sent, so the turn goes on as it was. */
+    STOP_NOT_SENT_OFFLINE,
+
+    /** Offline: a deliverable's preview needs a short-lived signed link, and none can be asked for. */
+    PREVIEW_LINK_OFFLINE,
+
+    /** The deliverable is no longer on the server. */
+    DELIVERABLE_MISSING,
+
+    /** Offline: the deliverable's bytes were not downloaded. */
+    DELIVERABLE_DOWNLOAD_OFFLINE,
+
+    /** The deliverable's signed link has expired; a fresh one is needed. */
+    DELIVERABLE_LINK_EXPIRED,
+}
+
+/** Carries [reason] and nothing else a person reads; `message` stays short English for logs and tests. */
+class ConversationBoardException(
+    val reason: ConversationBoardProblem,
+) : IllegalStateException("conversation-board: ${reason.name}")
+
 /** What a frame of a conversation's live stream left the app to do once it is handled. */
 enum class ConversationStreamEffect {
     NONE,
@@ -769,8 +798,8 @@ class ConversationAndBoardCoordinator(
         explicitClientMessageId: String? = null,
     ): CommittedMessage {
         val trimmedText = text.trim()
-        require(trimmedText.isNotEmpty() || attachments.isNotEmpty()) {
-            "消息正文与附件不能同时为空"
+        if (trimmedText.isEmpty() && attachments.isEmpty()) {
+            throw ConversationBoardException(ConversationBoardProblem.MESSAGE_EMPTY)
         }
 
         val offline = store.openOfflineStore(connectionId)
@@ -850,7 +879,7 @@ class ConversationAndBoardCoordinator(
     /** Stops the active agent turn in [conversationId] (`POST /api/v1/conversations/{id}/stop`). */
     suspend fun stopConversationTurn(conversationId: String) {
         val transport = transportProvider()
-            ?: throw IllegalStateException("当前处于离线状态，无法立即发送停止指令。")
+            ?: throw ConversationBoardException(ConversationBoardProblem.STOP_NOT_SENT_OFFLINE)
         val res = transport.send(
             TransportRequest(
                 method = "POST",
@@ -1119,9 +1148,9 @@ class ConversationAndBoardCoordinator(
             }
         }
         val transport = transportProvider()
-            ?: throw IllegalStateException("当前离线：交付物预览使用短时签名链接，请恢复连接后获取最新链接。")
+            ?: throw ConversationBoardException(ConversationBoardProblem.PREVIEW_LINK_OFFLINE)
         val wire = fetch(transport, "/api/v1/deliverables/${urlEncodePath(deliverableId)}", Deliverable.serializer())
-            ?: throw IllegalStateException("交付物不存在或已不可用。")
+            ?: throw ConversationBoardException(ConversationBoardProblem.DELIVERABLE_MISSING)
         var ticket = wire.toDomain()
         if (ticket.url.startsWith("/")) {
             serverOriginProvider()?.trimEnd('/')?.let { origin -> ticket = ticket.copy(url = origin + ticket.url) }
@@ -1133,10 +1162,10 @@ class ConversationAndBoardCoordinator(
     /** `GET /api/v1/deliverables/{id}/content`: the deliverable's bytes, through this installation's own transport. */
     suspend fun downloadDeliverable(ticket: DeliverablePreviewTicket): ByteArray {
         val transport = transportProvider()
-            ?: throw IllegalStateException("当前离线：请恢复连接后下载交付物。")
+            ?: throw ConversationBoardException(ConversationBoardProblem.DELIVERABLE_DOWNLOAD_OFFLINE)
         val path = serverOriginProvider()?.trimEnd('/')?.let { origin -> ticket.url.removePrefix(origin) } ?: ticket.url
         val res = transport.send(TransportRequest(method = "GET", path = path, headers = mapOf("Accept" to "*/*")))
-        if (res.statusCode == 410) throw IllegalStateException("交付物链接已过期，请重新获取。")
+        if (res.statusCode == 410) throw ConversationBoardException(ConversationBoardProblem.DELIVERABLE_LINK_EXPIRED)
         throwIfError(res.statusCode, res.body)
         return res.body
     }

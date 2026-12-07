@@ -1,0 +1,15 @@
+<resources>
+    <!-- The starter templates built into core (core keeps the id; these are its words). -->
+    <string name="starter_template_daily_brief_title">Daily brief</string>
+    <string name="starter_template_daily_brief_summary">Round up recent progress, blockers and what to do next</string>
+    <string name="starter_template_daily_brief_prompt">Help me round up the tasks in progress — where each stands, what is blocking it — and give me today\'s top 3 priorities:</string>
+    <string name="starter_template_daily_brief_category">Productivity</string>
+    <string name="starter_template_code_diagnose_title">Diagnose a failure</string>
+    <string name="starter_template_code_diagnose_summary">Find the root cause and give the smallest fix, with commands to verify it</string>
+    <string name="starter_template_code_diagnose_prompt">Help me diagnose the problem below — find the root cause, propose a fix, and give the steps to verify it:\n\nSymptoms:</string>
+    <string name="starter_template_code_diagnose_category">Engineering</string>
+    <string name="starter_template_doc_digest_title">Digest a long document</string>
+    <string name="starter_template_doc_digest_summary">Condense meeting notes, documents or outside material into structured takeaways</string>
+    <string name="starter_template_doc_digest_prompt">Read the material below and pull out the key takeaways, the points still disputed, and the decisions you need from me:\n\n</string>
+    <string name="starter_template_doc_digest_category">Summary</string>
+</resources>

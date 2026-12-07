@@ -1,3 +1,4 @@
+import org.gradle.api.tasks.PathSensitivity
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
@@ -111,4 +112,12 @@ dependencies {
 
 tasks.withType<Test>().configureEach {
     useJUnitPlatform()
+    // The gates (`app/src/test/…/i18n`) read the sources, the resources and their own list off the repository
+    // (`RepoRoot`), not off the classpath. They are inputs of the tests as well: when only those files changed,
+    // Gradle would otherwise call the task up to date, and a removed translation or a retired word would not fail.
+    inputs.files(
+        rootProject.fileTree("app/src/main"),
+        rootProject.fileTree("core/src/main"),
+        rootProject.fileTree("app/src/test/resources"),
+    ).withPathSensitivity(PathSensitivity.RELATIVE)
 }

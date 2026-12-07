@@ -24,6 +24,7 @@ import com.lumenopen.lumenbox.security.StepUpChallenge
 import com.lumenopen.lumenbox.security.StepUpExplicitChallengeMismatchException
 import com.lumenopen.lumenbox.security.StepUpPlatformGate
 import com.lumenopen.lumenbox.security.StepUpPolicyCoordinator
+import com.lumenopen.lumenbox.security.StepUpProblem
 import com.lumenopen.lumenbox.security.StepUpSecurityPolicy
 import com.lumenopen.lumenbox.security.StepUpScreenLockRequiredException
 import com.lumenopen.lumenbox.security.StepUpSigner
@@ -240,7 +241,10 @@ class AndroidKeystoreStepUpSigner(
 
     private fun loadPrivateKey(targetAlias: String): PrivateKey =
         keyStore.getKey(targetAlias, null) as? PrivateKey
-            ?: throw StepUpAuthenticationException("Step-up key entry '$targetAlias' missing from AndroidKeyStore")
+            ?: throw StepUpAuthenticationException(
+                StepUpProblem.KEY_ENTRY_MISSING,
+                detail = "Step-up key entry '$targetAlias' missing from AndroidKeyStore",
+            )
 
     companion object {
         const val DEFAULT_KEY_ID = "com.lumenopen.lumenbox.stepup.p256"
@@ -374,7 +378,7 @@ class StepUpBiometricGateway(private val signer: AndroidKeystoreStepUpSigner) {
                     val failure = if (errorCode in CANCEL_ERROR_CODES) {
                         StepUpCancelledException(errString.toString())
                     } else {
-                        StepUpAuthenticationException(errString.toString())
+                        StepUpAuthenticationException(StepUpProblem.AUTHENTICATION_FAILED, detail = errString.toString())
                     }
                     continuation.resumeWith(Result.failure(failure))
                 }
@@ -435,7 +439,7 @@ class StepUpBiometricGateway(private val signer: AndroidKeystoreStepUpSigner) {
                     val failure = if (errorCode in CANCEL_ERROR_CODES) {
                         StepUpCancelledException(errString.toString())
                     } else {
-                        StepUpAuthenticationException(errString.toString())
+                        StepUpAuthenticationException(StepUpProblem.AUTHENTICATION_FAILED, detail = errString.toString())
                     }
                     continuation.resumeWith(Result.failure(failure))
                 }

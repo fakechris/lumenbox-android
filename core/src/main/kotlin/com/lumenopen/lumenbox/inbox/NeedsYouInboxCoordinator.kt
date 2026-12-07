@@ -12,6 +12,7 @@ import com.lumenopen.lumenbox.generated.models.InboxPage
 import com.lumenopen.lumenbox.generated.models.WorkDecision
 import com.lumenopen.lumenbox.security.StepUpAuthenticationException
 import com.lumenopen.lumenbox.security.StepUpChallenge
+import com.lumenopen.lumenbox.security.StepUpProblem
 import com.lumenopen.lumenbox.storage.InstallationStore
 import com.lumenopen.lumenbox.storage.OutboundActionDraft
 import com.lumenopen.lumenbox.transport.ApiTransport
@@ -50,6 +51,45 @@ enum class WorkResolutionKind(val wireName: String) {
     /** Stop it and drop it. */
     STOP("stop"),
 }
+
+/**
+ * Why the phone refuses to answer an inbox item here (`INV-2764`): one case per sentence the app
+ * turns into words from resources. `InboxRefusedException.message` stays a short English log line.
+ */
+enum class InboxRefusal {
+    /** The item does not offer `allow`, so allowing is not asked for here. */
+    ALLOW_NOT_OFFERED,
+
+    /** The item does not offer `deny`, so refusing is not asked for here. */
+    DENY_NOT_OFFERED,
+
+    /** The item may be allowed `once` only, so a session grant is not offered. */
+    ONLY_ONCE,
+
+    /** The item does not offer `answer`, so answering is not asked for here. */
+    ANSWER_NOT_OFFERED,
+
+    /** The draft does not offer `approve`, so confirming it is not asked for here. */
+    APPROVE_NOT_OFFERED,
+
+    /** The draft does not offer `reject`, so refusing it is not asked for here. */
+    REJECT_NOT_OFFERED,
+
+    /** The draft does not offer `edit`, so rewriting it is not asked for here. */
+    EDIT_NOT_OFFERED,
+
+    /** The secret is not saved here: only an admin can save it, on the page. */
+    SECRET_NOT_OFFERED_HERE,
+
+    /** The secret's characters are empty, so there is nothing to save. */
+    SECRET_EMPTY,
+
+    /** Offline: a secret is never written to local cache, so it cannot be saved now. */
+    SECRET_OFFLINE,
+}
+
+/** A decision the phone refuses to make here; `message` names the reason, for logs and tests. */
+class InboxRefusedException(val reason: InboxRefusal) : RuntimeException("inbox: ${reason.name}")
 
 fun interface StepUpChallengeAuthenticator {
     /**
@@ -93,7 +133,9 @@ class NeedsYouInboxCoordinator(
         private const val INBOX_PAGE = 100
         private const val MAX_INBOX_PAGES = 5
         private const val DEFAULT_PUT_OFF_SECONDS = 24L * 3600
-        private const val DEFAULT_REJECTION_REASON = "在手机上拒绝"
+
+        /** Neutral English sent as a denial's `reason` when the caller gives none; the app may pass a localized one. */
+        private const val DEFAULT_REJECTION_REASON = "Refused on the phone"
     }
 
     fun readCachedItems(): List<InboxDecisionItem> {
@@ -155,8 +197,8 @@ class NeedsYouInboxCoordinator(
     ): Boolean {
         val request = when (decision) {
             is ToolApprovalDecision.Allow -> {
-                require(item.may("allow")) { "该审批不接受「允许」：可在页面上处理。" }
-                require(decision.scope.wireName in item.scopes) { "该审批只能允许这一次。" }
+                if (!item.may("allow")) throw InboxRefusedException(InboxRefusal.ALLOW_NOT_OFFERED)
+                if (decision.scope.wireName !in item.scopes) throw InboxRefusedException(InboxRefusal.ONLY_ONCE)
                 ApprovalDecision(
                     decision = "allow",
                     scope = decision.scope.wireName,
@@ -168,7 +210,7 @@ class NeedsYouInboxCoordinator(
                 )
             }
             is ToolApprovalDecision.Deny -> {
-                require(item.may("deny")) { "该审批不接受「拒绝」：可在页面上处理。" }
+                if (!item.may("deny")) throw InboxRefusedException(InboxRefusal.DENY_NOT_OFFERED)
                 ApprovalDecision(decision = "deny", reason = decision.reason)
             }
         }
@@ -187,7 +229,7 @@ class NeedsYouInboxCoordinator(
     ) {
         val trimmed = answerText.trim()
         require(trimmed.isNotEmpty()) { "Answer must not be blank" }
-        require(item.may("answer")) { "该条目不在这里回答：可在页面上处理。" }
+        if (!item.may("answer")) throw InboxRefusedException(InboxRefusal.ANSWER_NOT_OFFERED)
         submitDurableAction(
             itemIdToRemove = item.id,
             kind = "question_answer",
@@ -206,7 +248,7 @@ class NeedsYouInboxCoordinator(
         rejectionReason: String? = null,
     ): Boolean {
         val request = if (approveSend) {
-            require(item.may("approve")) { "该草稿不在这里批准：可在页面上处理。" }
+            if (!item.may("approve")) throw InboxRefusedException(InboxRefusal.APPROVE_NOT_OFFERED)
             InboxAnswer(
                 action = "approve",
                 stepUp = if (item.stepUpRequired) {
@@ -216,7 +258,7 @@ class NeedsYouInboxCoordinator(
                 },
             )
         } else {
-            require(item.may("reject")) { "该草稿不在这里拒绝：可在页面上处理。" }
+            if (!item.may("reject")) throw InboxRefusedException(InboxRefusal.REJECT_NOT_OFFERED)
             val reason = rejectionReason?.trim().orEmpty()
             InboxAnswer(action = "reject", reason = reason)
         }
@@ -235,7 +277,7 @@ class NeedsYouInboxCoordinator(
     ) {
         val words = newBody.trim()
         require(words.isNotEmpty()) { "An edit has words" }
-        require(item.may("edit")) { "该草稿不在这里改写：可在页面上处理。" }
+        if (!item.may("edit")) throw InboxRefusedException(InboxRefusal.EDIT_NOT_OFFERED)
         val request = InboxAnswer(
             action = "edit",
             body = words,
@@ -285,12 +327,12 @@ class NeedsYouInboxCoordinator(
         item: InboxDecisionItem.SecretPrompt,
         secretChars: CharArray,
     ) {
-        require(secretChars.isNotEmpty()) { "密钥内容不能为空" }
-        require(item.may("save")) { "该密钥不在这里保存：只有管理员能保存，可在页面上处理。" }
+        if (secretChars.isEmpty()) throw InboxRefusedException(InboxRefusal.SECRET_EMPTY)
+        if (!item.may("save")) throw InboxRefusedException(InboxRefusal.SECRET_NOT_OFFERED_HERE)
         val transport = transportProvider()
             ?: run {
                 secretChars.fill('\u0000')
-                throw IllegalStateException("当前离线：为确保密钥永不落盘缓存，请恢复在线后直接提交至服务器保险库。")
+                throw InboxRefusedException(InboxRefusal.SECRET_OFFLINE)
         }
 
         var utf8SecretBytes: ByteArray? = null
@@ -364,16 +406,16 @@ class NeedsYouInboxCoordinator(
         detail: String,
     ): com.lumenopen.lumenbox.generated.models.StepUpProof {
         val authenticator = stepUpAuthenticator
-            ?: throw StepUpAuthenticationException("该高危操作需要硬件生物识别签名（BiometricPrompt / 锁屏凭据），当前设备未就绪。")
+            ?: throw StepUpAuthenticationException(StepUpProblem.AUTHENTICATOR_UNAVAILABLE)
         val deviceId = deviceIdProvider()
             ?: runCatching { store.openOfflineStore(connectionId).getText(ORG_META_TABLE, DEVICE_ID_ROW) }.getOrNull()
-            ?: throw StepUpAuthenticationException("没有本设备的凭据 id，无法签名：请重新登录后再试。")
+            ?: throw StepUpAuthenticationException(StepUpProblem.DEVICE_CREDENTIAL_ID_MISSING)
         val proof = authenticator.authenticateAndSign(
             StepUpChallenge(deviceId = deviceId, itemId = itemId, decision = decision, detail = detail),
             item,
         )
         if (proof.keyId.isBlank() || proof.signatureBase64Url.isBlank()) {
-            throw StepUpAuthenticationException("步进签名为空，已拒绝发送。")
+            throw StepUpAuthenticationException(StepUpProblem.EMPTY_PROOF)
         }
         return proof.toWire()
     }

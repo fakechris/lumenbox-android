@@ -1,0 +1,22 @@
+<resources>
+    <!-- Why the phone refuses to answer an inbox item here (one per reason in core). -->
+    <string name="inbox_problem_allow_not_offered">This cannot be done here: this confirmation does not offer Allow. Nothing was changed.</string>
+    <string name="inbox_problem_deny_not_offered">This cannot be done here: this confirmation does not offer Refuse. Nothing was changed.</string>
+    <string name="inbox_problem_only_once">This cannot be done here: this confirmation can only be allowed once. Nothing was changed.</string>
+    <string name="inbox_problem_answer_not_offered">This cannot be done here: this item cannot be answered here. Nothing was changed.</string>
+    <string name="inbox_problem_approve_not_offered">This cannot be done here: this draft cannot be confirmed for sending here. Nothing was changed.</string>
+    <string name="inbox_problem_reject_not_offered">This cannot be done here: this draft cannot be refused here. Nothing was changed.</string>
+    <string name="inbox_problem_edit_not_offered">This cannot be done here: this draft cannot be edited here. Nothing was changed.</string>
+    <string name="inbox_problem_secret_empty">The secret cannot be empty.</string>
+    <string name="inbox_problem_secret_offline">This cannot be done here: you are offline. A secret is never kept on this phone: it goes straight to the server\'s vault, so reconnect and save it again. Nothing was changed.</string>
+    <string name="inbox_problem_sync_failed">Could not sync what waits on you. Try again.</string>
+
+    <!-- Why a high-risk answer could not be confirmed: nothing was signed or sent. -->
+    <string name="inbox_problem_step_up_screen_lock_required">Your organisation\'s policy requires a screen lock on this phone (fingerprint, face, or passcode). Turn it on in the system\'s settings, then try again. Nothing was signed or sent.</string>
+    <string name="inbox_problem_step_up_code_mismatch">The two confirmation digits did not match, so this was not allowed. Nothing was signed or sent.</string>
+    <string name="inbox_problem_step_up_authenticator_unavailable">This sensitive action needs a hardware identity check (fingerprint, face, or screen lock), and this phone is not ready for it. Nothing was signed or sent.</string>
+    <string name="inbox_problem_step_up_device_id_missing">This phone has no credential to sign with. Sign in again and try. Nothing was signed or sent.</string>
+    <string name="inbox_problem_step_up_empty_proof">The identity check did not complete, so this was not allowed. Nothing was signed or sent.</string>
+    <string name="inbox_problem_step_up_key_missing">The identity key is missing on this phone. Nothing was signed or sent.</string>
+    <string name="inbox_problem_step_up_auth_failed">Identity verification did not go through. Nothing was signed or sent.</string>
+</resources>

@@ -201,7 +201,7 @@ class StepUpSignerTest {
 
         // 3. Biometric sensor fails/locks out mid-attempt -> seamlessly falls back to DEVICE_CREDENTIAL
         capability = DeviceAuthCapability.BIOMETRIC_STRONG
-        bioThrowable = StepUpAuthenticationException("Too many attempts, sensor locked out")
+        bioThrowable = StepUpAuthenticationException(StepUpProblem.AUTHENTICATION_FAILED, detail = "sensor locked out")
         val lockoutFallback = coordinator.authorizeAndSign("Approve", "Deploy", ch)
         assertEquals(2, bioCalls)
         assertEquals(2, credCalls)

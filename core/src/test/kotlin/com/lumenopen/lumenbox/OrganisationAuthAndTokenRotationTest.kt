@@ -1,5 +1,6 @@
 package com.lumenopen.lumenbox
 
+import com.lumenopen.lumenbox.auth.AuthProblem
 import com.lumenopen.lumenbox.auth.OAuthExchangeOutcome
 import com.lumenopen.lumenbox.auth.OAuthProviderKind
 import com.lumenopen.lumenbox.auth.OrganisationAuthException
@@ -44,11 +45,11 @@ class OrganisationAuthAndTokenRotationTest {
     @Test
     fun `organisation discovery distinguishes address connectivity certificate and server errors`() {
         val errors = listOf(
-            OrganisationAuthException("invalid_origin", "raw detail") to OrganisationDiscoveryError.Address,
+            OrganisationAuthException(AuthProblem.MALFORMED_SERVER_ADDRESS, argument = "raw detail") to OrganisationDiscoveryError.Address,
             java.net.UnknownHostException("raw detail") to OrganisationDiscoveryError.Network,
             java.net.ConnectException("raw detail") to OrganisationDiscoveryError.Network,
             javax.net.ssl.SSLHandshakeException("raw detail") to OrganisationDiscoveryError.Certificate,
-            OrganisationAuthException("not_organisation_server", "raw detail") to OrganisationDiscoveryError.Server,
+            OrganisationAuthException(AuthProblem.NOT_ORGANISATION_SERVER) to OrganisationDiscoveryError.Server,
         )
         errors.forEach { (error, expected) ->
             assertEquals(expected, organisationDiscoveryError(error))
@@ -77,7 +78,7 @@ class OrganisationAuthAndTokenRotationTest {
         val httpErr = assertThrows(OrganisationAuthException::class.java) {
             client.normalizeOrganisationOrigin("http://lumenbox.acme.example")
         }
-        assertEquals("https_required", httpErr.code)
+        assertEquals(AuthProblem.HTTPS_REQUIRED, httpErr.problem)
     }
 
     @Test
@@ -215,7 +216,7 @@ class OrganisationAuthAndTokenRotationTest {
                     coordinator.handleOAuthCallback("lumenbox://oauth/callback?state=stale&code=stale")
                 }
             }
-            assertEquals("no_pending_pkce", orphan.code)
+            assertEquals(AuthProblem.NO_PENDING_SIGN_IN, orphan.problem)
             assertEquals(OrganisationOnboardingState.LoginRequestExpired, coordinator.onboardingState.value)
 
             val providers = coordinator.discoverProviders("corp.lumenbox.example")
@@ -225,7 +226,7 @@ class OrganisationAuthAndTokenRotationTest {
             assertEquals(OpenEnum.Known(OAuthProviderKind.DINGTALK, "dingtalk"), providers[0].type)
             assertEquals("feishu", providers[1].id)
             assertEquals(OpenEnum.Known(OAuthProviderKind.FEISHU, "feishu"), providers[1].type)
-            assertEquals("钉钉企业自建登录", providers[0].label)
+            assertEquals("钉钉企业自建登录", providers[0].displayName)
 
             val ready = coordinator.onboardingState.value as OrganisationOnboardingState.ProvidersReady
 
@@ -236,7 +237,7 @@ class OrganisationAuthAndTokenRotationTest {
                     coordinator.handleOAuthCallback("lumenbox://oauth/callback?code=auth_code_1&state=forged_state")
                 }
             }
-            assertEquals("oauth_state_mismatch", tamperedErr.code)
+            assertEquals(AuthProblem.OAUTH_STATE_MISMATCH, tamperedErr.problem)
 
             // 2. Unactivated directory user receives asked_to_join state cleanly without creating a connection
             val authUrl1 = coordinator.beginCustomTabsSignIn(ready.discovery, "dingtalk")
@@ -246,7 +247,10 @@ class OrganisationAuthAndTokenRotationTest {
                 "lumenbox://oauth/callback?code=auth_code_pending&state=${URLEncoder.encode(state1, "UTF-8")}"
             )
             assertTrue(outcome1 is OAuthExchangeOutcome.AskedToJoin)
-            assertTrue(coordinator.onboardingState.value is OrganisationOnboardingState.AskedToJoin)
+            // The server's sentence is passed through as it came; the app has the words when it sends none.
+            assertEquals("已通知组织管理员审批你的账号", (outcome1 as OAuthExchangeOutcome.AskedToJoin).message)
+            val askedState = coordinator.onboardingState.value as OrganisationOnboardingState.AskedToJoin
+            assertEquals("已通知组织管理员审批你的账号", askedState.message)
             assertEquals(0, store.listConnections().size)
 
             // 3. Once activated, Feishu PKCE exchange registers hardware SPKI key, creates isolated connection, and holds 15m token in memory only
