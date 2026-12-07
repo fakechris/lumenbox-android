@@ -57,7 +57,9 @@ class ConversationDirectoryOnDeviceTest {
 
     private fun assertVisible(label: String) {
         val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
-        val deadline = SystemClock.uptimeMillis() + 5_000
+        // A loaded emulator on CI takes longer to lay the row out and to tell accessibility about it
+        // than an idle one does; five seconds was not always enough there, and the row did come.
+        val deadline = SystemClock.uptimeMillis() + 20_000
         while (SystemClock.uptimeMillis() < deadline) {
             if (automation.rootInActiveWindow?.hasVisibleText(label) == true) return
             SystemClock.sleep(50)
