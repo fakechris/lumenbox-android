@@ -11,6 +11,7 @@ import com.lumenopen.lumenbox.app.MainActivity
 import com.lumenopen.lumenbox.app.R
 import com.lumenopen.lumenbox.app.ui.AppearanceSectionCard
 import com.lumenopen.lumenbox.app.ui.LocalFormats
+import com.lumenopen.lumenbox.app.ui.appearanceLanguageHintRes
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -62,7 +63,8 @@ class LocalizedFormatsOnDeviceTest {
                 context.getString(R.string.appearance_title),
                 context.getString(R.string.appearance_language),
                 if (chinese) "简体中文" else "English",
-                context.getString(R.string.appearance_language_hint),
+                // The sentence depends on the system: this app's own setting, or the whole phone's.
+                context.getString(appearanceLanguageHintRes()),
             )
             var said = emptyList<String>()
             val deadline = SystemClock.uptimeMillis() + 5_000

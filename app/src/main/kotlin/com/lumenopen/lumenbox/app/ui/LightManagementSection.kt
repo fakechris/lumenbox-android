@@ -58,7 +58,9 @@ import com.lumenopen.lumenbox.app.words.displayCategory
 import com.lumenopen.lumenbox.app.words.displayPrompt
 import com.lumenopen.lumenbox.app.words.displaySummary
 import com.lumenopen.lumenbox.app.words.displayTitle
+import com.lumenopen.lumenbox.app.words.failureText
 import com.lumenopen.lumenbox.app.words.text
+import com.lumenopen.lumenbox.auth.OrganisationAuthException
 import com.lumenopen.lumenbox.contract.ApiEnvelopeException
 import com.lumenopen.lumenbox.conversation.ComposerLexicalTrigger
 import com.lumenopen.lumenbox.conversation.ComposerLexicalTriggerKind
@@ -604,6 +606,7 @@ fun RoutineLightManagementSection(
                 routines = coordinator.readCachedRoutines()
                 errorMessage = when (err) {
                     is LightManagementException -> err.reason.text(context, err.argument)
+                    is OrganisationAuthException -> err.failureText(context)
                     else -> err.message ?: context.getString(R.string.management_routine_update_failed)
                 }
             } finally {
@@ -641,7 +644,7 @@ fun RoutineLightManagementSection(
                                     if (err is ApiEnvelopeException && err.envelope.isAccessRemoved) {
                                         onAccessRemoved?.invoke()
                                     } else {
-                                        errorMessage = err.message
+                                        errorMessage = err.failureText(context)
                                     }
                                 }
                             }

@@ -6,4 +6,6 @@
     <string name="appearance_language">Language</string>
     <string name="appearance_language_self">English</string>
     <string name="appearance_language_hint">The language is chosen in the system\'s settings for this app.</string>
+    <!-- Before Android 13 the system has no language setting for one app: the row opens the phone's own language list. -->
+    <string name="appearance_language_hint_system">The language follows this phone\'s system language: the row opens the system\'s settings, and a change there moves the whole phone and every app on it.</string>
 </resources>

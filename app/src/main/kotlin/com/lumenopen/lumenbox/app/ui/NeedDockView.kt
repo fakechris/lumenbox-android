@@ -189,7 +189,7 @@ internal fun ConversationNeedDock(
                     )
                 }
             } catch (err: Throwable) {
-                Log.w(TAG_NEED_DOCK, "need dock decision failed", err)
+                Log.w(TAG_NEED_DOCK, "need dock decision failed: " + failureName(err))
                 feedback = failedText
             } finally {
                 busyItemId = null

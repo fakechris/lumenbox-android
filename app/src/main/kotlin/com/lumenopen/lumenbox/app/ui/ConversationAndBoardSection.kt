@@ -111,8 +111,10 @@ import androidx.core.content.ContextCompat
 import com.lumenopen.lumenbox.app.R
 import com.lumenopen.lumenbox.app.sync.OutboundSyncWorker
 import com.lumenopen.lumenbox.app.words.displayPrompt
+import com.lumenopen.lumenbox.app.words.failureText
 import com.lumenopen.lumenbox.app.words.label
 import com.lumenopen.lumenbox.app.words.text
+import com.lumenopen.lumenbox.auth.OrganisationAuthException
 import com.lumenopen.lumenbox.conversation.WaitKind
 import com.lumenopen.lumenbox.conversation.WorkFilter
 import com.lumenopen.lumenbox.conversation.WorkList
@@ -497,6 +499,7 @@ fun ConversationsSection(
                             onConsumeNewConversationRequest()
                             feedback = when (err) {
                                 is LightManagementException -> err.reason.text(context, err.argument)
+                                is OrganisationAuthException -> err.failureText(context)
                                 else -> err.message ?: createFailedMessage
                             }
                         } finally {
@@ -553,6 +556,7 @@ fun ConversationsSection(
                         } else {
                             feedback = when (err) {
                                 is ConversationBoardException -> err.reason.text(context)
+                                is OrganisationAuthException -> err.failureText(context)
                                 else -> err.message
                             }
                         }
@@ -573,7 +577,7 @@ fun ConversationsSection(
                             onAccessRemoved?.invoke()
                         } else {
                             OutboundSyncWorker.enqueueForConnection(context, connectionId)
-                            feedback = err.message
+                            feedback = err.failureText(context)
                         }
                     }
                 }
@@ -603,6 +607,7 @@ fun ConversationsSection(
                         messages = coordinator.readCachedMessages(selectedConversationId)
                         feedback = when (err) {
                             is ConversationBoardException -> err.reason.text(context)
+                            is OrganisationAuthException -> err.failureText(context)
                             else -> err.message
                         }
                     }
@@ -957,7 +962,7 @@ internal fun ImmersiveStreamingConversationScreen(
                     activePreview = ticket
                 }
             } catch (err: Throwable) {
-                previewError = err.message
+                previewError = err.failureText(context)
             } finally {
                 busyDeliverableId = null
             }
@@ -1741,7 +1746,7 @@ internal fun ImmersiveStreamingConversationScreen(
                             .setShareState(CustomTabsIntent.SHARE_STATE_OFF)
                             .build()
                             .launchUrl(context, Uri.parse(url))
-                    }.onFailure { err -> previewError = err.message }
+                    }.onFailure { err -> previewError = err.failureText(context) }
                 },
                 onDismiss = { activePreview = null },
             )
@@ -2602,6 +2607,7 @@ fun WorkBoardAndDeliverablesSection(
             } catch (err: Throwable) {
                 errorMessage = when (err) {
                     is ConversationBoardException -> err.reason.text(context)
+                    is OrganisationAuthException -> err.failureText(context)
                     else -> err.message ?: context.getString(R.string.board_signed_link_unavailable)
                 }
             } finally {
@@ -2713,7 +2719,7 @@ fun WorkBoardAndDeliverablesSection(
                                             if (err is ApiEnvelopeException && err.envelope.isAccessRemoved) {
                                                 onAccessRemoved?.invoke()
                                             } else {
-                                                errorMessage = err.message
+                                                errorMessage = err.failureText(context)
                                             }
                                         }
                                     }

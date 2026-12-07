@@ -62,7 +62,9 @@ import androidx.compose.ui.unit.dp
 import com.lumenopen.lumenbox.app.security.ExplicitChallengeUiDialog
 import com.lumenopen.lumenbox.app.R
 import com.lumenopen.lumenbox.app.security.StepUpBiometricGateway
+import com.lumenopen.lumenbox.app.words.failureText
 import com.lumenopen.lumenbox.auth.OAuthExchangeOutcome
+import com.lumenopen.lumenbox.auth.OrganisationAuthException
 import com.lumenopen.lumenbox.contract.ApiEnvelopeException
 import com.lumenopen.lumenbox.contract.InboxDecisionItem
 import com.lumenopen.lumenbox.conversation.ConversationAndBoardCoordinator
@@ -1308,7 +1310,7 @@ fun InstallationPane(
             }
             syncError = context.getString(R.string.shell_sync_failed, err.envelope.code, err.envelope.error)
         } catch (err: Throwable) {
-            syncError = err.message
+            syncError = err.failureText(context)
         }
     }
 

@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import androidx.annotation.StringRes
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -53,10 +54,18 @@ fun AppearanceSectionCard(modifier: Modifier = Modifier) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            Text(stringResource(R.string.appearance_language_hint), style = MaterialTheme.typography.bodySmall)
+            Text(stringResource(appearanceLanguageHintRes()), style = MaterialTheme.typography.bodySmall)
         }
     }
 }
+
+/**
+ * The sentence under the language row (`INV-2764`). Android 13 and later choose a language for this app alone;
+ * before that the row opens the phone's own language list, which moves every app, and the sentence says so.
+ */
+@StringRes
+internal fun appearanceLanguageHintRes(sdkInt: Int = Build.VERSION.SDK_INT): Int =
+    if (sdkInt >= Build.VERSION_CODES.TIRAMISU) R.string.appearance_language_hint else R.string.appearance_language_hint_system
 
 /** The system's page where the language is chosen; nothing happens if this phone has none to open. */
 private fun openLanguageSettings(context: Context) {

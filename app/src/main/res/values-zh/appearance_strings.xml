@@ -6,4 +6,6 @@
     <string name="appearance_language">语言</string>
     <string name="appearance_language_self">简体中文</string>
     <string name="appearance_language_hint">语言在系统设置里为这个 app 选择。</string>
+    <!-- Android 13 之前的系统没有单个 app 的语言设置：那一行打开的是整台手机的语言列表。 -->
+    <string name="appearance_language_hint_system">语言跟着这台手机的系统语言；那一行打开的是系统设置，改的是整台手机，别的 app 也会跟着变。</string>
 </resources>
