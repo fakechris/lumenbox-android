@@ -1,0 +1,29 @@
+<resources>
+    <!-- 「事 › 任务」：看板上方的任务列表（INV-2762）。 -->
+    <string name="task_list_title">任务列表（%1$d）</string>
+    <string name="task_list_empty">这个筛选下没有任务。</string>
+    <string name="task_filter_owes_me">欠我的</string>
+    <string name="task_filter_all">全部</string>
+    <string name="task_filter_all_agents">全部智能体</string>
+    <string name="task_row_due">截止 %1$s</string>
+    <string name="task_row_waits_on_me">在等你</string>
+
+    <!-- 任务详情（INV-2762）：拆解、历史，以及在这里做出的四个决定。 -->
+    <string name="work_detail_breakdown">任务拆解</string>
+    <string name="work_detail_history">历史</string>
+    <string name="work_detail_history_empty">还没有发生过什么。</string>
+    <string name="work_detail_history_by_system">安装本身</string>
+    <string name="work_detail_history_moved_to">状态改为 %1$s</string>
+    <string name="work_detail_history_handed_to">转给了 %1$s</string>
+    <string name="work_detail_decide_done">算完成</string>
+    <string name="work_detail_decide_keep_open">先别关</string>
+    <string name="work_detail_decide_put_off">稍后</string>
+    <string name="work_detail_decide_stop">停掉</string>
+    <string name="work_detail_stop_title">停掉这个任务？</string>
+    <string name="work_detail_stop_body">任务将停止并放弃。</string>
+    <string name="work_detail_put_off_title">什么时候再提醒？</string>
+    <string name="work_detail_put_off_in_an_hour">一小时后</string>
+    <string name="work_detail_put_off_tomorrow">明天</string>
+    <string name="work_detail_put_off_in_a_week">一周后</string>
+    <string name="work_detail_put_off_confirm">到时提醒我</string>
+</resources>

@@ -6,7 +6,7 @@
     <!-- 等这个人处理的收件箱。 -->
     <string name="inbox_title">需要你（%1$d）</string>
     <string name="inbox_sync">同步</string>
-    <string name="inbox_empty">没有需要你处理的事。</string>
+    <string name="inbox_empty">没有事等你。</string>
     <string name="inbox_deeplink_chip">从链接打开 · %1$s</string>
     <plurals name="inbox_offline_queue">
         <item quantity="other">%1$d 条确认还没送到，连上后自动重发</item>

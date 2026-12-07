@@ -1,0 +1,34 @@
+<resources>
+    <!-- 「事 › 需要你」的五个分组（INV-2762），按 Mac 的顺序。 -->
+    <string name="inbox_group_answer">等你回答</string>
+    <string name="inbox_group_approve">等你批准</string>
+    <string name="inbox_group_review">待验收</string>
+    <string name="inbox_group_stuck">卡住了</string>
+    <string name="inbox_group_other">其他需要处理的</string>
+
+    <!-- 一行的开头动词，按事项的种类（INV-2762）；手机不认识的种类没有动词。 -->
+    <string name="inbox_kind_approval">请确认</string>
+    <string name="inbox_kind_outbox">请确认发送</string>
+    <string name="inbox_kind_question">请回答</string>
+    <string name="inbox_kind_secret">请提供</string>
+    <string name="inbox_kind_close_proposal">请决定是否结束</string>
+    <string name="inbox_kind_review">请验收</string>
+    <string name="inbox_kind_nudged">催过两次了</string>
+    <string name="inbox_kind_reauthorize">请重新授权</string>
+    <string name="inbox_kind_flagged">请看一下</string>
+    <string name="inbox_kind_paused">已暂停，要继续吗</string>
+    <string name="inbox_kind_routine_paused">已暂停，要继续吗</string>
+    <string name="inbox_kind_exception">失败了</string>
+    <string name="inbox_kind_undeliverable">消息送不出去</string>
+    <string name="inbox_kind_unanswered">没人回答</string>
+    <string name="inbox_kind_verification">请核实</string>
+    <string name="inbox_kind_org_knowledge">请核实组织知识</string>
+
+    <!-- 分组列表的一行（INV-2762）：动词 · 标题。 -->
+    <string name="inbox_row_title">%1$s · %2$s</string>
+
+    <!-- 一行给出的按钮，完全照事项自己的 `actions`（INV-2762）。 -->
+    <string name="inbox_row_dismiss">知道了</string>
+    <string name="inbox_row_edit_draft">改后发送</string>
+    <string name="inbox_row_answer_submit">发送</string>
+</resources>

@@ -1,0 +1,34 @@
+<resources>
+    <!-- The five groups of 「事 › 需要你」 (INV-2762), in the Mac's order. -->
+    <string name="inbox_group_answer">Waiting for your answer</string>
+    <string name="inbox_group_approve">Waiting for your approval</string>
+    <string name="inbox_group_review">Ready for your review</string>
+    <string name="inbox_group_stuck">Stuck</string>
+    <string name="inbox_group_other">Other things to handle</string>
+
+    <!-- The verb a row starts with, by what the item is (INV-2762); a kind the phone does not know has none. -->
+    <string name="inbox_kind_approval">Confirm it</string>
+    <string name="inbox_kind_outbox">Confirm sending</string>
+    <string name="inbox_kind_question">Answer it</string>
+    <string name="inbox_kind_secret">Provide it</string>
+    <string name="inbox_kind_close_proposal">Decide whether to close it</string>
+    <string name="inbox_kind_review">Accept the result</string>
+    <string name="inbox_kind_nudged">Nudged twice</string>
+    <string name="inbox_kind_reauthorize">Authorise it again</string>
+    <string name="inbox_kind_flagged">Take a look</string>
+    <string name="inbox_kind_paused">Paused. Continue?</string>
+    <string name="inbox_kind_routine_paused">Paused. Continue?</string>
+    <string name="inbox_kind_exception">It failed</string>
+    <string name="inbox_kind_undeliverable">The message cannot go out</string>
+    <string name="inbox_kind_unanswered">No one answered</string>
+    <string name="inbox_kind_verification">Verify it</string>
+    <string name="inbox_kind_org_knowledge">Verify the organisation\'s knowledge</string>
+
+    <!-- A row of the grouped list (INV-2762): verb · title. -->
+    <string name="inbox_row_title">%1$s · %2$s</string>
+
+    <!-- Buttons a row offers, exactly as its item\'s `actions` name them (INV-2762). -->
+    <string name="inbox_row_dismiss">Got it</string>
+    <string name="inbox_row_edit_draft">Edit and send</string>
+    <string name="inbox_row_answer_submit">Send</string>
+</resources>
