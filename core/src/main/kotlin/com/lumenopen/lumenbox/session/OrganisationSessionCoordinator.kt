@@ -1,5 +1,6 @@
 package com.lumenopen.lumenbox.session
 
+import com.lumenopen.lumenbox.auth.AuthProblem
 import com.lumenopen.lumenbox.auth.OAuthExchangeOutcome
 import com.lumenopen.lumenbox.auth.OAuthProviderDescriptor
 import com.lumenopen.lumenbox.auth.OrganisationAuthException
@@ -46,10 +47,15 @@ import kotlinx.serialization.json.jsonPrimitive
 enum class OrganisationDiscoveryError { Address, Server, Providers, Certificate, Network, Other }
 
 internal fun organisationDiscoveryError(error: Throwable): OrganisationDiscoveryError = when (error) {
-    is OrganisationAuthException -> when (error.code) {
-        "invalid_origin", "https_required" -> OrganisationDiscoveryError.Address
-        "not_organisation_server" -> OrganisationDiscoveryError.Server
-        "no_oauth_providers" -> OrganisationDiscoveryError.Providers
+    is OrganisationAuthException -> when (error.problem) {
+        AuthProblem.EMPTY_SERVER_ADDRESS,
+        AuthProblem.MALFORMED_SERVER_ADDRESS,
+        AuthProblem.SERVER_ADDRESS_MISSING_SCHEME,
+        AuthProblem.SERVER_ADDRESS_MISSING_HOST,
+        AuthProblem.SERVER_ADDRESS_WITH_CREDENTIALS,
+        AuthProblem.HTTPS_REQUIRED -> OrganisationDiscoveryError.Address
+        AuthProblem.NOT_ORGANISATION_SERVER -> OrganisationDiscoveryError.Server
+        AuthProblem.NO_OAUTH_PROVIDERS -> OrganisationDiscoveryError.Providers
         else -> OrganisationDiscoveryError.Other
     }
     is SSLException -> OrganisationDiscoveryError.Certificate
@@ -79,11 +85,20 @@ sealed interface OrganisationOnboardingState {
     data class AskedToJoin(
         val organisationName: String,
         val serverOrigin: String,
-        val message: String,
+        val message: String?,
         val requestId: String?,
     ) : OrganisationOnboardingState
 
-    data class Failed(val errorMessage: String, val errorCode: String? = null) : OrganisationOnboardingState
+    /**
+     * A sign-in step that failed, as the reason core names it (`INV-2764`): null when the failure was
+     * not one of the sign-in problems (the app has its generic words for that), with the reason's own
+     * detail for the words that fill it.
+     */
+    data class Failed(
+        val problem: AuthProblem?,
+        val argument: String? = null,
+        val httpStatus: Int? = null,
+    ) : OrganisationOnboardingState
     data class DiscoveryFailed(val error: OrganisationDiscoveryError) : OrganisationOnboardingState
     data object LoginRequestExpired : OrganisationOnboardingState
 }
@@ -200,9 +215,8 @@ class OrganisationSessionCoordinator(
         } catch (err: CancellationException) {
             throw err
         } catch (err: Throwable) {
-            val msg = err.message ?: "无法发起企业单点登录"
-            val code = (err as? OrganisationAuthException)?.code ?: "oauth_start_failed"
-            _onboardingState.value = OrganisationOnboardingState.Failed(msg, code)
+            val failure = err as? OrganisationAuthException
+            _onboardingState.value = OrganisationOnboardingState.Failed(failure?.problem, failure?.argument, failure?.httpStatus)
             throw err
         }
     }
@@ -220,7 +234,7 @@ class OrganisationSessionCoordinator(
     ): OAuthExchangeOutcome {
         val pending = loadPendingPkce() ?: run {
             _onboardingState.value = OrganisationOnboardingState.LoginRequestExpired
-            throw OrganisationAuthException("no_pending_pkce", "登录请求已失效，请重新开始。")
+            throw OrganisationAuthException(AuthProblem.NO_PENDING_SIGN_IN)
         }
         _onboardingState.value = OrganisationOnboardingState.ExchangingCode(pending.organisationDisplayName)
 
@@ -248,12 +262,10 @@ class OrganisationSessionCoordinator(
             throw err
         } catch (err: Throwable) {
             clearPendingPkce()
-            _onboardingState.value = when ((err as? OrganisationAuthException)?.code) {
-                "pkce_expired", "oauth_state_mismatch" -> OrganisationOnboardingState.LoginRequestExpired
-                else -> OrganisationOnboardingState.Failed(
-                    errorMessage = err.message ?: "企业登录授权码兑换失败",
-                    errorCode = (err as? OrganisationAuthException)?.code ?: "oauth_exchange_failed",
-                )
+            val failure = err as? OrganisationAuthException
+            _onboardingState.value = when (failure?.problem) {
+                AuthProblem.PKCE_EXPIRED, AuthProblem.OAUTH_STATE_MISMATCH -> OrganisationOnboardingState.LoginRequestExpired
+                else -> OrganisationOnboardingState.Failed(failure?.problem, failure?.argument, failure?.httpStatus)
             }
             throw err
         }
