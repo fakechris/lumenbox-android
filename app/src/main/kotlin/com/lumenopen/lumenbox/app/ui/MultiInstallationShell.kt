@@ -132,7 +132,7 @@ enum class WorkspacePrimaryDestination(@StringRes val label: Int, val glyph: Str
 }
 
 /** The three segments of the matters tab (`INV-2760`); the order is the order they stand in. */
-private enum class MattersSegment(@StringRes val label: Int) {
+internal enum class MattersSegment(@StringRes val label: Int) {
     NEEDS_YOU(R.string.shell_segment_needs_you),
     BOARD_DELIVERABLES(R.string.shell_segment_board_deliverables),
     ROUTINES(R.string.shell_segment_automations),
@@ -1022,9 +1022,11 @@ fun InstallationPane(
     val context = LocalContext.current
     val connectionId = installationId
 
-    var activeDest by rememberSaveable(connectionId) { mutableStateOf(WorkspacePrimaryDestination.CONVERSATIONS) }
+    // Kept by name: a tab this version no longer has comes back as the first screen (SavedTabs.kt).
+    var activeDest by rememberSaveable(connectionId, stateSaver = destinationSaver) { mutableStateOf(WorkspacePrimaryDestination.CONVERSATIONS) }
     // The segment the matters tab lands on when nothing waits; a tap on the tab overrides it while something does.
-    var segment by rememberSaveable(connectionId) { mutableStateOf(MattersSegment.BOARD_DELIVERABLES) }
+    var segment by rememberSaveable(connectionId, stateSaver = mattersSegmentSaver) { mutableStateOf(MattersSegment.BOARD_DELIVERABLES) }
+    // The segment the matters tab lands on when nothing waits; a tap on the tab overrides it while something does.
     val destinationStateHolder = rememberSaveableStateHolder()
     val composerAttachmentDrafts = remember(connectionId) { ConversationComposerAttachmentDrafts(connectionId) }
     var highlightedInboxId by remember(connectionId) { mutableStateOf<String?>(null) }
