@@ -233,6 +233,9 @@ fun ConversationsSection(
     // INV-2760: the roster opens the same new-conversation flow with an agent already chosen.
     newConversationForAgentId: String? = null,
     onConsumeNewConversationRequest: () -> Unit = {},
+    // INV-2760: a row of the needs-you box opened the conversation; its dock's card is raised once.
+    dockCardUpRequestId: Int = 0,
+    onConsumeDockCardUpRequest: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -607,6 +610,8 @@ fun ConversationsSection(
             canWatchDesktop = agents.firstOrNull { it.id == summary?.agentId }?.hasDesktop == true,
             onOpenDesktop = onOpenDesktop,
             needItems = inboxItems,
+            dockCardUpRequestId = dockCardUpRequestId,
+            onConsumeDockCardUpRequest = onConsumeDockCardUpRequest,
             inboxCoordinator = inboxCoordinator,
             onInboxItemsChanged = onInboxItemsChanged,
             agentWork = agentWork,
@@ -844,6 +849,9 @@ internal fun ImmersiveStreamingConversationScreen(
     // INV-2761: what this conversation stands on — the items that wait in it, this agent's work,
     // its other conversations, and the two reads a card or a task opens.
     needItems: List<InboxDecisionItem> = emptyList(),
+    // INV-2760: raised once when a row of the needs-you box opened this conversation.
+    dockCardUpRequestId: Int = 0,
+    onConsumeDockCardUpRequest: () -> Unit = {},
     inboxCoordinator: NeedsYouInboxCoordinator? = null,
     onInboxItemsChanged: (List<InboxDecisionItem>) -> Unit = {},
     agentWork: List<WorkItemSummary> = emptyList(),
@@ -902,6 +910,14 @@ internal fun ImmersiveStreamingConversationScreen(
         NeedDock.entries(conversationId = conversationId, agentId = agentId, items = needItems)
     }
     val dockItem = dockEntries.firstOrNull()
+    // A row of the needs-you box opens this conversation with the card up (INV-2760), once:
+    // the request is put back to nothing as soon as it has been read.
+    LaunchedEffect(dockCardUpRequestId) {
+        if (dockCardUpRequestId > 0) {
+            if (dockItem != null) dockOpened = true
+            onConsumeDockCardUpRequest()
+        }
+    }
     // An answer belongs to the item it was typed for: another item starts with an empty one.
     LaunchedEffect(dockItem?.id) {
         if (dockAnswerItemId != dockItem?.id) {

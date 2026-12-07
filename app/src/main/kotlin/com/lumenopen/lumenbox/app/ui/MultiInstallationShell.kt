@@ -81,6 +81,7 @@ import com.lumenopen.lumenbox.push.DevicePushSyncCoordinator
 import com.lumenopen.lumenbox.push.LumenBoxDeepLinkRouter
 import com.lumenopen.lumenbox.push.OpenDeepLinkTarget
 import com.lumenopen.lumenbox.relay.TransportPathMode
+import com.lumenopen.lumenbox.roster.BoxRowOpen
 import com.lumenopen.lumenbox.roster.ConversationSelection
 import com.lumenopen.lumenbox.roster.ConversationSelectionRules
 import com.lumenopen.lumenbox.roster.ConversationReadMarkers
@@ -242,6 +243,8 @@ fun MultiInstallationShell(
     var globalBannerMessage by remember { mutableStateOf<String?>(null) }
     val deepLinkNotSignedInBanner = stringResource(R.string.shell_banner_deep_link_not_signed_in)
     var routedOpenTarget by remember { mutableStateOf<OpenDeepLinkTarget?>(null) }
+    // A row of the needs-you box the person tapped (INV-2760), carried to the pane of the installation it waits on.
+    var boxRowOpen by remember { mutableStateOf<BoxRowOpen?>(null) }
 
     // Track whether an immersive secondary conversation detail page is open so TopBar & BottomBar step aside cleanly
     var isImmersiveConversationOpen by remember { mutableStateOf(false) }
@@ -702,20 +705,16 @@ fun MultiInstallationShell(
                                 routedOpenTarget = routedOpenTarget,
                                 onConsumeRoutedOpenTarget = { routedOpenTarget = null },
                                 onImmersiveConversationChanged = { isImmersiveConversationOpen = it },
-                                // A box row that names another installation switches there first; the
-                                // routed open then lands on that installation's 需要你 with its card lit.
+                                // A box row that names another installation switches there first; the open
+                                // is then carried to that installation's pane (BoxRowOpen).
                                 onOpenNeedsYouEntry = { entry ->
                                     if (entry.installationId != selectedProjection.installationId) {
                                         store.selectActiveInstallation(entry.installationId)
                                     }
-                                    routedOpenTarget = OpenDeepLinkTarget(
-                                        // Not a parsed link: the box row's own open, through the same routing.
-                                        rawUri = "",
-                                        installationId = entry.installationId,
-                                        inboxId = entry.item.id,
-                                        conversationId = entry.item.conversationId,
-                                    )
+                                    boxRowOpen = BoxRowOpen.of(entry)
                                 },
+                                boxRowOpen = boxRowOpen,
+                                onConsumeBoxRowOpen = { boxRowOpen = null },
                             )
                         }
                     }
@@ -1016,6 +1015,9 @@ fun InstallationPane(
     onConsumeRoutedOpenTarget: () -> Unit,
     onImmersiveConversationChanged: (Boolean) -> Unit,
     onOpenNeedsYouEntry: (NeedsYouEntry) -> Unit,
+    // A row of the needs-you box opened at the shell, for the installation whose pane this is (INV-2760).
+    boxRowOpen: BoxRowOpen? = null,
+    onConsumeBoxRowOpen: () -> Unit = {},
 ) {
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
@@ -1026,7 +1028,6 @@ fun InstallationPane(
     var activeDest by rememberSaveable(connectionId, stateSaver = destinationSaver) { mutableStateOf(WorkspacePrimaryDestination.CONVERSATIONS) }
     // The segment the matters tab lands on when nothing waits; a tap on the tab overrides it while something does.
     var segment by rememberSaveable(connectionId, stateSaver = mattersSegmentSaver) { mutableStateOf(MattersSegment.BOARD_DELIVERABLES) }
-    // The segment the matters tab lands on when nothing waits; a tap on the tab overrides it while something does.
     val destinationStateHolder = rememberSaveableStateHolder()
     val composerAttachmentDrafts = remember(connectionId) { ConversationComposerAttachmentDrafts(connectionId) }
     var highlightedInboxId by remember(connectionId) { mutableStateOf<String?>(null) }
@@ -1150,6 +1151,39 @@ fun InstallationPane(
                 activeDest = WorkspacePrimaryDestination.MATTERS
             }
         }
+    }
+
+    // Bumped to ask the open conversation to raise its dock's card, and put back to nothing once it
+    // did, so that a conversation opened later does not raise its own.
+    var dockCardUpRequest by remember(connectionId) { mutableIntStateOf(0) }
+
+    /**
+     * A row of the needs-you box (INV-2760): a thing that waits in a conversation opens that
+     * conversation with its card up on the dock; one that belongs to no conversation opens on
+     * 事 › 需要你 with its card lit.
+     */
+    fun applyBoxRowOpen(open: BoxRowOpen) {
+        desktopViewerOpen = false
+        highlightedInboxId = open.inboxId
+        when (open) {
+            is BoxRowOpen.InConversation -> {
+                openConversation(open.conversationId, ConversationSelection.Origin.INBOX)
+                activeDest = WorkspacePrimaryDestination.CONVERSATIONS
+                dockCardUpRequest++
+            }
+            is BoxRowOpen.OnNeedsYou -> {
+                selectedConversationId = null
+                segment = MattersSegment.NEEDS_YOU
+                activeDest = WorkspacePrimaryDestination.MATTERS
+            }
+        }
+    }
+
+    LaunchedEffect(boxRowOpen, connectionId) {
+        val open = boxRowOpen ?: return@LaunchedEffect
+        if (open.installationId != connectionId) return@LaunchedEffect
+        applyBoxRowOpen(open)
+        onConsumeBoxRowOpen()
     }
 
     LaunchedEffect(activeDest, selectedConversationId, desktopViewerOpen) {
@@ -1560,6 +1594,8 @@ fun InstallationPane(
                                     // INV-2760: the roster opens the same new-conversation flow, an agent chosen.
                                     newConversationForAgentId = newConversationForAgentId,
                                     onConsumeNewConversationRequest = { newConversationForAgentId = null },
+                                    dockCardUpRequestId = dockCardUpRequest,
+                                    onConsumeDockCardUpRequest = { dockCardUpRequest = 0 },
                                     modifier = Modifier.fillMaxSize(),
                                 )
                             }
@@ -1575,7 +1611,14 @@ fun InstallationPane(
                                 selectedTeam = rosterTeamFilter,
                                 onSelectTeam = { rosterTeamFilter = it },
                                 onOpenAgent = { row -> openAgentFromRoster(row) },
-                                onOpenNeedsYouEntry = onOpenNeedsYouEntry,
+                                // A row of this installation's opens here; another installation's goes by the shell.
+                                onOpenNeedsYouEntry = { entry ->
+                                    if (entry.installationId == connectionId) {
+                                        applyBoxRowOpen(BoxRowOpen.of(entry))
+                                    } else {
+                                        onOpenNeedsYouEntry(entry)
+                                    }
+                                },
                                 onOpenAllNeedsYou = {
                                     segment = MattersSegment.NEEDS_YOU
                                     activeDest = WorkspacePrimaryDestination.MATTERS

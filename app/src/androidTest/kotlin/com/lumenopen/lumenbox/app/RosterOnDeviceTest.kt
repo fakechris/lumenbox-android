@@ -9,6 +9,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.lumenopen.lumenbox.app.ui.InstallationContext
 import com.lumenopen.lumenbox.app.ui.InstallationPane
@@ -57,7 +58,7 @@ class RosterOnDeviceTest {
     val composeRule = createAndroidComposeRule<MainActivity>()
 
     @Test
-    fun theRosterShowsTheTabsOneRowPerAgentAndTheBoxOverEveryInstallation() {
+    fun theRosterShowsTheTabsOneRowPerAgentTheBoxAndARowOfItOpensItsConversation() {
         val tmpDir = Files.createTempDirectory("lumenbox-roster").toFile()
         val store = InstallationStore(InMemoryKeyStoreVault(), File(tmpDir, "store"))
         store.addConnection(
@@ -365,5 +366,15 @@ class RosterOnDeviceTest {
         composeRule.onNodeWithTag("roster-box-more", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("Deploy on Friday?", substring = true).assertDoesNotExist()
         composeRule.onNodeWithText("Other server question", substring = true).assertDoesNotExist()
+
+        // A row of the box opens the conversation its thing waits in, with the card up on the
+        // dock (BoxRowOpen): the first row is the approval, which waits in Ora's chat.
+        composeRule.onNodeWithTag("roster-box-row-0", useUnmergedTree = true).performClick()
+        composeRule.waitUntil(timeoutMillis = 10_000) {
+            composeRule.onAllNodesWithTag("need-dock-collapse", useUnmergedTree = true)
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("need-dock", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Run shell command", useUnmergedTree = true).assertIsDisplayed()
     }
 }
