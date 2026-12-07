@@ -28,6 +28,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedButton
@@ -308,6 +309,36 @@ fun MultiInstallationShell(
 
     val selectedProjection = projections.firstOrNull { it.installationId == activeId }
         ?: projections.firstOrNull()
+
+    // The box adds every installation's share up from its own read (INV-2760): while the app is
+    // open, each installation's inbox is fetched whenever the one shown is — not only the one
+    // shown. Best effort: an installation this phone cannot reach keeps what its cache has and
+    // is named under the box instead of counted.
+    var othersInboxRevision by remember { mutableIntStateOf(0) }
+    LaunchedEffect(
+        projections.map { it.installationId to it.presence::class },
+        activeId,
+        othersInboxRevision,
+    ) {
+        for (projection in projections) {
+            val id = projection.installationId
+            val reachable = projection.presence is InstallationPresence.OnlineDirect ||
+                projection.presence is InstallationPresence.OnlineRelay
+            if (id == activeId || !reachable) continue
+            runCatching {
+                NeedsYouInboxCoordinator(
+                    connectionId = id,
+                    store = store,
+                    transportProvider = {
+                        when (projection.kind) {
+                            InstallationConnection.Kind.PERSONAL_MAC -> personalCoordinator.activeApiTransport()
+                            InstallationConnection.Kind.ORGANISATION -> organisationCoordinator.transportForOrganisation(id)
+                        }
+                    },
+                ).refreshInbox()
+            }
+        }
+    }
 
     LaunchedEffect(selectedProjection?.installationId) {
         isImmersiveConversationOpen = false
@@ -715,6 +746,9 @@ fun MultiInstallationShell(
                                 },
                                 boxRowOpen = boxRowOpen,
                                 onConsumeBoxRowOpen = { boxRowOpen = null },
+                                othersInboxRevision = othersInboxRevision,
+                                // This pane has just read its inbox from the server: the others are read now too.
+                                onInboxRead = { othersInboxRevision += 1 },
                             )
                         }
                     }
@@ -830,7 +864,8 @@ fun TopLevelInstallationSwitcherBar(
             color = MaterialTheme.colorScheme.surfaceVariant,
             modifier = Modifier
                 .fillMaxWidth()
-                .menuAnchor(),
+                // The switcher opens a menu from here; it is not a text field, so the primary anchor is the one.
+                .menuAnchor(MenuAnchorType.PrimaryNotEditable),
         ) {
             Row(
                 modifier = Modifier
@@ -994,10 +1029,11 @@ private fun EmptyInstallationsPane(
  * differs between the kinds is read from [installation].
  *
  * Two discounts are known in what adds up over every installation ([NeedsYouTotals]): an
- * installation this phone cannot reach is not counted — the box names it instead — and an
- * installation that is not this pane's own is read from its cache, which refreshes when the pane
- * of it is open. What waits is recomputed whenever the app is open; while it is closed the badge
- * only follows the push-updated count of the one installation a notification names (`connId`).
+ * installation this phone cannot reach is not counted — the box names it instead. What waits is
+ * recomputed whenever the app is open — every reachable installation's inbox is read then, and
+ * an installation that is not this pane's own is taken from what that read left in its cache;
+ * while the app is closed the badge only follows the push-updated count of the one installation
+ * a notification names (`connId`).
  */
 @Composable
 fun InstallationPane(
@@ -1018,6 +1054,10 @@ fun InstallationPane(
     // A row of the needs-you box opened at the shell, for the installation whose pane this is (INV-2760).
     boxRowOpen: BoxRowOpen? = null,
     onConsumeBoxRowOpen: () -> Unit = {},
+    // Bumped whenever the other installations' inboxes have been read (INV-2760), so the box reads them anew.
+    othersInboxRevision: Int = 0,
+    /** Called after this pane read its inbox from the server; the shell then reads the other installations'. */
+    onInboxRead: () -> Unit = {},
 ) {
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
@@ -1229,6 +1269,7 @@ fun InstallationPane(
             conversationCoordinator.flushPendingConversationsQueue()
             conversationCoordinator.syncDurableChanges()
             inboxItems = inboxCoordinator.refreshInbox()
+            onInboxRead()
             devices = org.coordinator.listDevices(connectionId)
             runCatching { pushSyncCoordinator?.syncConnectionPush(connectionId) }
         } catch (err: ApiEnvelopeException) {
@@ -1285,6 +1326,7 @@ fun InstallationPane(
                     conversationCoordinator.flushPendingConversationsQueue()
                     conversationCoordinator.syncDurableChanges()
                     inboxItems = inboxCoordinator.refreshInbox()
+                    onInboxRead()
                     pushSyncCoordinator?.syncConnectionPush(connectionId)
                 }
                 runCatching {
@@ -1368,9 +1410,10 @@ fun InstallationPane(
      * read in turn, reachable taken from its presence. Two discounts are known on purpose — an
      * installation this phone cannot reach is not counted (the box names it instead), and work
      * and automations are not added up — and one more in how it is read: an installation that is
-     * not this pane's own is read from its cache, which refreshes when the pane of it is open.
+     * not this pane's own is read from its cache, which the shell refills whenever this pane has
+     * read its own inbox ([othersInboxRevision]).
      */
-    val needsYouTotals = remember(inboxItems, projections) {
+    val needsYouTotals = remember(inboxItems, projections, othersInboxRevision) {
         NeedsYouTotals.of(
             projections.map { projection ->
                 InstallationNeedsYou(
