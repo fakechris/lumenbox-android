@@ -1,5 +1,6 @@
 package com.lumenopen.lumenbox.session
 
+import com.lumenopen.lumenbox.auth.AuthProblem
 import com.lumenopen.lumenbox.auth.OrganisationAuthException
 import com.lumenopen.lumenbox.auth.OrganisationTokenManager
 import com.lumenopen.lumenbox.contract.ApiEnvelopeException
@@ -473,7 +474,7 @@ class PersonalMacSessionCoordinator(
                         if (err.envelope.isAccessRemoved || credential() == Credential.LOST) onPairingLost(generation)
                         throw err
                     } catch (err: OrganisationAuthException) {
-                        if (err.code == "missing_refresh_token") onPairingLost(generation)
+                        if (err.problem == AuthProblem.MISSING_REFRESH_TOKEN) onPairingLost(generation)
                         throw err
                     }
                 }
@@ -530,7 +531,7 @@ class PersonalMacSessionCoordinator(
                 if (err.envelope.isAccessRemoved || credential() == Credential.LOST) onPairingLost(generation)
                 throw err
             } catch (err: OrganisationAuthException) {
-                if (err.code == "missing_refresh_token") onPairingLost(generation)
+                if (err.problem == AuthProblem.MISSING_REFRESH_TOKEN) onPairingLost(generation)
                 throw err
             }
         }

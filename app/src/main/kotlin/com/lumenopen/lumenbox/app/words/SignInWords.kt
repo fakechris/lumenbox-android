@@ -61,7 +61,6 @@ internal fun AuthProblem.res(argument: String?, httpStatus: Int?): Pair<Int, Arr
     AuthProblem.REFRESH_RESPONSE_MISSING_ACCESS_TOKEN -> R.string.sign_in_refresh_response_missing_access_token to emptyArray()
     AuthProblem.REFRESH_RESPONSE_MISSING_REFRESH_TOKEN -> R.string.sign_in_refresh_response_missing_refresh_token to emptyArray()
     AuthProblem.NO_PENDING_SIGN_IN -> R.string.organisation_sign_in_login_expired to emptyArray()
-    AuthProblem.UNRECOGNIZED -> R.string.organisation_sign_in_failed to emptyArray()
 }
 
 /** The channel's name for a person: the server's word for it, or this app's word for the vendor. */

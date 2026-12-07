@@ -86,9 +86,6 @@ enum class AuthProblem {
     REFRESH_RESPONSE_MISSING_REFRESH_TOKEN,
     /** 登录请求已失效，请重新开始。 */
     NO_PENDING_SIGN_IN,
-
-    /** An area that has not moved to reasons yet named its problem by the old string code. */
-    UNRECOGNIZED,
 }
 
 /**
@@ -101,53 +98,7 @@ class OrganisationAuthException(
     val httpStatus: Int? = null,
     cause: Throwable? = null,
     message: String = "auth: ${problem.name}",
-) : RuntimeException(message, cause) {
-
-    /** The string code this class used to carry, for the callers that have not moved to reasons yet. */
-    @Deprecated("read [problem]")
-    val code: String
-        get() = when (problem) {
-            AuthProblem.EMPTY_SERVER_ADDRESS,
-            AuthProblem.MALFORMED_SERVER_ADDRESS,
-            AuthProblem.SERVER_ADDRESS_MISSING_SCHEME,
-            AuthProblem.SERVER_ADDRESS_MISSING_HOST,
-            AuthProblem.SERVER_ADDRESS_WITH_CREDENTIALS -> "invalid_origin"
-            AuthProblem.HTTPS_REQUIRED -> "https_required"
-            AuthProblem.NOT_ORGANISATION_SERVER -> "not_organisation_server"
-            AuthProblem.NO_OAUTH_PROVIDERS -> "no_oauth_providers"
-            AuthProblem.INVALID_AUTH_URL,
-            AuthProblem.AUTH_URL_NOT_HTTPS -> "invalid_auth_url"
-            AuthProblem.INVALID_OAUTH_CALLBACK,
-            AuthProblem.UNEXPECTED_OAUTH_CALLBACK_PATH -> "invalid_oauth_callback"
-            AuthProblem.PKCE_EXPIRED -> "pkce_expired"
-            AuthProblem.OAUTH_DENIED -> "oauth_denied"
-            AuthProblem.OAUTH_STATE_MISMATCH -> "oauth_state_mismatch"
-            AuthProblem.OAUTH_MISSING_CODE -> "oauth_missing_code"
-            AuthProblem.UNKNOWN_SIGN_IN_STATUS -> "unheard_of_sign_in_status"
-            AuthProblem.EXCHANGE_RESPONSE_MISSING_TOKENS -> "invalid_exchange_response"
-            AuthProblem.REQUEST_FAILED_HTTP -> "http_${httpStatus ?: 0}"
-            AuthProblem.CONNECTION_MISSING -> "connection_missing"
-            AuthProblem.MISSING_REFRESH_TOKEN -> "missing_refresh_token"
-            AuthProblem.REFRESH_DENIED_HTTP -> "refresh_unauthorized"
-            AuthProblem.REFRESH_FAILED_HTTP -> "refresh_failed"
-            AuthProblem.REFRESH_RESPONSE_MISSING_ACCESS_TOKEN,
-            AuthProblem.REFRESH_RESPONSE_MISSING_REFRESH_TOKEN -> "invalid_refresh_response"
-            AuthProblem.NO_PENDING_SIGN_IN -> "no_pending_pkce"
-            AuthProblem.UNRECOGNIZED -> argument ?: "unrecognized"
-        }
-
-    /**
-     * The old shape, while an area that has not moved to reasons yet still names its problems by code.
-     * Its message is kept as it was given: what that area hands on is still its own words.
-     */
-    @Deprecated("name the reason")
-    constructor(code: String, message: String, cause: Throwable? = null) : this(
-        problem = AuthProblem.UNRECOGNIZED,
-        argument = code,
-        cause = cause,
-        message = message,
-    )
-}
+) : RuntimeException(message, cause)
 
 enum class OAuthProviderKind(val wireName: String) {
     DINGTALK("dingtalk"),
