@@ -1,5 +1,6 @@
 package com.lumenopen.lumenbox.session
 
+import com.lumenopen.lumenbox.auth.AuthProblem
 import com.lumenopen.lumenbox.auth.OrganisationAuthException
 import com.lumenopen.lumenbox.auth.OrganisationTokenManager
 import com.lumenopen.lumenbox.contract.ApiEnvelopeException
@@ -69,6 +70,22 @@ private data class PersistedHostStatus(
     val reason: String = "suspend",
 )
 
+/**
+ * Why the personal Mac session ended, or this phone can no longer be signed in to it (`INV-2764`):
+ * the kind the app turns into words from resources. `MacSessionException.message` stays a short
+ * English log line, never a sentence for the person.
+ */
+enum class MacSessionProblem {
+    /** The encrypted session to the Mac dropped; reconnect. */
+    MAC_DISCONNECTED,
+
+    /** The Mac signed this phone in at pairing, but its credential is gone; pair again. */
+    PAIRING_CREDENTIAL_LOST,
+}
+
+/** The personal Mac session cannot be used; `message` names the problem, for logs and tests. */
+class MacSessionException(val problem: MacSessionProblem) : RuntimeException("mac_session: ${problem.name}")
+
 sealed interface PersonalMacSessionState {
     data object Unpaired : PersonalMacSessionState
     data class Pairing(val displayName: String) : PersonalMacSessionState
@@ -99,11 +116,16 @@ sealed interface PersonalMacSessionState {
         val reason: String,
     ) : PersonalMacSessionState
 
+    /**
+     * [problem] is the kind the app words (null when nothing more is known than the code);
+     * [errorCode] and [detail] keep the raw cause for logs and diagnostics.
+     */
     data class Disconnected(
         val installationId: String,
         val displayName: String,
         val errorCode: String?,
-        val errorMessage: String?,
+        val problem: MacSessionProblem? = null,
+        val detail: String? = null,
         val lastSeenAt: String?,
     ) : PersonalMacSessionState
 }
@@ -191,7 +213,6 @@ class PersonalMacSessionCoordinator(
                     installationId = personal.id,
                     displayName = personal.displayName,
                     errorCode = null,
-                    errorMessage = null,
                     lastSeenAt = hostStatus?.lastSeenAt,
                 )
             }
@@ -385,7 +406,11 @@ class PersonalMacSessionCoordinator(
                         if (_state.value is PersonalMacSessionState.Online) {
                             store.updatePresence(personal.id, InstallationPresence.Disconnected(nowIso))
                             _state.value = PersonalMacSessionState.Disconnected(
-                                personal.id, personal.displayName, "relay_closed", "与 Mac 的连接已断开，请重新连接。", nowIso,
+                                installationId = personal.id,
+                                displayName = personal.displayName,
+                                errorCode = "relay_closed",
+                                problem = MacSessionProblem.MAC_DISCONNECTED,
+                                lastSeenAt = nowIso,
                             )
                         }
                     }
@@ -412,7 +437,7 @@ class PersonalMacSessionCoordinator(
                     installationId = personal.id,
                     displayName = personal.displayName,
                     errorCode = code,
-                    errorMessage = err.message,
+                    detail = err.message,
                     lastSeenAt = status?.lastSeenAt,
                 )
             }
@@ -449,7 +474,7 @@ class PersonalMacSessionCoordinator(
                         if (err.envelope.isAccessRemoved || credential() == Credential.LOST) onPairingLost(generation)
                         throw err
                     } catch (err: OrganisationAuthException) {
-                        if (err.code == "missing_refresh_token") onPairingLost(generation)
+                        if (err.problem == AuthProblem.MISSING_REFRESH_TOKEN) onPairingLost(generation)
                         throw err
                     }
                 }
@@ -498,7 +523,7 @@ class PersonalMacSessionCoordinator(
             Credential.NONE -> null
             Credential.LOST -> {
                 onPairingLost(generation)
-                throw OrganisationAuthException("sign_in_required", "这台 Mac 配对时登录了本机，但凭据已不在，请重新配对")
+                throw MacSessionException(MacSessionProblem.PAIRING_CREDENTIAL_LOST)
             }
             Credential.BEARER -> try {
                 tokenManager.validAccessToken(personal.id, forceRefresh = forceRefresh)
@@ -506,7 +531,7 @@ class PersonalMacSessionCoordinator(
                 if (err.envelope.isAccessRemoved || credential() == Credential.LOST) onPairingLost(generation)
                 throw err
             } catch (err: OrganisationAuthException) {
-                if (err.code == "missing_refresh_token") onPairingLost(generation)
+                if (err.problem == AuthProblem.MISSING_REFRESH_TOKEN) onPairingLost(generation)
                 throw err
             }
         }
@@ -600,7 +625,8 @@ class PersonalMacSessionCoordinator(
             listOf(
                 PairedDeviceSummary(
                     id = currentDeviceId,
-                    name = "本机 (Android)",
+                    // Neutral placeholder; the app names this phone from resources beside it.
+                    name = "Android",
                     platform = "android",
                     isCurrentDevice = true,
                 )

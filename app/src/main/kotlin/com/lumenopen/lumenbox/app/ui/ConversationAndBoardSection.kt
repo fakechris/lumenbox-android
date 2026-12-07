@@ -105,7 +105,14 @@ import androidx.compose.ui.window.Dialog
 import androidx.core.content.ContextCompat
 import com.lumenopen.lumenbox.app.R
 import com.lumenopen.lumenbox.app.sync.OutboundSyncWorker
+import com.lumenopen.lumenbox.app.words.displayPrompt
+import com.lumenopen.lumenbox.app.words.failureText
+import com.lumenopen.lumenbox.app.words.label
+import com.lumenopen.lumenbox.app.words.text
+import com.lumenopen.lumenbox.auth.OrganisationAuthException
 import com.lumenopen.lumenbox.contract.ApiEnvelopeException
+import com.lumenopen.lumenbox.conversation.ConversationBoardException
+import com.lumenopen.lumenbox.conversation.LightManagementException
 import com.lumenopen.lumenbox.contract.InboxDecisionItem
 import com.lumenopen.lumenbox.contract.OpenEnum
 import com.lumenopen.lumenbox.conversation.AgentWork
@@ -459,7 +466,11 @@ fun ConversationsSection(
                         } catch (err: Exception) {
                             if (err is CancellationException) throw err
                             showNewConversationSheet = false
-                            feedback = err.message ?: createFailedMessage
+                            feedback = when (err) {
+                                is LightManagementException -> err.reason.text(context, err.argument)
+                                is OrganisationAuthException -> err.failureText(context)
+                                else -> err.message ?: createFailedMessage
+                            }
                         } finally {
                             canCreate = lightManagementCoordinator.canCreateConversation()
                             undeliveredConversations = lightManagementCoordinator.undeliveredConversations()
@@ -512,7 +523,11 @@ fun ConversationsSection(
                         if (err is ApiEnvelopeException && err.envelope.isAccessRemoved) {
                             onAccessRemoved?.invoke()
                         } else {
-                            feedback = err.message
+                            feedback = when (err) {
+                                is ConversationBoardException -> err.reason.text(context)
+                                is OrganisationAuthException -> err.failureText(context)
+                                else -> err.message
+                            }
                         }
                     }
                 }
@@ -531,7 +546,7 @@ fun ConversationsSection(
                             onAccessRemoved?.invoke()
                         } else {
                             OutboundSyncWorker.enqueueForConnection(context, connectionId)
-                            feedback = err.message
+                            feedback = err.failureText(context)
                         }
                     }
                 }
@@ -559,7 +574,11 @@ fun ConversationsSection(
                     } catch (err: Throwable) {
                         OutboundSyncWorker.enqueueForConnection(context, connectionId)
                         messages = coordinator.readCachedMessages(selectedConversationId)
-                        feedback = err.message
+                        feedback = when (err) {
+                            is ConversationBoardException -> err.reason.text(context)
+                            is OrganisationAuthException -> err.failureText(context)
+                            else -> err.message
+                        }
                     }
                 }
             },
@@ -897,7 +916,7 @@ internal fun ImmersiveStreamingConversationScreen(
                     activePreview = ticket
                 }
             } catch (err: Throwable) {
-                previewError = err.message
+                previewError = err.failureText(context)
             } finally {
                 busyDeliverableId = null
             }
@@ -916,7 +935,7 @@ internal fun ImmersiveStreamingConversationScreen(
                 val fetched = fetchWork(workId)
                 if (detailRequest == request && fetched != null) detailWork = fetched
             } catch (err: Throwable) {
-                if (detailRequest == request) detailWorkError = err.message
+                if (detailRequest == request) detailWorkError = err.failureText(context)
             } finally {
                 if (detailRequest == request) detailWorkLoading = false
             }
@@ -1345,7 +1364,7 @@ internal fun ImmersiveStreamingConversationScreen(
                             templates = templates,
                             onSelectTemplate = { tpl ->
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                inputDraft = tpl.promptTemplate
+                                inputDraft = tpl.displayPrompt(context)
                             },
                         )
                     }
@@ -1671,7 +1690,7 @@ internal fun ImmersiveStreamingConversationScreen(
                             .setShareState(CustomTabsIntent.SHARE_STATE_OFF)
                             .build()
                             .launchUrl(context, Uri.parse(url))
-                    }.onFailure { err -> previewError = err.message }
+                    }.onFailure { err -> previewError = err.failureText(context) }
                 },
                 onDismiss = { activePreview = null },
             )
@@ -1813,7 +1832,7 @@ private fun ExpandableProcessDisclosurePillView(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = pill.label,
+                    text = pill.segments.label(),
                     style = MaterialTheme.typography.labelMedium,
                     color = contentColor,
                     maxLines = 1,
@@ -2523,7 +2542,11 @@ fun WorkBoardAndDeliverablesSection(
                     errorMessage = context.getString(R.string.board_open_deliverable_failed, err.envelope.code, err.envelope.error)
                 }
             } catch (err: Throwable) {
-                errorMessage = err.message ?: context.getString(R.string.board_signed_link_unavailable)
+                errorMessage = when (err) {
+                    is ConversationBoardException -> err.reason.text(context)
+                    is OrganisationAuthException -> err.failureText(context)
+                    else -> err.message ?: context.getString(R.string.board_signed_link_unavailable)
+                }
             } finally {
                 busyDeliverableId = null
             }
@@ -2586,7 +2609,7 @@ fun WorkBoardAndDeliverablesSection(
                                             if (err is ApiEnvelopeException && err.envelope.isAccessRemoved) {
                                                 onAccessRemoved?.invoke()
                                             } else {
-                                                errorMessage = err.message
+                                                errorMessage = err.failureText(context)
                                             }
                                         }
                                     }

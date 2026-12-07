@@ -54,12 +54,20 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.lumenopen.lumenbox.app.R
+import com.lumenopen.lumenbox.app.words.displayCategory
+import com.lumenopen.lumenbox.app.words.displayPrompt
+import com.lumenopen.lumenbox.app.words.displaySummary
+import com.lumenopen.lumenbox.app.words.displayTitle
+import com.lumenopen.lumenbox.app.words.failureText
+import com.lumenopen.lumenbox.app.words.text
+import com.lumenopen.lumenbox.auth.OrganisationAuthException
 import com.lumenopen.lumenbox.contract.ApiEnvelopeException
 import com.lumenopen.lumenbox.conversation.ComposerLexicalTrigger
 import com.lumenopen.lumenbox.conversation.ComposerLexicalTriggerKind
 import com.lumenopen.lumenbox.conversation.ComposerLexicalTriggerParser
 import com.lumenopen.lumenbox.conversation.ConversationSummary
 import com.lumenopen.lumenbox.conversation.LightManagementCoordinator
+import com.lumenopen.lumenbox.conversation.LightManagementException
 import com.lumenopen.lumenbox.conversation.RoutineItemSummary
 import com.lumenopen.lumenbox.conversation.SlashSkillSummary
 import com.lumenopen.lumenbox.conversation.StarterTemplateSummary
@@ -96,6 +104,7 @@ fun NewConversationRosterSheet(
     var selectedTemplateId by rememberSaveable { mutableStateOf<String?>(null) }
     var customTitle by rememberSaveable { mutableStateOf("") }
     var initialPrompt by rememberSaveable { mutableStateOf("") }
+    val context = LocalContext.current
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -279,14 +288,14 @@ fun NewConversationRosterSheet(
                                     selectedTemplateId = null
                                 } else {
                                     selectedTemplateId = tpl.id
-                                    initialPrompt = tpl.promptTemplate
-                                    if (customTitle.isBlank()) customTitle = tpl.title
+                                    initialPrompt = tpl.displayPrompt(context)
+                                    if (customTitle.isBlank()) customTitle = tpl.displayTitle(context)
                                     tpl.recommendedAgentId?.takeIf { id -> agents.any { it.id == id } }?.let {
                                         selectedPrimaryId = it
                                     }
                                 }
                             },
-                            label = { Text(tpl.title) },
+                            label = { Text(tpl.displayTitle()) },
                         )
                     }
                 }
@@ -386,8 +395,8 @@ fun EmptyConversationStarterTemplatesView(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(tpl.title, style = MaterialTheme.typography.titleSmall)
-                        tpl.category?.takeIf { it.isNotBlank() }?.let { cat ->
+                        Text(tpl.displayTitle(), style = MaterialTheme.typography.titleSmall)
+                        tpl.displayCategory()?.let { cat ->
                             Text(
                                 cat,
                                 style = MaterialTheme.typography.labelSmall,
@@ -395,7 +404,7 @@ fun EmptyConversationStarterTemplatesView(
                             )
                         }
                     }
-                    tpl.summary?.takeIf { it.isNotBlank() }?.let { desc ->
+                    tpl.displaySummary()?.let { desc ->
                         Text(
                             desc,
                             style = MaterialTheme.typography.bodySmall,
@@ -590,7 +599,11 @@ fun RoutineLightManagementSection(
                 }
             } catch (err: Throwable) {
                 routines = coordinator.readCachedRoutines()
-                errorMessage = err.message ?: context.getString(R.string.management_routine_update_failed)
+                errorMessage = when (err) {
+                    is LightManagementException -> err.reason.text(context, err.argument)
+                    is OrganisationAuthException -> err.failureText(context)
+                    else -> err.message ?: context.getString(R.string.management_routine_update_failed)
+                }
             } finally {
                 busyRoutineId = null
             }
@@ -626,7 +639,7 @@ fun RoutineLightManagementSection(
                                     if (err is ApiEnvelopeException && err.envelope.isAccessRemoved) {
                                         onAccessRemoved?.invoke()
                                     } else {
-                                        errorMessage = err.message
+                                        errorMessage = err.failureText(context)
                                     }
                                 }
                             }

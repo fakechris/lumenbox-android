@@ -67,6 +67,48 @@ enum class DesktopClipboardRefusal {
     }
 }
 
+/**
+ * Why watching a desktop ended, or could not start (`INV-2764`): the kind the app turns into words
+ * from resources. `DesktopWatchException.message` stays a short English log line.
+ */
+enum class DesktopWatchProblem {
+    /** The person stopped watching. */
+    STOPPED_BY_USER,
+
+    /** The app went to the background and released the stream. */
+    RELEASED_BACKGROUND,
+
+    /** The person left the desktop page and the stream was released. */
+    RELEASED_ON_PAGE_LEAVE,
+
+    /** Starting to watch was cancelled before the stream was up. */
+    WATCH_CANCELLED,
+
+    /** The view ticket could not be asked for. */
+    TICKET_REQUEST_FAILED,
+
+    /** The ticketed stream could not be connected. */
+    STREAM_CONNECT_FAILED,
+
+    /** The stream's RFB bytes stopped decoding; watching stopped. */
+    RFB_PROTOCOL_ERROR,
+
+    /** The other end closed the stream. */
+    STREAM_CLOSED_BY_PEER,
+
+    /** The Mac's encrypted multiplexed channel is not connected, so no stream can open. */
+    RELAY_MUX_OFFLINE,
+
+    /** Offline, so the 60-second single-use view ticket cannot be asked for. */
+    OFFLINE_TICKET_UNAVAILABLE,
+
+    /** No binary stream opener is wired, so the stream channel cannot be opened. */
+    STREAM_OPENER_MISSING,
+}
+
+/** A desktop watch could not start or was refused; `message` names the problem, for logs and tests. */
+class DesktopWatchException(val problem: DesktopWatchProblem) : RuntimeException("desktop: ${problem.name}")
+
 sealed interface DesktopViewerSessionState {
     data object Idle : DesktopViewerSessionState
     data class RequestingViewTicket(val agentId: String) : DesktopViewerSessionState
@@ -76,9 +118,11 @@ sealed interface DesktopViewerSessionState {
         val snapshot: RfbFrameSnapshot,
     ) : DesktopViewerSessionState
 
+    /** [reason] is the kind the app words; [detail] keeps the raw cause for logs and diagnostics. */
     data class Disconnected(
         val agentId: String,
-        val reason: String,
+        val reason: DesktopWatchProblem,
+        val detail: String? = null,
     ) : DesktopViewerSessionState
 }
 
@@ -103,7 +147,7 @@ fun interface DesktopBinaryStreamOpener {
             connectTimeoutMillis: Long = 8_000L,
         ): DesktopBinaryStreamOpener = DesktopBinaryStreamOpener { issued ->
             val mux = muxProvider()
-                ?: throw IllegalStateException("个人 Mac 加密多路复用通道未在线，无法打开只读桌面流。")
+                ?: throw DesktopWatchException(DesktopWatchProblem.RELAY_MUX_OFFLINE)
             val path = validatedTicketPath(issued.relayPathWithTicket, issued.ticket, relay = true)
             SocketRelayWebSocketFactory(startOnBinary = true)
                 .connectThroughRelay(mux, path, connectTimeoutMillis).asDesktopStream()
@@ -261,7 +305,7 @@ class ReadOnlyDesktopSessionCoordinator(
     suspend fun issueReadOnlyTicket(agentId: String): IssuedReadOnlyDesktopTicket {
         require(agentId.isNotBlank()) { "agentId must not be blank" }
         val transport = transportProvider()
-            ?: throw IllegalStateException("当前处于离线状态，无法申请 60 秒单次桌面观看票据。")
+            ?: throw DesktopWatchException(DesktopWatchProblem.OFFLINE_TICKET_UNAVAILABLE)
 
         val reqBody = LumenBoxJson.default.encodeToString(
             DesktopTicketRequest.serializer(),
@@ -320,7 +364,7 @@ class ReadOnlyDesktopSessionCoordinator(
             opening.await()
         } catch (error: CancellationException) {
             if (error !is WatchStopped) {
-                detachWatch(error.message ?: "连接桌面流已取消", expected = watch)?.close()
+                detachWatch(DesktopWatchProblem.WATCH_CANCELLED, expected = watch)?.close()
                 throw error
             }
             currentCoroutineContext().ensureActive()
@@ -329,18 +373,20 @@ class ReadOnlyDesktopSessionCoordinator(
 
     private suspend fun openWatch(watch: Watch) {
         val agentId = watch.agentId
-        var fallback = "申请只读桌面票据失败"
+        var fallback = DesktopWatchProblem.TICKET_REQUEST_FAILED
         try {
             val issued = issueReadOnlyTicket(agentId)
             synchronized(sessionLock) {
                 if (activeWatch !== watch) return
                 _state.value = DesktopViewerSessionState.ConnectingStream(agentId, issued.streamPathWithTicket.substringBefore('?'))
             }
-            fallback = "连接桌面流失败"
-            val opener = checkNotNull(streamOpenerProvider()) { "桌面二进制流通道未就绪" }
+            fallback = DesktopWatchProblem.STREAM_CONNECT_FAILED
+            val opener = streamOpenerProvider()
+                ?: throw DesktopWatchException(DesktopWatchProblem.STREAM_OPENER_MISSING)
             attachStream(watch, opener.openReadOnlyStream(issued))
         } catch (error: Throwable) {
-            detachWatch(error.message ?: fallback, expected = watch)?.stream?.close()
+            val reason = (error as? DesktopWatchException)?.problem ?: fallback
+            detachWatch(reason, detail = error.message, expected = watch)?.stream?.close()
             throw error
         }
     }
@@ -374,13 +420,15 @@ class ReadOnlyDesktopSessionCoordinator(
             return
         }
 
-        byteStream.onClosed { closeReason -> detachWatch(closeReason, expected = watch) }
+        byteStream.onClosed { closeReason ->
+            detachWatch(DesktopWatchProblem.STREAM_CLOSED_BY_PEER, detail = closeReason, expected = watch)
+        }
         byteStream.onServerBytes { chunk ->
             if (!synchronized(sessionLock) { activeWatch === watch }) return@onServerBytes
             try {
                 decoder.onServerBytes(chunk)
             } catch (err: Throwable) {
-                detachWatch("RFB 协议错误：${err.message}", expected = watch)?.close()
+                detachWatch(DesktopWatchProblem.RFB_PROTOCOL_ERROR, detail = err.message, expected = watch)?.close()
             }
         }
     }
@@ -391,17 +439,21 @@ class ReadOnlyDesktopSessionCoordinator(
     }
 
     /** Cancels a pending upgrade or closes the live stream (e.g. on `Lifecycle.Event.ON_STOP`). */
-    fun disconnect(reason: String = "已断开只读桌面观看") {
+    fun disconnect(reason: DesktopWatchProblem = DesktopWatchProblem.STOPPED_BY_USER) {
         detachWatch(reason)?.close()
     }
 
-    private fun detachWatch(reason: String, expected: Watch? = null): Watch? =
+    private fun detachWatch(
+        reason: DesktopWatchProblem,
+        expected: Watch? = null,
+        detail: String? = null,
+    ): Watch? =
         synchronized(sessionLock) {
             val watch = activeWatch
             if (expected != null && watch !== expected) return@synchronized null
             activeWatch = null
             _state.value = if (watch == null) DesktopViewerSessionState.Idle
-            else DesktopViewerSessionState.Disconnected(watch.agentId, reason)
+            else DesktopViewerSessionState.Disconnected(watch.agentId, reason, detail)
             watch
         }
 

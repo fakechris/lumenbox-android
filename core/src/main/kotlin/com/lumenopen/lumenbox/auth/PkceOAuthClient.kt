@@ -29,12 +29,80 @@ import java.security.SecureRandom
 import java.time.Instant
 import java.util.Base64
 
-class OrganisationAuthException(val code: String, message: String, cause: Throwable? = null) :
-    RuntimeException(message, cause)
+/**
+ * Why an organisation sign-in step failed, one case for each sentence a person may need to read
+ * (`INV-2764`). Core names the kind; the words a person reads live in the app's resources.
+ */
+enum class AuthProblem {
+    /** 请输入组织服务器地址（https://...） */
+    EMPTY_SERVER_ADDRESS,
+    /** 服务器地址格式无效：… */
+    MALFORMED_SERVER_ADDRESS,
+    /** 缺少协议头 https:// */
+    SERVER_ADDRESS_MISSING_SCHEME,
+    /** 缺少有效域名或主机名 */
+    SERVER_ADDRESS_MISSING_HOST,
+    /** 组织服务器地址不得携带凭据、查询参数或 #fragment */
+    SERVER_ADDRESS_WITH_CREDENTIALS,
+    /** 企业组织服务器必须使用 HTTPS */
+    HTTPS_REQUIRED,
+    /** 该地址不是企业组织服务器（当前模式：…），个人 Mac 请使用扫码配对。 */
+    NOT_ORGANISATION_SERVER,
+    /** 该组织服务器尚未启用钉钉或飞书登录渠道。 */
+    NO_OAUTH_PROVIDERS,
+    /** 服务端返回的授权地址无效 */
+    INVALID_AUTH_URL,
+    /** OAuth 授权地址必须使用 HTTPS */
+    AUTH_URL_NOT_HTTPS,
+    /** 无效的 OAuth 回调地址 */
+    INVALID_OAUTH_CALLBACK,
+    /** 非预期的 OAuth 回调路径：… */
+    UNEXPECTED_OAUTH_CALLBACK_PATH,
+    /** 登录会话已超时，请重新发起企业登录。 */
+    PKCE_EXPIRED,
+    /** 企业授权未完成：… */
+    OAUTH_DENIED,
+    /** 安全校验失败：OAuth state 不匹配，已拒绝登录。 */
+    OAUTH_STATE_MISMATCH,
+    /** OAuth 回调缺少授权码 code */
+    OAUTH_MISSING_CODE,
+    /** 服务端返回了本客户端不认识的登录状态（…），请更新 App。 */
+    UNKNOWN_SIGN_IN_STATUS,
+    /** 登录应答缺少 tokens */
+    EXCHANGE_RESPONSE_MISSING_TOKENS,
+    /** 请求失败（HTTP …） */
+    REQUEST_FAILED_HTTP,
+    /** 组织连接不存在或已被远程擦除 */
+    CONNECTION_MISSING,
+    /** 缺少设备刷新凭据，请重新登录 */
+    MISSING_REFRESH_TOKEN,
+    /** 刷新设备令牌被拒绝（HTTP 401） */
+    REFRESH_DENIED_HTTP,
+    /** 刷新设备令牌失败（HTTP …） */
+    REFRESH_FAILED_HTTP,
+    /** 刷新响应缺少 accessToken */
+    REFRESH_RESPONSE_MISSING_ACCESS_TOKEN,
+    /** 刷新响应缺少 refreshToken */
+    REFRESH_RESPONSE_MISSING_REFRESH_TOKEN,
+    /** 登录请求已失效，请重新开始。 */
+    NO_PENDING_SIGN_IN,
+}
 
-enum class OAuthProviderKind(val wireName: String, val displayLabel: String) {
-    DINGTALK("dingtalk", "钉钉"),
-    FEISHU("feishu", "飞书");
+/**
+ * A sign-in step that failed, carrying its [AuthProblem] and the structured detail the words may fill
+ * (`INV-2764`). [RuntimeException.message] is for logs and tests: short English, the reason's name.
+ */
+class OrganisationAuthException(
+    val problem: AuthProblem,
+    val argument: String? = null,
+    val httpStatus: Int? = null,
+    cause: Throwable? = null,
+    message: String = "auth: ${problem.name}",
+) : RuntimeException(message, cause)
+
+enum class OAuthProviderKind(val wireName: String) {
+    DINGTALK("dingtalk"),
+    FEISHU("feishu");
 
     companion object {
         fun fromWire(raw: String): OpenEnum<OAuthProviderKind> {
@@ -56,7 +124,10 @@ object OAuthProviderKindOpenSerializer : KSerializer<OpenEnum<OAuthProviderKind>
     }
 }
 
-/** A sign-in channel (`AuthProvider`): what the server names, which vendor it is, and its name for a person. */
+/**
+ * A sign-in channel (`AuthProvider`): what the server names it and which vendor it is. The name a person
+ * reads when the server sent none is the app's word for the vendor (`INV-2764`), not core's.
+ */
 @Serializable
 data class OAuthProviderDescriptor(
     /** What `POST /api/v1/auth/oauth/start` names as `provider`. */
@@ -65,13 +136,7 @@ data class OAuthProviderDescriptor(
     @Serializable(with = OAuthProviderKindOpenSerializer::class)
     val type: OpenEnum<OAuthProviderKind>,
     val displayName: String? = null,
-) {
-    val label: String
-        get() = displayName?.takeIf { it.isNotBlank() } ?: when (val k = type) {
-            is OpenEnum.Known -> k.value.displayLabel
-            is OpenEnum.Other -> k.rawValue
-        }
-}
+)
 
 /** An organisation's server as a phone sees it before signing in. */
 data class OrganisationServerDiscovery(
@@ -86,7 +151,6 @@ data class PendingPkceSession(
     val organisationDisplayName: String,
     val redactLockScreenNotifications: Boolean,
     val providerId: String,
-    val providerLabel: String,
     val redirectUri: String,
     val codeVerifier: String,
     val codeChallenge: String,
@@ -110,7 +174,8 @@ sealed interface OAuthExchangeOutcome {
     /** Returned when a directory user signs in before an Admin activates them (`docs/109 §2`, `docs/110 §4.1`). */
     data class AskedToJoin(
         val organisationName: String,
-        val message: String,
+        /** The server's own sentence, when it sent one; when it did not, the app has the words (`INV-2764`). */
+        val message: String? = null,
         val requestId: String? = null,
     ) : OAuthExchangeOutcome
 }
@@ -164,24 +229,24 @@ class PkceOAuthClient(
     fun normalizeOrganisationOrigin(rawUrl: String): String {
         val trimmed = rawUrl.trim()
         if (trimmed.isEmpty()) {
-            throw OrganisationAuthException("invalid_origin", "请输入组织服务器地址（https://...）")
+            throw OrganisationAuthException(AuthProblem.EMPTY_SERVER_ADDRESS)
         }
         val withScheme = if ("://" in trimmed) trimmed else "https://$trimmed"
         val uri = try {
             URI(withScheme)
         } catch (e: Exception) {
-            throw OrganisationAuthException("invalid_origin", "服务器地址格式无效：$trimmed", e)
+            throw OrganisationAuthException(AuthProblem.MALFORMED_SERVER_ADDRESS, argument = trimmed, cause = e)
         }
         val scheme = uri.scheme?.lowercase()
-            ?: throw OrganisationAuthException("invalid_origin", "缺少协议头 https://")
+            ?: throw OrganisationAuthException(AuthProblem.SERVER_ADDRESS_MISSING_SCHEME)
         val host = uri.host?.lowercase()
-            ?: throw OrganisationAuthException("invalid_origin", "缺少有效域名或主机名")
+            ?: throw OrganisationAuthException(AuthProblem.SERVER_ADDRESS_MISSING_HOST)
         val isLoopback = host == "localhost" || host == "127.0.0.1" || host == "::1"
         if (scheme != "https" && !(allowLoopbackHttpForTests && scheme == "http" && isLoopback)) {
-            throw OrganisationAuthException("https_required", "企业组织服务器必须使用 HTTPS（docs/106 §5 R1）")
+            throw OrganisationAuthException(AuthProblem.HTTPS_REQUIRED)
         }
         if (!uri.userInfo.isNullOrEmpty() || !uri.rawQuery.isNullOrEmpty() || !uri.rawFragment.isNullOrEmpty()) {
-            throw OrganisationAuthException("invalid_origin", "组织服务器地址不得携带凭据、查询参数或 #fragment")
+            throw OrganisationAuthException(AuthProblem.SERVER_ADDRESS_WITH_CREDENTIALS)
         }
         val portSuffix = if (uri.port > 0 && !((scheme == "https" && uri.port == 443) || (scheme == "http" && uri.port == 80))) {
             ":${uri.port}"
@@ -212,10 +277,7 @@ class PkceOAuthClient(
         )
         val mode = meta.installationMode
         if (mode is OpenEnum.Known && mode.value != InstallationMode.ORGANISATION) {
-            throw OrganisationAuthException(
-                "not_organisation_server",
-                "该地址不是企业组织服务器（当前模式：${mode.rawValue}），个人 Mac 请使用扫码配对。",
-            )
+            throw OrganisationAuthException(AuthProblem.NOT_ORGANISATION_SERVER, argument = mode.rawValue)
         }
 
         val providersRes = unauthenticatedRoundTrip(
@@ -240,10 +302,7 @@ class PkceOAuthClient(
             )
         }
         if (providers.isEmpty()) {
-            throw OrganisationAuthException(
-                "no_oauth_providers",
-                "该组织服务器尚未启用钉钉或飞书登录渠道。",
-            )
+            throw OrganisationAuthException(AuthProblem.NO_OAUTH_PROVIDERS)
         }
         return OrganisationServerDiscovery(
             normalizedOrigin = origin,
@@ -287,10 +346,10 @@ class PkceOAuthClient(
             String(res.body, StandardCharsets.UTF_8),
         )
         val authUri = runCatching { URI(start.authorizationUrl) }.getOrNull()
-            ?: throw OrganisationAuthException("invalid_auth_url", "服务端返回的授权地址无效")
+            ?: throw OrganisationAuthException(AuthProblem.INVALID_AUTH_URL)
         val scheme = authUri.scheme?.lowercase()
         if (scheme != "https" && !(allowLoopbackHttpForTests && scheme == "http")) {
-            throw OrganisationAuthException("invalid_auth_url", "OAuth 授权地址必须使用 HTTPS")
+            throw OrganisationAuthException(AuthProblem.AUTH_URL_NOT_HTTPS)
         }
         val effectiveState = start.state?.takeIf { it.isNotBlank() } ?: state
         // The contract's `Installation` names the mode and nothing else; the origin's host is the name.
@@ -304,7 +363,6 @@ class PkceOAuthClient(
             organisationDisplayName = displayName,
             redactLockScreenNotifications = false,
             providerId = providerId,
-            providerLabel = discovery.providers.firstOrNull { it.id == providerId }?.label ?: providerId,
             redirectUri = redirectUri,
             codeVerifier = verifier,
             codeChallenge = challenge,
@@ -319,10 +377,10 @@ class PkceOAuthClient(
         val uri = try {
             URI(callbackUriString.trim())
         } catch (e: Exception) {
-            throw OrganisationAuthException("invalid_oauth_callback", "无效的 OAuth 回调地址", e)
+            throw OrganisationAuthException(AuthProblem.INVALID_OAUTH_CALLBACK, cause = e)
         }
         if (uri.scheme != "lumenbox" || uri.host != "oauth" || uri.path != "/callback") {
-            throw OrganisationAuthException("invalid_oauth_callback", "非预期的 OAuth 回调路径：$callbackUriString")
+            throw OrganisationAuthException(AuthProblem.UNEXPECTED_OAUTH_CALLBACK_PATH, argument = callbackUriString)
         }
         val params = LinkedHashMap<String, String>()
         val rawQuery = uri.rawQuery.orEmpty()
@@ -357,19 +415,19 @@ class PkceOAuthClient(
         nowEpochMillis: Long = System.currentTimeMillis(),
     ): OAuthExchangeOutcome {
         if (nowEpochMillis > pending.expiresAtEpochMillis) {
-            throw OrganisationAuthException("pkce_expired", "登录会话已超时，请重新发起企业登录。")
+            throw OrganisationAuthException(AuthProblem.PKCE_EXPIRED)
         }
         val callback = parseCallbackUri(callbackUriString)
         if (!callback.error.isNullOrBlank()) {
             val detail = callback.errorDescription?.takeIf { it.isNotBlank() } ?: callback.error
-            throw OrganisationAuthException("oauth_denied", "企业授权未完成：$detail")
+            throw OrganisationAuthException(AuthProblem.OAUTH_DENIED, argument = detail)
         }
         val gotState = callback.state
         if (gotState.isNullOrBlank() || !constantTimeEquals(pending.state, gotState)) {
-            throw OrganisationAuthException("oauth_state_mismatch", "安全校验失败：OAuth state 不匹配，已拒绝登录。")
+            throw OrganisationAuthException(AuthProblem.OAUTH_STATE_MISMATCH)
         }
         val code = callback.code?.takeIf { it.isNotBlank() }
-            ?: throw OrganisationAuthException("oauth_missing_code", "OAuth 回调缺少授权码 code")
+            ?: throw OrganisationAuthException(AuthProblem.OAUTH_MISSING_CODE)
 
         val reqPayload = OAuthExchange(
             provider = pending.providerId,
@@ -405,16 +463,16 @@ class PkceOAuthClient(
         when (signIn.status) {
             "asked_to_join" -> return OAuthExchangeOutcome.AskedToJoin(
                 organisationName = pending.organisationDisplayName,
-                message = signIn.message ?: "已向组织管理员提交激活申请，审批通过后即可使用。",
+                message = signIn.message,
             )
             "authenticated" -> Unit
             else -> throw OrganisationAuthException(
-                "unheard_of_sign_in_status",
-                "服务端返回了本客户端不认识的登录状态（${signIn.status}），请更新 App。",
+                AuthProblem.UNKNOWN_SIGN_IN_STATUS,
+                argument = signIn.status,
             )
         }
         val tokens = signIn.tokens
-            ?: throw OrganisationAuthException("invalid_exchange_response", "登录应答缺少 tokens")
+            ?: throw OrganisationAuthException(AuthProblem.EXCHANGE_RESPONSE_MISSING_TOKENS)
         return OAuthExchangeOutcome.Authenticated(
             connId = "conn_${tokens.deviceId}",
             deviceId = tokens.deviceId,
@@ -435,7 +493,7 @@ class PkceOAuthClient(
         if (env != null) {
             throw ApiEnvelopeException(res.statusCode, env)
         }
-        throw OrganisationAuthException("http_${res.statusCode}", "请求失败（HTTP ${res.statusCode}）")
+        throw OrganisationAuthException(AuthProblem.REQUEST_FAILED_HTTP, httpStatus = res.statusCode)
     }
 
     private fun constantTimeEquals(a: String, b: String): Boolean =

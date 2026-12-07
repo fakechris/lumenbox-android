@@ -29,6 +29,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.lumenopen.lumenbox.app.R
+import com.lumenopen.lumenbox.app.words.label
+import com.lumenopen.lumenbox.app.words.text
 import com.lumenopen.lumenbox.session.OrganisationDiscoveryError
 import com.lumenopen.lumenbox.session.OrganisationOnboardingState
 import com.lumenopen.lumenbox.session.OrganisationSessionCoordinator
@@ -144,14 +146,9 @@ fun OrganisationSignInScreen(
             })
             OrganisationOnboardingState.LoginRequestExpired ->
                 stringResource(R.string.organisation_sign_in_login_expired)
-            is OrganisationOnboardingState.Failed -> launchError ?: stringResource(
-                when (state.errorCode) {
-                    "oauth_denied" -> R.string.organisation_sign_in_authorization_denied
-                    "invalid_exchange_response", "oauth_missing_code", "unheard_of_sign_in_status" ->
-                        R.string.organisation_sign_in_invalid_response
-                    else -> R.string.organisation_sign_in_failed
-                },
-            )
+            is OrganisationOnboardingState.Failed -> launchError
+                ?: (state.problem?.text(argument = state.argument, httpStatus = state.httpStatus)
+                    ?: stringResource(R.string.organisation_sign_in_failed))
             else -> launchError
         }
         if (!errorText.isNullOrBlank()) {
@@ -219,7 +216,7 @@ fun OrganisationSignInScreen(
                                 },
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
-                                Text(stringResource(R.string.organisation_sign_in_provider_button, provider.label))
+                                Text(stringResource(R.string.organisation_sign_in_provider_button, provider.label()))
                             }
                         }
                     }
@@ -300,7 +297,7 @@ fun OrganisationSignInScreen(
                             color = MaterialTheme.colorScheme.onSecondaryContainer,
                         )
                         Text(
-                            state.message,
+                            state.message ?: stringResource(R.string.sign_in_asked_to_join_default),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSecondaryContainer,
                         )

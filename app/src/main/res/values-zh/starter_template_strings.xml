@@ -1,0 +1,15 @@
+<resources>
+    <!-- 核心内置的启动模板（核心只留 id；这里是它的话）。 -->
+    <string name="starter_template_daily_brief_title">今日进展与待办盘点</string>
+    <string name="starter_template_daily_brief_summary">汇总近期工作状态、阻塞项与下一步优先级</string>
+    <string name="starter_template_daily_brief_prompt">请帮我盘点当前进行中的任务进展、阻塞风险，并给出今天最优先的 3 件事：</string>
+    <string name="starter_template_daily_brief_category">效率</string>
+    <string name="starter_template_code_diagnose_title">排查线上或构建异常</string>
+    <string name="starter_template_code_diagnose_summary">定位报错根因并给出最小修复方案与验证命令</string>
+    <string name="starter_template_code_diagnose_prompt">请帮我排查以下异常现象，定位根因并给出修复方案与回归验证步骤：\n\n现象描述：</string>
+    <string name="starter_template_code_diagnose_category">工程</string>
+    <string name="starter_template_doc_digest_title">提炼长文与行动结论</string>
+    <string name="starter_template_doc_digest_summary">把会议纪要、文档或外部资料浓缩为结构化结论</string>
+    <string name="starter_template_doc_digest_prompt">请阅读以下材料，提炼核心结论、关键分歧点以及需要我拍板的事项：\n\n</string>
+    <string name="starter_template_doc_digest_category">总结</string>
+</resources>

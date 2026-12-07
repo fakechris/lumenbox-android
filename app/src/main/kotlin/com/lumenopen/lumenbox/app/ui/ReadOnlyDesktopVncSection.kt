@@ -58,13 +58,17 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.lumenopen.lumenbox.app.R
+import com.lumenopen.lumenbox.app.words.text
 import com.lumenopen.lumenbox.contract.ApiEnvelopeException
 import com.lumenopen.lumenbox.desktop.AgentDesktopSummary
 import com.lumenopen.lumenbox.desktop.DesktopClipboardRefusal
 import com.lumenopen.lumenbox.desktop.DesktopViewerSessionState
+import com.lumenopen.lumenbox.desktop.DesktopWatchException
+import com.lumenopen.lumenbox.desktop.DesktopWatchProblem
 import com.lumenopen.lumenbox.desktop.ReadOnlyDesktopSessionCoordinator
 import com.lumenopen.lumenbox.desktop.RfbFrameSnapshot
 import com.lumenopen.lumenbox.generated.models.DesktopClipboardRequest
+import android.util.Log
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -78,6 +82,7 @@ fun ReadOnlyDesktopVncSection(
 ) {
     val scope = rememberCoroutineScope()
     val lifecycleOwner = LocalLifecycleOwner.current
+    val context = LocalContext.current
     val sessionState by coordinator.state.collectAsState()
 
     var agents by remember(connectionId) { mutableStateOf(coordinator.readCachedAgents()) }
@@ -90,9 +95,6 @@ fun ReadOnlyDesktopVncSection(
     val agentListLoadFailed = stringResource(R.string.desktop_agent_list_load_failed)
     val watchStartFailed = stringResource(R.string.desktop_watch_start_failed)
     val watchConnectFailed = stringResource(R.string.desktop_watch_connect_failed)
-    val watchStopped = stringResource(R.string.desktop_watch_stopped)
-    val streamReleasedBackground = stringResource(R.string.desktop_stream_released_background)
-    val streamReleasedOnLeave = stringResource(R.string.desktop_stream_released_on_leave)
 
     LaunchedEffect(connectionId, isOnline) {
         if (isOnline) {
@@ -109,8 +111,11 @@ fun ReadOnlyDesktopVncSection(
                     actionError = agentListLoadFailed +
                         " (${err.envelope.code}): ${err.envelope.error}"
                 }
+            } catch (err: DesktopWatchException) {
+                actionError = err.problem.text(context)
             } catch (err: Throwable) {
-                actionError = err.message
+                Log.w(TAG_DESKTOP_SECTION, "refreshing the desktop agent list failed: " + failureName(err))
+                actionError = agentListLoadFailed
             }
         }
     }
@@ -119,13 +124,13 @@ fun ReadOnlyDesktopVncSection(
     DisposableEffect(lifecycleOwner, coordinator) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_STOP) {
-                coordinator.disconnect(streamReleasedBackground)
+                coordinator.disconnect(DesktopWatchProblem.RELEASED_BACKGROUND)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
-            coordinator.disconnect(streamReleasedOnLeave)
+            coordinator.disconnect(DesktopWatchProblem.RELEASED_ON_PAGE_LEAVE)
         }
     }
 
@@ -204,8 +209,11 @@ fun ReadOnlyDesktopVncSection(
                                         actionError = watchStartFailed +
                                             " (${err.envelope.code}): ${err.envelope.error}"
                                     }
+                                } catch (err: DesktopWatchException) {
+                                    actionError = err.problem.text(context)
                                 } catch (err: Throwable) {
-                                    actionError = err.message ?: watchConnectFailed
+                                    Log.w(TAG_DESKTOP_SECTION, "starting the desktop watch failed: " + failureName(err))
+                                    actionError = watchConnectFailed
                                 }
                             }
                         },
@@ -215,7 +223,7 @@ fun ReadOnlyDesktopVncSection(
 
                     if (isStreaming) {
                         OutlinedButton(
-                            onClick = { coordinator.disconnect(watchStopped) },
+                            onClick = { coordinator.disconnect(DesktopWatchProblem.STOPPED_BY_USER) },
                         ) {
                             Text(stringResource(R.string.desktop_disconnect))
                         }
@@ -277,7 +285,7 @@ fun ReadOnlyDesktopVncSection(
             is DesktopViewerSessionState.Disconnected -> {
                 Card(modifier = Modifier.fillMaxWidth()) {
                     Text(
-                        text = "${st.agentId}：${st.reason}",
+                        text = stringResource(R.string.desktop_watch_ended_line, st.agentId, st.reason.text()),
                         modifier = Modifier.padding(14.dp),
                         style = MaterialTheme.typography.bodySmall,
                     )
@@ -498,3 +506,5 @@ private fun DesktopClipboardActions(
         )
     }
 }
+
+private const val TAG_DESKTOP_SECTION = "ReadOnlyDesktopVncSection"

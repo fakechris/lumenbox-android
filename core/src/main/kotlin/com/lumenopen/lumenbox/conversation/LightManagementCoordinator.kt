@@ -179,33 +179,35 @@ object ComposerLexicalTriggerParser {
 }
 
 /**
- * Built-in fallback starter templates shown on empty/new conversations when the server has not yet
- * exposed custom templates or returned an empty list (`INV-2270`).
+ * The starter templates built into core (`INV-2270`), shown on empty/new conversations when the
+ * server has not yet exposed custom templates or returned an empty list. Core keeps only the id
+ * (`INV-2764`): the title, the summary, the prompt and the category are the app's words, from its
+ * resources by id. A template a server added keeps the words the server gave it.
  */
+enum class StarterTemplateId(val raw: String) {
+    DAILY_BRIEF("tpl_daily_brief"),
+    CODE_DIAGNOSE("tpl_code_diagnose"),
+    DOC_DIGEST("tpl_doc_digest"),
+    ;
+
+    companion object {
+        /** The built-in template with this id, or null when the id is a server template's. */
+        fun fromId(id: String): StarterTemplateId? = entries.firstOrNull { it.raw == id }
+    }
+}
+
 object DefaultStarterTemplates {
-    val items: List<StarterTemplateSummary> = listOf(
+    val ids: List<StarterTemplateId> = StarterTemplateId.entries.toList()
+
+    val items: List<StarterTemplateSummary> = ids.map { id ->
         StarterTemplateSummary(
-            id = "tpl_daily_brief",
-            title = "今日进展与待办盘点",
-            summary = "汇总近期工作状态、阻塞项与下一步优先级",
-            promptTemplate = "请帮我盘点当前进行中的任务进展、阻塞风险，并给出今天最优先的 3 件事：",
-            category = "效率",
-        ),
-        StarterTemplateSummary(
-            id = "tpl_code_diagnose",
-            title = "排查线上或构建异常",
-            summary = "定位报错根因并给出最小修复方案与验证命令",
-            promptTemplate = "请帮我排查以下异常现象，定位根因并给出修复方案与回归验证步骤：\n\n现象描述：",
-            category = "工程",
-        ),
-        StarterTemplateSummary(
-            id = "tpl_doc_digest",
-            title = "提炼长文与行动结论",
-            summary = "把会议纪要、文档或外部资料浓缩为结构化结论",
-            promptTemplate = "请阅读以下材料，提炼核心结论、关键分歧点以及需要我拍板的事项：\n\n",
-            category = "总结",
-        ),
-    )
+            id = id.raw,
+            title = "",
+            summary = null,
+            promptTemplate = "",
+            category = null,
+        )
+    }
 }
 
 @Serializable
@@ -224,8 +226,42 @@ private data class PendingCreateConversationRecord(
 
 data class UndeliveredConversation(val key: String, val text: String)
 
-class ConversationCreationUnavailable : IllegalStateException("此服务器不支持新建会话。")
-class ConversationCreationUndelivered : IllegalStateException("未送达。你可以重试或删除这条草稿。")
+/**
+ * Why a light-management step (conversation creation, routine switches) failed, as a kind
+ * (`INV-2764`): the words a person reads the app supplies from its resources.
+ */
+enum class LightManagementProblem {
+    /** No primary agent was chosen for the conversation. */
+    PRIMARY_AGENT_REQUIRED,
+
+    /** The installation's server cannot create conversations. */
+    CONVERSATION_CREATION_UNSUPPORTED,
+
+    /** The conversation draft was staged but not delivered. */
+    CONVERSATION_CREATION_UNDELIVERED,
+
+    /** The routine is not among what is kept. */
+    ROUTINE_NOT_FOUND,
+
+    /** Offline: the routine's switch could not reach the server and was rolled back. */
+    ROUTINE_TOGGLE_OFFLINE,
+}
+
+/**
+ * Carries [reason] and nothing else a person reads; `message` stays short English for logs and
+ * tests. It keeps `IllegalStateException`, the type these refusals threw before. Open only for
+ * the two named refusals below, whose class names the app and the tests already know.
+ */
+open class LightManagementException(
+    val reason: LightManagementProblem,
+    val argument: String? = null,
+) : IllegalStateException("light-management: ${reason.name}${argument?.let { " ($it)" }.orEmpty()}")
+
+class ConversationCreationUnavailable :
+    LightManagementException(LightManagementProblem.CONVERSATION_CREATION_UNSUPPORTED)
+
+class ConversationCreationUndelivered :
+    LightManagementException(LightManagementProblem.CONVERSATION_CREATION_UNDELIVERED)
 
 /**
  * Mobile Light-Management Coordinator (`INV-2270`):
@@ -447,7 +483,9 @@ class LightManagementCoordinator(
         initialText: String? = null,
         explicitClientConversationKey: String? = null,
     ): ConversationSummary = mutex.withLock {
-        require(primaryAgentId.isNotBlank()) { "必须至少选择 1 位主责 Agent" }
+        if (primaryAgentId.isBlank()) {
+            throw LightManagementException(LightManagementProblem.PRIMARY_AGENT_REQUIRED)
+        }
         if (!canCreateConversation()) throw ConversationCreationUnavailable()
         val distinctParticipants = (listOf(primaryAgentId) + participantAgentIds)
             .map { it.trim() }
@@ -650,7 +688,7 @@ class LightManagementCoordinator(
         val snapshotBefore = readCachedRoutines()
         val idx = snapshotBefore.indexOfFirst { it.id == routineId }
         if (idx < 0) {
-            throw IllegalArgumentException("未找到定时任务 $routineId")
+            throw LightManagementException(LightManagementProblem.ROUTINE_NOT_FOUND, argument = routineId)
         }
 
         val previousItem = snapshotBefore[idx]
@@ -676,7 +714,7 @@ class LightManagementCoordinator(
                 ListSerializer(RoutineItemSummary.serializer()),
                 snapshotBefore,
             )
-            throw IllegalStateException("当前离线，无法变更远端定时任务状态（已回滚本地开关）。")
+            throw LightManagementException(LightManagementProblem.ROUTINE_TOGGLE_OFFLINE)
         }
 
         try {

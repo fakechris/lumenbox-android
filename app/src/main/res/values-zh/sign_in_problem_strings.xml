@@ -1,0 +1,25 @@
+<resources>
+    <!-- 登录问题对应的句子（INV-2764）；键名描述的是那句话本身。 -->
+    <string name="sign_in_enter_server_address">请输入组织服务器地址（https://…）</string>
+    <string name="sign_in_server_address_invalid">服务器地址格式无效：%1$s</string>
+    <string name="sign_in_server_address_missing_scheme">缺少协议头 https://</string>
+    <string name="sign_in_server_address_missing_host">缺少有效域名或主机名</string>
+    <string name="sign_in_server_address_with_credentials">服务器地址里不能带用户名密码、? 后面的参数或 # 片段</string>
+    <string name="sign_in_https_required">企业组织服务器必须使用 HTTPS</string>
+    <string name="sign_in_not_organisation_server">该地址不是企业组织服务器（当前模式：%1$s），个人 Mac 请使用扫码配对。</string>
+    <string name="sign_in_no_sign_in_providers">该组织服务器尚未启用钉钉或飞书登录渠道。</string>
+    <string name="sign_in_authorization_url_invalid">服务端返回的授权地址无效</string>
+    <string name="sign_in_authorization_url_not_https">OAuth 授权地址必须使用 HTTPS</string>
+    <string name="sign_in_oauth_callback_invalid">无效的 OAuth 回调地址</string>
+    <string name="sign_in_oauth_callback_unexpected">非预期的 OAuth 回调路径：%1$s</string>
+    <string name="sign_in_request_failed_http">请求失败（HTTP %1$d）</string>
+    <string name="sign_in_connection_missing">这个组织的连接已经不在了，可能被远程擦除过。请重新登录。</string>
+    <string name="sign_in_missing_refresh_token">这台手机的登录凭据不完整，请重新登录</string>
+    <string name="sign_in_refresh_denied_http">登录已失效（HTTP %1$d），请重新登录</string>
+    <string name="sign_in_refresh_failed_http">续延登录没有成功（HTTP %1$d），请稍后再试</string>
+    <string name="sign_in_refresh_response_missing_access_token">服务器的应答里缺少 accessToken，请重新登录</string>
+    <string name="sign_in_refresh_response_missing_refresh_token">服务器的应答里缺少 refreshToken，请重新登录</string>
+    <string name="sign_in_asked_to_join_default">已向组织管理员提交激活申请，审批通过后即可使用。</string>
+    <string name="sign_in_provider_dingtalk">钉钉</string>
+    <string name="sign_in_provider_feishu">飞书</string>
+</resources>
