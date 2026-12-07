@@ -9,6 +9,7 @@ import com.lumenopen.lumenbox.conversation.ConversationBoardProblem
 import com.lumenopen.lumenbox.conversation.LightManagementProblem
 import com.lumenopen.lumenbox.conversation.StarterTemplateId
 import java.nio.file.Path
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
@@ -37,6 +38,20 @@ class ConversationWordsTest {
     fun `every refusal of the conversation, board and light-management coordinators has its words`() {
         for (reason in ConversationBoardProblem.entries) assertPresent(reason.res())
         for (reason in LightManagementProblem.entries) assertPresent(reason.res(argument = null).first)
+    }
+
+    @Test
+    fun `a sentence is given exactly as many details as it has blanks, in both languages`() {
+        // A blank given nothing stays `%1$s` on the screen or throws; a detail with no blank is dropped unseen.
+        val blanks = { id: Int ->
+            listOf(english, chinese).map { StringResources.formatArguments(it.getValue(namesById.getValue(id)).texts.getValue("")).size }
+        }
+        for (reason in LightManagementProblem.entries) {
+            val (id, args) = reason.res(argument = "the-argument")
+            assertEquals(listOf(args.size, args.size), blanks(id), "${reason.name} is given ${args.size} details; its blanks in English and in Chinese")
+        }
+        // The reasons that carry no detail name sentences without blanks.
+        for (reason in ConversationBoardProblem.entries) assertEquals(listOf(0, 0), blanks(reason.res()), reason.name)
     }
 
     @Test

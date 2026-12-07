@@ -2,8 +2,10 @@ package com.lumenopen.lumenbox.app.words
 
 import com.lumenopen.lumenbox.app.R
 import com.lumenopen.lumenbox.app.i18n.RepoRoot
+import com.lumenopen.lumenbox.app.i18n.ResourceEntry
 import com.lumenopen.lumenbox.app.i18n.StringResources
 import com.lumenopen.lumenbox.auth.AuthProblem
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Test
 import java.nio.file.Path
@@ -39,4 +41,35 @@ class SignInWordsTest {
             assertNotNull(chinese[name], "$name has no Chinese sentence")
         }
     }
+
+    @Test
+    fun `a sentence is given exactly as many details as it has blanks, in both languages`() {
+        // A blank given nothing stays `%1$s` on the screen or throws; a detail with no blank is dropped unseen.
+        for (problem in AuthProblem.entries) {
+            val (id, args) = problem.res(argument = "the-address", httpStatus = 599)
+            assertEquals(
+                listOf(args.size, args.size),
+                listOf(english, chinese).map { blanks(it.getValue(nameById.getValue(id))) },
+                "${problem.name} is given ${args.size} details; its blanks in English and in Chinese",
+            )
+        }
+    }
+
+    @Test
+    fun `the details a sentence is given are the reason's own`() {
+        val given = { problem: AuthProblem -> problem.res("the-address", 599).second.toList() }
+        // The address someone typed, the mode the server is in, the path that came back.
+        assertEquals(
+            setOf(AuthProblem.MALFORMED_SERVER_ADDRESS, AuthProblem.NOT_ORGANISATION_SERVER, AuthProblem.UNEXPECTED_OAUTH_CALLBACK_PATH),
+            AuthProblem.entries.filter { "the-address" in given(it) }.toSet(),
+        )
+        // The status the server answered.
+        assertEquals(
+            setOf(AuthProblem.REQUEST_FAILED_HTTP, AuthProblem.REFRESH_DENIED_HTTP, AuthProblem.REFRESH_FAILED_HTTP),
+            AuthProblem.entries.filter { 599 in given(it) }.toSet(),
+        )
+    }
+
+    /** How many blanks a sentence leaves. */
+    private fun blanks(entry: ResourceEntry): Int = StringResources.formatArguments(entry.texts.getValue("")).size
 }
