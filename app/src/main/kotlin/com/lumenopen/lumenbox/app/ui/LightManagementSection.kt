@@ -48,6 +48,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -476,7 +477,7 @@ fun ComposerAutocompleteSuggestionBar(
                         text = if (matches.isEmpty()) {
                             stringResource(R.string.management_no_skill_match, trigger.query)
                         } else {
-                            stringResource(R.string.management_skills_available, matches.size)
+                            pluralStringResource(R.plurals.management_skills_available, matches.size, matches.size)
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSecondaryContainer,

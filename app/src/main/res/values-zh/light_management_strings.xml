@@ -25,7 +25,9 @@
     <!-- 输入框上方的 @ 提及与 / 技能建议。 -->
     <string name="management_mention_label">提及协同的智能体 (@%1$s)</string>
     <string name="management_no_skill_match">未找到匹配 /%1$s 的技能（可直接发送斜杠指令）</string>
-    <string name="management_skills_available">可用斜杠技能 (%1$d)</string>
+    <plurals name="management_skills_available">
+        <item quantity="other">可用的斜杠技能：%1$d 条</item>
+    </plurals>
     <string name="management_fill_in">填入</string>
 
     <!-- 自动化：定时任务与它们的开关。 -->

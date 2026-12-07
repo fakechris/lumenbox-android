@@ -21,7 +21,7 @@
 
     <!-- A tool use that waits for consent. -->
     <string name="inbox_tool_approval_title">Waiting for your confirmation · %1$s</string>
-    <string name="inbox_step_up_chip">Requires a biometric identity check</string>
+    <string name="inbox_step_up_chip">An identity check is needed first</string>
     <string name="inbox_allow_once">Allow once</string>
     <string name="inbox_allow_once_step_up">Verify identity · Allow once</string>
     <string name="inbox_allow_session">Allow for this session</string>
