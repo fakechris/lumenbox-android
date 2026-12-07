@@ -55,11 +55,14 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -86,12 +89,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
@@ -213,6 +218,8 @@ fun ConversationsSection(
     composerAttachmentDrafts: ConversationComposerAttachmentDrafts,
     onOpenQuestionInbox: (String?) -> Unit,
     onOpenDeliverableId: (String) -> Unit,
+    // INV-2760: the live desktop watches over this tab; the open conversation offers the icon.
+    onOpenDesktop: () -> Unit = {},
     // INV-2761: the whole inbox, so a conversation's dock can answer what waits in it.
     inboxItems: List<InboxDecisionItem> = emptyList(),
     inboxCoordinator: NeedsYouInboxCoordinator? = null,
@@ -596,6 +603,8 @@ fun ConversationsSection(
             },
             onOpenDeliverableId = onOpenDeliverableId,
             onOpenQuestionInbox = onOpenQuestionInbox,
+            canWatchDesktop = agents.firstOrNull { it.id == summary?.agentId }?.hasDesktop == true,
+            onOpenDesktop = onOpenDesktop,
             needItems = inboxItems,
             inboxCoordinator = inboxCoordinator,
             onInboxItemsChanged = onInboxItemsChanged,
@@ -827,6 +836,9 @@ internal fun ImmersiveStreamingConversationScreen(
     onSendPrompt: (text: String, attachments: List<LocalUploadAttachment>) -> Unit,
     onOpenDeliverableId: (String) -> Unit,
     onOpenQuestionInbox: (String?) -> Unit,
+    // INV-2760: this agent has a desktop this phone can watch, and the icon opens it over this tab.
+    canWatchDesktop: Boolean = false,
+    onOpenDesktop: () -> Unit = {},
     // INV-2761: what this conversation stands on — the items that wait in it, this agent's work,
     // its other conversations, and the two reads a card or a task opens.
     needItems: List<InboxDecisionItem> = emptyList(),
@@ -1167,11 +1179,64 @@ internal fun ImmersiveStreamingConversationScreen(
                             Text(stringResource(R.string.conversation_back))
                         }
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = summary?.title ?: stringResource(R.string.conversation_untitled, conversationId),
-                                style = MaterialTheme.typography.titleMedium,
-                                maxLines = 1,
-                            )
+                            Box {
+                                // The title is the switch (INV-2760): this agent's conversations, each
+                                // by its kind, the open one ticked. A tap moves within the same agent.
+                                TextButton(
+                                    onClick = { otherConversationsOpen = true },
+                                    contentPadding = PaddingValues(horizontal = 4.dp),
+                                ) {
+                                    Text(
+                                        text = summary?.title ?: stringResource(R.string.conversation_untitled, conversationId),
+                                        style = MaterialTheme.typography.titleMedium,
+                                        maxLines = 1,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                }
+                                DropdownMenu(
+                                    expanded = otherConversationsOpen,
+                                    onDismissRequest = { otherConversationsOpen = false },
+                                ) {
+                                    val agentConversations = listOfNotNull(summary) + otherConversations
+                                    if (agentConversations.size <= 1) {
+                                        DropdownMenuItem(
+                                            text = { Text(stringResource(R.string.conversation_other_conversations_empty)) },
+                                            onClick = { otherConversationsOpen = false },
+                                        )
+                                    }
+                                    for (conv in agentConversations) {
+                                        DropdownMenuItem(
+                                            text = {
+                                                Row(
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                ) {
+                                                    Text(conv.title, maxLines = 1, modifier = Modifier.weight(1f, fill = false))
+                                                    val kindTag = when (conv.kind) {
+                                                        "chat" -> stringResource(R.string.conversation_kind_chat)
+                                                        "other" -> stringResource(R.string.conversation_kind_other)
+                                                        else -> stringResource(R.string.conversation_kind_main)
+                                                    }
+                                                    Text(
+                                                        kindTag,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    )
+                                                }
+                                            },
+                                            trailingIcon = if (conv.id == conversationId) {
+                                                { Text(text = "✓", style = MaterialTheme.typography.titleSmall) }
+                                            } else {
+                                                null
+                                            },
+                                            onClick = {
+                                                otherConversationsOpen = false
+                                                onSelectConversation(conv.id)
+                                            },
+                                        )
+                                    }
+                                }
+                            }
                             HonestWorkingSubtitleRow(
                                 agentLabel = summary?.agentName ?: summary?.agentId ?: stringResource(R.string.conversation_role_agent),
                                 indicatorState = workingState,
@@ -1183,6 +1248,18 @@ internal fun ImmersiveStreamingConversationScreen(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
+                        if (canWatchDesktop) {
+                            // INV-2760: the live desktop, watched over the conversations tab.
+                            val desktopLabel = stringResource(R.string.roster_desktop_watchable)
+                            IconButton(
+                                onClick = onOpenDesktop,
+                                modifier = Modifier
+                                    .semantics { contentDescription = desktopLabel }
+                                    .testTag("conversation-open-desktop"),
+                            ) {
+                                Text(text = "🖥", style = MaterialTheme.typography.bodyLarge)
+                            }
+                        }
                         TextButton(
                             onClick = {
                                 isSearchOpen = !isSearchOpen
@@ -1217,47 +1294,6 @@ internal fun ImmersiveStreamingConversationScreen(
                             color = MaterialTheme.colorScheme.onTertiaryContainer,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                         )
-                    }
-                }
-
-                // INV-2761: this agent's other conversations, from the title.
-                if (otherConversations.isNotEmpty()) {
-                    TextButton(onClick = { otherConversationsOpen = !otherConversationsOpen }) {
-                        Text(stringResource(R.string.conversation_other_conversations))
-                    }
-                    AnimatedVisibility(visible = otherConversationsOpen) {
-                        // Every conversation stays reachable: the list scrolls inside its own
-                        // share of the header instead of growing past the screen.
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(max = 220.dp)
-                                .verticalScroll(rememberScrollState()),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            for (other in otherConversations) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Text(
-                                        text = other.title,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        maxLines = 1,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    TextButton(
-                                        onClick = {
-                                            otherConversationsOpen = false
-                                            onSelectConversation(other.id)
-                                        },
-                                    ) {
-                                        Text(stringResource(R.string.conversation_other_conversations_switch))
-                                    }
-                                }
-                            }
-                        }
                     }
                 }
 

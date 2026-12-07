@@ -22,9 +22,7 @@
     <string name="conversation_deliverable_card_title">交付物</string>
     <string name="conversation_deliverable_card_preview">预览</string>
     <string name="conversation_task_reference">任务 · %1$s</string>
-    <string name="conversation_other_conversations">这个智能体的其他对话</string>
     <string name="conversation_other_conversations_empty">没有其他对话。</string>
-    <string name="conversation_other_conversations_switch">切换</string>
     <string name="work_detail_title">任务</string>
     <string name="work_detail_loading">正在读取任务…</string>
     <string name="work_detail_error">读取任务失败。</string>

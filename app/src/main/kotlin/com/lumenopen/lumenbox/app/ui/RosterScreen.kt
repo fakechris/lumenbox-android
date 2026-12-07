@@ -58,6 +58,7 @@ fun RosterScreen(
     onOpenAgent: (RosterRow) -> Unit,
     onOpenNeedsYouEntry: (NeedsYouEntry) -> Unit,
     onOpenAllNeedsYou: () -> Unit,
+    onOpenAllConversations: () -> Unit,
     onWatchDesktop: (RosterRow) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -74,6 +75,21 @@ fun RosterScreen(
             onOpenEntry = onOpenNeedsYouEntry,
             onOpenAll = onOpenAllNeedsYou,
         )
+
+        // The conversation directory stays reachable from here, as 全部对话 (INV-2760).
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onOpenAllConversations)
+                .padding(vertical = 4.dp)
+                .testTag("roster-open-directory"),
+        ) {
+            Text(
+                text = stringResource(R.string.roster_open_all_conversations),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
 
         TeamFilterRow(teams = teams, selectedTeam = selectedTeam, onSelectTeam = onSelectTeam)
 

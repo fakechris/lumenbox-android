@@ -1548,6 +1548,8 @@ fun InstallationPane(
                                     },
                                     onAccessRemoved = onPaneAccessRemoved,
                                     onReconnect = onPaneReconnect,
+                                    // The desktop watches over this tab; an agent with one shows the icon (INV-2760).
+                                    onOpenDesktop = { desktopViewerOpen = true },
                                     // INV-2760: the roster opens the same new-conversation flow, an agent chosen.
                                     newConversationForAgentId = newConversationForAgentId,
                                     onConsumeNewConversationRequest = { newConversationForAgentId = null },
@@ -1571,6 +1573,7 @@ fun InstallationPane(
                                     segment = MattersSegment.NEEDS_YOU
                                     activeDest = WorkspacePrimaryDestination.MATTERS
                                 },
+                                onOpenAllConversations = { directoryRequested = true },
                                 onWatchDesktop = { desktopViewerOpen = true },
                                 modifier = Modifier.fillMaxSize(),
                             )

@@ -1,5 +1,6 @@
 <resources>
     <!-- The agent roster, the first screen (INV-2760). -->
+    <string name="roster_open_all_conversations">All conversations</string>
     <string name="roster_team_all">All teams</string>
     <string name="roster_team_empty">No agents on this team</string>
     <string name="roster_empty_installation">There are no agents in this installation yet. Create one on the Mac.</string>

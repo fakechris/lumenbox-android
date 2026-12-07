@@ -1,5 +1,6 @@
 <resources>
     <!-- 第一屏的智能体名册（INV-2760）。 -->
+    <string name="roster_open_all_conversations">全部对话</string>
     <string name="roster_team_all">全部团队</string>
     <string name="roster_team_empty">这个团队里没有智能体</string>
     <string name="roster_empty_installation">这个安装里还没有智能体。在 Mac 上建一个。</string>
