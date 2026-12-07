@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What the diagnostics FileProvider may hand out (INV-2763): only the bundle files this app
+     writes under its own cache directory. -->
+<paths xmlns:android="http://schemas.android.com/apk/res/android">
+    <cache-path
+        name="diagnostics"
+        path="diagnostics/" />
+</paths>
