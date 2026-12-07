@@ -1,0 +1,97 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 「我」标签（INV-2763）：安装、通知、排障、外观、安全、设备、账号。连接状态每种一句；没有「连接失败」。 -->
+<resources>
+    <!-- 标签的七个部分。 -->
+    <string name="me_section_installations_title">安装</string>
+    <string name="me_section_notifications_title">通知</string>
+    <string name="me_section_troubleshooting_title">排障</string>
+    <string name="me_section_security_title">安全</string>
+    <string name="me_section_devices_title">设备</string>
+    <string name="me_section_account_title">账号</string>
+
+    <!-- 第一部分 · 安装：添加、每个安装一行、一句状态、下一步的按钮。 -->
+    <string name="me_add_pair_scan">扫码配对</string>
+    <string name="me_add_pair_paste">粘贴链接</string>
+    <string name="me_add_organisation">组织登录</string>
+    <string name="me_transport_https">经 HTTPS 连接</string>
+    <string name="me_status_direct">已连接 · 局域网直连</string>
+    <string name="me_status_relay">已连接 · 经中继</string>
+    <string name="me_status_connected_org">已连接 · HTTPS</string>
+    <string name="me_status_reconnecting">正在重新连接…</string>
+    <string name="me_status_mac_asleep">「%1$s」睡着了</string>
+    <string name="me_status_mac_asleep_last_seen">「%1$s」睡着了 · 上次在线 %2$s</string>
+    <string name="me_status_away_last_seen">上次在线 %1$s</string>
+    <string name="me_status_away_ever">还没连上过</string>
+    <string name="me_status_pairing">正在配对…</string>
+    <string name="me_status_sign_in_expired">登录过期了，去重新登录</string>
+    <string name="me_status_server_unreachable">连不上服务器，检查网络</string>
+    <string name="me_status_untrusted_certificate">服务器的证书不被信任，检查服务器地址</string>
+    <string name="me_status_not_paired">还没有配对</string>
+    <string name="me_status_not_signed_in">还没有登录</string>
+    <string name="me_action_sign_in_again">重新登录</string>
+    <string name="me_action_sign_in">登录</string>
+    <string name="me_action_pair">配对</string>
+    <string name="me_org_sign_out_confirm_title">退出登录「%1$s」？</string>
+    <string name="me_org_sign_out_confirm_message">这台手机上的令牌和加密的本地缓存会被删掉，服务器上的东西不受影响。</string>
+    <string name="me_org_sign_out_confirm_yes">退出登录</string>
+
+    <!-- 第二部分 · 通知：一次开关全部安装，以及为什么没收到通知。 -->
+    <string name="me_push_all_label">每个安装的通知</string>
+    <string name="me_push_all_told">每个安装都告诉过了。</string>
+    <plurals name="me_push_all_not_told">
+        <item quantity="other">还有 %1$d 个安装连不上，等连上再告诉它</item>
+    </plurals>
+    <string name="me_diagnosis_entry">为什么没收到通知</string>
+    <string name="me_diagnosis_title">为什么没收到通知</string>
+    <string name="me_diagnosis_back">返回</string>
+    <string name="me_diagnosis_stopped_here">停在这里</string>
+    <string name="me_verdict_passes">通过</string>
+    <string name="me_verdict_blocked_here">拦在这里</string>
+    <string name="me_verdict_cannot_see">看不到</string>
+    <string name="me_stage_system_permission">系统的允许</string>
+    <string name="me_stage_system_permission_sentence">要先被系统允许，这个 app 才能发通知。</string>
+    <string name="me_stage_push_token">推送令牌</string>
+    <string name="me_stage_push_token_sentence">这台手机要有一条推送令牌，才能被轻轻叫醒。</string>
+    <string name="me_stage_told_installation">告诉安装</string>
+    <string name="me_stage_told_installation_sentence">令牌和等级要告诉安装，它才知道往哪里发。</string>
+    <string name="me_stage_level">通知等级</string>
+    <string name="me_stage_level_sentence">等级关了，就什么都不会发来。</string>
+    <string name="me_stage_quiet_hours">免打扰时段</string>
+    <string name="me_stage_quiet_hours_sentence">免打扰时段里不会发来。</string>
+    <string name="me_stage_focus_mode">专注模式</string>
+    <string name="me_stage_focus_mode_sentence">这个 app 看不到系统的专注模式，要你到设置里去看。</string>
+    <string name="me_stage_installation_reachable">安装可达</string>
+    <string name="me_stage_installation_reachable_sentence">安装连着，通知才拉得回来。</string>
+    <string name="me_fix_open_notification_settings">打开系统通知设置</string>
+    <string name="me_fix_open_focus_settings">打开专注模式设置</string>
+    <string name="me_fix_tell_again">再告诉一次安装</string>
+    <string name="me_fix_turn_level_on">去开通知等级</string>
+    <string name="me_fix_end_quiet_hours">等免打扰时段过去，或到它的设置里改。</string>
+    <string name="me_fix_connect">等安装连上再说。</string>
+
+    <!-- 第三部分 · 排障：每个安装的同步水位，和诊断包。 -->
+    <string name="me_sync_watermark">已同步到第 %1$d 条</string>
+    <string name="me_export_diagnostics">导出诊断包</string>
+    <string name="me_diagnostics_export_failed">诊断包没有导出成。</string>
+
+    <!-- 第四部分 · 外观：主题和文字大小，跟语言放在一起（语言的行还是它自己的）。 -->
+    <string name="me_appearance_theme">主题</string>
+    <string name="me_theme_system">跟随系统</string>
+    <string name="me_theme_light">浅色</string>
+    <string name="me_theme_dark">深色</string>
+    <string name="me_appearance_text_size">文字大小</string>
+    <string name="me_text_size_standard">标准</string>
+    <string name="me_text_size_large">大</string>
+    <string name="me_text_size_extra_large">特大</string>
+
+    <!-- 第五部分 · 安全：打开 app 的锁，以及凭据放在哪里。 -->
+    <string name="me_app_lock_switch">打开 app 要指纹 / 锁屏密码</string>
+    <string name="me_app_lock_no_lock">这台手机没有设置锁屏密码，这里做不了，什么都没有改动；先在系统里设一个锁屏密码，再回来打开。</string>
+    <string name="me_app_lock_prompt_title">解锁</string>
+    <string name="me_app_lock_prompt_subtitle">用指纹或锁屏密码打开这个 app。</string>
+    <string name="me_app_lock_unlock">解锁</string>
+    <string name="me_security_details">凭据放在系统的 Android Keystore 里，每个安装一个位置。连接是端到端加密的：个人 Mac 走 Noise，组织走 HTTPS 加短时令牌。</string>
+
+    <!-- 第七部分 · 账号：退出组织的登录（个人 Mac 的那一步是解除配对）。 -->
+    <string name="me_org_sign_out">退出登录</string>
+</resources>
