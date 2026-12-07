@@ -72,6 +72,7 @@ import com.lumenopen.lumenbox.conversation.ConversationHapticTriggerDetector
 import com.lumenopen.lumenbox.conversation.HapticObservationSnapshot
 import com.lumenopen.lumenbox.desktop.DesktopBinaryStreamOpener
 import com.lumenopen.lumenbox.desktop.ReadOnlyDesktopSessionCoordinator
+import com.lumenopen.lumenbox.inbox.InboxLanding
 import com.lumenopen.lumenbox.inbox.NeedsYouInboxCoordinator
 import com.lumenopen.lumenbox.inbox.NeedsYouOrdering
 import com.lumenopen.lumenbox.inbox.StepUpChallengeAuthenticator
@@ -134,10 +135,10 @@ enum class WorkspacePrimaryDestination(@StringRes val label: Int, val glyph: Str
 }
 
 /** The three segments of the matters tab (`INV-2760`); the order is the order they stand in. */
-internal enum class MattersSegment(@StringRes val label: Int) {
-    NEEDS_YOU(R.string.shell_segment_needs_you),
-    BOARD_DELIVERABLES(R.string.shell_segment_tasks),
-    ROUTINES(R.string.shell_segment_automations),
+internal enum class MattersSegment(@StringRes val label: Int, val tag: String) {
+    NEEDS_YOU(R.string.shell_segment_needs_you, "needs-you"),
+    BOARD_DELIVERABLES(R.string.shell_segment_tasks, "tasks"),
+    ROUTINES(R.string.shell_segment_automations, "automations"),
 }
 
 /**
@@ -1071,6 +1072,8 @@ fun InstallationPane(
     val destinationStateHolder = rememberSaveableStateHolder()
     val composerAttachmentDrafts = remember(connectionId) { ConversationComposerAttachmentDrafts(connectionId) }
     var highlightedInboxId by remember(connectionId) { mutableStateOf<String?>(null) }
+    // INV-2762: the task whose detail stands over this pane, opened from a row of 需要你 or of 任务.
+    var taskDetailWorkId by remember(connectionId) { mutableStateOf<String?>(null) }
     var selectedConversationId by rememberSaveable(connectionId) { mutableStateOf<String?>(null) }
     var requestedDeliverableId by remember(connectionId) { mutableStateOf<String?>(null) }
     var inboxItems by remember(connectionId, installation.cacheKey) {
@@ -1701,6 +1704,21 @@ fun InstallationPane(
                                     onClearHighlightedInboxId = { highlightedInboxId = null },
                                     onItemsChanged = { inboxItems = it },
                                     onAccessRemoved = onPaneAccessRemoved,
+                                    // INV-2762: a row opens where the thing waits — the conversation
+                                    // its card stands on, or the task's detail over this pane.
+                                    mainConversationOf = { agentId ->
+                                        Roster.mainConversationOf(rosterConversations, agentId)?.id
+                                    },
+                                    onOpenLanding = { landing ->
+                                        when (landing) {
+                                            is InboxLanding.Conversation ->
+                                                applyBoxRowOpen(
+                                                    BoxRowOpen.InConversation(connectionId, landing.inboxId, landing.conversationId),
+                                                )
+                                            is InboxLanding.TaskDetail -> taskDetailWorkId = landing.workId
+                                            is InboxLanding.InPlace -> Unit
+                                        }
+                                    },
                                 )
                             }
 
@@ -1966,6 +1984,7 @@ private fun SegmentSelectorRow(
                 selected = selected == mode,
                 onClick = { onSelect(mode) },
                 label = { Text(stringResource(mode.label)) },
+                modifier = Modifier.testTag("matters-segment-${mode.tag}"),
             )
         }
     }

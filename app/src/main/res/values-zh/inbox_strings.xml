@@ -58,6 +58,4 @@
     <string name="inbox_exception_title">卡住了%1$s</string>
 
     <!-- 手机上做不了的决策。 -->
-    <string name="inbox_unknown_title">需要你处理的项（类型：%1$s）</string>
-    <string name="inbox_unknown_hint">这里做不了：它是这个 app 还不认识的一类，所以只显示它的摘要。什么都没有改动。</string>
 </resources>

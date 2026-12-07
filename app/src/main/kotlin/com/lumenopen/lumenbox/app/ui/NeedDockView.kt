@@ -112,7 +112,7 @@ internal fun InboxDecisionCard(
         )
         is InboxDecisionItem.CloseProposal -> CloseProposalCard(item = item, busy = busy, onResolve = onResolveWork)
         is InboxDecisionItem.ExceptionRecovery -> ExceptionRecoveryCard(item = item, busy = busy, onResolve = onResolveWork)
-        is InboxDecisionItem.Other -> UnknownOtherCard(item = item)
+        is InboxDecisionItem.Other -> ReadOnlyOtherCard(item = item)
     }
 }
 
