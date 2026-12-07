@@ -105,7 +105,12 @@ import androidx.compose.ui.window.Dialog
 import androidx.core.content.ContextCompat
 import com.lumenopen.lumenbox.app.R
 import com.lumenopen.lumenbox.app.sync.OutboundSyncWorker
+import com.lumenopen.lumenbox.app.words.displayPrompt
+import com.lumenopen.lumenbox.app.words.label
+import com.lumenopen.lumenbox.app.words.text
 import com.lumenopen.lumenbox.contract.ApiEnvelopeException
+import com.lumenopen.lumenbox.conversation.ConversationBoardException
+import com.lumenopen.lumenbox.conversation.LightManagementException
 import com.lumenopen.lumenbox.contract.InboxDecisionItem
 import com.lumenopen.lumenbox.contract.OpenEnum
 import com.lumenopen.lumenbox.conversation.AgentWork
@@ -458,7 +463,10 @@ fun ConversationsSection(
                         } catch (err: Exception) {
                             if (err is CancellationException) throw err
                             showNewConversationSheet = false
-                            feedback = err.message ?: createFailedMessage
+                            feedback = when (err) {
+                                is LightManagementException -> err.reason.text(context, err.argument)
+                                else -> err.message ?: createFailedMessage
+                            }
                         } finally {
                             canCreate = lightManagementCoordinator.canCreateConversation()
                             undeliveredConversations = lightManagementCoordinator.undeliveredConversations()
@@ -511,7 +519,10 @@ fun ConversationsSection(
                         if (err is ApiEnvelopeException && err.envelope.isAccessRemoved) {
                             onAccessRemoved?.invoke()
                         } else {
-                            feedback = err.message
+                            feedback = when (err) {
+                                is ConversationBoardException -> err.reason.text(context)
+                                else -> err.message
+                            }
                         }
                     }
                 }
@@ -558,7 +569,10 @@ fun ConversationsSection(
                     } catch (err: Throwable) {
                         OutboundSyncWorker.enqueueForConnection(context, connectionId)
                         messages = coordinator.readCachedMessages(selectedConversationId)
-                        feedback = err.message
+                        feedback = when (err) {
+                            is ConversationBoardException -> err.reason.text(context)
+                            else -> err.message
+                        }
                     }
                 }
             },
@@ -1343,7 +1357,7 @@ internal fun ImmersiveStreamingConversationScreen(
                             templates = templates,
                             onSelectTemplate = { tpl ->
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                inputDraft = tpl.promptTemplate
+                                inputDraft = tpl.displayPrompt(context)
                             },
                         )
                     }
@@ -1811,7 +1825,7 @@ private fun ExpandableProcessDisclosurePillView(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = pill.label,
+                    text = pill.segments.label(),
                     style = MaterialTheme.typography.labelMedium,
                     color = contentColor,
                     maxLines = 1,
@@ -2521,7 +2535,10 @@ fun WorkBoardAndDeliverablesSection(
                     errorMessage = context.getString(R.string.board_open_deliverable_failed, err.envelope.code, err.envelope.error)
                 }
             } catch (err: Throwable) {
-                errorMessage = err.message ?: context.getString(R.string.board_signed_link_unavailable)
+                errorMessage = when (err) {
+                    is ConversationBoardException -> err.reason.text(context)
+                    else -> err.message ?: context.getString(R.string.board_signed_link_unavailable)
+                }
             } finally {
                 busyDeliverableId = null
             }

@@ -4,6 +4,28 @@ import com.lumenopen.lumenbox.contract.InboxDecisionItem
 import com.lumenopen.lumenbox.contract.OpenEnum
 
 /**
+ * One line of what a turn has done so far, as data only (`INV-2764`): no words, no numbers
+ * formatted into strings. The app renders the words from resources, counts as plurals where the
+ * wording changes with the number.
+ */
+sealed interface ActivitySegment {
+    /** The turn is thinking right now. */
+    data object Thinking : ActivitySegment
+
+    /** The turn's thinking, with how long it took; null when the time is not known. */
+    data class Thought(val seconds: Int?) : ActivitySegment
+
+    /** Tools that wait for the person's approval, and how many there are. */
+    data class ToolsAwaitingApproval(val count: Int) : ActivitySegment
+
+    /** A tool running now, by name, among [count] tools of this turn. */
+    data class ToolRunning(val name: String, val count: Int) : ActivitySegment
+
+    /** Tools that ran; [failed] counts the failed ones when there were failures. */
+    data class ToolsRan(val count: Int, val failed: Int?) : ActivitySegment
+}
+
+/**
  * Progressive-disclosure summary model that collapses `thinking` reasoning blocks and consecutive
  * tool timeline runs into a single low-noise expandable capsule (`INV-2271`).
  *
@@ -11,7 +33,7 @@ import com.lumenopen.lumenbox.contract.OpenEnum
  */
 data class ProcessDisclosurePill(
     val id: String,
-    val label: String,
+    val segments: List<ActivitySegment>,
     val isLiveBreathing: Boolean,
     val hasFailure: Boolean,
     val isAwaitingApproval: Boolean,
@@ -179,30 +201,29 @@ object ConversationNoiseReducer {
             (it.status as? OpenEnum.Known)?.value == ToolRunStatus.RUNNING
         }
 
-        val segments = mutableListOf<String>()
+        val segments = mutableListOf<ActivitySegment>()
         if (thinkingText != null) {
             if (isLive && tools.isEmpty()) {
-                segments.add("正在思考…")
+                segments.add(ActivitySegment.Thinking)
             } else {
-                val secLabel = thinkingSeconds?.let { "${it}s" } ?: ""
-                segments.add(if (secLabel.isNotEmpty()) "已思考 $secLabel" else "已完成推理")
+                segments.add(ActivitySegment.Thought(seconds = thinkingSeconds))
             }
         }
         if (tools.isNotEmpty()) {
             when {
-                awaitingApproval -> segments.add("等待你审批工具 (${tools.size})")
-                isLive && runningTool != null -> segments.add("正在执行 ${runningTool.name} (${tools.size})")
+                awaitingApproval -> segments.add(ActivitySegment.ToolsAwaitingApproval(count = tools.size))
+                isLive && runningTool != null -> segments.add(ActivitySegment.ToolRunning(name = runningTool.name, count = tools.size))
                 hasFailure -> {
                     val failedCount = tools.count { (it.status as? OpenEnum.Known)?.value == ToolRunStatus.FAILED }
-                    segments.add("调用了 ${tools.size} 个工具（${failedCount} 个失败）")
+                    segments.add(ActivitySegment.ToolsRan(count = tools.size, failed = failedCount))
                 }
-                else -> segments.add("调用了 ${tools.size} 个工具")
+                else -> segments.add(ActivitySegment.ToolsRan(count = tools.size, failed = null))
             }
         }
 
         return ProcessDisclosurePill(
             id = id,
-            label = segments.joinToString(" · "),
+            segments = segments,
             isLiveBreathing = isLive,
             hasFailure = hasFailure,
             isAwaitingApproval = awaitingApproval,

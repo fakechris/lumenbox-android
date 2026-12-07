@@ -469,12 +469,29 @@ class LightManagementCoordinatorTest {
             // 3. Offline attempt also rolls back cleanly
             patchShouldFail500 = false
             isOffline = true
-            assertThrows(IllegalStateException::class.java) {
+            val offlineError = assertThrows(LightManagementException::class.java) {
                 kotlinx.coroutines.runBlocking {
                     coord.setRoutinePatchOptimistic(routineId = "rt_morning", enabled = true)
                 }
             }
+            assertEquals(LightManagementProblem.ROUTINE_TOGGLE_OFFLINE, offlineError.reason)
             assertFalse(coord.readCachedRoutines().first().enabled, "Encrypted cache must remain rolled back when offline")
+
+            // 4. The typed refusals carry their reason and their argument.
+            val blankAgentError = assertThrows(LightManagementException::class.java) {
+                kotlinx.coroutines.runBlocking {
+                    coord.createConversation(primaryAgentId = "  ")
+                }
+            }
+            assertEquals(LightManagementProblem.PRIMARY_AGENT_REQUIRED, blankAgentError.reason)
+
+            val notFoundError = assertThrows(LightManagementException::class.java) {
+                kotlinx.coroutines.runBlocking {
+                    coord.setRoutinePatchOptimistic(routineId = "rt_missing")
+                }
+            }
+            assertEquals(LightManagementProblem.ROUTINE_NOT_FOUND, notFoundError.reason)
+            assertEquals("rt_missing", notFoundError.argument)
         } finally {
             tmpDir.deleteRecursively()
         }

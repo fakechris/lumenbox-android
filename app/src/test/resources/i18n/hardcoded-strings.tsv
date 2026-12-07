@@ -32,36 +32,6 @@ core/src/main/kotlin/com/lumenopen/lumenbox/auth/PkceOAuthClient.kt	请输入组
 core/src/main/kotlin/com/lumenopen/lumenbox/auth/PkceOAuthClient.kt	钉钉
 core/src/main/kotlin/com/lumenopen/lumenbox/auth/PkceOAuthClient.kt	非预期的 OAuth 回调路径：$callbackUriString
 core/src/main/kotlin/com/lumenopen/lumenbox/auth/PkceOAuthClient.kt	飞书
-core/src/main/kotlin/com/lumenopen/lumenbox/conversation/ConversationAndBoardCoordinator.kt	交付物不存在或已不可用。
-core/src/main/kotlin/com/lumenopen/lumenbox/conversation/ConversationAndBoardCoordinator.kt	交付物链接已过期，请重新获取。
-core/src/main/kotlin/com/lumenopen/lumenbox/conversation/ConversationAndBoardCoordinator.kt	当前处于离线状态，无法立即发送停止指令。
-core/src/main/kotlin/com/lumenopen/lumenbox/conversation/ConversationAndBoardCoordinator.kt	当前离线：交付物预览使用短时签名链接，请恢复连接后获取最新链接。
-core/src/main/kotlin/com/lumenopen/lumenbox/conversation/ConversationAndBoardCoordinator.kt	当前离线：请恢复连接后下载交付物。
-core/src/main/kotlin/com/lumenopen/lumenbox/conversation/ConversationAndBoardCoordinator.kt	消息正文与附件不能同时为空
-core/src/main/kotlin/com/lumenopen/lumenbox/conversation/ConversationUxStateMachine.kt	已完成推理
-core/src/main/kotlin/com/lumenopen/lumenbox/conversation/ConversationUxStateMachine.kt	已思考 $secLabel
-core/src/main/kotlin/com/lumenopen/lumenbox/conversation/ConversationUxStateMachine.kt	正在思考…
-core/src/main/kotlin/com/lumenopen/lumenbox/conversation/ConversationUxStateMachine.kt	正在执行 ${runningTool.name} (${tools.size})
-core/src/main/kotlin/com/lumenopen/lumenbox/conversation/ConversationUxStateMachine.kt	等待你审批工具 (${tools.size})
-core/src/main/kotlin/com/lumenopen/lumenbox/conversation/ConversationUxStateMachine.kt	调用了 ${tools.size} 个工具
-core/src/main/kotlin/com/lumenopen/lumenbox/conversation/ConversationUxStateMachine.kt	调用了 ${tools.size} 个工具（${failedCount} 个失败）
-core/src/main/kotlin/com/lumenopen/lumenbox/conversation/LightManagementCoordinator.kt	今日进展与待办盘点
-core/src/main/kotlin/com/lumenopen/lumenbox/conversation/LightManagementCoordinator.kt	定位报错根因并给出最小修复方案与验证命令
-core/src/main/kotlin/com/lumenopen/lumenbox/conversation/LightManagementCoordinator.kt	工程
-core/src/main/kotlin/com/lumenopen/lumenbox/conversation/LightManagementCoordinator.kt	当前离线，无法变更远端定时任务状态（已回滚本地开关）。
-core/src/main/kotlin/com/lumenopen/lumenbox/conversation/LightManagementCoordinator.kt	必须至少选择 1 位主责 Agent
-core/src/main/kotlin/com/lumenopen/lumenbox/conversation/LightManagementCoordinator.kt	总结
-core/src/main/kotlin/com/lumenopen/lumenbox/conversation/LightManagementCoordinator.kt	把会议纪要、文档或外部资料浓缩为结构化结论
-core/src/main/kotlin/com/lumenopen/lumenbox/conversation/LightManagementCoordinator.kt	排查线上或构建异常
-core/src/main/kotlin/com/lumenopen/lumenbox/conversation/LightManagementCoordinator.kt	提炼长文与行动结论
-core/src/main/kotlin/com/lumenopen/lumenbox/conversation/LightManagementCoordinator.kt	效率
-core/src/main/kotlin/com/lumenopen/lumenbox/conversation/LightManagementCoordinator.kt	未找到定时任务 $routineId
-core/src/main/kotlin/com/lumenopen/lumenbox/conversation/LightManagementCoordinator.kt	未送达。你可以重试或删除这条草稿。
-core/src/main/kotlin/com/lumenopen/lumenbox/conversation/LightManagementCoordinator.kt	此服务器不支持新建会话。
-core/src/main/kotlin/com/lumenopen/lumenbox/conversation/LightManagementCoordinator.kt	汇总近期工作状态、阻塞项与下一步优先级
-core/src/main/kotlin/com/lumenopen/lumenbox/conversation/LightManagementCoordinator.kt	请帮我排查以下异常现象，定位根因并给出修复方案与回归验证步骤：\\n\\n现象描述：
-core/src/main/kotlin/com/lumenopen/lumenbox/conversation/LightManagementCoordinator.kt	请帮我盘点当前进行中的任务进展、阻塞风险，并给出今天最优先的 3 件事：
-core/src/main/kotlin/com/lumenopen/lumenbox/conversation/LightManagementCoordinator.kt	请阅读以下材料，提炼核心结论、关键分歧点以及需要我拍板的事项：\\n\\n
 core/src/main/kotlin/com/lumenopen/lumenbox/desktop/ReadOnlyDesktopClient.kt	RFB 协议错误：${err.message}
 core/src/main/kotlin/com/lumenopen/lumenbox/desktop/ReadOnlyDesktopClient.kt	个人 Mac 加密多路复用通道未在线，无法打开只读桌面流。
 core/src/main/kotlin/com/lumenopen/lumenbox/desktop/ReadOnlyDesktopClient.kt	已断开只读桌面观看

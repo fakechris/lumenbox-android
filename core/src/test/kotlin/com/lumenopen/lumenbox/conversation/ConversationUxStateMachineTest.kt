@@ -114,7 +114,13 @@ class ConversationUxStateMachineTest {
 
         val pill = ConversationNoiseReducer.buildCommittedPill(richAssistantMsg, estimatedThinkingSeconds = 4)
         assertNotNull(pill)
-        assertEquals("已思考 4s · 调用了 3 个工具", pill!!.label)
+        assertEquals(
+            listOf(
+                ActivitySegment.Thought(seconds = 4),
+                ActivitySegment.ToolsRan(count = 3, failed = null),
+            ),
+            pill!!.segments,
+        )
         assertFalse(pill.defaultExpanded, "Committed thinking & tool runs must default to collapsed noise-reduced state")
         assertFalse(pill.isLiveBreathing)
         assertFalse(pill.hasFailure)
@@ -130,6 +136,63 @@ class ConversationUxStateMachineTest {
         assertNotNull(awaitingPill)
         assertTrue(awaitingPill!!.isAwaitingApproval)
         assertTrue(awaitingPill.defaultExpanded)
+        assertEquals(
+            listOf(
+                ActivitySegment.Thought(seconds = 2),
+                ActivitySegment.ToolsAwaitingApproval(count = 1),
+            ),
+            awaitingPill.segments,
+        )
+
+        // Every segment kind carries data only: live thinking, a tool running now, failed tools,
+        // and thinking with no time known.
+        val livePill = ConversationNoiseReducer.buildLivePill(
+            LiveTurnDraft(conversationId = "conv_1", turnId = "t_live", thinkingText = "…", isRunning = true),
+            isHostReachable = true,
+        )
+        assertEquals(listOf(ActivitySegment.Thinking), livePill!!.segments)
+
+        val runningPill = ConversationNoiseReducer.buildLivePill(
+            LiveTurnDraft(
+                conversationId = "conv_1",
+                turnId = "t_run",
+                thinkingText = "…",
+                toolCalls = listOf(
+                    ToolTimelineEntry("tc1", "FetchMetrics", OpenEnum.Known(ToolRunStatus.RUNNING, "running")),
+                ),
+                isRunning = true,
+            ),
+            isHostReachable = true,
+        )
+        assertEquals(
+            listOf(
+                ActivitySegment.Thought(seconds = 1),
+                ActivitySegment.ToolRunning(name = "FetchMetrics", count = 1),
+            ),
+            runningPill!!.segments,
+        )
+
+        val failedPill = ConversationNoiseReducer.buildCommittedPill(
+            richAssistantMsg.copy(
+                id = "m_asst_failed",
+                thinking = null,
+                toolCalls = listOf(
+                    ToolTimelineEntry("t5", "Read", OpenEnum.Known(ToolRunStatus.FAILED, "failed"), "deploy.log"),
+                    ToolTimelineEntry("t6", "Grep", OpenEnum.Known(ToolRunStatus.COMPLETED, "completed"), "ERROR"),
+                ),
+            ),
+        )
+        assertEquals(
+            listOf(ActivitySegment.ToolsRan(count = 2, failed = 1)),
+            failedPill!!.segments,
+        )
+
+        // Without an estimate the seconds come from the thinking's own length (240 chars -> 2s).
+        val untimedPill = ConversationNoiseReducer.buildCommittedPill(
+            richAssistantMsg.copy(id = "m_asst_untimed", thinking = "a".repeat(240), toolCalls = emptyList()),
+            estimatedThinkingSeconds = null,
+        )
+        assertEquals(listOf(ActivitySegment.Thought(seconds = 2)), untimedPill!!.segments)
     }
 
     @Test
