@@ -48,7 +48,7 @@ class ConversationWordsTest {
         }
         for (reason in LightManagementProblem.entries) {
             val (id, args) = reason.res(argument = "the-argument")
-            assertEquals(listOf(args.size, args.size), blanks(id), "${reason.name} is given ${args.size} details; its blanks in English and in Chinese")
+            assertEquals(blanks(id), listOf(args.size, args.size), "${reason.name}: its blanks in English and in Chinese, then the details it is given")
         }
         // The reasons that carry no detail name sentences without blanks.
         for (reason in ConversationBoardProblem.entries) assertEquals(listOf(0, 0), blanks(reason.res()), reason.name)

@@ -48,9 +48,9 @@ class SignInWordsTest {
         for (problem in AuthProblem.entries) {
             val (id, args) = problem.res(argument = "the-address", httpStatus = 599)
             assertEquals(
-                listOf(args.size, args.size),
                 listOf(english, chinese).map { blanks(it.getValue(nameById.getValue(id))) },
-                "${problem.name} is given ${args.size} details; its blanks in English and in Chinese",
+                listOf(args.size, args.size),
+                "${problem.name}: its blanks in English and in Chinese, then the details it is given",
             )
         }
     }
