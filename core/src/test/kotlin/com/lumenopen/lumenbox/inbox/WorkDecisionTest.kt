@@ -217,6 +217,35 @@ class WorkDecisionTest {
     }
 
     @Test
+    fun `a kind this phone knows by name only is answered with words, like a question`() = runTest {
+        val tmpDir = Files.createTempDirectory("lumenbox-answer-in-place").toFile()
+        try {
+            val store = store(tmpDir)
+            val requests = mutableListOf<TransportRequest>()
+            val transport = ApiTransport { request ->
+                if (request.method == "POST") requests += request
+                TransportResponse(200, emptyMap(), ack())
+            }
+            val coordinator = NeedsYouInboxCoordinator(connectionId = "org-a", store = store, transportProvider = { transport })
+            val item = dockItem("org-knowledge:ok_1", kind = "org-knowledge", actions = listOf("answer"))
+
+            assertTrue(item is com.lumenopen.lumenbox.contract.InboxDecisionItem.Other)
+            coordinator.answer(item, "  Confirmed  ")
+
+            val post = posts(requests)
+            assertEquals("/api/v1/inbox/org-knowledge%3Aok_1/answer", post.path)
+            val answer = LumenBoxJson.default.decodeFromString(InboxAnswer.serializer(), post.body!!.toString(StandardCharsets.UTF_8))
+            assertEquals("answer", answer.action)
+            assertEquals("Confirmed", answer.text)
+            // A question still goes the same way it did.
+            coordinator.answerQuestion(dockItem("question:q_1", kind = "question") as com.lumenopen.lumenbox.contract.InboxDecisionItem.Question, "ap-east-1")
+            assertEquals("/api/v1/inbox/question%3Aq_1/answer", requests.last().path)
+        } finally {
+            tmpDir.deleteRecursively()
+        }
+    }
+
+    @Test
     fun `a thing that does not offer dismiss is not put aside`() = runTest {
         val tmpDir = Files.createTempDirectory("lumenbox-dismiss-refused").toFile()
         try {

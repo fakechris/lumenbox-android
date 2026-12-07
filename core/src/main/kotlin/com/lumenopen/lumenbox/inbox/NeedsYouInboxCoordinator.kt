@@ -243,6 +243,15 @@ class NeedsYouInboxCoordinator(
     suspend fun answerQuestion(
         item: InboxDecisionItem.Question,
         answerText: String,
+    ) = answer(item, answerText)
+
+    /**
+     * Answers with words whatever offers `answer` (`InboxAnswer { action: answer }`): a question, a
+     * paused chain, or a kind this phone knows by name only (`INV-2762`).
+     */
+    suspend fun answer(
+        item: InboxDecisionItem,
+        answerText: String,
     ) {
         val trimmed = answerText.trim()
         require(trimmed.isNotEmpty()) { "Answer must not be blank" }
