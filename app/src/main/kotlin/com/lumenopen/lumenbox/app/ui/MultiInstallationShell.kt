@@ -123,7 +123,7 @@ private data class PendingOrganisationDestinationConfirmation(
  * `INV-2760`):
  * 1. `CONVERSATIONS` ("对话/Conversations") — the landing tab: the agent roster, the conversation
  *    directory behind it, an open conversation, and the live desktop watching over all of them.
- * 2. `MATTERS` ("事/Matters") — three segments: 需要你 · 看板与交付物 · 自动化, with the needs-you badge.
+ * 2. `MATTERS` ("事/Matters") — three segments: 需要你 · 任务 · 自动化, with the needs-you badge.
  * 3. `ME` ("我/Me").
  */
 enum class WorkspacePrimaryDestination(@StringRes val label: Int, val glyph: String) {
@@ -135,7 +135,7 @@ enum class WorkspacePrimaryDestination(@StringRes val label: Int, val glyph: Str
 /** The three segments of the matters tab (`INV-2760`); the order is the order they stand in. */
 internal enum class MattersSegment(@StringRes val label: Int) {
     NEEDS_YOU(R.string.shell_segment_needs_you),
-    BOARD_DELIVERABLES(R.string.shell_segment_board_deliverables),
+    BOARD_DELIVERABLES(R.string.shell_segment_tasks),
     ROUTINES(R.string.shell_segment_automations),
 }
 
@@ -1129,7 +1129,7 @@ fun InstallationPane(
 
     /**
      * The deep links' tab mapping, written once (`INV-2760`): `NEEDS_YOU` lands on 事 › 需要你 with
-     * the card highlighted, `BOARD_DELIVERABLES` on 事 › 看板与交付物, `CONVERSATIONS` on 对话 with
+     * the card highlighted, `BOARD_DELIVERABLES` on 事 › 任务, `CONVERSATIONS` on 对话 with
      * the conversation opened. Whatever was open steps aside.
      */
     fun applyFocusTab(target: OpenDeepLinkTarget) {

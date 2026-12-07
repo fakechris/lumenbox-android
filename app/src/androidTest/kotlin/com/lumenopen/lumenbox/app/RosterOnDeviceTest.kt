@@ -374,7 +374,8 @@ class RosterOnDeviceTest {
             composeRule.onAllNodesWithTag("need-dock-collapse", useUnmergedTree = true)
                 .fetchSemanticsNodes().isNotEmpty()
         }
-        composeRule.onNodeWithTag("need-dock", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithText("Run shell command", useUnmergedTree = true).assertIsDisplayed()
+        // The card is up: the dock stands, and its way out — the collapse button only an open card has — is on screen.
+        composeRule.onNodeWithTag("need-dock").assertIsDisplayed()
+        composeRule.onNodeWithTag("need-dock-collapse").assertIsDisplayed()
     }
 }

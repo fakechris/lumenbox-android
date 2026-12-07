@@ -19,10 +19,14 @@
     <!-- 第一屏的「需要你」方框，每个安装加在一起（INV-2760）。 -->
     <string name="inbox_box_title">需要你 · %1$d</string>
     <string name="inbox_box_none">没有事等你</string>
+    <!-- 盒子里的一行：动词 · 标题 · 智能体；不止一个安装时后面再加安装名。 -->
+    <string name="inbox_box_row_plain">%1$s · %2$s</string>
+    <string name="inbox_box_row">%1$s · %2$s · %3$s</string>
+    <string name="inbox_box_row_elsewhere">%1$s · %2$s · %3$s · %4$s</string>
     <plurals name="inbox_box_more">
         <item quantity="other">还有 %1$d 条 ›</item>
     </plurals>
     <plurals name="inbox_box_unreachable">
-        <item quantity="other">还有 %1$d 个安装连不上，它的事没算进来</item>
+        <item quantity="other">还有 %1$d 个安装连不上，那里的事没算进来</item>
     </plurals>
 </resources>

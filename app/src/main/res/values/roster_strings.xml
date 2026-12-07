@@ -20,6 +20,10 @@
     <!-- The needs-you box on the first screen, added up over every installation (INV-2760). -->
     <string name="inbox_box_title">Needs you · %1$d</string>
     <string name="inbox_box_none">Nothing waits on you</string>
+    <!-- A row of the box: verb · title · agent; the installation follows when there is more than one. -->
+    <string name="inbox_box_row_plain">%1$s · %2$s</string>
+    <string name="inbox_box_row">%1$s · %2$s · %3$s</string>
+    <string name="inbox_box_row_elsewhere">%1$s · %2$s · %3$s · %4$s</string>
     <plurals name="inbox_box_more">
         <item quantity="one">And %1$d more ›</item>
         <item quantity="other">And %1$d more ›</item>

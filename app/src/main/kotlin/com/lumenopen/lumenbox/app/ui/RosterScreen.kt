@@ -161,13 +161,15 @@ private fun NeedsYouBox(
                             .padding(vertical = 2.dp)
                             .testTag("roster-box-row-$index"),
                     ) {
+                        val agent = entry.item.agentName ?: entry.item.agentId
+                        val title = entry.item.summary
                         Text(
-                            text = listOfNotNull(
-                                verb,
-                                entry.item.summary,
-                                entry.item.agentName ?: entry.item.agentId,
-                                if (showInstallationNames) entry.installationName else null,
-                            ).joinToString(" · "),
+                            text = when {
+                                // With no agent to name (an organisation's own confirmation, say), the line is two parts.
+                                agent == null -> stringResource(R.string.inbox_box_row_plain, verb, title)
+                                showInstallationNames -> stringResource(R.string.inbox_box_row_elsewhere, verb, title, agent, entry.installationName)
+                                else -> stringResource(R.string.inbox_box_row, verb, title, agent)
+                            },
                             style = MaterialTheme.typography.bodyMedium,
                             maxLines = 2,
                         )

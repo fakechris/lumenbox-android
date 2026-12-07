@@ -6,7 +6,7 @@
 
     <!-- The three segments of the matters tab (INV-2760). -->
     <string name="shell_segment_needs_you">Needs you</string>
-    <string name="shell_segment_board_deliverables">Board and deliverables</string>
+    <string name="shell_segment_tasks">Tasks</string>
     <string name="shell_segment_automations">Automations</string>
 
     <!-- The live desktop, watched over the conversations tab (INV-2760). -->
