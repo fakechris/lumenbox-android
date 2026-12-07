@@ -210,6 +210,9 @@ class PushGatewayClient(
  * optional `quietHours`) to each personal Mac (`Noise_IK`) or organisation server (`HTTPS`) via
  * `PUT /api/v1/devices/self/push` and `DELETE /api/v1/devices/self/push` (`docs/106 §4.2`, `docs/110 §5.3`).
  */
+/** What became of telling the installations after a change made to all of them (`INV-2763`). */
+data class PushSwitchOutcome(val told: List<String>, val notTold: List<String>)
+
 class DevicePushSyncCoordinator(
     private val store: InstallationStore,
     private val gatewayClient: PushGatewayClient,
@@ -219,6 +222,8 @@ class DevicePushSyncCoordinator(
     companion object {
         private const val PREFS_TABLE = "pushPreferences"
         private const val PREFS_ROW = "self"
+        private const val TOLD_ROW = "told"
+        private const val REMEMBERED_ROW = "remembered"
     }
 
     fun readPreferences(connectionId: String): ConnectionPushPreferences =
@@ -230,13 +235,78 @@ class DevicePushSyncCoordinator(
             )
         }.getOrNull() ?: ConnectionPushPreferences()
 
+    /** A change made here is not told to the installation until it is synced: the mark goes, with the change. */
     fun savePreferencesLocal(connectionId: String, preferences: ConnectionPushPreferences) {
-        store.openOfflineStore(connectionId).putJson(
+        val offline = store.openOfflineStore(connectionId)
+        offline.putJson(
             PREFS_TABLE,
             PREFS_ROW,
             ConnectionPushPreferences.serializer(),
             preferences,
         )
+        offline.deleteRow(PREFS_TABLE, TOLD_ROW)
+    }
+
+    /**
+     * Whether this installation has been told what is stored for it (`INV-2763`): the last sync of
+     * it went through, and nothing was changed here since.
+     */
+    fun installationTold(connectionId: String): Boolean =
+        runCatching { store.openOfflineStore(connectionId).getText(PREFS_TABLE, TOLD_ROW) != null }.getOrDefault(false)
+
+    private fun markTold(connectionId: String) {
+        store.openOfflineStore(connectionId).putText(PREFS_TABLE, TOLD_ROW, "1")
+    }
+
+    /**
+     * Turns notifications from every installation off at once (`INV-2763`). The contract has no
+     * switch of its own, so this is what it is: every installation's level is set to off on this
+     * phone first — all of them, before any installation is told — and what each had is kept, to
+     * be given back by [restoreAll]. An installation this phone cannot reach now keeps its new
+     * level here and is told the next time it is synced.
+     */
+    suspend fun turnAllOff(): PushSwitchOutcome {
+        val connections = store.listConnections()
+        for (connection in connections) {
+            val current = readPreferences(connection.id)
+            if (current.level != PushNotificationLevel.OFF) {
+                store.openOfflineStore(connection.id).putJson(
+                    PREFS_TABLE,
+                    REMEMBERED_ROW,
+                    ConnectionPushPreferences.serializer(),
+                    current,
+                )
+            }
+            savePreferencesLocal(connection.id, ConnectionPushPreferences(level = PushNotificationLevel.OFF, quietHours = current.quietHours))
+        }
+        return tellEach(connections)
+    }
+
+    /**
+     * Turns them on again: what each installation had before [turnAllOff] is given back — one
+     * that was already off before the switch stays off — and stored first, then told.
+     */
+    suspend fun restoreAll(): PushSwitchOutcome {
+        val connections = store.listConnections()
+        for (connection in connections) {
+            val offline = store.openOfflineStore(connection.id)
+            val remembered = runCatching {
+                offline.getJson(PREFS_TABLE, REMEMBERED_ROW, ConnectionPushPreferences.serializer())
+            }.getOrNull() ?: continue
+            offline.deleteRow(PREFS_TABLE, REMEMBERED_ROW)
+            savePreferencesLocal(connection.id, remembered)
+        }
+        return tellEach(connections)
+    }
+
+    private suspend fun tellEach(connections: List<com.lumenopen.lumenbox.storage.InstallationConnection>): PushSwitchOutcome {
+        val told = mutableListOf<String>()
+        val notTold = mutableListOf<String>()
+        for (connection in connections) {
+            val ok = runCatching { syncConnectionPush(connection.id) }.getOrDefault(false)
+            if (ok) told += connection.id else notTold += connection.id
+        }
+        return PushSwitchOutcome(told = told, notTold = notTold)
     }
 
     /**
@@ -311,7 +381,9 @@ class DevicePushSyncCoordinator(
             DevicePush.serializer(),
             String(res.body, StandardCharsets.UTF_8),
         )
-        return push.deviceId.isNotBlank() && push.connId == connection.connId
+        val told = push.deviceId.isNotBlank() && push.connId == connection.connId
+        if (told) markTold(connectionId)
+        return told
     }
 
     /** Calls `DELETE /api/v1/devices/self/push` on the target installation. */
@@ -326,6 +398,7 @@ class DevicePushSyncCoordinator(
             )
         )
         throwIfError(res.statusCode, res.body)
+        markTold(connectionId)
         return true
     }
 
