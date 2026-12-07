@@ -10,6 +10,7 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.lumenopen.lumenbox.app.ui.InstallationContext
 import com.lumenopen.lumenbox.app.ui.InstallationPane
@@ -335,12 +336,24 @@ class RosterOnDeviceTest {
         composeRule.onNodeWithTag("shell-tab-matters").assertIsDisplayed()
         composeRule.onNodeWithTag("shell-tab-me").assertIsDisplayed()
 
-        // One row per agent, each with its status sentence as the second line.
-        composeRule.waitUntil(timeoutMillis = 10_000) {
-            composeRule.onAllNodesWithTag("roster-row-agent-1", useUnmergedTree = true)
-                .fetchSemanticsNodes().isNotEmpty()
-        }
-        composeRule.waitForIdle()
+        // The box first — it is at the top on any screen: the three tightest, then the overflow
+        // line; the rest stays out of sight. A box row says its words in one line — verb, title,
+        // agent — so the titles are matched within the line rather than whole.
+        composeRule.onNodeWithTag("roster-needs-you-box", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Send weekly report", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Run shell command", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Which region?", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("roster-box-row-0", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("roster-box-row-1", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("roster-box-row-2", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("roster-box-more", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Deploy on Friday?", substring = true).assertDoesNotExist()
+        composeRule.onNodeWithText("Other server question", substring = true).assertDoesNotExist()
+
+        // One row per agent, each with its status sentence as the second line. The roster is a list
+        // that scrolls: on a short screen (CI's is 731dp tall) the third row's second line is below
+        // the fold, so the list is scrolled to it rather than the screen asked to be tall.
+        composeRule.onNodeWithTag("roster-row-agent-3", useUnmergedTree = true).performScrollTo()
         composeRule.onNodeWithTag("roster-row-agent-1", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("roster-row-agent-2", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("roster-row-agent-3", useUnmergedTree = true).assertIsDisplayed()
@@ -353,23 +366,9 @@ class RosterOnDeviceTest {
         composeRule.onNodeWithText("Rex", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("roster-row-desktop-agent-1", useUnmergedTree = true).assertExists()
 
-        // The box: the three tightest, then the overflow line; the rest stays out of sight. A
-        // box row says its words in one line — verb, title, agent — so the titles are matched
-        // within the line rather than whole.
-        composeRule.onNodeWithTag("roster-needs-you-box", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithText("Send weekly report", substring = true).assertIsDisplayed()
-        composeRule.onNodeWithText("Run shell command", substring = true).assertIsDisplayed()
-        composeRule.onNodeWithText("Which region?", substring = true).assertIsDisplayed()
-        composeRule.onNodeWithTag("roster-box-row-0", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithTag("roster-box-row-1", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithTag("roster-box-row-2", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithTag("roster-box-more", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithText("Deploy on Friday?", substring = true).assertDoesNotExist()
-        composeRule.onNodeWithText("Other server question", substring = true).assertDoesNotExist()
-
         // A row of the box opens the conversation its thing waits in, with the card up on the
         // dock (BoxRowOpen): the first row is the approval, which waits in Ora's chat.
-        composeRule.onNodeWithTag("roster-box-row-0", useUnmergedTree = true).performClick()
+        composeRule.onNodeWithTag("roster-box-row-0", useUnmergedTree = true).performScrollTo().performClick()
         composeRule.waitUntil(timeoutMillis = 10_000) {
             composeRule.onAllNodesWithTag("need-dock-collapse", useUnmergedTree = true)
                 .fetchSemanticsNodes().isNotEmpty()
