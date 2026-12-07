@@ -62,33 +62,6 @@ core/src/main/kotlin/com/lumenopen/lumenbox/conversation/LightManagementCoordina
 core/src/main/kotlin/com/lumenopen/lumenbox/conversation/LightManagementCoordinator.kt	请帮我排查以下异常现象，定位根因并给出修复方案与回归验证步骤：\\n\\n现象描述：
 core/src/main/kotlin/com/lumenopen/lumenbox/conversation/LightManagementCoordinator.kt	请帮我盘点当前进行中的任务进展、阻塞风险，并给出今天最优先的 3 件事：
 core/src/main/kotlin/com/lumenopen/lumenbox/conversation/LightManagementCoordinator.kt	请阅读以下材料，提炼核心结论、关键分歧点以及需要我拍板的事项：\\n\\n
-core/src/main/kotlin/com/lumenopen/lumenbox/desktop/ReadOnlyDesktopClient.kt	RFB 协议错误：${err.message}
-core/src/main/kotlin/com/lumenopen/lumenbox/desktop/ReadOnlyDesktopClient.kt	个人 Mac 加密多路复用通道未在线，无法打开只读桌面流。
-core/src/main/kotlin/com/lumenopen/lumenbox/desktop/ReadOnlyDesktopClient.kt	已断开只读桌面观看
-core/src/main/kotlin/com/lumenopen/lumenbox/desktop/ReadOnlyDesktopClient.kt	当前处于离线状态，无法申请 60 秒单次桌面观看票据。
-core/src/main/kotlin/com/lumenopen/lumenbox/desktop/ReadOnlyDesktopClient.kt	桌面二进制流通道未就绪
-core/src/main/kotlin/com/lumenopen/lumenbox/desktop/ReadOnlyDesktopClient.kt	申请只读桌面票据失败
-core/src/main/kotlin/com/lumenopen/lumenbox/desktop/ReadOnlyDesktopClient.kt	连接桌面流失败
-core/src/main/kotlin/com/lumenopen/lumenbox/desktop/ReadOnlyDesktopClient.kt	连接桌面流已取消
-core/src/main/kotlin/com/lumenopen/lumenbox/inbox/NeedsYouInboxCoordinator.kt	在手机上拒绝
-core/src/main/kotlin/com/lumenopen/lumenbox/inbox/NeedsYouInboxCoordinator.kt	密钥内容不能为空
-core/src/main/kotlin/com/lumenopen/lumenbox/inbox/NeedsYouInboxCoordinator.kt	当前离线：为确保密钥永不落盘缓存，请恢复在线后直接提交至服务器保险库。
-core/src/main/kotlin/com/lumenopen/lumenbox/inbox/NeedsYouInboxCoordinator.kt	步进签名为空，已拒绝发送。
-core/src/main/kotlin/com/lumenopen/lumenbox/inbox/NeedsYouInboxCoordinator.kt	没有本设备的凭据 id，无法签名：请重新登录后再试。
-core/src/main/kotlin/com/lumenopen/lumenbox/inbox/NeedsYouInboxCoordinator.kt	该审批不接受「允许」：可在页面上处理。
-core/src/main/kotlin/com/lumenopen/lumenbox/inbox/NeedsYouInboxCoordinator.kt	该审批不接受「拒绝」：可在页面上处理。
-core/src/main/kotlin/com/lumenopen/lumenbox/inbox/NeedsYouInboxCoordinator.kt	该审批只能允许这一次。
-core/src/main/kotlin/com/lumenopen/lumenbox/inbox/NeedsYouInboxCoordinator.kt	该密钥不在这里保存：只有管理员能保存，可在页面上处理。
-core/src/main/kotlin/com/lumenopen/lumenbox/inbox/NeedsYouInboxCoordinator.kt	该条目不在这里回答：可在页面上处理。
-core/src/main/kotlin/com/lumenopen/lumenbox/inbox/NeedsYouInboxCoordinator.kt	该草稿不在这里批准：可在页面上处理。
-core/src/main/kotlin/com/lumenopen/lumenbox/inbox/NeedsYouInboxCoordinator.kt	该草稿不在这里拒绝：可在页面上处理。
-core/src/main/kotlin/com/lumenopen/lumenbox/inbox/NeedsYouInboxCoordinator.kt	该草稿不在这里改写：可在页面上处理。
-core/src/main/kotlin/com/lumenopen/lumenbox/inbox/NeedsYouInboxCoordinator.kt	该高危操作需要硬件生物识别签名（BiometricPrompt / 锁屏凭据），当前设备未就绪。
-core/src/main/kotlin/com/lumenopen/lumenbox/security/StepUpSigner.kt	两位确认数字输入不匹配，高危操作未放行。
-core/src/main/kotlin/com/lumenopen/lumenbox/security/StepUpSigner.kt	当前组织策略要求手机开启系统锁屏（指纹/面容或锁屏密码），请先前往系统设置启用锁屏保护。
 core/src/main/kotlin/com/lumenopen/lumenbox/session/OrganisationSessionCoordinator.kt	企业登录授权码兑换失败
 core/src/main/kotlin/com/lumenopen/lumenbox/session/OrganisationSessionCoordinator.kt	无法发起企业单点登录
 core/src/main/kotlin/com/lumenopen/lumenbox/session/OrganisationSessionCoordinator.kt	登录请求已失效，请重新开始。
-core/src/main/kotlin/com/lumenopen/lumenbox/session/PersonalMacSessionCoordinator.kt	与 Mac 的连接已断开，请重新连接。
-core/src/main/kotlin/com/lumenopen/lumenbox/session/PersonalMacSessionCoordinator.kt	本机 (Android)
-core/src/main/kotlin/com/lumenopen/lumenbox/session/PersonalMacSessionCoordinator.kt	这台 Mac 配对时登录了本机，但凭据已不在，请重新配对
