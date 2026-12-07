@@ -1,14 +1,16 @@
 <resources>
-    <!-- The shell's bottom navigation tabs (transitional; a later milestone renames them). -->
+    <!-- The shell's three bottom navigation tabs (INV-2760): Conversations / Matters / Me. -->
     <string name="shell_tab_conversations">Conversations</string>
-    <string name="shell_tab_needs_you">Needs you</string>
     <string name="shell_tab_matters">Matters</string>
     <string name="shell_tab_me">Me</string>
 
-    <!-- Sub-modes of the Running tab. -->
-    <string name="shell_runtime_live_desktop">Live desktop</string>
-    <string name="shell_runtime_board_deliverables">Board and deliverables</string>
-    <string name="shell_runtime_automations">Automations</string>
+    <!-- The three segments of the matters tab (INV-2760). -->
+    <string name="shell_segment_needs_you">Needs you</string>
+    <string name="shell_segment_board_deliverables">Board and deliverables</string>
+    <string name="shell_segment_automations">Automations</string>
+
+    <!-- The live desktop, watched over the conversations tab (INV-2760). -->
+    <string name="shell_desktop_live_title">Live desktop</string>
 
     <!-- The installation switcher's tag for an organisation installation. -->
     <string name="shell_installation_kind_organisation">Organisation</string>

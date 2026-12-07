@@ -53,16 +53,16 @@ class ChineseWordingTest {
         assertEquals(emptyList<String>(), retiredWords(every))
     }
 
-    /** The tabs, as the Mac and the iPhone call them; 「需要你」 is a tab of its own on this phone. */
-    private val tabs = listOf("shell_tab_conversations", "shell_tab_needs_you", "shell_tab_matters", "shell_tab_me")
+    /** The three tabs, as the Mac and the iPhone call them (INV-2760): 需要你 is a segment of 事 now. */
+    private val tabs = listOf("shell_tab_conversations", "shell_tab_matters", "shell_tab_me")
 
     @Test
     fun `the tabs are called by the product's words`() {
         val english = StringResources.read(res.resolve("values"))
         val chinese = StringResources.read(res.resolve("values-zh"))
         val word = { catalog: Map<String, ResourceEntry>, name: String -> catalog.getValue(name).texts.getValue("") }
-        assertEquals(listOf("Conversations", "Needs you", "Matters", "Me"), tabs.map { word(english, it) })
-        assertEquals(listOf("对话", "需要你", "事", "我"), tabs.map { word(chinese, it) })
+        assertEquals(listOf("Conversations", "Matters", "Me"), tabs.map { word(english, it) })
+        assertEquals(listOf("对话", "事", "我"), tabs.map { word(chinese, it) })
     }
 
     @Test

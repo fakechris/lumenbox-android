@@ -52,6 +52,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -78,6 +79,9 @@ import com.lumenopen.lumenbox.push.DevicePushSyncCoordinator
 import com.lumenopen.lumenbox.push.LumenBoxDeepLinkRouter
 import com.lumenopen.lumenbox.push.OpenDeepLinkTarget
 import com.lumenopen.lumenbox.relay.TransportPathMode
+import com.lumenopen.lumenbox.roster.ConversationSelection
+import com.lumenopen.lumenbox.roster.ConversationSelectionRules
+import com.lumenopen.lumenbox.roster.ConversationReadMarkers
 import com.lumenopen.lumenbox.security.StepUpCancelledException
 import com.lumenopen.lumenbox.security.StepUpSecurityPolicy
 import com.lumenopen.lumenbox.session.OrganisationOnboardingState
@@ -106,25 +110,68 @@ private data class PendingOrganisationDestinationConfirmation(
 )
 
 /**
- * Primary consumer-grade bottom navigation destinations (`INV-2271`):
- * 1. `CONVERSATIONS` ("对话/Conversations")
- * 2. `NEEDS_YOU` ("需要你/Needs you")
- * 3. `MATTERS` ("事/Matters" — switches cleanly between live desktop viewer, board/deliverables and automations)
- * 4. `ME` ("我/Me")
- *
- * The words are the Mac's and the iPhone's (`INV-2764`): 对话 / 事 / 我, with 需要你 a tab of its own here.
+ * The shell's bottom navigation tabs, as the Mac and the iPhone name them (`INV-2764`, three since
+ * `INV-2760`):
+ * 1. `CONVERSATIONS` ("对话/Conversations") — the landing tab: the agent roster, the conversation
+ *    directory behind it, an open conversation, and the live desktop watching over all of them.
+ * 2. `MATTERS` ("事/Matters") — three segments: 需要你 · 看板与交付物 · 自动化, with the needs-you badge.
+ * 3. `ME` ("我/Me").
  */
 enum class WorkspacePrimaryDestination(@StringRes val label: Int, val glyph: String) {
     CONVERSATIONS(R.string.shell_tab_conversations, "💬"),
-    NEEDS_YOU(R.string.shell_tab_needs_you, "⚡"),
     MATTERS(R.string.shell_tab_matters, "🖥"),
     ME(R.string.shell_tab_me, "⚙"),
 }
 
-private enum class RuntimeSubMode(@StringRes val label: Int) {
-    DESKTOP(R.string.shell_runtime_live_desktop),
-    BOARD_DELIVERABLES(R.string.shell_runtime_board_deliverables),
-    ROUTINES(R.string.shell_runtime_automations),
+/** The three segments of the matters tab (`INV-2760`); the order is the order they stand in. */
+private enum class MattersSegment(@StringRes val label: Int) {
+    NEEDS_YOU(R.string.shell_segment_needs_you),
+    BOARD_DELIVERABLES(R.string.shell_segment_board_deliverables),
+    ROUTINES(R.string.shell_segment_automations),
+}
+
+/**
+ * What genuinely differs between the installation kinds inside the one [InstallationPane]
+ * (`INV-2760`): the state the honest banners read, the devices the Me tab lists, who reconnects,
+ * and who is told when access is removed. The tabs, the segments, the deep-link routing and the
+ * bottom bar are written once for both kinds.
+ */
+sealed interface InstallationContext {
+    /** Whether the installation can be reached now: what the banners and the reads gate on. */
+    val online: Boolean
+
+    /**
+     * What the pane's cached reading is remembered against. A personal Mac's reading moves as its
+     * session moves; an organisation's belongs to the connection alone.
+     */
+    val cacheKey: Any?
+
+    /** A personal Mac: its session state drives the banners, and the shell drives the reconnect. */
+    data class PersonalMac(
+        val state: PersonalMacSessionState,
+        val pendingOfflineActions: Int,
+        val pairedDevices: List<PairedDeviceSummary>,
+        val onReconnect: () -> Unit,
+        val onRefreshDevices: () -> Unit,
+        val onRevokeDevice: (String) -> Unit,
+        val onUnpairMac: () -> Unit,
+    ) : InstallationContext {
+        override val online: Boolean get() = state is PersonalMacSessionState.Online
+        override val cacheKey: Any get() = state
+    }
+
+    /** An organisation: the projection carries its presence, and access can be removed. */
+    data class Organisation(
+        val projection: NeedsYouProjection,
+        val coordinator: OrganisationSessionCoordinator,
+        val onAccessRemoved: (String) -> Unit,
+    ) : InstallationContext {
+        override val online: Boolean
+            get() = projection.presence is InstallationPresence.OnlineDirect ||
+                projection.presence is InstallationPresence.OnlineRelay ||
+                projection.presence !is InstallationPresence.Disconnected
+        override val cacheKey: Any? get() = null
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -502,52 +549,142 @@ fun MultiInstallationShell(
                                     activeModal = ActiveModal.AddOrganisation()
                                 },
                             )
-                        } else if (selectedProjection.kind == InstallationConnection.Kind.PERSONAL_MAC) {
-                            val inboxCoordinator = remember(selectedProjection.installationId, personalStepUpAuthenticator) {
-                                NeedsYouInboxCoordinator(
-                                    connectionId = selectedProjection.installationId,
-                                    store = store,
-                                    transportProvider = { personalCoordinator.activeApiTransport() },
-                                    stepUpAuthenticator = personalStepUpAuthenticator,
-                                    deviceIdProvider = { store.findById(selectedProjection.installationId)?.personalMetadata?.deviceId },
-                                )
-                            }
-                            val conversationCoordinator = remember(selectedProjection.installationId) {
-                                ConversationAndBoardCoordinator(
-                                    connectionId = selectedProjection.installationId,
-                                    store = store,
-                                    transportProvider = { personalCoordinator.activeApiTransport() },
-                                    sseConnectorProvider = {
-                                        personalCoordinator.activeRelayMux()?.let { personalCoordinator.sseConnector() }
-                                    },
-                                )
-                            }
-                            val desktopCoordinator = remember(selectedProjection.installationId) {
-                                ReadOnlyDesktopSessionCoordinator(
-                                    connectionId = selectedProjection.installationId,
-                                    store = store,
-                                    transportProvider = { personalCoordinator.activeApiTransport() },
-                                    streamOpenerProvider = {
-                                        personalCoordinator.activeRelayMux()?.let {
-                                            DesktopBinaryStreamOpener.overRelayMux(
-                                                muxProvider = { personalCoordinator.activeRelayMux() },
-                                            )
+                        } else {
+                            val installation: InstallationContext = when (selectedProjection.kind) {
+                                InstallationConnection.Kind.PERSONAL_MAC -> InstallationContext.PersonalMac(
+                                    state = personalState,
+                                    pendingOfflineActions = personalCoordinator.pendingOfflineActionCount(),
+                                    pairedDevices = pairedDevices,
+                                    onReconnect = {
+                                        scope.launch {
+                                            runCatching { personalCoordinator.reconnect() }
                                         }
                                     },
+                                    onRefreshDevices = {
+                                        scope.launch {
+                                            pairedDevices = runCatching { personalCoordinator.refreshPairedDevices() }
+                                                .getOrDefault(pairedDevices)
+                                        }
+                                    },
+                                    onRevokeDevice = { deviceId ->
+                                        scope.launch {
+                                            if (runCatching { personalCoordinator.revokePairedDevice(deviceId) }.getOrDefault(false)) {
+                                                pairedDevices = runCatching { personalCoordinator.refreshPairedDevices() }
+                                                    .getOrDefault(emptyList())
+                                            }
+                                        }
+                                    },
+                                    onUnpairMac = {
+                                        personalCoordinator.unpairLocalMac()
+                                    },
+                                )
+                                InstallationConnection.Kind.ORGANISATION -> InstallationContext.Organisation(
+                                    projection = selectedProjection,
+                                    coordinator = organisationCoordinator,
+                                    onAccessRemoved = { orgName ->
+                                        globalBannerMessage =
+                                            context.getString(R.string.shell_banner_access_removed, orgName)
+                                    },
                                 )
                             }
-                            val lightManagementCoordinator = remember(selectedProjection.installationId) {
-                                LightManagementCoordinator(
-                                    connectionId = selectedProjection.installationId,
-                                    store = store,
-                                    transportProvider = { personalCoordinator.activeApiTransport() },
-                                )
+
+                            val inboxCoordinator = when (installation) {
+                                is InstallationContext.PersonalMac -> remember(selectedProjection.installationId, personalStepUpAuthenticator) {
+                                    NeedsYouInboxCoordinator(
+                                        connectionId = selectedProjection.installationId,
+                                        store = store,
+                                        transportProvider = { personalCoordinator.activeApiTransport() },
+                                        stepUpAuthenticator = personalStepUpAuthenticator,
+                                        deviceIdProvider = { store.findById(selectedProjection.installationId)?.personalMetadata?.deviceId },
+                                    )
+                                }
+                                is InstallationContext.Organisation -> remember(selectedProjection.installationId, organisationStepUpAuthenticator) {
+                                    NeedsYouInboxCoordinator(
+                                        connectionId = selectedProjection.installationId,
+                                        store = store,
+                                        transportProvider = {
+                                            organisationCoordinator.transportForOrganisation(selectedProjection.installationId)
+                                        },
+                                        stepUpAuthenticator = organisationStepUpAuthenticator,
+                                    )
+                                }
                             }
-                            PersonalMacInstallationPane(
+                            val conversationCoordinator = when (installation) {
+                                is InstallationContext.PersonalMac -> remember(selectedProjection.installationId) {
+                                    ConversationAndBoardCoordinator(
+                                        connectionId = selectedProjection.installationId,
+                                        store = store,
+                                        transportProvider = { personalCoordinator.activeApiTransport() },
+                                        sseConnectorProvider = {
+                                            personalCoordinator.activeRelayMux()?.let { personalCoordinator.sseConnector() }
+                                        },
+                                    )
+                                }
+                                is InstallationContext.Organisation -> remember(selectedProjection.installationId) {
+                                    ConversationAndBoardCoordinator(
+                                        connectionId = selectedProjection.installationId,
+                                        store = store,
+                                        transportProvider = {
+                                            organisationCoordinator.transportForOrganisation(selectedProjection.installationId)
+                                        },
+                                        sseConnectorProvider = {
+                                            organisationCoordinator.sseConnectorForOrganisation(selectedProjection.installationId)
+                                        },
+                                    )
+                                }
+                            }
+                            val desktopCoordinator = when (installation) {
+                                is InstallationContext.PersonalMac -> remember(selectedProjection.installationId) {
+                                    ReadOnlyDesktopSessionCoordinator(
+                                        connectionId = selectedProjection.installationId,
+                                        store = store,
+                                        transportProvider = { personalCoordinator.activeApiTransport() },
+                                        streamOpenerProvider = {
+                                            personalCoordinator.activeRelayMux()?.let {
+                                                DesktopBinaryStreamOpener.overRelayMux(
+                                                    muxProvider = { personalCoordinator.activeRelayMux() },
+                                                )
+                                            }
+                                        },
+                                    )
+                                }
+                                is InstallationContext.Organisation -> remember(selectedProjection.installationId) {
+                                    ReadOnlyDesktopSessionCoordinator(
+                                        connectionId = selectedProjection.installationId,
+                                        store = store,
+                                        transportProvider = {
+                                            organisationCoordinator.transportForOrganisation(selectedProjection.installationId)
+                                        },
+                                        streamOpenerProvider = {
+                                            organisationCoordinator.desktopStreamOpenerForOrganisation(selectedProjection.installationId)
+                                        },
+                                    )
+                                }
+                            }
+                            val lightManagementCoordinator = when (installation) {
+                                is InstallationContext.PersonalMac -> remember(selectedProjection.installationId) {
+                                    LightManagementCoordinator(
+                                        connectionId = selectedProjection.installationId,
+                                        store = store,
+                                        transportProvider = { personalCoordinator.activeApiTransport() },
+                                    )
+                                }
+                                is InstallationContext.Organisation -> remember(selectedProjection.installationId) {
+                                    LightManagementCoordinator(
+                                        connectionId = selectedProjection.installationId,
+                                        store = store,
+                                        transportProvider = {
+                                            organisationCoordinator.transportForOrganisation(selectedProjection.installationId)
+                                        },
+                                    )
+                                }
+                            }
+
+                            InstallationPane(
                                 installationId = selectedProjection.installationId,
                                 installationName = selectedProjection.displayName,
                                 store = store,
-                                state = personalState,
+                                installation = installation,
                                 inboxCoordinator = inboxCoordinator,
                                 conversationCoordinator = conversationCoordinator,
                                 lightManagementCoordinator = lightManagementCoordinator,
@@ -556,90 +693,6 @@ fun MultiInstallationShell(
                                 routedOpenTarget = routedOpenTarget,
                                 onConsumeRoutedOpenTarget = { routedOpenTarget = null },
                                 onImmersiveConversationChanged = { isImmersiveConversationOpen = it },
-                                pendingOfflineActions = personalCoordinator.pendingOfflineActionCount(),
-                                pairedDevices = pairedDevices,
-                                onReconnect = {
-                                    scope.launch {
-                                        runCatching { personalCoordinator.reconnect() }
-                                    }
-                                },
-                                onRefreshDevices = {
-                                    scope.launch {
-                                        pairedDevices = runCatching { personalCoordinator.refreshPairedDevices() }
-                                            .getOrDefault(pairedDevices)
-                                    }
-                                },
-                                onRevokeDevice = { deviceId ->
-                                    scope.launch {
-                                        if (runCatching { personalCoordinator.revokePairedDevice(deviceId) }.getOrDefault(false)) {
-                                            pairedDevices = runCatching { personalCoordinator.refreshPairedDevices() }
-                                                .getOrDefault(emptyList())
-                                        }
-                                    }
-                                },
-                                onUnpairMac = {
-                                    personalCoordinator.unpairLocalMac()
-                                },
-                            )
-                        } else {
-                            val inboxCoordinator = remember(selectedProjection.installationId, organisationStepUpAuthenticator) {
-                                NeedsYouInboxCoordinator(
-                                    connectionId = selectedProjection.installationId,
-                                    store = store,
-                                    transportProvider = {
-                                        organisationCoordinator.transportForOrganisation(selectedProjection.installationId)
-                                    },
-                                    stepUpAuthenticator = organisationStepUpAuthenticator,
-                                )
-                            }
-                            val conversationCoordinator = remember(selectedProjection.installationId) {
-                                ConversationAndBoardCoordinator(
-                                    connectionId = selectedProjection.installationId,
-                                    store = store,
-                                    transportProvider = {
-                                        organisationCoordinator.transportForOrganisation(selectedProjection.installationId)
-                                    },
-                                    sseConnectorProvider = {
-                                        organisationCoordinator.sseConnectorForOrganisation(selectedProjection.installationId)
-                                    },
-                                )
-                            }
-                            val desktopCoordinator = remember(selectedProjection.installationId) {
-                                ReadOnlyDesktopSessionCoordinator(
-                                    connectionId = selectedProjection.installationId,
-                                    store = store,
-                                    transportProvider = {
-                                        organisationCoordinator.transportForOrganisation(selectedProjection.installationId)
-                                    },
-                                    streamOpenerProvider = {
-                                        organisationCoordinator.desktopStreamOpenerForOrganisation(selectedProjection.installationId)
-                                    },
-                                )
-                            }
-                            val lightManagementCoordinator = remember(selectedProjection.installationId) {
-                                LightManagementCoordinator(
-                                    connectionId = selectedProjection.installationId,
-                                    store = store,
-                                    transportProvider = {
-                                        organisationCoordinator.transportForOrganisation(selectedProjection.installationId)
-                                    },
-                                )
-                            }
-                            OrganisationInstallationPane(
-                                projection = selectedProjection,
-                                store = store,
-                                coordinator = organisationCoordinator,
-                                inboxCoordinator = inboxCoordinator,
-                                conversationCoordinator = conversationCoordinator,
-                                lightManagementCoordinator = lightManagementCoordinator,
-                                desktopCoordinator = desktopCoordinator,
-                                pushSyncCoordinator = pushSyncCoordinator,
-                                routedOpenTarget = routedOpenTarget,
-                                onConsumeRoutedOpenTarget = { routedOpenTarget = null },
-                                onImmersiveConversationChanged = { isImmersiveConversationOpen = it },
-                                onAccessRemoved = { orgName ->
-                                    globalBannerMessage = context.getString(R.string.shell_banner_access_removed, orgName)
-                                },
                             )
                         }
                     }
@@ -790,7 +843,7 @@ private fun WorkspaceBottomNavigationBar(
                     }
                 },
                 icon = {
-                    if (dest == WorkspacePrimaryDestination.NEEDS_YOU && needsYouCount > 0) {
+                    if (dest == WorkspacePrimaryDestination.MATTERS && needsYouCount > 0) {
                         BadgedBox(
                             badge = {
                                 Badge {
@@ -805,6 +858,7 @@ private fun WorkspaceBottomNavigationBar(
                     }
                 },
                 label = { Text(stringResource(dest.label)) },
+                modifier = Modifier.testTag("shell-tab-${dest.name.lowercase()}"),
             )
         }
     }
@@ -852,11 +906,23 @@ private fun EmptyInstallationsPane(
     }
 }
 
+/**
+ * The one pane both installation kinds share (`INV-2760`): the three tabs, the matters tab's three
+ * segments, the deep-link routing, the roster and the bottom bar are written once here; what
+ * differs between the kinds is read from [installation].
+ *
+ * Two discounts are known in what adds up over every installation ([NeedsYouTotals]): an
+ * installation this phone cannot reach is not counted — the box names it instead — and an
+ * installation that is not this pane's own is read from its cache, which refreshes when the pane
+ * of it is open. What waits is recomputed whenever the app is open; while it is closed the badge
+ * only follows the push-updated count of the one installation a notification names (`connId`).
+ */
 @Composable
-private fun OrganisationInstallationPane(
-    projection: NeedsYouProjection,
+fun InstallationPane(
+    installationId: String,
+    installationName: String,
     store: InstallationStore,
-    coordinator: OrganisationSessionCoordinator,
+    installation: InstallationContext,
     inboxCoordinator: NeedsYouInboxCoordinator,
     conversationCoordinator: ConversationAndBoardCoordinator,
     lightManagementCoordinator: LightManagementCoordinator,
@@ -865,416 +931,42 @@ private fun OrganisationInstallationPane(
     routedOpenTarget: OpenDeepLinkTarget?,
     onConsumeRoutedOpenTarget: () -> Unit,
     onImmersiveConversationChanged: (Boolean) -> Unit,
-    onAccessRemoved: (String) -> Unit,
 ) {
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
-    val connectionId = projection.installationId
+    val connectionId = installationId
 
     var activeDest by rememberSaveable(connectionId) { mutableStateOf(WorkspacePrimaryDestination.CONVERSATIONS) }
+    // The segment the matters tab lands on when nothing waits; a tap on the tab overrides it while something does.
+    var segment by rememberSaveable(connectionId) { mutableStateOf(MattersSegment.BOARD_DELIVERABLES) }
     val destinationStateHolder = rememberSaveableStateHolder()
     val composerAttachmentDrafts = remember(connectionId) { ConversationComposerAttachmentDrafts(connectionId) }
-    var runtimeSubMode by rememberSaveable(connectionId) { mutableStateOf(RuntimeSubMode.DESKTOP) }
     var highlightedInboxId by remember(connectionId) { mutableStateOf<String?>(null) }
     var selectedConversationId by rememberSaveable(connectionId) { mutableStateOf<String?>(null) }
     var requestedDeliverableId by remember(connectionId) { mutableStateOf<String?>(null) }
-    var inboxItems by remember(connectionId) {
+    var inboxItems by remember(connectionId, installation.cacheKey) {
         mutableStateOf(inboxCoordinator.readCachedItems())
     }
     var conversationDirectoryRevision by remember(connectionId) { mutableIntStateOf(0) }
     var devices by remember(connectionId) { mutableStateOf<List<PairedDeviceSummary>>(emptyList()) }
     var syncError by remember(connectionId) { mutableStateOf<String?>(null) }
+    // The live desktop watches over the conversations tab (INV-2760); closing returns to what was there.
+    var desktopViewerOpen by remember(connectionId) { mutableStateOf(false) }
 
-    val isHostReachable = projection.presence is InstallationPresence.OnlineDirect ||
-        projection.presence is InstallationPresence.OnlineRelay ||
-        projection.presence !is InstallationPresence.Disconnected
+    // How the open conversation came to be open (INV-2760). A value, not a holder of the open id —
+    // the id stays its own saveable state — so the rules about what moves it are kept in one place.
+    // A process death keeps the open id but not this; the rules then hold nothing and nothing is
+    // closed behind the person's back.
+    var selection by remember(connectionId) { mutableStateOf<ConversationSelection?>(null) }
 
-    // Notify parent shell when immersive secondary conversation view opens or closes
-    LaunchedEffect(activeDest, selectedConversationId) {
-        onImmersiveConversationChanged(
-            activeDest == WorkspacePrimaryDestination.CONVERSATIONS && selectedConversationId != null
-        )
-    }
+    val isOnline = installation.online
+    val isPersonalMac = installation is InstallationContext.PersonalMac
 
-    // Haptics when a new Needs-You item arrives online
-    var inboxHapticSnap by remember(connectionId) {
-        mutableStateOf(HapticObservationSnapshot(inboxCount = inboxItems.size))
-    }
-    LaunchedEffect(inboxItems.size, isHostReachable) {
-        val (nextSnap, moments) = ConversationHapticTriggerDetector.evaluate(
-            previous = inboxHapticSnap,
-            liveTurn = null,
-            currentInboxCount = inboxItems.size,
-            isHostReachable = isHostReachable,
-        )
-        inboxHapticSnap = nextSnap
-        if (ConversationHapticMoment.INBOX_DECISION_ARRIVED in moments) {
-            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-        }
-    }
+    // What the pane counts while nothing is added up over the installations yet: its own inbox.
+    val paneNeedsYouCount = inboxItems.size
 
-    LaunchedEffect(routedOpenTarget, connectionId) {
-        val target = routedOpenTarget ?: return@LaunchedEffect
-        val resolved = LumenBoxDeepLinkRouter.resolveTargetConnection(store, target)
-        if (resolved?.id == connectionId) {
-            when (target.preferredTab) {
-                OpenDeepLinkTarget.FocusTab.NEEDS_YOU -> {
-                    selectedConversationId = null
-                    activeDest = WorkspacePrimaryDestination.NEEDS_YOU
-                    highlightedInboxId = target.inboxId
-                }
-                OpenDeepLinkTarget.FocusTab.CONVERSATIONS -> {
-                    activeDest = WorkspacePrimaryDestination.CONVERSATIONS
-                    selectedConversationId = target.conversationId
-                }
-                OpenDeepLinkTarget.FocusTab.BOARD_DELIVERABLES -> {
-                    selectedConversationId = null
-                    activeDest = WorkspacePrimaryDestination.MATTERS
-                    runtimeSubMode = RuntimeSubMode.BOARD_DELIVERABLES
-                }
-            }
-            onConsumeRoutedOpenTarget()
-        }
-    }
-
-    suspend fun refreshAll() {
-        syncError = null
-        try {
-            inboxCoordinator.flushPendingDecisions()
-            lightManagementCoordinator.flushPendingConversationCreations()
-            conversationCoordinator.flushPendingConversationsQueue()
-            conversationCoordinator.syncDurableChanges()
-            inboxItems = inboxCoordinator.refreshInbox()
-            devices = coordinator.listDevices(connectionId)
-            runCatching { pushSyncCoordinator?.syncConnectionPush(connectionId) }
-        } catch (err: ApiEnvelopeException) {
-            if (err.envelope.isAccessRemoved) {
-                onAccessRemoved(projection.displayName)
-                return
-            }
-            syncError = context.getString(R.string.shell_sync_failed, err.envelope.code, err.envelope.error)
-        } catch (err: Throwable) {
-            syncError = err.message
-        }
-    }
-
-    LaunchedEffect(connectionId) {
-        refreshAll()
-    }
-
-    LaunchedEffect(connectionId) {
-        runCatching {
-            conversationCoordinator.collectOrganisationGlobalEventsStreamWithRecovery(
-                onDurableEvent = { inboxItems = inboxCoordinator.readCachedItems() },
-                onDurableCatchUp = { inboxItems = inboxCoordinator.readCachedItems() },
-                onConversationDirectoryChanged = { conversationDirectoryRevision += 1 },
-            )
-        }.onFailure { err ->
-            if (err is ApiEnvelopeException && err.envelope.isAccessRemoved) {
-                onAccessRemoved(projection.displayName)
-            }
-        }
-    }
-
-    val inImmersiveChat = activeDest == WorkspacePrimaryDestination.CONVERSATIONS && selectedConversationId != null
-
-    Column(modifier = Modifier.fillMaxSize()) {
-        // Honest offline banner on non-chat tabs if unreachable
-        if (!inImmersiveChat && !isHostReachable) {
-            Surface(
-                color = MaterialTheme.colorScheme.tertiaryContainer,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = stringResource(R.string.shell_offline_cache_banner, projection.displayName),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onTertiaryContainer,
-                        modifier = Modifier.weight(1f),
-                    )
-                    OutlinedButton(onClick = { scope.launch { refreshAll() } }) {
-                        Text(stringResource(R.string.organisation_discovery_retry))
-                    }
-                }
-            }
-        }
-
-        syncError?.takeIf { !inImmersiveChat }?.let { msg ->
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 6.dp),
-            ) {
-                Text(
-                    text = msg,
-                    color = MaterialTheme.colorScheme.onErrorContainer,
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.padding(10.dp),
-                )
-            }
-        }
-
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f),
-        ) {
-            when (activeDest) {
-                WorkspacePrimaryDestination.CONVERSATIONS -> {
-                    destinationStateHolder.SaveableStateProvider(
-                        conversationComposerSaveableStateKey(connectionId, selectedConversationId),
-                    ) {
-                        ConversationsSection(
-                            connectionId = connectionId,
-                            isOnline = isHostReachable,
-                            coordinator = conversationCoordinator,
-                            lightManagementCoordinator = lightManagementCoordinator,
-                            enableOrganisationStreamRecovery = true,
-                            directoryRefreshRevision = conversationDirectoryRevision,
-                            selectedConversationId = selectedConversationId,
-                            onSelectConversationId = { selectedConversationId = it },
-                            pendingQuestions = inboxItems.filterIsInstance<InboxDecisionItem.Question>(),
-                            // INV-2761: the whole inbox, so a conversation's dock can answer what waits in it.
-                            inboxItems = inboxItems,
-                            inboxCoordinator = inboxCoordinator,
-                            onInboxItemsChanged = { inboxItems = it },
-                            composerAttachmentDrafts = composerAttachmentDrafts,
-                            onOpenQuestionInbox = { itemId ->
-                                highlightedInboxId = itemId
-                                activeDest = WorkspacePrimaryDestination.NEEDS_YOU
-                            },
-                            onOpenDeliverableId = { delivId ->
-                                selectedConversationId = null
-                                requestedDeliverableId = delivId
-                                runtimeSubMode = RuntimeSubMode.BOARD_DELIVERABLES
-                                activeDest = WorkspacePrimaryDestination.MATTERS
-                            },
-                            onAccessRemoved = { onAccessRemoved(projection.displayName) },
-                            onReconnect = { scope.launch { refreshAll() } },
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    }
-                }
-
-                WorkspacePrimaryDestination.NEEDS_YOU -> {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .verticalScroll(rememberScrollState())
-                            .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        NeedsYouInboxSection(
-                            items = inboxItems,
-                            isOnline = isHostReachable,
-                            coordinator = inboxCoordinator,
-                            highlightedInboxId = highlightedInboxId,
-                            onClearHighlightedInboxId = { highlightedInboxId = null },
-                            onItemsChanged = { inboxItems = it },
-                            onAccessRemoved = { onAccessRemoved(projection.displayName) },
-                        )
-                    }
-                }
-
-                WorkspacePrimaryDestination.MATTERS -> {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .verticalScroll(rememberScrollState())
-                            .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        RuntimeModeSelectorRow(
-                            selected = runtimeSubMode,
-                            onSelect = { runtimeSubMode = it },
-                        )
-                        when (runtimeSubMode) {
-                            RuntimeSubMode.DESKTOP -> {
-                                ReadOnlyDesktopVncSection(
-                                    connectionId = connectionId,
-                                    isOnline = isHostReachable,
-                                    coordinator = desktopCoordinator,
-                                    onAccessRemoved = { onAccessRemoved(projection.displayName) },
-                                )
-                            }
-
-                            RuntimeSubMode.BOARD_DELIVERABLES -> {
-                                WorkBoardAndDeliverablesSection(
-                                    connectionId = connectionId,
-                                    isOnline = isHostReachable,
-                                    coordinator = conversationCoordinator,
-                                    requestedDeliverableId = requestedDeliverableId,
-                                    onConsumeRequestedDeliverableId = { requestedDeliverableId = null },
-                                    onJumpToConversation = { convId ->
-                                        selectedConversationId = convId
-                                        activeDest = WorkspacePrimaryDestination.CONVERSATIONS
-                                    },
-                                    onAccessRemoved = { onAccessRemoved(projection.displayName) },
-                                )
-                            }
-
-                            RuntimeSubMode.ROUTINES -> {
-                                RoutineLightManagementSection(
-                                    connectionId = connectionId,
-                                    isOnline = isHostReachable,
-                                    coordinator = lightManagementCoordinator,
-                                    onAccessRemoved = { onAccessRemoved(projection.displayName) },
-                                )
-                            }
-                        }
-                    }
-                }
-
-                WorkspacePrimaryDestination.ME -> {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .verticalScroll(rememberScrollState())
-                            .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Card(
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(14.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(projection.displayName, style = MaterialTheme.typography.titleMedium)
-                                    Text(
-                                        stringResource(R.string.shell_org_transport_summary),
-                                        style = MaterialTheme.typography.bodySmall,
-                                    )
-                                }
-                                OutlinedButton(onClick = { scope.launch { refreshAll() } }) {
-                                    Text(stringResource(R.string.shell_sync))
-                                }
-                            }
-                        }
-
-                        PushPreferencesSectionCard(
-                            connectionId = connectionId,
-                            isOnline = isHostReachable,
-                            store = store,
-                            pushSyncCoordinator = pushSyncCoordinator,
-                        )
-
-                        AppearanceSectionCard()
-
-                        Card(modifier = Modifier.fillMaxWidth()) {
-                            Column(
-                                modifier = Modifier.padding(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Text(stringResource(R.string.shell_my_devices), style = MaterialTheme.typography.titleMedium)
-                                if (devices.isEmpty()) {
-                                    Text(stringResource(R.string.shell_no_registered_devices), style = MaterialTheme.typography.bodySmall)
-                                } else {
-                                    val thisPhoneTag = stringResource(R.string.shell_device_this_phone)
-                                    for (dev in devices) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                val selfTag = if (dev.isCurrentDevice) thisPhoneTag else ""
-                                                Text("${dev.name}$selfTag", style = MaterialTheme.typography.bodyMedium)
-                                                Text(
-                                                    listOfNotNull(dev.platform, dev.lastSeenAt).joinToString(" · "),
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                )
-                                            }
-                                            OutlinedButton(
-                                                onClick = {
-                                                    scope.launch {
-                                                        runCatching {
-                                                            if (coordinator.revokeDevice(connectionId, dev.id) && !dev.isCurrentDevice) {
-                                                                devices = coordinator.listDevices(connectionId)
-                                                            }
-                                                        }.onFailure { err ->
-                                                            if (err is ApiEnvelopeException && err.envelope.isAccessRemoved) {
-                                                                onAccessRemoved(projection.displayName)
-                                                            }
-                                                        }
-                                                    }
-                                                },
-                                            ) {
-                                                Text(
-                                                    if (dev.isCurrentDevice) {
-                                                        stringResource(R.string.shell_device_sign_out_this_phone)
-                                                    } else {
-                                                        stringResource(R.string.shell_device_revoke)
-                                                    },
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                                Spacer(modifier = Modifier.height(4.dp))
-                                OutlinedButton(
-                                    onClick = {
-                                        scope.launch {
-                                            coordinator.signOut(connectionId)
-                                        }
-                                    },
-                                    modifier = Modifier.fillMaxWidth(),
-                                ) {
-                                    Text(stringResource(R.string.shell_org_sign_out))
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        if (!inImmersiveChat) {
-            WorkspaceBottomNavigationBar(
-                selectedDestination = activeDest,
-                needsYouCount = inboxItems.size,
-                onSelectDestination = { activeDest = it },
-            )
-        }
-    }
-}
-
-@Composable
-private fun PersonalMacInstallationPane(
-    installationId: String,
-    installationName: String,
-    store: InstallationStore,
-    state: PersonalMacSessionState,
-    inboxCoordinator: NeedsYouInboxCoordinator,
-    conversationCoordinator: ConversationAndBoardCoordinator,
-    lightManagementCoordinator: LightManagementCoordinator,
-    desktopCoordinator: ReadOnlyDesktopSessionCoordinator,
-    pushSyncCoordinator: DevicePushSyncCoordinator?,
-    routedOpenTarget: OpenDeepLinkTarget?,
-    onConsumeRoutedOpenTarget: () -> Unit,
-    onImmersiveConversationChanged: (Boolean) -> Unit,
-    pendingOfflineActions: Int,
-    pairedDevices: List<PairedDeviceSummary>,
-    onReconnect: () -> Unit,
-    onRefreshDevices: () -> Unit,
-    onRevokeDevice: (String) -> Unit,
-    onUnpairMac: () -> Unit,
-) {
-    val haptic = LocalHapticFeedback.current
-    var confirmUnpair by remember(installationId) { mutableStateOf(false) }
+    var confirmUnpair by remember(connectionId) { mutableStateOf(false) }
     if (confirmUnpair) {
         AlertDialog(
             onDismissRequest = { confirmUnpair = false },
@@ -1283,7 +975,7 @@ private fun PersonalMacInstallationPane(
             confirmButton = {
                 Button(onClick = {
                     confirmUnpair = false
-                    onUnpairMac()
+                    (installation as? InstallationContext.PersonalMac)?.let { it.onUnpairMac() }
                 }) { Text(stringResource(R.string.shell_unpair_confirm)) }
             },
             dismissButton = {
@@ -1291,25 +983,64 @@ private fun PersonalMacInstallationPane(
             },
         )
     }
-    var activeDest by rememberSaveable(installationId) { mutableStateOf(WorkspacePrimaryDestination.CONVERSATIONS) }
-    val destinationStateHolder = rememberSaveableStateHolder()
-    val composerAttachmentDrafts = remember(installationId) { ConversationComposerAttachmentDrafts(installationId) }
-    var runtimeSubMode by rememberSaveable(installationId) { mutableStateOf(RuntimeSubMode.DESKTOP) }
-    var highlightedInboxId by remember(installationId) { mutableStateOf<String?>(null) }
-    var selectedConversationId by rememberSaveable(installationId) { mutableStateOf<String?>(null) }
-    var requestedDeliverableId by remember(installationId) { mutableStateOf<String?>(null) }
-    var inboxItems by remember(state) {
-        mutableStateOf(inboxCoordinator.readCachedItems())
-    }
-    val isOnline = state is PersonalMacSessionState.Online
 
-    LaunchedEffect(activeDest, selectedConversationId) {
+    fun accessRemoved() {
+        (installation as? InstallationContext.Organisation)?.let { org ->
+            org.onAccessRemoved(org.projection.displayName)
+        }
+    }
+
+    /**
+     * A conversation is opened, from wherever: remembered for its `updatedAt` so what changes
+     * after this is news on the roster (INV-2760), and anything it displaced is put away.
+     */
+    fun openConversation(conversationIdToOpen: String, origin: ConversationSelection.Origin) {
+        selectedConversationId = conversationIdToOpen
+        desktopViewerOpen = false
+        val markers = ConversationReadMarkers { store.openOfflineStore(connectionId) }
+        val updatedAt = conversationCoordinator.readCachedConversations()
+            .firstOrNull { it.id == conversationIdToOpen }?.updatedAt
+        runCatching {
+            markers.opened(conversationIdToOpen, updatedAt)
+            selection = ConversationSelectionRules.opened(conversationIdToOpen, null, origin)
+        }
+    }
+
+    /**
+     * The deep links' tab mapping, written once (`INV-2760`): `NEEDS_YOU` lands on 事 › 需要你 with
+     * the card highlighted, `BOARD_DELIVERABLES` on 事 › 看板与交付物, `CONVERSATIONS` on 对话 with
+     * the conversation opened. Whatever was open steps aside.
+     */
+    fun applyFocusTab(target: OpenDeepLinkTarget) {
+        desktopViewerOpen = false
+        when (target.preferredTab) {
+            OpenDeepLinkTarget.FocusTab.NEEDS_YOU -> {
+                selectedConversationId = null
+                segment = MattersSegment.NEEDS_YOU
+                activeDest = WorkspacePrimaryDestination.MATTERS
+                highlightedInboxId = target.inboxId
+            }
+            OpenDeepLinkTarget.FocusTab.CONVERSATIONS -> {
+                activeDest = WorkspacePrimaryDestination.CONVERSATIONS
+                target.conversationId?.let { openConversation(it, ConversationSelection.Origin.LIST) }
+            }
+            OpenDeepLinkTarget.FocusTab.BOARD_DELIVERABLES -> {
+                selectedConversationId = null
+                segment = MattersSegment.BOARD_DELIVERABLES
+                activeDest = WorkspacePrimaryDestination.MATTERS
+            }
+        }
+    }
+
+    LaunchedEffect(activeDest, selectedConversationId, desktopViewerOpen) {
         onImmersiveConversationChanged(
-            activeDest == WorkspacePrimaryDestination.CONVERSATIONS && selectedConversationId != null
+            activeDest == WorkspacePrimaryDestination.CONVERSATIONS &&
+                (selectedConversationId != null || desktopViewerOpen)
         )
     }
 
-    var inboxHapticSnap by remember(installationId) {
+    // Haptics when a new Needs-You item arrives online
+    var inboxHapticSnap by remember(connectionId) {
         mutableStateOf(HapticObservationSnapshot(inboxCount = inboxItems.size))
     }
     LaunchedEffect(inboxItems.size, isOnline) {
@@ -1325,117 +1056,210 @@ private fun PersonalMacInstallationPane(
         }
     }
 
-    LaunchedEffect(routedOpenTarget, installationId) {
+    LaunchedEffect(routedOpenTarget, connectionId) {
         val target = routedOpenTarget ?: return@LaunchedEffect
         val resolved = LumenBoxDeepLinkRouter.resolveTargetConnection(store, target)
-        if (resolved?.id == installationId) {
-            when (target.preferredTab) {
-                OpenDeepLinkTarget.FocusTab.NEEDS_YOU -> {
-                    selectedConversationId = null
-                    activeDest = WorkspacePrimaryDestination.NEEDS_YOU
-                    highlightedInboxId = target.inboxId
-                }
-                OpenDeepLinkTarget.FocusTab.CONVERSATIONS -> {
-                    activeDest = WorkspacePrimaryDestination.CONVERSATIONS
-                    selectedConversationId = target.conversationId
-                }
-                OpenDeepLinkTarget.FocusTab.BOARD_DELIVERABLES -> {
-                    selectedConversationId = null
-                    activeDest = WorkspacePrimaryDestination.MATTERS
-                    runtimeSubMode = RuntimeSubMode.BOARD_DELIVERABLES
-                }
-            }
+        if (resolved?.id == connectionId) {
+            applyFocusTab(target)
             onConsumeRoutedOpenTarget()
         }
     }
 
-    LaunchedEffect(isOnline) {
-        if (isOnline) {
-            runCatching {
-                inboxCoordinator.flushPendingDecisions()
-                lightManagementCoordinator.flushPendingConversationCreations()
-                conversationCoordinator.flushPendingConversationsQueue()
-                conversationCoordinator.syncDurableChanges()
-                inboxItems = inboxCoordinator.refreshInbox()
-                pushSyncCoordinator?.syncConnectionPush(installationId)
+    /** The full refresh the organisation pane does when it comes up and when the person syncs again. */
+    suspend fun refreshOrganisation() {
+        val org = installation as? InstallationContext.Organisation ?: return
+        syncError = null
+        try {
+            inboxCoordinator.flushPendingDecisions()
+            lightManagementCoordinator.flushPendingConversationCreations()
+            conversationCoordinator.flushPendingConversationsQueue()
+            conversationCoordinator.syncDurableChanges()
+            inboxItems = inboxCoordinator.refreshInbox()
+            devices = org.coordinator.listDevices(connectionId)
+            runCatching { pushSyncCoordinator?.syncConnectionPush(connectionId) }
+        } catch (err: ApiEnvelopeException) {
+            if (err.envelope.isAccessRemoved) {
+                org.onAccessRemoved(org.projection.displayName)
+                return
             }
-            runCatching {
-                conversationCoordinator.collectGlobalEventsStream {
-                    inboxItems = inboxCoordinator.readCachedItems()
+            syncError = context.getString(R.string.shell_sync_failed, err.envelope.code, err.envelope.error)
+        } catch (err: Throwable) {
+            syncError = err.message
+        }
+    }
+
+    // The reconnect and the access-removed word differ by kind; both are fixed for the pane's life.
+    val onPaneReconnect: () -> Unit = if (installation is InstallationContext.PersonalMac) {
+        installation.onReconnect
+    } else {
+        { scope.launch { refreshOrganisation() } }
+    }
+    val onPaneAccessRemoved: (() -> Unit)? = if (installation is InstallationContext.Organisation) {
+        { accessRemoved() }
+    } else {
+        null
+    }
+
+    when (installation) {
+        is InstallationContext.Organisation -> {
+            val org = installation
+            LaunchedEffect(connectionId) {
+                refreshOrganisation()
+            }
+
+            LaunchedEffect(connectionId) {
+                runCatching {
+                    conversationCoordinator.collectOrganisationGlobalEventsStreamWithRecovery(
+                        onDurableEvent = { inboxItems = inboxCoordinator.readCachedItems() },
+                        onDurableCatchUp = { inboxItems = inboxCoordinator.readCachedItems() },
+                        onConversationDirectoryChanged = { conversationDirectoryRevision += 1 },
+                    )
+                }.onFailure { err ->
+                    if (err is ApiEnvelopeException && err.envelope.isAccessRemoved) {
+                        org.onAccessRemoved(org.projection.displayName)
+                    }
+                }
+            }
+        }
+
+        is InstallationContext.PersonalMac -> {
+            LaunchedEffect(isOnline) {
+                if (!isOnline) return@LaunchedEffect
+                runCatching {
+                    inboxCoordinator.flushPendingDecisions()
+                    lightManagementCoordinator.flushPendingConversationCreations()
+                    conversationCoordinator.flushPendingConversationsQueue()
+                    conversationCoordinator.syncDurableChanges()
+                    inboxItems = inboxCoordinator.refreshInbox()
+                    pushSyncCoordinator?.syncConnectionPush(connectionId)
+                }
+                runCatching {
+                    conversationCoordinator.collectGlobalEventsStream {
+                        inboxItems = inboxCoordinator.readCachedItems()
+                    }
                 }
             }
         }
     }
 
-    val inImmersiveChat = activeDest == WorkspacePrimaryDestination.CONVERSATIONS && selectedConversationId != null
+    val inImmersiveChat = activeDest == WorkspacePrimaryDestination.CONVERSATIONS &&
+        (selectedConversationId != null || desktopViewerOpen)
 
     Column(modifier = Modifier.fillMaxSize()) {
-        // Honest host connectivity / sleep status strip outside full-screen chat
         if (!inImmersiveChat) {
-            when (state) {
-                is PersonalMacSessionState.HostSleeping -> {
-                    Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                        HostSleepingBanner(
-                            lastSeenAt = state.lastSeenAt,
-                            reason = state.reason,
-                            onRetryWakeConnect = onReconnect,
-                        )
-                    }
-                }
-
-                is PersonalMacSessionState.Disconnected -> {
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 8.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
+            when (installation) {
+                is InstallationContext.Organisation -> {
+                    // Honest offline banner on non-chat tabs if unreachable
+                    if (!isOnline) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.tertiaryContainer,
+                            modifier = Modifier.fillMaxWidth(),
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(stringResource(R.string.shell_mac_offline, state.displayName), style = MaterialTheme.typography.labelLarge)
-                                state.lastSeenAt?.let {
-                                    Text(stringResource(R.string.shell_last_online, it), style = MaterialTheme.typography.bodySmall)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.shell_offline_cache_banner, installationName),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                OutlinedButton(onClick = { scope.launch { refreshOrganisation() } }) {
+                                    Text(stringResource(R.string.organisation_discovery_retry))
                                 }
                             }
-                            OutlinedButton(onClick = onReconnect) {
-                                Text(stringResource(R.string.shell_reconnect))
-                            }
+                        }
+                    }
+
+                    syncError?.let { msg ->
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 6.dp),
+                        ) {
+                            Text(
+                                text = msg,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.padding(10.dp),
+                            )
                         }
                     }
                 }
 
-                is PersonalMacSessionState.Connecting -> {
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(
-                            stringResource(R.string.shell_mac_reconnecting, state.displayName),
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                        )
+                is InstallationContext.PersonalMac -> {
+                    // Honest host connectivity / sleep status strip outside full-screen chat
+                    when (val state = installation.state) {
+                        is PersonalMacSessionState.HostSleeping -> {
+                            Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                                HostSleepingBanner(
+                                    lastSeenAt = state.lastSeenAt,
+                                    reason = state.reason,
+                                    onRetryWakeConnect = installation.onReconnect,
+                                )
+                            }
+                        }
+
+                        is PersonalMacSessionState.Disconnected -> {
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(stringResource(R.string.shell_mac_offline, state.displayName), style = MaterialTheme.typography.labelLarge)
+                                        state.lastSeenAt?.let {
+                                            Text(stringResource(R.string.shell_last_online, it), style = MaterialTheme.typography.bodySmall)
+                                        }
+                                    }
+                                    OutlinedButton(onClick = installation.onReconnect) {
+                                        Text(stringResource(R.string.shell_reconnect))
+                                    }
+                                }
+                            }
+                        }
+
+                        is PersonalMacSessionState.Connecting -> {
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text(
+                                    stringResource(R.string.shell_mac_reconnecting, state.displayName),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                                )
+                            }
+                        }
+
+                        is PersonalMacSessionState.Pairing -> {
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text(
+                                    stringResource(R.string.shell_mac_pairing, state.displayName),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                                )
+                            }
+                        }
+
+                        is PersonalMacSessionState.Online,
+                        PersonalMacSessionState.Unpaired -> Unit
                     }
                 }
-
-                is PersonalMacSessionState.Pairing -> {
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(
-                            stringResource(R.string.shell_mac_pairing, state.displayName),
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                        )
-                    }
-                }
-
-                is PersonalMacSessionState.Online,
-                PersonalMacSessionState.Unpaired -> Unit
             }
         }
 
@@ -1446,55 +1270,78 @@ private fun PersonalMacInstallationPane(
         ) {
             when (activeDest) {
                 WorkspacePrimaryDestination.CONVERSATIONS -> {
-                    destinationStateHolder.SaveableStateProvider(
-                        conversationComposerSaveableStateKey(installationId, selectedConversationId),
-                    ) {
-                        ConversationsSection(
-                            connectionId = installationId,
-                            isOnline = isOnline,
-                            coordinator = conversationCoordinator,
-                            lightManagementCoordinator = lightManagementCoordinator,
-                            selectedConversationId = selectedConversationId,
-                            onSelectConversationId = { selectedConversationId = it },
-                            pendingQuestions = inboxItems.filterIsInstance<InboxDecisionItem.Question>(),
-                            // INV-2761: the whole inbox, so a conversation's dock can answer what waits in it.
-                            inboxItems = inboxItems,
-                            inboxCoordinator = inboxCoordinator,
-                            onInboxItemsChanged = { inboxItems = it },
-                            composerAttachmentDrafts = composerAttachmentDrafts,
-                            onOpenQuestionInbox = { itemId ->
-                                highlightedInboxId = itemId
-                                activeDest = WorkspacePrimaryDestination.NEEDS_YOU
-                            },
-                            onReconnect = onReconnect,
-                            onOpenDeliverableId = { delivId ->
-                                selectedConversationId = null
-                                requestedDeliverableId = delivId
-                                runtimeSubMode = RuntimeSubMode.BOARD_DELIVERABLES
-                                activeDest = WorkspacePrimaryDestination.MATTERS
-                            },
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    }
-                }
-
-                WorkspacePrimaryDestination.NEEDS_YOU -> {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .verticalScroll(rememberScrollState())
-                            .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        NeedsYouInboxSection(
-                            items = inboxItems,
-                            isOnline = isOnline,
-                            pendingOfflineActions = pendingOfflineActions,
-                            coordinator = inboxCoordinator,
-                            highlightedInboxId = highlightedInboxId,
-                            onClearHighlightedInboxId = { highlightedInboxId = null },
-                            onItemsChanged = { inboxItems = it },
-                        )
+                    if (desktopViewerOpen) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .verticalScroll(rememberScrollState())
+                                .padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    stringResource(R.string.shell_desktop_live_title),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                OutlinedButton(onClick = { desktopViewerOpen = false }) {
+                                    Text(stringResource(R.string.shell_close))
+                                }
+                            }
+                            ReadOnlyDesktopVncSection(
+                                connectionId = connectionId,
+                                isOnline = isOnline,
+                                coordinator = desktopCoordinator,
+                                onAccessRemoved = { accessRemoved() },
+                            )
+                        }
+                    } else {
+                        destinationStateHolder.SaveableStateProvider(
+                            conversationComposerSaveableStateKey(connectionId, selectedConversationId),
+                        ) {
+                            ConversationsSection(
+                                connectionId = connectionId,
+                                isOnline = isOnline,
+                                coordinator = conversationCoordinator,
+                                lightManagementCoordinator = lightManagementCoordinator,
+                                enableOrganisationStreamRecovery = !isPersonalMac,
+                                directoryRefreshRevision = if (installation is InstallationContext.PersonalMac) null else conversationDirectoryRevision,
+                                selectedConversationId = selectedConversationId,
+                                onSelectConversationId = { conversationIdToOpen ->
+                                    if (conversationIdToOpen == null) {
+                                        // Going back clears the selection: the roster is the first screen again (INV-2760).
+                                        selection = null
+                                        selectedConversationId = null
+                                    } else {
+                                        openConversation(conversationIdToOpen, ConversationSelection.Origin.LIST)
+                                    }
+                                },
+                                pendingQuestions = inboxItems.filterIsInstance<InboxDecisionItem.Question>(),
+                                // INV-2761: the whole inbox, so a conversation's dock can answer what waits in it.
+                                inboxItems = inboxItems,
+                                inboxCoordinator = inboxCoordinator,
+                                onInboxItemsChanged = { inboxItems = it },
+                                composerAttachmentDrafts = composerAttachmentDrafts,
+                                onOpenQuestionInbox = { itemId ->
+                                    highlightedInboxId = itemId
+                                    segment = MattersSegment.NEEDS_YOU
+                                    activeDest = WorkspacePrimaryDestination.MATTERS
+                                },
+                                onOpenDeliverableId = { delivId ->
+                                    selectedConversationId = null
+                                    requestedDeliverableId = delivId
+                                    segment = MattersSegment.BOARD_DELIVERABLES
+                                    activeDest = WorkspacePrimaryDestination.MATTERS
+                                },
+                                onAccessRemoved = onPaneAccessRemoved,
+                                onReconnect = onPaneReconnect,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
                     }
                 }
 
@@ -1506,38 +1353,49 @@ private fun PersonalMacInstallationPane(
                             .padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        RuntimeModeSelectorRow(
-                            selected = runtimeSubMode,
-                            onSelect = { runtimeSubMode = it },
+                        SegmentSelectorRow(
+                            selected = segment,
+                            onSelect = { segment = it },
                         )
-                        when (runtimeSubMode) {
-                            RuntimeSubMode.DESKTOP -> {
-                                ReadOnlyDesktopVncSection(
-                                    connectionId = installationId,
+                        when (segment) {
+                            MattersSegment.NEEDS_YOU -> {
+                                NeedsYouInboxSection(
+                                    items = inboxItems,
                                     isOnline = isOnline,
-                                    coordinator = desktopCoordinator,
+                                    pendingOfflineActions = if (installation is InstallationContext.PersonalMac) {
+                                        installation.pendingOfflineActions
+                                    } else {
+                                        0
+                                    },
+                                    coordinator = inboxCoordinator,
+                                    highlightedInboxId = highlightedInboxId,
+                                    onClearHighlightedInboxId = { highlightedInboxId = null },
+                                    onItemsChanged = { inboxItems = it },
+                                    onAccessRemoved = onPaneAccessRemoved,
                                 )
                             }
 
-                            RuntimeSubMode.BOARD_DELIVERABLES -> {
+                            MattersSegment.BOARD_DELIVERABLES -> {
                                 WorkBoardAndDeliverablesSection(
-                                    connectionId = installationId,
+                                    connectionId = connectionId,
                                     isOnline = isOnline,
                                     coordinator = conversationCoordinator,
                                     requestedDeliverableId = requestedDeliverableId,
                                     onConsumeRequestedDeliverableId = { requestedDeliverableId = null },
                                     onJumpToConversation = { convId ->
-                                        selectedConversationId = convId
+                                        openConversation(convId, ConversationSelection.Origin.BOARD)
                                         activeDest = WorkspacePrimaryDestination.CONVERSATIONS
                                     },
+                                    onAccessRemoved = onPaneAccessRemoved,
                                 )
                             }
 
-                            RuntimeSubMode.ROUTINES -> {
+                            MattersSegment.ROUTINES -> {
                                 RoutineLightManagementSection(
-                                    connectionId = installationId,
+                                    connectionId = connectionId,
                                     isOnline = isOnline,
                                     coordinator = lightManagementCoordinator,
+                                    onAccessRemoved = onPaneAccessRemoved,
                                 )
                             }
                         }
@@ -1545,85 +1403,197 @@ private fun PersonalMacInstallationPane(
                 }
 
                 WorkspacePrimaryDestination.ME -> {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .verticalScroll(rememberScrollState())
-                            .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        if (state is PersonalMacSessionState.Online) {
-                            val directPathLabel = stringResource(R.string.shell_transport_direct)
-                            val relayPathLabel = stringResource(R.string.shell_transport_relay)
-                            val pathLabel = when (state.mode) {
-                                TransportPathMode.DIRECT -> directPathLabel
-                                TransportPathMode.RELAY -> relayPathLabel
-                            }
-                            Card(
-                                colors = CardDefaults.cardColors(
-                                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                                ),
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(14.dp),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                                ) {
-                                    Text(stringResource(R.string.shell_mac_online, state.displayName), style = MaterialTheme.typography.titleMedium)
-                                    Text(stringResource(R.string.shell_encrypted_path, pathLabel), style = MaterialTheme.typography.bodySmall)
-                                }
-                            }
-                        }
-
-                        OutlinedButton(
-                            onClick = { confirmUnpair = true },
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Text(stringResource(R.string.shell_unpair_personal_mac_button))
-                        }
-
-                        PushPreferencesSectionCard(
-                            connectionId = installationId,
-                            isOnline = isOnline,
-                            store = store,
-                            pushSyncCoordinator = pushSyncCoordinator,
-                        )
-
-                        AppearanceSectionCard()
-
-                        Card(modifier = Modifier.fillMaxWidth()) {
+                    when (installation) {
+                        is InstallationContext.Organisation -> {
                             Column(
-                                modifier = Modifier.padding(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .verticalScroll(rememberScrollState())
+                                    .padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
-                                Row(
+                                Card(
+                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
                                     modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    Text(stringResource(R.string.shell_paired_devices), style = MaterialTheme.typography.titleMedium)
-                                    OutlinedButton(onClick = onRefreshDevices) {
-                                        Text(stringResource(R.string.shell_refresh))
-                                    }
-                                }
-                                val thisPhoneTag = stringResource(R.string.shell_device_this_phone)
-                                for (device in pairedDevices) {
                                     Row(
-                                        modifier = Modifier.fillMaxWidth(),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(14.dp),
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
                                         Column(modifier = Modifier.weight(1f)) {
-                                            val suffix = if (device.isCurrentDevice) thisPhoneTag else ""
-                                            Text("${device.name}$suffix", style = MaterialTheme.typography.bodyMedium)
+                                            Text(installationName, style = MaterialTheme.typography.titleMedium)
                                             Text(
-                                                listOfNotNull(device.platform, device.lastSeenAt).joinToString(" · "),
+                                                stringResource(R.string.shell_org_transport_summary),
                                                 style = MaterialTheme.typography.bodySmall,
                                             )
                                         }
-                                        if (!device.isCurrentDevice && isOnline) {
-                                            OutlinedButton(onClick = { onRevokeDevice(device.id) }) {
-                                                Text(stringResource(R.string.shell_remove))
+                                        OutlinedButton(onClick = { scope.launch { refreshOrganisation() } }) {
+                                            Text(stringResource(R.string.shell_sync))
+                                        }
+                                    }
+                                }
+
+                                PushPreferencesSectionCard(
+                                    connectionId = connectionId,
+                                    isOnline = isOnline,
+                                    store = store,
+                                    pushSyncCoordinator = pushSyncCoordinator,
+                                )
+
+                                AppearanceSectionCard()
+
+                                Card(modifier = Modifier.fillMaxWidth()) {
+                                    Column(
+                                        modifier = Modifier.padding(16.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Text(stringResource(R.string.shell_my_devices), style = MaterialTheme.typography.titleMedium)
+                                        if (devices.isEmpty()) {
+                                            Text(stringResource(R.string.shell_no_registered_devices), style = MaterialTheme.typography.bodySmall)
+                                        } else {
+                                            val thisPhoneTag = stringResource(R.string.shell_device_this_phone)
+                                            for (dev in devices) {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                ) {
+                                                    Column(modifier = Modifier.weight(1f)) {
+                                                        val selfTag = if (dev.isCurrentDevice) thisPhoneTag else ""
+                                                        Text("${dev.name}$selfTag", style = MaterialTheme.typography.bodyMedium)
+                                                        Text(
+                                                            listOfNotNull(dev.platform, dev.lastSeenAt).joinToString(" · "),
+                                                            style = MaterialTheme.typography.bodySmall,
+                                                        )
+                                                    }
+                                                    OutlinedButton(
+                                                        onClick = {
+                                                            scope.launch {
+                                                                runCatching {
+                                                                    if (installation.coordinator.revokeDevice(connectionId, dev.id) && !dev.isCurrentDevice) {
+                                                                        devices = installation.coordinator.listDevices(connectionId)
+                                                                    }
+                                                                }.onFailure { err ->
+                                                                    if (err is ApiEnvelopeException && err.envelope.isAccessRemoved) {
+                                                                        installation.onAccessRemoved(installation.projection.displayName)
+                                                                    }
+                                                                }
+                                                            }
+                                                        },
+                                                    ) {
+                                                        Text(
+                                                            if (dev.isCurrentDevice) {
+                                                                stringResource(R.string.shell_device_sign_out_this_phone)
+                                                            } else {
+                                                                stringResource(R.string.shell_device_revoke)
+                                                            },
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                        OutlinedButton(
+                                            onClick = {
+                                                scope.launch {
+                                                    installation.coordinator.signOut(connectionId)
+                                                }
+                                            },
+                                            modifier = Modifier.fillMaxWidth(),
+                                        ) {
+                                            Text(stringResource(R.string.shell_org_sign_out))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        is InstallationContext.PersonalMac -> {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .verticalScroll(rememberScrollState())
+                                    .padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                if (installation.state is PersonalMacSessionState.Online) {
+                                    val onlineState = installation.state
+                                    val directPathLabel = stringResource(R.string.shell_transport_direct)
+                                    val relayPathLabel = stringResource(R.string.shell_transport_relay)
+                                    val pathLabel = when (onlineState.mode) {
+                                        TransportPathMode.DIRECT -> directPathLabel
+                                        TransportPathMode.RELAY -> relayPathLabel
+                                    }
+                                    Card(
+                                        colors = CardDefaults.cardColors(
+                                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                        ),
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(14.dp),
+                                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                                        ) {
+                                            Text(stringResource(R.string.shell_mac_online, onlineState.displayName), style = MaterialTheme.typography.titleMedium)
+                                            Text(stringResource(R.string.shell_encrypted_path, pathLabel), style = MaterialTheme.typography.bodySmall)
+                                        }
+                                    }
+                                }
+
+                                OutlinedButton(
+                                    onClick = { confirmUnpair = true },
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Text(stringResource(R.string.shell_unpair_personal_mac_button))
+                                }
+
+                                PushPreferencesSectionCard(
+                                    connectionId = connectionId,
+                                    isOnline = isOnline,
+                                    store = store,
+                                    pushSyncCoordinator = pushSyncCoordinator,
+                                )
+
+                                AppearanceSectionCard()
+
+                                Card(modifier = Modifier.fillMaxWidth()) {
+                                    Column(
+                                        modifier = Modifier.padding(16.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Text(stringResource(R.string.shell_paired_devices), style = MaterialTheme.typography.titleMedium)
+                                            OutlinedButton(onClick = installation.onRefreshDevices) {
+                                                Text(stringResource(R.string.shell_refresh))
+                                            }
+                                        }
+                                        val thisPhoneTag = stringResource(R.string.shell_device_this_phone)
+                                        for (device in installation.pairedDevices) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    val suffix = if (device.isCurrentDevice) thisPhoneTag else ""
+                                                    Text("${device.name}$suffix", style = MaterialTheme.typography.bodyMedium)
+                                                    Text(
+                                                        listOfNotNull(device.platform, device.lastSeenAt).joinToString(" · "),
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                    )
+                                                }
+                                                if (!device.isCurrentDevice && isOnline) {
+                                                    OutlinedButton(onClick = { installation.onRevokeDevice(device.id) }) {
+                                                        Text(stringResource(R.string.shell_remove))
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -1638,24 +1608,30 @@ private fun PersonalMacInstallationPane(
         if (!inImmersiveChat) {
             WorkspaceBottomNavigationBar(
                 selectedDestination = activeDest,
-                needsYouCount = inboxItems.size,
-                onSelectDestination = { activeDest = it },
+                needsYouCount = paneNeedsYouCount,
+                onSelectDestination = { dest ->
+                    // The matters tab lands on 需要你 while something waits; otherwise on the segment last used (INV-2760).
+                    if (dest == WorkspacePrimaryDestination.MATTERS && paneNeedsYouCount > 0) {
+                        segment = MattersSegment.NEEDS_YOU
+                    }
+                    activeDest = dest
+                },
             )
         }
     }
 }
 
 @Composable
-private fun RuntimeModeSelectorRow(
-    selected: RuntimeSubMode,
-    onSelect: (RuntimeSubMode) -> Unit,
+private fun SegmentSelectorRow(
+    selected: MattersSegment,
+    onSelect: (MattersSegment) -> Unit,
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        for (mode in RuntimeSubMode.entries) {
+        for (mode in MattersSegment.entries) {
             FilterChip(
                 selected = selected == mode,
                 onClick = { onSelect(mode) },
