@@ -19,7 +19,7 @@ class ChineseWordingTest {
     /** Retired synonyms (`docs/glossary.md`) and this app's own words for what M8 renames: nowhere in Chinese. */
     private val retired = listOf(
         "机器人", "电脑", "盒子", "沙箱", "箱子", "工作机", "小队", "宿主", "一道门", "subagent", "Subagent",
-        "agent", "Agent", "你的 Mac", "本机", "待决", "去 Mac 处理", "运行态",
+        "agent", "Agent", "你的 Mac", "本机", "待决", "去 Mac 处理", "运行态", "未送达",
     )
 
     /** A word with one right use, and every sentence it may be in. */
@@ -51,6 +51,27 @@ class ChineseWordingTest {
         val every = chineseSentences(res)
         assertTrue(every.size > 40, "the Chinese resources were read")
         assertEquals(emptyList<String>(), retiredWords(every))
+    }
+
+    /** The tabs, as the Mac and the iPhone call them; 「需要你」 is a tab of its own on this phone. */
+    private val tabs = listOf("shell_tab_conversations", "shell_tab_needs_you", "shell_tab_matters", "shell_tab_me")
+
+    @Test
+    fun `the tabs are called by the product's words`() {
+        val english = StringResources.read(res.resolve("values"))
+        val chinese = StringResources.read(res.resolve("values-zh"))
+        val word = { catalog: Map<String, ResourceEntry>, name: String -> catalog.getValue(name).texts.getValue("") }
+        assertEquals(listOf("Conversations", "Needs you", "Matters", "Me"), tabs.map { word(english, it) })
+        assertEquals(listOf("对话", "需要你", "事", "我"), tabs.map { word(chinese, it) })
+    }
+
+    @Test
+    fun `what cannot be done here says so, and that nothing was changed`() {
+        // Not "go and handle it": the sentence says what came up, and that nothing changed.
+        val problems = chineseSentences(res)
+            .filter { it.text.contains("这里做不了") && !it.text.contains("什么都没有改动") }
+            .map { "${it.where}: ${it.text}" }
+        assertTrue(problems.isEmpty()) { problems.joinToString("\n") }
     }
 
     @Test

@@ -1,0 +1,45 @@
+<resources>
+    <!-- 只读观看智能体桌面：标题与空状态。 -->
+    <string name="desktop_read_only_viewing">只读桌面观看 (RFB 3.8)</string>
+    <string name="desktop_ticket_note">60 秒单次观看票据 · 不发送触控或键盘输入</string>
+    <string name="desktop_view_only">仅观看</string>
+    <string name="desktop_no_agents">当前安装暂无可用桌面的智能体。</string>
+    <string name="desktop_offline">当前离线，连接恢复后可选择智能体观看实时桌面。</string>
+
+    <!-- 开始、停止观看，以及画面流结束的原因。 -->
+    <string name="desktop_watch_live">观看实时桌面</string>
+    <string name="desktop_reconnect">重新连接</string>
+    <string name="desktop_disconnect">断开连接</string>
+    <string name="desktop_full_frame_refresh">全帧刷新</string>
+    <string name="desktop_reset_zoom">重置缩放</string>
+    <string name="desktop_requesting_ticket">正在为 %1$s 申请 60 秒单次只读票据…</string>
+    <string name="desktop_connecting">正在连接只读桌面…</string>
+    <string name="desktop_agent_list_load_failed">读取智能体列表失败</string>
+    <string name="desktop_watch_start_failed">启动桌面观看失败</string>
+    <string name="desktop_watch_connect_failed">无法建立只读桌面连接</string>
+    <string name="desktop_watch_stopped">已手动停止观看桌面</string>
+    <string name="desktop_stream_released_background">应用进入后台，已释放只读桌面流</string>
+    <string name="desktop_stream_released_on_leave">离开桌面页面，已释放只读桌面流</string>
+
+    <!-- 实时画面：缩放与平移。 -->
+    <string name="desktop_default_title">智能体桌面</string>
+    <string name="desktop_frame">帧</string>
+    <string name="desktop_gesture_hint">双指缩放 / 单指平移（不向远端发送点击或按键）</string>
+    <string name="desktop_live_view_description">只读桌面实时画面 (%1$s)</string>
+
+    <!-- 桌面剪贴板。 -->
+    <string name="desktop_clipboard_failed">无法使用桌面剪贴板。请检查连接后重试。</string>
+    <string name="desktop_phone_clipboard_empty">手机剪贴板没有文字。请先复制文字。</string>
+    <string name="desktop_pasted">已粘贴到桌面。</string>
+    <string name="desktop_pasted_to_clipboard">文字已放到桌面剪贴板。更新沙盒后即可直接粘贴。</string>
+    <string name="desktop_clipboard_empty">桌面剪贴板为空。</string>
+    <string name="desktop_clipboard_label">桌面剪贴板</string>
+    <string name="desktop_copied">已复制</string>
+    <string name="desktop_clipboard_scope_refused">此设备没有剪贴板权限。请管理员更新服务器，然后重新配对手机。</string>
+    <string name="desktop_clipboard_role_refused">请管理员授予可操作角色，以使用桌面剪贴板。</string>
+    <string name="desktop_clipboard_unavailable">桌面不可用。请启动沙盒或重新连接，然后重试。</string>
+    <string name="desktop_clipboard_not_found">你已无法访问此桌面。请选择其他桌面，或请管理员授予访问权限。</string>
+    <string name="desktop_clipboard_unsupported">请更新 LumenBox 服务器以使用桌面剪贴板。</string>
+    <string name="desktop_paste_to_desktop">粘贴到桌面</string>
+    <string name="desktop_copy_from_desktop">从桌面复制</string>
+</resources>

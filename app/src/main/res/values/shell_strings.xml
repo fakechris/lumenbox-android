@@ -1,0 +1,60 @@
+<resources>
+    <!-- The shell's bottom navigation tabs (transitional; a later milestone renames them). -->
+    <string name="shell_tab_conversations">Conversations</string>
+    <string name="shell_tab_needs_you">Needs you</string>
+    <string name="shell_tab_matters">Matters</string>
+    <string name="shell_tab_me">Me</string>
+
+    <!-- Sub-modes of the Running tab. -->
+    <string name="shell_runtime_live_desktop">Live desktop</string>
+    <string name="shell_runtime_board_deliverables">Board and deliverables</string>
+    <string name="shell_runtime_automations">Automations</string>
+
+    <!-- The installation switcher's tag for an organisation installation. -->
+    <string name="shell_installation_kind_organisation">Organisation</string>
+
+    <!-- Banners across the whole shell. -->
+    <string name="shell_banner_deep_link_not_signed_in">You opened a link from a DingTalk or Feishu card, but this phone has not signed in to that server yet.</string>
+    <string name="shell_banner_access_removed">Your access to %1$s changed or the device was removed. The organisation\'s credentials and offline cache on this phone were erased automatically.</string>
+    <string name="shell_close">Close</string>
+
+    <!-- The explicit step-up challenge shown on a phone without a system screen lock. -->
+    <string name="shell_step_up_no_screen_lock_body">This phone has no screen lock. Type the two digits shown below (%1$s) to allow the high-risk action:</string>
+    <string name="shell_step_up_enter_code">Type the two digits: %1$s</string>
+    <string name="shell_step_up_confirm">Confirm</string>
+
+    <!-- An organisation installation: sync, transport and its signed-in devices. -->
+    <string name="shell_sync_failed">Sync failed (%1$s): %2$s</string>
+    <string name="shell_offline_cache_banner">%1$s is unreachable right now. Showing this phone\'s encrypted cache.</string>
+    <string name="shell_sync">Sync</string>
+    <string name="shell_org_transport_summary">HTTPS + 15-minute in-memory token · /changes durable incremental sync</string>
+    <string name="shell_my_devices">My devices</string>
+    <string name="shell_no_registered_devices">No devices registered yet.</string>
+    <string name="shell_device_this_phone">(this phone)</string>
+    <string name="shell_device_sign_out_this_phone">Sign out</string>
+    <string name="shell_device_revoke">Revoke</string>
+    <string name="shell_org_sign_out">Sign out of this organisation and erase the local encrypted cache</string>
+
+    <!-- A personal Mac: connection state and unpairing. -->
+    <string name="shell_unpair_title">Unpair %1$s?</string>
+    <string name="shell_unpair_message">This deletes the Mac\'s pairing credentials, offline cache and unsent actions from this phone. Nothing on the Mac is deleted.</string>
+    <string name="shell_unpair_confirm">Unpair</string>
+    <string name="shell_mac_offline">%1$s is offline</string>
+    <string name="shell_last_online">Last online: %1$s</string>
+    <string name="shell_reconnect">Reconnect</string>
+    <string name="shell_mac_reconnecting">Reconnecting to %1$s (Noise_IK)…</string>
+    <string name="shell_mac_pairing">Pairing with %1$s…</string>
+    <string name="shell_transport_direct">LAN / Tailnet direct (Noise_IK)</string>
+    <string name="shell_transport_relay">End-to-end encrypted relay (Noise_IK)</string>
+    <string name="shell_mac_online">%1$s is online</string>
+    <string name="shell_encrypted_path">Encrypted transport path: %1$s</string>
+    <string name="shell_unpair_personal_mac_button">Unpair this phone from the personal Mac and erase the local cache</string>
+    <string name="shell_paired_devices">Paired devices</string>
+    <string name="shell_refresh">Refresh</string>
+    <string name="shell_remove">Remove</string>
+
+    <!-- The Mac is asleep; the phone reads its own encrypted cache meanwhile. -->
+    <string name="shell_mac_asleep_title">The Mac is asleep (last online: %1$s)</string>
+    <string name="shell_mac_asleep_body">The Mac went to sleep (%1$s). Showing this phone\'s 256-bit encrypted offline cache; syncing resumes over Noise_IK when the Mac wakes.</string>
+    <string name="shell_check_wake">Check if it is awake</string>
+</resources>

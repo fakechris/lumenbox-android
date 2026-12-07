@@ -8,6 +8,7 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.lumenopen.lumenbox.app.MainActivity
+import com.lumenopen.lumenbox.app.R
 import com.lumenopen.lumenbox.app.ui.ConversationDirectoryScreen
 import com.lumenopen.lumenbox.conversation.ConversationLoad
 import com.lumenopen.lumenbox.conversation.ConversationSummary
@@ -32,7 +33,7 @@ class ConversationDirectoryOnDeviceTest {
                         isHostReachable = true,
                         pendingPromptCount = drafts.value.size,
                         durableSeq = 0,
-                        feedback = if (drafts.value.isEmpty()) null else "创建会话失败。草稿未送达。",
+                        feedback = if (drafts.value.isEmpty()) null else activity.getString(R.string.conversation_create_failed_draft),
                         load = ConversationLoad.Loaded,
                         canCreateConversation = true,
                         undeliveredConversations = drafts.value,
@@ -48,8 +49,9 @@ class ConversationDirectoryOnDeviceTest {
                 drafts.value = listOf(UndeliveredConversation("draft", "Rejected creation draft"))
             }
             assertVisible("Rejected creation draft")
-            assertVisible("重试")
-            assertVisible("删除")
+            val resources = InstrumentationRegistry.getInstrumentation().targetContext.resources
+            assertVisible(resources.getString(R.string.organisation_discovery_retry))
+            assertVisible(resources.getString(R.string.conversation_delete))
         }
     }
 

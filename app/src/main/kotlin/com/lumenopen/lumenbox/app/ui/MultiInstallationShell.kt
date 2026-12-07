@@ -1,6 +1,7 @@
 package com.lumenopen.lumenbox.app.ui
 
 import android.os.Build
+import androidx.annotation.StringRes
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -106,22 +107,24 @@ private data class PendingOrganisationDestinationConfirmation(
 
 /**
  * Primary consumer-grade bottom navigation destinations (`INV-2271`):
- * 1. `CONVERSATIONS` ("消息/会话")
- * 2. `NEEDS_YOU` ("待你决定")
- * 3. `RUNTIME` ("桌面/运行态" — switches cleanly between live desktop viewer and board/deliverables)
- * 4. `SETTINGS` ("设置")
+ * 1. `CONVERSATIONS` ("对话/Conversations")
+ * 2. `NEEDS_YOU` ("需要你/Needs you")
+ * 3. `MATTERS` ("事/Matters" — switches cleanly between live desktop viewer, board/deliverables and automations)
+ * 4. `ME` ("我/Me")
+ *
+ * The words are the Mac's and the iPhone's (`INV-2764`): 对话 / 事 / 我, with 需要你 a tab of its own here.
  */
-enum class WorkspacePrimaryDestination(val label: String, val glyph: String) {
-    CONVERSATIONS("消息", "💬"),
-    NEEDS_YOU("待你决定", "⚡"),
-    RUNTIME("运行态", "🖥"),
-    SETTINGS("设置", "⚙"),
+enum class WorkspacePrimaryDestination(@StringRes val label: Int, val glyph: String) {
+    CONVERSATIONS(R.string.shell_tab_conversations, "💬"),
+    NEEDS_YOU(R.string.shell_tab_needs_you, "⚡"),
+    MATTERS(R.string.shell_tab_matters, "🖥"),
+    ME(R.string.shell_tab_me, "⚙"),
 }
 
-private enum class RuntimeSubMode(val label: String) {
-    DESKTOP("实时桌面"),
-    BOARD_DELIVERABLES("看板与交付物"),
-    ROUTINES("定时任务"),
+internal enum class RuntimeSubMode(@StringRes val label: Int) {
+    DESKTOP(R.string.shell_runtime_live_desktop),
+    BOARD_DELIVERABLES(R.string.shell_runtime_board_deliverables),
+    ROUTINES(R.string.shell_runtime_automations),
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -182,6 +185,7 @@ fun MultiInstallationShell(
     }
     var pairedDevices by remember { mutableStateOf<List<PairedDeviceSummary>>(emptyList()) }
     var globalBannerMessage by remember { mutableStateOf<String?>(null) }
+    val deepLinkNotSignedInBanner = stringResource(R.string.shell_banner_deep_link_not_signed_in)
     var routedOpenTarget by remember { mutableStateOf<OpenDeepLinkTarget?>(null) }
 
     // Track whether an immersive secondary conversation detail page is open so TopBar & BottomBar step aside cleanly
@@ -319,7 +323,7 @@ fun MultiInstallationShell(
             store.selectActiveInstallation(matched.id)
             routedOpenTarget = openTarget
         } else {
-            globalBannerMessage = "收到钉钉/飞书卡片深链，但本机尚未登录对应服务器连接。"
+            globalBannerMessage = deepLinkNotSignedInBanner
         }
     }
 
@@ -335,7 +339,7 @@ fun MultiInstallationShell(
         topBar = {
             if (!isImmersiveConversationOpen || activeModal != ActiveModal.None) {
                 TopAppBar(
-                    title = { Text("LumenBox") },
+                    title = { Text(stringResource(R.string.app_name)) },
                     actions = {
                         if (activeModal == ActiveModal.None && selectedProjection != null) {
                             val openOrganisation = {
@@ -470,7 +474,7 @@ fun MultiInstallationShell(
                                         modifier = Modifier.weight(1f),
                                     )
                                     OutlinedButton(onClick = { globalBannerMessage = null }) {
-                                        Text("关闭")
+                                        Text(stringResource(R.string.shell_close))
                                     }
                                 }
                             }
@@ -634,7 +638,7 @@ fun MultiInstallationShell(
                                 onConsumeRoutedOpenTarget = { routedOpenTarget = null },
                                 onImmersiveConversationChanged = { isImmersiveConversationOpen = it },
                                 onAccessRemoved = { orgName ->
-                                    globalBannerMessage = "你在「$orgName」的访问权限已变更或设备已被移除，该组织的本地凭据与离线缓存已自动安全擦除。"
+                                    globalBannerMessage = context.getString(R.string.shell_banner_access_removed, orgName)
                                 },
                             )
                         }
@@ -687,14 +691,14 @@ fun MultiInstallationShell(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(prompt.subtitle, style = MaterialTheme.typography.bodyMedium)
                     Text(
-                        "当前手机未开启系统锁屏，请输入下方两位防误触确认码（${prompt.expectedCode}）以放行高危操作：",
+                        stringResource(R.string.shell_step_up_no_screen_lock_body, prompt.expectedCode),
                         style = MaterialTheme.typography.bodySmall,
                     )
                     OutlinedTextField(
                         value = typedCode,
                         onValueChange = { typedCode = it.take(2) },
                         singleLine = true,
-                        label = { Text("输入 ${prompt.expectedCode}") },
+                        label = { Text(stringResource(R.string.shell_step_up_enter_code, prompt.expectedCode)) },
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
@@ -704,7 +708,7 @@ fun MultiInstallationShell(
                     onClick = { prompt.deferred.complete(typedCode) },
                     enabled = typedCode.length == 2,
                 ) {
-                    Text("确认放行")
+                    Text(stringResource(R.string.shell_step_up_confirm))
                 }
             },
             dismissButton = {
@@ -713,7 +717,7 @@ fun MultiInstallationShell(
                         prompt.deferred.completeExceptionally(StepUpCancelledException("User cancelled explicit challenge"))
                     },
                 ) {
-                    Text("取消")
+                    Text(stringResource(R.string.pairing_cancel))
                 }
             },
         )
@@ -727,6 +731,7 @@ fun TopLevelInstallationSwitcherBar(
     onSelectInstallation: (String) -> Unit,
 ) {
     if (projections.isEmpty()) return
+    val organisationKindTag = stringResource(R.string.shell_installation_kind_organisation)
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -744,7 +749,7 @@ fun TopLevelInstallationSwitcherBar(
             }
             val kindTag = when (item.kind) {
                 InstallationConnection.Kind.PERSONAL_MAC -> "Mac"
-                InstallationConnection.Kind.ORGANISATION -> "组织"
+                InstallationConnection.Kind.ORGANISATION -> organisationKindTag
             }
             FilterChip(
                 selected = isSelected,
@@ -799,7 +804,7 @@ private fun WorkspaceBottomNavigationBar(
                         Text(dest.glyph)
                     }
                 },
-                label = { Text(dest.label) },
+                label = { Text(stringResource(dest.label)) },
             )
         }
     }
@@ -864,12 +869,14 @@ private fun OrganisationInstallationPane(
 ) {
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     val connectionId = projection.installationId
 
-    var activeDest by rememberSaveable(connectionId) { mutableStateOf(WorkspacePrimaryDestination.CONVERSATIONS) }
+    // Kept by name: a tab this version no longer has comes back as the first screen (SavedTabs.kt).
+    var activeDest by rememberSaveable(connectionId, stateSaver = destinationSaver) { mutableStateOf(WorkspacePrimaryDestination.CONVERSATIONS) }
     val destinationStateHolder = rememberSaveableStateHolder()
     val composerAttachmentDrafts = remember(connectionId) { ConversationComposerAttachmentDrafts(connectionId) }
-    var runtimeSubMode by rememberSaveable(connectionId) { mutableStateOf(RuntimeSubMode.DESKTOP) }
+    var runtimeSubMode by rememberSaveable(connectionId, stateSaver = runtimeSubModeSaver) { mutableStateOf(RuntimeSubMode.DESKTOP) }
     var highlightedInboxId by remember(connectionId) { mutableStateOf<String?>(null) }
     var selectedConversationId by rememberSaveable(connectionId) { mutableStateOf<String?>(null) }
     var requestedDeliverableId by remember(connectionId) { mutableStateOf<String?>(null) }
@@ -924,7 +931,7 @@ private fun OrganisationInstallationPane(
                 }
                 OpenDeepLinkTarget.FocusTab.BOARD_DELIVERABLES -> {
                     selectedConversationId = null
-                    activeDest = WorkspacePrimaryDestination.RUNTIME
+                    activeDest = WorkspacePrimaryDestination.MATTERS
                     runtimeSubMode = RuntimeSubMode.BOARD_DELIVERABLES
                 }
             }
@@ -947,7 +954,7 @@ private fun OrganisationInstallationPane(
                 onAccessRemoved(projection.displayName)
                 return
             }
-            syncError = "同步失败（${err.envelope.code}）：${err.envelope.error}"
+            syncError = context.getString(R.string.shell_sync_failed, err.envelope.code, err.envelope.error)
         } catch (err: Throwable) {
             syncError = err.message
         }
@@ -988,13 +995,13 @@ private fun OrganisationInstallationPane(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = "${projection.displayName} 当前连接不可达，显示本机加密缓存",
+                        text = stringResource(R.string.shell_offline_cache_banner, projection.displayName),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onTertiaryContainer,
                         modifier = Modifier.weight(1f),
                     )
                     OutlinedButton(onClick = { scope.launch { refreshAll() } }) {
-                        Text("重试")
+                        Text(stringResource(R.string.organisation_discovery_retry))
                     }
                 }
             }
@@ -1049,7 +1056,7 @@ private fun OrganisationInstallationPane(
                                 selectedConversationId = null
                                 requestedDeliverableId = delivId
                                 runtimeSubMode = RuntimeSubMode.BOARD_DELIVERABLES
-                                activeDest = WorkspacePrimaryDestination.RUNTIME
+                                activeDest = WorkspacePrimaryDestination.MATTERS
                             },
                             onAccessRemoved = { onAccessRemoved(projection.displayName) },
                             onReconnect = { scope.launch { refreshAll() } },
@@ -1078,7 +1085,7 @@ private fun OrganisationInstallationPane(
                     }
                 }
 
-                WorkspacePrimaryDestination.RUNTIME -> {
+                WorkspacePrimaryDestination.MATTERS -> {
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
@@ -1127,7 +1134,7 @@ private fun OrganisationInstallationPane(
                     }
                 }
 
-                WorkspacePrimaryDestination.SETTINGS -> {
+                WorkspacePrimaryDestination.ME -> {
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
@@ -1149,12 +1156,12 @@ private fun OrganisationInstallationPane(
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(projection.displayName, style = MaterialTheme.typography.titleMedium)
                                     Text(
-                                        "HTTPS + 15m 内存令牌 · /changes 持久增量同步",
+                                        stringResource(R.string.shell_org_transport_summary),
                                         style = MaterialTheme.typography.bodySmall,
                                     )
                                 }
                                 OutlinedButton(onClick = { scope.launch { refreshAll() } }) {
-                                    Text("同步")
+                                    Text(stringResource(R.string.shell_sync))
                                 }
                             }
                         }
@@ -1171,10 +1178,11 @@ private fun OrganisationInstallationPane(
                                 modifier = Modifier.padding(16.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                Text("我的登录设备 (/api/v1/devices)", style = MaterialTheme.typography.titleMedium)
+                                Text(stringResource(R.string.shell_my_devices), style = MaterialTheme.typography.titleMedium)
                                 if (devices.isEmpty()) {
-                                    Text("暂无已登记设备记录。", style = MaterialTheme.typography.bodySmall)
+                                    Text(stringResource(R.string.shell_no_registered_devices), style = MaterialTheme.typography.bodySmall)
                                 } else {
+                                    val thisPhoneTag = stringResource(R.string.shell_device_this_phone)
                                     for (dev in devices) {
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
@@ -1182,7 +1190,7 @@ private fun OrganisationInstallationPane(
                                             verticalAlignment = Alignment.CenterVertically,
                                         ) {
                                             Column(modifier = Modifier.weight(1f)) {
-                                                val selfTag = if (dev.isCurrentDevice) "（本机）" else ""
+                                                val selfTag = if (dev.isCurrentDevice) thisPhoneTag else ""
                                                 Text("${dev.name}$selfTag", style = MaterialTheme.typography.bodyMedium)
                                                 Text(
                                                     listOfNotNull(dev.platform, dev.lastSeenAt).joinToString(" · "),
@@ -1204,7 +1212,13 @@ private fun OrganisationInstallationPane(
                                                     }
                                                 },
                                             ) {
-                                                Text(if (dev.isCurrentDevice) "退出本机" else "吊销")
+                                                Text(
+                                                    if (dev.isCurrentDevice) {
+                                                        stringResource(R.string.shell_device_sign_out_this_phone)
+                                                    } else {
+                                                        stringResource(R.string.shell_device_revoke)
+                                                    },
+                                                )
                                             }
                                         }
                                     }
@@ -1218,7 +1232,7 @@ private fun OrganisationInstallationPane(
                                     },
                                     modifier = Modifier.fillMaxWidth(),
                                 ) {
-                                    Text("退出该组织并擦除本地加密缓存")
+                                    Text(stringResource(R.string.shell_org_sign_out))
                                 }
                             }
                         }
@@ -1263,23 +1277,23 @@ private fun PersonalMacInstallationPane(
     if (confirmUnpair) {
         AlertDialog(
             onDismissRequest = { confirmUnpair = false },
-            title = { Text("解除与 $installationName 的配对？") },
-            text = { Text("此操作会从本机删除该 Mac 的配对凭据、离线缓存和未同步操作。Mac 上的数据不会被删除。") },
+            title = { Text(stringResource(R.string.shell_unpair_title, installationName)) },
+            text = { Text(stringResource(R.string.shell_unpair_message)) },
             confirmButton = {
                 Button(onClick = {
                     confirmUnpair = false
                     onUnpairMac()
-                }) { Text("解除配对") }
+                }) { Text(stringResource(R.string.shell_unpair_confirm)) }
             },
             dismissButton = {
-                OutlinedButton(onClick = { confirmUnpair = false }) { Text("取消") }
+                OutlinedButton(onClick = { confirmUnpair = false }) { Text(stringResource(R.string.pairing_cancel)) }
             },
         )
     }
-    var activeDest by rememberSaveable(installationId) { mutableStateOf(WorkspacePrimaryDestination.CONVERSATIONS) }
+    var activeDest by rememberSaveable(installationId, stateSaver = destinationSaver) { mutableStateOf(WorkspacePrimaryDestination.CONVERSATIONS) }
     val destinationStateHolder = rememberSaveableStateHolder()
     val composerAttachmentDrafts = remember(installationId) { ConversationComposerAttachmentDrafts(installationId) }
-    var runtimeSubMode by rememberSaveable(installationId) { mutableStateOf(RuntimeSubMode.DESKTOP) }
+    var runtimeSubMode by rememberSaveable(installationId, stateSaver = runtimeSubModeSaver) { mutableStateOf(RuntimeSubMode.DESKTOP) }
     var highlightedInboxId by remember(installationId) { mutableStateOf<String?>(null) }
     var selectedConversationId by rememberSaveable(installationId) { mutableStateOf<String?>(null) }
     var requestedDeliverableId by remember(installationId) { mutableStateOf<String?>(null) }
@@ -1326,7 +1340,7 @@ private fun PersonalMacInstallationPane(
                 }
                 OpenDeepLinkTarget.FocusTab.BOARD_DELIVERABLES -> {
                     selectedConversationId = null
-                    activeDest = WorkspacePrimaryDestination.RUNTIME
+                    activeDest = WorkspacePrimaryDestination.MATTERS
                     runtimeSubMode = RuntimeSubMode.BOARD_DELIVERABLES
                 }
             }
@@ -1381,13 +1395,13 @@ private fun PersonalMacInstallationPane(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text("${state.displayName} 当前离线", style = MaterialTheme.typography.labelLarge)
+                                Text(stringResource(R.string.shell_mac_offline, state.displayName), style = MaterialTheme.typography.labelLarge)
                                 state.lastSeenAt?.let {
-                                    Text("最后在线：$it", style = MaterialTheme.typography.bodySmall)
+                                    Text(stringResource(R.string.shell_last_online, it), style = MaterialTheme.typography.bodySmall)
                                 }
                             }
                             OutlinedButton(onClick = onReconnect) {
-                                Text("重连")
+                                Text(stringResource(R.string.shell_reconnect))
                             }
                         }
                     }
@@ -1399,7 +1413,7 @@ private fun PersonalMacInstallationPane(
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text(
-                            "正在重连 ${state.displayName}（Noise_IK）…",
+                            stringResource(R.string.shell_mac_reconnecting, state.displayName),
                             style = MaterialTheme.typography.bodySmall,
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                         )
@@ -1412,7 +1426,7 @@ private fun PersonalMacInstallationPane(
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text(
-                            "正在配对 ${state.displayName}…",
+                            stringResource(R.string.shell_mac_pairing, state.displayName),
                             style = MaterialTheme.typography.bodySmall,
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                         )
@@ -1456,7 +1470,7 @@ private fun PersonalMacInstallationPane(
                                 selectedConversationId = null
                                 requestedDeliverableId = delivId
                                 runtimeSubMode = RuntimeSubMode.BOARD_DELIVERABLES
-                                activeDest = WorkspacePrimaryDestination.RUNTIME
+                                activeDest = WorkspacePrimaryDestination.MATTERS
                             },
                             modifier = Modifier.fillMaxSize(),
                         )
@@ -1483,7 +1497,7 @@ private fun PersonalMacInstallationPane(
                     }
                 }
 
-                WorkspacePrimaryDestination.RUNTIME -> {
+                WorkspacePrimaryDestination.MATTERS -> {
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
@@ -1529,7 +1543,7 @@ private fun PersonalMacInstallationPane(
                     }
                 }
 
-                WorkspacePrimaryDestination.SETTINGS -> {
+                WorkspacePrimaryDestination.ME -> {
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
@@ -1538,9 +1552,11 @@ private fun PersonalMacInstallationPane(
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         if (state is PersonalMacSessionState.Online) {
+                            val directPathLabel = stringResource(R.string.shell_transport_direct)
+                            val relayPathLabel = stringResource(R.string.shell_transport_relay)
                             val pathLabel = when (state.mode) {
-                                TransportPathMode.DIRECT -> "局域网 / Tailnet 直连 (Noise_IK)"
-                                TransportPathMode.RELAY -> "端到端加密中继 (Noise_IK)"
+                                TransportPathMode.DIRECT -> directPathLabel
+                                TransportPathMode.RELAY -> relayPathLabel
                             }
                             Card(
                                 colors = CardDefaults.cardColors(
@@ -1552,8 +1568,8 @@ private fun PersonalMacInstallationPane(
                                     modifier = Modifier.padding(14.dp),
                                     verticalArrangement = Arrangement.spacedBy(4.dp),
                                 ) {
-                                    Text("${state.displayName} 已在线", style = MaterialTheme.typography.titleMedium)
-                                    Text("加密传输路径：$pathLabel", style = MaterialTheme.typography.bodySmall)
+                                    Text(stringResource(R.string.shell_mac_online, state.displayName), style = MaterialTheme.typography.titleMedium)
+                                    Text(stringResource(R.string.shell_encrypted_path, pathLabel), style = MaterialTheme.typography.bodySmall)
                                 }
                             }
                         }
@@ -1562,7 +1578,7 @@ private fun PersonalMacInstallationPane(
                             onClick = { confirmUnpair = true },
                             modifier = Modifier.fillMaxWidth(),
                         ) {
-                            Text("解除本机与该个人 Mac 的配对并擦除本地缓存")
+                            Text(stringResource(R.string.shell_unpair_personal_mac_button))
                         }
 
                         PushPreferencesSectionCard(
@@ -1582,11 +1598,12 @@ private fun PersonalMacInstallationPane(
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    Text("已配对设备", style = MaterialTheme.typography.titleMedium)
+                                    Text(stringResource(R.string.shell_paired_devices), style = MaterialTheme.typography.titleMedium)
                                     OutlinedButton(onClick = onRefreshDevices) {
-                                        Text("刷新")
+                                        Text(stringResource(R.string.shell_refresh))
                                     }
                                 }
+                                val thisPhoneTag = stringResource(R.string.shell_device_this_phone)
                                 for (device in pairedDevices) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
@@ -1594,7 +1611,7 @@ private fun PersonalMacInstallationPane(
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
                                         Column(modifier = Modifier.weight(1f)) {
-                                            val suffix = if (device.isCurrentDevice) "（本机）" else ""
+                                            val suffix = if (device.isCurrentDevice) thisPhoneTag else ""
                                             Text("${device.name}$suffix", style = MaterialTheme.typography.bodyMedium)
                                             Text(
                                                 listOfNotNull(device.platform, device.lastSeenAt).joinToString(" · "),
@@ -1603,7 +1620,7 @@ private fun PersonalMacInstallationPane(
                                         }
                                         if (!device.isCurrentDevice && isOnline) {
                                             OutlinedButton(onClick = { onRevokeDevice(device.id) }) {
-                                                Text("移除")
+                                                Text(stringResource(R.string.shell_remove))
                                             }
                                         }
                                     }
@@ -1639,7 +1656,7 @@ private fun RuntimeModeSelectorRow(
             FilterChip(
                 selected = selected == mode,
                 onClick = { onSelect(mode) },
-                label = { Text(mode.label) },
+                label = { Text(stringResource(mode.label)) },
             )
         }
     }
@@ -1662,17 +1679,17 @@ fun HostSleepingBanner(
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Text(
-                text = "Mac 已休眠（最后在线时间：$lastSeenAt）",
+                text = stringResource(R.string.shell_mac_asleep_title, lastSeenAt),
                 style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.onTertiaryContainer,
             )
             Text(
-                text = "已收到宿主机休眠通知（$reason），当前正在浏览本机 256-bit 加密离线缓存；Mac 唤醒后将通过 Noise_IK 自动恢复同步。",
+                text = stringResource(R.string.shell_mac_asleep_body, reason),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onTertiaryContainer,
             )
             OutlinedButton(onClick = onRetryWakeConnect) {
-                Text("检查是否已唤醒")
+                Text(stringResource(R.string.shell_check_wake))
             }
         }
     }

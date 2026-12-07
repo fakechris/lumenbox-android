@@ -3,4 +3,97 @@
     <string name="conversation_back_to_list">返回对话列表</string>
     <string name="conversation_copy_message">复制消息</string>
     <string name="conversation_message_copied">已复制消息</string>
+
+    <!-- 对话目录：标题行、同步状态与列表。 -->
+    <string name="conversation_directory_title">全部对话（%1$d）</string>
+    <string name="conversation_ledger_position">已同步到 #%1$d</string>
+    <string name="conversation_offline_read_only">离线中：可以看，发送会排队</string>
+    <plurals name="conversation_pending_sync_count">
+        <item quantity="other">待同步 %1$d 条</item>
+    </plurals>
+    <string name="conversation_sync">同步</string>
+    <string name="conversation_no_history">暂无对话记录。</string>
+    <string name="conversation_running_chip">执行中</string>
+    <string name="conversation_disconnected_paused_chip">已断连暂停</string>
+    <string name="conversation_kind_chat">外部对话</string>
+    <string name="conversation_kind_other">其他对话</string>
+    <string name="conversation_new_conversation">+ 新建对话</string>
+
+    <!-- 加载与发送的反馈。 -->
+    <string name="conversation_action_failed">未能完成操作。请检查连接后重试。</string>
+    <string name="conversation_create_failed_draft">创建对话失败。草稿没有发出去，还留着。</string>
+    <string name="conversation_create_failed">创建对话失败</string>
+    <string name="conversation_send_failed">发送失败（%1$s）：%2$s</string>
+    <string name="conversation_load_failed">无法加载对话。请检查连接后重试。</string>
+    <string name="conversation_stream_disconnected">实时连接已断开。</string>
+    <string name="conversation_offline_load">当前离线。重新连接后可加载对话。</string>
+
+    <!-- 打开的对话：页头、离线横幅与搜索。 -->
+    <string name="conversation_back">← 返回</string>
+    <string name="conversation_untitled">对话 %1$s</string>
+    <string name="conversation_role_me">我</string>
+    <string name="conversation_role_agent">智能体</string>
+    <string name="conversation_role_system">系统</string>
+    <string name="conversation_search">搜索</string>
+    <string name="conversation_hide_search">收起搜索</string>
+    <string name="conversation_stop">停止</string>
+    <string name="conversation_offline_banner">连接断了，或者 Mac 睡着了，实时的工作先停一停。现在看到的是这台手机上存着的记录；你发的消息会加密留在这里，连上后再发出去。</string>
+    <string name="conversation_search_hint">搜索当前对话关键词、工具输出或卡片…</string>
+    <string name="conversation_no_matches">未找到匹配项</string>
+    <plurals name="conversation_match_count">
+        <item quantity="other">找到 %1$d 条匹配消息（当前 %2$d/%1$d）</item>
+    </plurals>
+    <string name="conversation_previous_match">上一处</string>
+    <string name="conversation_next_match">下一处</string>
+    <string name="conversation_jump_to_bottom">↓ 回到底部</string>
+    <plurals name="conversation_new_messages">
+        <item quantity="other">%1$d 条新消息</item>
+    </plurals>
+
+    <!-- 输入区：触发按钮、选择器、录音与发送。 -->
+    <string name="conversation_mention_chip">@ 提及</string>
+    <string name="conversation_skill_chip">/ 技能</string>
+    <string name="conversation_image_chip">+ 图片</string>
+    <string name="conversation_file_chip">+ 文件</string>
+    <string name="conversation_voice_chip">+ 语音</string>
+    <string name="conversation_finish_recording">● 完成录音</string>
+    <string name="conversation_microphone_needed">需要麦克风权限以录制语音消息。</string>
+    <string name="conversation_read_image_failed">读取图片失败：%1$s</string>
+    <string name="conversation_read_file_failed">读取文件失败：%1$s</string>
+    <string name="conversation_open_selected_failed">无法打开所选内容</string>
+    <string name="conversation_start_recording_failed">启动录音失败：%1$s</string>
+    <string name="conversation_finish_recording_failed">完成录音失败：%1$s</string>
+    <string name="conversation_message_hint">给智能体发消息…</string>
+    <string name="conversation_offline_hint">离线中：先写下来，连上后发送…</string>
+    <string name="conversation_send">发送</string>
+    <string name="conversation_queue">入队</string>
+
+    <!-- 标题旁的诚实工作指示。 -->
+    <string name="conversation_working_status">● %1$s · 正在执行中</string>
+    <string name="conversation_recently_completed">✓ %1$s · 刚刚完成</string>
+    <string name="conversation_offline_cache">○ %1$s · 离线缓存模式</string>
+    <string name="conversation_idle_online">● %1$s · 在线就绪</string>
+
+    <!-- 消息气泡及其操作。 -->
+    <string name="conversation_answer_question">回答此问题</string>
+    <string name="conversation_view_questions">查看待回答问题</string>
+    <string name="conversation_not_delivered">消息送不出去</string>
+    <string name="conversation_delete">删除</string>
+    <string name="conversation_image_attachment">图片附件 · %1$s%2$s</string>
+    <string name="conversation_voice_attachment">语音 · %1$s%2$s</string>
+    <string name="conversation_file_attachment">文件 · %1$s%2$s</string>
+
+    <!-- 折叠的过程胶囊、工具运行、代码块与流式回合。 -->
+    <string name="conversation_collapse">收起 ▾</string>
+    <string name="conversation_details">详情 ▸</string>
+    <string name="conversation_generating_chip">生成中</string>
+    <string name="conversation_disconnected_waiting">连接中断 · 等待恢复</string>
+    <string name="conversation_stopped">已停止</string>
+    <string name="conversation_tool_running">运行中</string>
+    <string name="conversation_tool_completed">完成</string>
+    <string name="conversation_tool_failed">失败</string>
+    <string name="conversation_tool_awaiting_approval">待确认</string>
+    <string name="conversation_code_copied">✓ 已复制</string>
+    <string name="conversation_copy_code">复制代码</string>
+    <string name="conversation_code_block_language_fallback">代码</string>
 </resources>

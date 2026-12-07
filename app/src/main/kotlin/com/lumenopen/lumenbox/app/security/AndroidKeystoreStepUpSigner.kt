@@ -25,6 +25,7 @@ import com.lumenopen.lumenbox.security.StepUpExplicitChallengeMismatchException
 import com.lumenopen.lumenbox.security.StepUpPlatformGate
 import com.lumenopen.lumenbox.security.StepUpPolicyCoordinator
 import com.lumenopen.lumenbox.security.StepUpSecurityPolicy
+import com.lumenopen.lumenbox.security.StepUpScreenLockRequiredException
 import com.lumenopen.lumenbox.security.StepUpSigner
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -294,8 +295,12 @@ class StepUpBiometricGateway(private val signer: AndroidKeystoreStepUpSigner) {
                 expectedCode: String,
                 challenge: StepUpChallenge,
             ): StepUpProof {
+                // No dialog is wired, so the explicit challenge cannot run on this unsecured phone:
+                // the person is sent to set a screen lock instead (the screen maps this typed error).
                 val dialog = explicitDialog
-                    ?: throw StepUpAuthenticationException("当前设备未设置系统锁屏，请先设置锁屏密码。")
+                    ?: throw StepUpScreenLockRequiredException(
+                        settingsActionHint = DevicePolicyManager.ACTION_SET_NEW_PASSWORD,
+                    )
                 val entered = dialog.requestTwoDigitConfirmation(title, subtitle, expectedCode).trim()
                 if (entered != expectedCode) {
                     throw StepUpExplicitChallengeMismatchException()

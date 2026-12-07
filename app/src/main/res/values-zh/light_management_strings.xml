@@ -1,0 +1,49 @@
+<resources>
+    <!-- 发起新对话：选主责智能体和协同的智能体。 -->
+    <string name="management_new_title">发起新对话</string>
+    <string name="management_multi_hint">多智能体协同模式：先选主责智能体，再勾选协同的智能体</string>
+    <string name="management_single_hint">选择 1 位专职智能体直聊，或切换多智能体协同</string>
+    <string name="management_multi_chip">多 @智能体 协作</string>
+    <string name="management_roster_missing">暂未同步到智能体名册</string>
+    <string name="management_agent_id_label">输入目标智能体 ID（如 main / coder）</string>
+    <string name="management_desktop_badge">🖥 桌面</string>
+    <string name="management_primary_badge">主责</string>
+    <string name="management_collab_badge">+ 协同</string>
+    <string name="management_make_primary">设为主责</string>
+
+    <!-- 启动模板与首条消息。 -->
+    <string name="management_templates_label">快速套用启动模板（可选）</string>
+    <string name="management_title_placeholder">对话标题（留空将自动按首句或智能体生成）</string>
+    <string name="management_prompt_placeholder">首条任务说明（可留空先进入空对话挑模板）…</string>
+    <string name="management_create_now">立即创建</string>
+    <string name="management_create_offline">离线创建并入队</string>
+
+    <!-- 空对话里的启动模板卡片。 -->
+    <string name="management_starter_title">从常用任务模板快速开始</string>
+    <string name="management_starter_hint">点选下方卡片将结构化提示词填入输入框，也可输入 / 唤起技能目录或 @ 提及协同的智能体。</string>
+
+    <!-- 输入框上方的 @ 提及与 / 技能建议。 -->
+    <string name="management_mention_label">提及协同的智能体 (@%1$s)</string>
+    <string name="management_no_skill_match">未找到匹配 /%1$s 的技能（可直接发送斜杠指令）</string>
+    <plurals name="management_skills_available">
+        <item quantity="other">可用的斜杠技能：%1$d 条</item>
+    </plurals>
+    <string name="management_fill_in">填入</string>
+
+    <!-- 自动化：定时任务与它们的开关。 -->
+    <string name="management_automations_title">自动化（%1$d）</string>
+    <string name="management_automations_subtitle">外出时可随时查看下次触发时间，或一键暂停异常刷屏任务</string>
+    <string name="management_refresh">刷新</string>
+    <string name="management_automations_empty">当前暂无可见的自动化。</string>
+    <string name="management_schedule">计划：%1$s</string>
+    <string name="management_next_run">下次触发：%1$s</string>
+    <string name="management_last_result">上次结果：%1$s%2$s</string>
+    <string name="management_mute">静音通知</string>
+    <string name="management_muted">已静音通知</string>
+    <string name="management_spend_guard">⚠ 预算熔断已暂停（Spend Guard）</string>
+    <string name="management_spend_guard_reason">⚠ 预算熔断已暂停（Spend Guard）：%1$s</string>
+
+    <!-- 自动化开关失败后的反馈。 -->
+    <string name="management_routine_update_failed">没能更新自动化。什么都没有改动。</string>
+    <string name="management_routine_update_failed_rolled_back">没能更新自动化（%1$s）：%2$s。什么都没有改动。</string>
+</resources>

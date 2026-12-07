@@ -33,6 +33,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -77,6 +78,8 @@ fun NeedsYouInboxSection(
 ) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    val stepUpCancelledFeedback = stringResource(R.string.inbox_step_up_cancelled)
+    val actionFailedFeedback = stringResource(R.string.inbox_action_failed)
     var activeSecretPrompt by remember { mutableStateOf<InboxDecisionItem.SecretPrompt?>(null) }
     var actionFeedback by remember { mutableStateOf<String?>(null) }
     var approvalConfirmed by remember { mutableStateOf(false) }
@@ -93,7 +96,7 @@ fun NeedsYouInboxSection(
                 block()
                 onItemsChanged(coordinator.readCachedItems())
             } catch (_: StepUpCancelledException) {
-                actionFeedback = "已取消身份验证，审批未发送。"
+                actionFeedback = stepUpCancelledFeedback
             } catch (err: StepUpScreenLockRequiredException) {
                 actionFeedback = err.message
                 showEnrollScreenLockCta = true
@@ -101,10 +104,10 @@ fun NeedsYouInboxSection(
                 if (err.envelope.isAccessRemoved) {
                     onAccessRemoved?.invoke()
                 } else {
-                    actionFeedback = "提交失败（${err.envelope.code}）：${err.envelope.error}"
+                    actionFeedback = context.getString(R.string.inbox_submit_failed, err.envelope.code, err.envelope.error)
                 }
             } catch (err: Throwable) {
-                actionFeedback = err.message ?: "操作执行失败"
+                actionFeedback = err.message ?: actionFailedFeedback
             } finally {
                 busyItemId = null
             }
@@ -122,7 +125,7 @@ fun NeedsYouInboxSection(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    "Needs you 待决收件箱（${items.size}）",
+                    stringResource(R.string.inbox_title, items.size),
                     style = MaterialTheme.typography.titleMedium,
                 )
                 if (isOnline) {
@@ -142,14 +145,14 @@ fun NeedsYouInboxSection(
                             }
                         },
                     ) {
-                        Text("同步")
+                        Text(stringResource(R.string.inbox_sync))
                     }
                 }
             }
 
             if (pendingOfflineActions > 0) {
                 Text(
-                    "离线待重放幂等决策队列：$pendingOfflineActions 项",
+                    pluralStringResource(R.plurals.inbox_offline_queue, pendingOfflineActions, pendingOfflineActions),
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
@@ -176,7 +179,7 @@ fun NeedsYouInboxSection(
                                     }
                                 },
                             ) {
-                                Text("前往系统设置启用锁屏密码 / 指纹")
+                                Text(stringResource(R.string.inbox_enroll_screen_lock))
                             }
                         }
                     }
@@ -193,7 +196,7 @@ fun NeedsYouInboxSection(
             }
 
             if (items.isEmpty()) {
-                Text("当前没有等待你处理的决策。", style = MaterialTheme.typography.bodyMedium)
+                Text(stringResource(R.string.inbox_empty), style = MaterialTheme.typography.bodyMedium)
             } else {
                 val orderedItems = if (!highlightedInboxId.isNullOrBlank()) {
                     val focused = items.filter { it.id == highlightedInboxId }
@@ -212,7 +215,7 @@ fun NeedsYouInboxSection(
                         ) {
                             AssistChip(
                                 onClick = { onClearHighlightedInboxId?.invoke() },
-                                label = { Text("深链定位待决项 · ${item.id}") },
+                                label = { Text(stringResource(R.string.inbox_deeplink_chip, item.id)) },
                             )
                         }
                     }
@@ -311,12 +314,12 @@ internal fun ToolApprovalCard(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("工具审批 · ${item.toolName}", style = MaterialTheme.typography.titleSmall)
+            Text(stringResource(R.string.inbox_tool_approval_title, item.toolName), style = MaterialTheme.typography.titleSmall)
             if (item.stepUpRequired) {
                 AssistChip(
                     onClick = {},
                     enabled = false,
-                    label = { Text("需生物识别步进签名") },
+                    label = { Text(stringResource(R.string.inbox_step_up_chip)) },
                 )
             }
         }
@@ -335,7 +338,7 @@ internal fun ToolApprovalCard(
                     onClick = { onDecision(ToolApprovalDecision.Allow(ApprovalGrantScope.ONCE)) },
                     enabled = !busy,
                 ) {
-                    Text(if (item.stepUpRequired) "验证身份 · 允许一次" else "允许一次")
+                    Text(if (item.stepUpRequired) stringResource(R.string.inbox_allow_once_step_up) else stringResource(R.string.inbox_allow_once))
                 }
             }
             if (item.may("allow") && ApprovalGrantScope.SESSION.wireName in item.scopes) {
@@ -343,7 +346,7 @@ internal fun ToolApprovalCard(
                     onClick = { onDecision(ToolApprovalDecision.Allow(ApprovalGrantScope.SESSION)) },
                     enabled = !busy,
                 ) {
-                    Text("本回合允许")
+                    Text(stringResource(R.string.inbox_allow_session))
                 }
             }
             if (item.may("deny")) {
@@ -351,12 +354,12 @@ internal fun ToolApprovalCard(
                     onClick = { onDecision(ToolApprovalDecision.Deny()) },
                     enabled = !busy,
                 ) {
-                    Text("拒绝")
+                    Text(stringResource(R.string.inbox_refuse))
                 }
             }
         }
         if (item.actions.isEmpty()) {
-            Text("此项需在页面上处理", style = MaterialTheme.typography.bodySmall)
+            Text(stringResource(R.string.inbox_handle_on_page), style = MaterialTheme.typography.bodySmall)
         }
     }
 }
@@ -369,7 +372,7 @@ internal fun SecretPromptCard(
     onOpenSecureSheet: () -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text("保险库密钥请求 · ${item.secretName}", style = MaterialTheme.typography.titleSmall)
+        Text(stringResource(R.string.inbox_secret_request_title, item.secretName), style = MaterialTheme.typography.titleSmall)
         // `secret.description`: what the agent says it is for.
         Text(item.hint ?: item.summary, style = MaterialTheme.typography.bodyMedium)
         item.detail.takeIf { it.isNotBlank() }?.let {
@@ -380,10 +383,10 @@ internal fun SecretPromptCard(
                 onClick = onOpenSecureSheet,
                 enabled = !busy && isOnline,
             ) {
-                Text(if (isOnline) "在防截屏安全面板中输入密钥" else "离线时不可缓存密钥（请恢复连接）")
+                Text(if (isOnline) stringResource(R.string.inbox_secret_enter) else stringResource(R.string.inbox_secret_offline))
             }
         } else {
-            Text("此项需在页面上处理（只有管理员能保存密钥）", style = MaterialTheme.typography.bodySmall)
+            Text(stringResource(R.string.inbox_handle_on_page_admin), style = MaterialTheme.typography.bodySmall)
         }
     }
 }
@@ -395,10 +398,10 @@ internal fun OutboxDraftCard(
     onApprove: (Boolean) -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text("外发草稿确认 · ${item.channel}", style = MaterialTheme.typography.titleSmall)
+        Text(stringResource(R.string.inbox_outbox_title, item.channel), style = MaterialTheme.typography.titleSmall)
         Text(item.summary, style = MaterialTheme.typography.bodyMedium)
         item.recipient?.takeIf { it.isNotBlank() }?.let {
-            Text("发给：$it", style = MaterialTheme.typography.bodySmall)
+            Text(stringResource(R.string.inbox_recipient, it), style = MaterialTheme.typography.bodySmall)
         }
         item.draftBody?.takeIf { it.isNotBlank() }?.let {
             Text(it, style = MaterialTheme.typography.bodySmall)
@@ -406,12 +409,12 @@ internal fun OutboxDraftCard(
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (item.may("approve")) {
                 Button(onClick = { onApprove(true) }, enabled = !busy) {
-                    Text(if (item.stepUpRequired) "验证身份 · 批准发送" else "批准发送")
+                    Text(if (item.stepUpRequired) stringResource(R.string.inbox_confirm_sending_step_up) else stringResource(R.string.inbox_confirm_sending))
                 }
             }
             if (item.may("reject")) {
                 OutlinedButton(onClick = { onApprove(false) }, enabled = !busy) {
-                    Text("拒绝发送")
+                    Text(stringResource(R.string.inbox_refuse_sending))
                 }
             }
         }
@@ -436,7 +439,7 @@ internal fun QuestionCard(
         if (onDraftChange != null) onDraftChange(text) else ownText = text
     }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text("问题确认", style = MaterialTheme.typography.titleSmall)
+        Text(stringResource(R.string.inbox_question_title), style = MaterialTheme.typography.titleSmall)
         Text(item.summary, style = MaterialTheme.typography.bodyMedium)
         if (item.options.isNotEmpty()) {
             FlowRow(
@@ -457,7 +460,7 @@ internal fun QuestionCard(
             OutlinedTextField(
                 value = freeText,
                 onValueChange = { setFreeText(it) },
-                placeholder = { Text("输入回复…") },
+                placeholder = { Text(stringResource(R.string.inbox_reply_placeholder)) },
                 singleLine = true,
                 enabled = !busy,
                 modifier = Modifier
@@ -468,7 +471,7 @@ internal fun QuestionCard(
                 onClick = { onSubmitAnswer(freeText) },
                 enabled = !busy && freeText.isNotBlank(),
             ) {
-                Text("提交回答")
+                Text(stringResource(R.string.inbox_submit_answer))
             }
             // The field leaving the screen takes the keyboard with it: whoever kept the card open
             // for the typing is told the typing is over.
@@ -485,33 +488,33 @@ internal fun CloseProposalCard(
     onResolve: (WorkResolutionKind) -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text("结项确认", style = MaterialTheme.typography.titleSmall)
+        Text(stringResource(R.string.inbox_close_title), style = MaterialTheme.typography.titleSmall)
         Text(item.summary, style = MaterialTheme.typography.bodyMedium)
         // Only the decisions the server says may be made here (`WorkDecision.decision`).
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (item.may(WorkResolutionKind.COUNT_AS_DONE.wireName)) {
                 Button(onClick = { onResolve(WorkResolutionKind.COUNT_AS_DONE) }, enabled = !busy) {
-                    Text("确认完成")
+                    Text(stringResource(R.string.inbox_count_as_done))
                 }
             }
             if (item.may(WorkResolutionKind.KEEP_OPEN.wireName)) {
                 OutlinedButton(onClick = { onResolve(WorkResolutionKind.KEEP_OPEN) }, enabled = !busy) {
-                    Text("暂不结项")
+                    Text(stringResource(R.string.inbox_keep_open))
                 }
             }
             if (item.may(WorkResolutionKind.PUT_OFF.wireName)) {
                 OutlinedButton(onClick = { onResolve(WorkResolutionKind.PUT_OFF) }, enabled = !busy) {
-                    Text("推迟")
+                    Text(stringResource(R.string.inbox_put_off))
                 }
             }
             if (item.may(WorkResolutionKind.STOP.wireName)) {
                 OutlinedButton(onClick = { onResolve(WorkResolutionKind.STOP) }, enabled = !busy) {
-                    Text("停止任务")
+                    Text(stringResource(R.string.inbox_stop_task))
                 }
             }
         }
         if (item.actions.isEmpty() || item.workId == null) {
-            Text("此项需在页面上处理", style = MaterialTheme.typography.bodySmall)
+            Text(stringResource(R.string.inbox_handle_on_page), style = MaterialTheme.typography.bodySmall)
         }
     }
 }
@@ -525,7 +528,7 @@ internal fun ExceptionRecoveryCard(
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         val codeSuffix = item.errorCode?.let { " ($it)" }.orEmpty()
-        Text("异常 / 暂停待恢复$codeSuffix", style = MaterialTheme.typography.titleSmall)
+        Text(stringResource(R.string.inbox_exception_title, codeSuffix), style = MaterialTheme.typography.titleSmall)
         Text(item.summary, style = MaterialTheme.typography.bodyMedium)
         item.detail.takeIf { it.isNotBlank() }?.let {
             Text(it, style = MaterialTheme.typography.bodySmall)
@@ -534,17 +537,17 @@ internal fun ExceptionRecoveryCard(
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (item.may(WorkResolutionKind.PUT_OFF.wireName)) {
                 OutlinedButton(onClick = { onResolve(WorkResolutionKind.PUT_OFF) }, enabled = !busy) {
-                    Text("推迟")
+                    Text(stringResource(R.string.inbox_put_off))
                 }
             }
             if (item.may(WorkResolutionKind.STOP.wireName)) {
                 OutlinedButton(onClick = { onResolve(WorkResolutionKind.STOP) }, enabled = !busy) {
-                    Text("停止")
+                    Text(stringResource(R.string.inbox_stop))
                 }
             }
         }
         if (item.actions.isEmpty() || item.workId == null) {
-            Text("此项需在页面上处理", style = MaterialTheme.typography.bodySmall)
+            Text(stringResource(R.string.inbox_handle_on_page), style = MaterialTheme.typography.bodySmall)
         }
     }
 }
@@ -559,10 +562,10 @@ internal fun UnknownOtherCard(item: InboxDecisionItem.Other) {
             modifier = Modifier.padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            Text("待决项（类型：${item.rawKind}）", style = MaterialTheme.typography.titleSmall)
+            Text(stringResource(R.string.inbox_unknown_title, item.rawKind), style = MaterialTheme.typography.titleSmall)
             Text(item.summary, style = MaterialTheme.typography.bodyMedium)
             Text(
-                "当前手机端版本仅展示摘要，请前往桌面端或网页端完成该操作。",
+                stringResource(R.string.inbox_unknown_hint),
                 style = MaterialTheme.typography.bodySmall,
             )
         }
@@ -621,9 +624,9 @@ internal fun AskSecretSecureDialog(
                 modifier = Modifier.padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Text("只写保险库密钥 · ${item.secretName}", style = MaterialTheme.typography.titleMedium)
+                Text(stringResource(R.string.inbox_secret_dialog_title, item.secretName), style = MaterialTheme.typography.titleMedium)
                 Text(
-                    "已启用 FLAG_SECURE 防截屏/防录屏保护。密钥将直接加密写入服务器保险库，绝不写入手机本地缓存或对话记录。",
+                    stringResource(R.string.inbox_secret_dialog_explanation),
                     style = MaterialTheme.typography.bodySmall,
                 )
                 Text(item.summary, style = MaterialTheme.typography.bodyMedium)
@@ -655,7 +658,7 @@ internal fun AskSecretSecureDialog(
                         enabled = !busy,
                         modifier = Modifier.padding(end = 8.dp),
                     ) {
-                        Text("取消")
+                        Text(stringResource(R.string.pairing_cancel))
                     }
                     Button(
                         onClick = {
@@ -665,7 +668,7 @@ internal fun AskSecretSecureDialog(
                         },
                         enabled = !busy && secretInput.isNotEmpty(),
                     ) {
-                        Text("直投保险库")
+                        Text(stringResource(R.string.inbox_save_to_vault))
                     }
                 }
             }

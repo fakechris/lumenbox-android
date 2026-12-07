@@ -1,0 +1,50 @@
+<resources>
+    <!-- Starting a new conversation: picking a lead agent and collaborators. -->
+    <string name="management_new_title">New conversation</string>
+    <string name="management_multi_hint">Multi-agent mode: choose the lead agent, then add collaborators</string>
+    <string name="management_single_hint">Choose one agent for a direct chat, or switch to multi-agent mode</string>
+    <string name="management_multi_chip">Multi-agent collaboration</string>
+    <string name="management_roster_missing">The agent roster is not synced yet</string>
+    <string name="management_agent_id_label">Enter the agent ID (like main / coder)</string>
+    <string name="management_desktop_badge">🖥 Desktop</string>
+    <string name="management_primary_badge">Lead</string>
+    <string name="management_collab_badge">+ Collaborator</string>
+    <string name="management_make_primary">Make lead</string>
+
+    <!-- Starter templates and the first message. -->
+    <string name="management_templates_label">Apply a starter template (optional)</string>
+    <string name="management_title_placeholder">Conversation title (leave empty to generate from the first message or the agents)</string>
+    <string name="management_prompt_placeholder">First task brief (leave empty to pick a template in the empty conversation)…</string>
+    <string name="management_create_now">Create now</string>
+    <string name="management_create_offline">Create offline and queue</string>
+
+    <!-- Starter template cards inside an empty conversation. -->
+    <string name="management_starter_title">Start from a common task template</string>
+    <string name="management_starter_hint">Tap a card below to fill the input with its structured prompt. Type / for the skill catalog or @ to mention an agent.</string>
+
+    <!-- @-mention and /-skill suggestions above the composer. -->
+    <string name="management_mention_label">Mention an agent (@%1$s)</string>
+    <string name="management_no_skill_match">No skill matches /%1$s (you can still send the slash command)</string>
+    <plurals name="management_skills_available">
+        <item quantity="one">%1$d slash skill available</item>
+        <item quantity="other">%1$d slash skills available</item>
+    </plurals>
+    <string name="management_fill_in">Insert</string>
+
+    <!-- Automations: scheduled routines and their switches. -->
+    <string name="management_automations_title">Automations (%1$d)</string>
+    <string name="management_automations_subtitle">Check the next run time while you are out, or pause a noisy automation with one tap.</string>
+    <string name="management_refresh">Refresh</string>
+    <string name="management_automations_empty">No automations are visible yet.</string>
+    <string name="management_schedule">Schedule: %1$s</string>
+    <string name="management_next_run">Next run: %1$s</string>
+    <string name="management_last_result">Last result: %1$s%2$s</string>
+    <string name="management_mute">Mute notifications</string>
+    <string name="management_muted">Notifications muted</string>
+    <string name="management_spend_guard">⚠ Budget circuit breaker paused (Spend Guard)</string>
+    <string name="management_spend_guard_reason">⚠ Budget circuit breaker paused (Spend Guard): %1$s</string>
+
+    <!-- Feedback after an automation switch fails. -->
+    <string name="management_routine_update_failed">Could not update the automation. Nothing was changed.</string>
+    <string name="management_routine_update_failed_rolled_back">Could not update the automation (%1$s): %2$s. Nothing was changed.</string>
+</resources>
