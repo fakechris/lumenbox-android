@@ -112,7 +112,7 @@ internal fun InboxDecisionCard(
         )
         is InboxDecisionItem.CloseProposal -> CloseProposalCard(item = item, busy = busy, onResolve = onResolveWork)
         is InboxDecisionItem.ExceptionRecovery -> ExceptionRecoveryCard(item = item, busy = busy, onResolve = onResolveWork)
-        is InboxDecisionItem.Other -> UnknownOtherCard(item = item)
+        is InboxDecisionItem.Other -> ReadOnlyOtherCard(item = item)
     }
 }
 
@@ -189,7 +189,7 @@ internal fun ConversationNeedDock(
                     )
                 }
             } catch (err: Throwable) {
-                Log.w(TAG_NEED_DOCK, "need dock decision failed", err)
+                Log.w(TAG_NEED_DOCK, "need dock decision failed: " + failureName(err))
                 feedback = failedText
             } finally {
                 busyItemId = null
@@ -608,7 +608,7 @@ private fun DockBadge(
 
 /** A state as a pill: tonal when it waits on the person, quiet when it does not. */
 @Composable
-private fun StatePill(text: String, emphasized: Boolean) {
+internal fun StatePill(text: String, emphasized: Boolean) {
     Surface(
         shape = RoundedCornerShape(percent = 50),
         color = if (emphasized) {

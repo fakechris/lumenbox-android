@@ -1,13 +1,19 @@
 package com.lumenopen.lumenbox.app.ui
 
+import androidx.browser.customtabs.CustomTabsIntent
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.annotation.StringRes
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -16,39 +22,169 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import android.net.Uri
+import android.util.Log
 import com.lumenopen.lumenbox.app.R
+import com.lumenopen.lumenbox.app.words.decideText
+import com.lumenopen.lumenbox.app.words.failureText
+import com.lumenopen.lumenbox.app.words.text
+import com.lumenopen.lumenbox.contract.InboxDecisionItem
+import com.lumenopen.lumenbox.conversation.ConversationAndBoardCoordinator
+import com.lumenopen.lumenbox.conversation.ConversationBoardException
+import com.lumenopen.lumenbox.conversation.DeliverablePreviewTicket
 import com.lumenopen.lumenbox.conversation.WorkItemSummary
+import com.lumenopen.lumenbox.conversation.WorkNode
+import com.lumenopen.lumenbox.conversation.WorkStateKind
+import com.lumenopen.lumenbox.conversation.WorkTree
+import com.lumenopen.lumenbox.generated.models.WorkChange
+import com.lumenopen.lumenbox.inbox.NeedsYouInboxCoordinator
+import com.lumenopen.lumenbox.inbox.WorkResolutionKind
+import kotlinx.coroutines.launch
 
 /**
- * A task's detail, as far as this piece goes (INV-2761): what the conversation's pin bar, a task
- * named in the words, and a deliverable's card open. It shows what the contract's `Work` carries —
- * title, state, agent, what it waits on the person for, the request and the latest progress, and
- * its deliverables. Decisions, history and the sub-task tree are INV-2762's; this dialog is the
- * place they land in.
+ * A task's detail (INV-2761, full since INV-2762): what the conversation's pin bar, a task named
+ * in the words, a deliverable's card, a row of 「事 › 任务」 and a row of 「需要你」 open. It shows
+ * what the contract's `Work` carries — title, state, agent, what it waits on the person for, the
+ * request and the latest progress — and, since INV-2762, the breakdown into its sub-tasks, its
+ * history read from the top down, and the four decisions made here rather than by jumping back to
+ * the conversation.
+ *
+ * The decisions go through [NeedsYouInboxCoordinator.decideWork]; a server refusal
+ * (`decision-refused`, HTTP 409) is shown exactly as the server worded it, next to the buttons,
+ * and nothing else changes. After a decision the work, its history, the inbox and the list are
+ * read again.
  */
 @Composable
 internal fun WorkDetailDialog(
-    work: WorkItemSummary?,
-    loading: Boolean,
-    errorMessage: String?,
-    busyDeliverableId: String?,
+    workId: String,
+    coordinator: ConversationAndBoardCoordinator,
+    inboxCoordinator: NeedsYouInboxCoordinator?,
     isOnline: Boolean,
-    onPreviewDeliverable: (String) -> Unit,
+    resolveDeliverablePreview: suspend (String, Boolean) -> DeliverablePreviewTicket?,
     onOpenConversation: (String) -> Unit,
+    onOpenWork: (String) -> Unit,
+    onInboxItemsChanged: (List<InboxDecisionItem>) -> Unit,
+    onWorkChanged: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val decisionFailedFeedback = stringResource(R.string.inbox_action_failed)
+
+    var work by remember(workId) { mutableStateOf<WorkItemSummary?>(null) }
+    var loading by remember(workId) { mutableStateOf(true) }
+    var errorMessage by remember(workId) { mutableStateOf<String?>(null) }
+    var children by remember(workId) { mutableStateOf<List<WorkNode>>(emptyList()) }
+    var history by remember(workId) { mutableStateOf<List<WorkChange>>(emptyList()) }
+    // Which opening of a task's detail is the current one: an answer to an opening that was
+    // replaced while a read was still on its way is not this dialog's to show.
+    var request by remember(workId) { mutableIntStateOf(0) }
+
+    var busyDecision by remember(workId) { mutableStateOf(false) }
+    var refusedReason by remember(workId) { mutableStateOf<String?>(null) }
+    var queuedOffline by remember(workId) { mutableStateOf(false) }
+    var decisionError by remember(workId) { mutableStateOf<String?>(null) }
+    var putOffOpen by remember(workId) { mutableStateOf(false) }
+    var stopOpen by remember(workId) { mutableStateOf(false) }
+
+    var activePreview by remember { mutableStateOf<DeliverablePreviewTicket?>(null) }
+    var busyDeliverableId by remember { mutableStateOf<String?>(null) }
+    var previewError by remember { mutableStateOf<String?>(null) }
+
+    // One read of everything the dialog shows: the work, what was made for it, and its history.
+    // `topLevelId` is the work's own top; the tree of that read, cut at the root, is the breakdown.
+    suspend fun readAll(currentRequest: Int) {
+        val read = coordinator.getWork(workId)
+        if (request != currentRequest) return
+        work = read
+        history = coordinator.getWorkHistory(workId)
+        if (request != currentRequest) return
+        val topLevelId = read?.topLevelId?.takeIf { it.isNotBlank() } ?: workId
+        val underTop = runCatching { coordinator.refreshWorkItems(topLevelId = topLevelId) }.getOrDefault(emptyList())
+        if (request != currentRequest || read == null) return
+        children = WorkTree.of(read, underTop).children
+    }
+
+    LaunchedEffect(workId, isOnline) {
+        request += 1
+        val currentRequest = request
+        loading = true
+        errorMessage = null
+        try {
+            readAll(currentRequest)
+        } catch (err: ConversationBoardException) {
+            errorMessage = err.reason.text(context)
+        } catch (err: Throwable) {
+            // A sign-in that ran out says so in words, not as `auth: …` (INV-2764); the rest as before.
+            errorMessage = err.failureText(context)
+        } finally {
+            if (request == currentRequest) loading = false
+        }
+    }
+
+    // The four decisions (INV-2762), made here: sent, then everything the dialog shows is read
+    // again, the inbox with it. A refusal is the server's own sentence, shown as it stands.
+    fun decide(kind: WorkResolutionKind, until: String? = null) {
+        val inbox = inboxCoordinator ?: return
+        busyDecision = true
+        refusedReason = null
+        queuedOffline = false
+        decisionError = null
+        scope.launch {
+            val result = runWorkDecision { inbox.decideWork(workId, kind, note = null, until = until) }
+            // The failure's kind and code only: an exception's message may carry more than a log should hold.
+            if (result is DecisionResult.Failed) Log.w(TAG_WORK_DETAIL, "work decision failed: " + failureName(result.cause))
+            refusedReason = (result as? DecisionResult.Refused)?.reason
+            queuedOffline = result is DecisionResult.Queued
+            decisionError = if (result is DecisionResult.Failed) decisionFailedFeedback else null
+            if (result !is DecisionResult.Failed) onWorkChanged()
+            // A decision that went — or that waits in the queue — is followed by a read of what it
+            // changed. That the read fails (offline, it always does) says nothing about the decision.
+            afterWorkDecision(result) {
+                request += 1
+                val currentRequest = request
+                readAll(currentRequest)
+                onInboxItemsChanged(inbox.refreshInbox())
+            }
+            busyDecision = false
+        }
+    }
+
+    fun openDeliverablePreview(deliverableId: String, forceRefresh: Boolean = false) {
+        busyDeliverableId = deliverableId
+        scope.launch {
+            try {
+                val ticket = runCatching { resolveDeliverablePreview(deliverableId, forceRefresh) }.getOrNull()
+                if (ticket != null) activePreview = ticket
+            } finally {
+                busyDeliverableId = null
+            }
+        }
+    }
+
     Dialog(onDismissRequest = onDismiss) {
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(
                 modifier = Modifier
                     .padding(20.dp)
-                    .heightIn(max = 480.dp)
-                    .verticalScroll(rememberScrollState()),
+                    .heightIn(max = 560.dp)
+                    .verticalScroll(rememberScrollState())
+                    .testTag("task-detail"),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Text(stringResource(R.string.work_detail_title), style = MaterialTheme.typography.labelLarge)
@@ -69,46 +205,90 @@ internal fun WorkDetailDialog(
                     )
 
                     else -> {
-                        Text(work.title, style = MaterialTheme.typography.titleMedium)
+                        // A plain local, so what the branches above ruled out stays ruled out;
+                        // the return is unreachable — the branch above caught `null`.
+                        val read = work ?: return@Column
+                        Text(read.title, style = MaterialTheme.typography.titleMedium)
                         Text(
-                            text = workStateLabel(state = work.state, waitsOnMe = work.waitsOnMe),
+                            text = workStateLabel(state = read.state, waitsOnMe = read.waitsOnMe),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        if (work.waitsOnMe) {
+                        (read.agentName ?: read.agentId)?.takeIf { it.isNotBlank() }?.let { agent ->
+                            // The agent is a way in: where it talks, the person goes (INV-2762).
+                            val itsConversation = read.conversationId?.takeIf { it.isNotBlank() }
+                            Text(
+                                text = stringResource(R.string.work_detail_agent, agent),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (itsConversation != null) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                modifier = if (itsConversation != null) {
+                                    Modifier.clickable { onOpenConversation(itsConversation) }
+                                } else {
+                                    Modifier
+                                },
+                            )
+                        }
+                        if (read.waitsOnMe) {
                             Text(
                                 text = stringResource(
                                     R.string.work_detail_waits_on_me,
-                                    waitKindLabel(work.waitKind),
+                                    waitKindLabel(read.waitKind),
                                 ),
                                 style = MaterialTheme.typography.bodyMedium,
                             )
                         }
-                        (work.agentName ?: work.agentId)?.takeIf { it.isNotBlank() }?.let { agent ->
-                            Text(
-                                text = stringResource(R.string.work_detail_agent, agent),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        work.description?.takeIf { it.isNotBlank() }?.let { request ->
+                        read.description?.takeIf { it.isNotBlank() }?.let { request_ ->
                             HorizontalDivider()
                             Text(stringResource(R.string.work_detail_request), style = MaterialTheme.typography.labelLarge)
-                            Text(request, style = MaterialTheme.typography.bodyMedium)
+                            Text(request_, style = MaterialTheme.typography.bodyMedium)
                         }
-                        work.summary?.takeIf { it.isNotBlank() }?.let { progress ->
+                        read.summary?.takeIf { it.isNotBlank() }?.let { progress ->
                             HorizontalDivider()
                             Text(stringResource(R.string.work_detail_progress), style = MaterialTheme.typography.labelLarge)
                             Text(progress, style = MaterialTheme.typography.bodyMedium)
                         }
+
+                        // What it waits on the person for, and the four decisions made here
+                        // (INV-2762) rather than by jumping back to the conversation.
+                        if (read.waitsOnMe && inboxCoordinator != null) {
+                            HorizontalDivider()
+                            DecisionArea(
+                                busy = busyDecision,
+                                refusedReason = refusedReason,
+                                queuedOffline = queuedOffline,
+                                decisionError = decisionError,
+                                onDecide = ::decide,
+                                onAskPutOff = { putOffOpen = true },
+                                onAskStop = { stopOpen = true },
+                            )
+                        }
+
+                        // The breakdown: what was made for this hangs under it, each opening its
+                        // own detail (INV-2762).
+                        if (children.isNotEmpty()) {
+                            HorizontalDivider()
+                            Text(
+                                stringResource(R.string.work_detail_breakdown),
+                                style = MaterialTheme.typography.labelLarge,
+                                modifier = Modifier.testTag("task-breakdown"),
+                            )
+                            for (child in children) {
+                                WorkNodeRow(node = child, depth = 0, onOpenWork = onOpenWork)
+                            }
+                        }
+
                         // Only `work.deliverables[].id` is a deliverable's id (`GET /deliverables/{id}`
                         // takes that one); `deliverableIds` are the work's own local names, shown
                         // as they are, with nothing to open.
-                        val localOnly = work.deliverableIds.filterNot { id -> work.deliverables.any { it.id == id } }
-                        if (work.deliverables.isNotEmpty() || localOnly.isNotEmpty()) {
+                        val localOnly = read.deliverableIds.filterNot { id -> read.deliverables.any { it.id == id } }
+                        if (read.deliverables.isNotEmpty() || localOnly.isNotEmpty()) {
                             HorizontalDivider()
                             Text(stringResource(R.string.work_detail_deliverables), style = MaterialTheme.typography.labelLarge)
-                            for (deliverable in work.deliverables) {
+                            for (deliverable in read.deliverables) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -116,7 +296,7 @@ internal fun WorkDetailDialog(
                                 ) {
                                     Text(deliverable.title, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
                                     OutlinedButton(
-                                        onClick = { onPreviewDeliverable(deliverable.id) },
+                                        onClick = { openDeliverablePreview(deliverable.id) },
                                         enabled = isOnline && busyDeliverableId != deliverable.id,
                                     ) {
                                         Text(stringResource(R.string.conversation_deliverable_card_preview))
@@ -126,8 +306,32 @@ internal fun WorkDetailDialog(
                             for (name in localOnly) {
                                 Text(name, style = MaterialTheme.typography.bodyMedium)
                             }
+                            previewError?.let { message ->
+                                Text(message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                            }
                         }
-                        work.conversationId?.takeIf { it.isNotBlank() }?.let { conversationId ->
+
+                        // The story, read from the top down: the server sends it oldest first
+                        // (INV-2762).
+                        HorizontalDivider()
+                        Text(
+                            stringResource(R.string.work_detail_history),
+                            style = MaterialTheme.typography.labelLarge,
+                            modifier = Modifier.testTag("task-history"),
+                        )
+                        if (history.isEmpty()) {
+                            Text(
+                                stringResource(R.string.work_detail_history_empty),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        } else {
+                            for (change in history) {
+                                HistoryRow(change = change)
+                            }
+                        }
+
+                        read.conversationId?.takeIf { it.isNotBlank() }?.let { conversationId ->
                             OutlinedButton(onClick = { onOpenConversation(conversationId) }) {
                                 Text(stringResource(R.string.work_detail_open_conversation))
                             }
@@ -143,4 +347,187 @@ internal fun WorkDetailDialog(
             }
         }
     }
+
+    if (putOffOpen) {
+        PutOffDialog(
+            onPick = { until ->
+                putOffOpen = false
+                decide(WorkResolutionKind.PUT_OFF, until)
+            },
+            onDismiss = { putOffOpen = false },
+        )
+    }
+    if (stopOpen) {
+        StopConfirmDialog(
+            onConfirm = {
+                stopOpen = false
+                decide(WorkResolutionKind.STOP)
+            },
+            onDismiss = { stopOpen = false },
+            busy = busyDecision,
+        )
+    }
+
+    activePreview?.let { ticket ->
+        DeliverablePreviewDialog(
+            ticket = ticket,
+            onRefreshTicket = { openDeliverablePreview(ticket.id, forceRefresh = true) },
+            // Exactly as the board opens one: a custom tab, and what went wrong said so.
+            onOpenExternalUrl = { url ->
+                runCatching {
+                    CustomTabsIntent.Builder()
+                        .setShareState(CustomTabsIntent.SHARE_STATE_OFF)
+                        .build()
+                        .launchUrl(context, Uri.parse(url))
+                }.onFailure { err ->
+                    previewError = context.getString(R.string.board_open_preview_link_failed, err.message)
+                }
+            },
+            onDismiss = {
+                activePreview = null
+                previewError = null
+            },
+        )
+    }
 }
+
+/** The four decision buttons and what came of the last one (INV-2762). */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun DecisionArea(
+    busy: Boolean,
+    refusedReason: String?,
+    queuedOffline: Boolean,
+    decisionError: String?,
+    onDecide: (WorkResolutionKind, String?) -> Unit,
+    onAskPutOff: () -> Unit,
+    onAskStop: () -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.testTag("task-decisions"),
+        ) {
+            Button(onClick = { onDecide(WorkResolutionKind.COUNT_AS_DONE, null) }, enabled = !busy, modifier = Modifier.testTag("task-decide-done")) {
+                Text(WorkResolutionKind.COUNT_AS_DONE.decideText())
+            }
+            OutlinedButton(onClick = { onDecide(WorkResolutionKind.KEEP_OPEN, null) }, enabled = !busy, modifier = Modifier.testTag("task-decide-keep-open")) {
+                Text(WorkResolutionKind.KEEP_OPEN.decideText())
+            }
+            OutlinedButton(onClick = onAskPutOff, enabled = !busy, modifier = Modifier.testTag("task-decide-put-off")) {
+                Text(WorkResolutionKind.PUT_OFF.decideText())
+            }
+            OutlinedButton(onClick = onAskStop, enabled = !busy, modifier = Modifier.testTag("task-decide-stop-ask")) {
+                Text(WorkResolutionKind.STOP.decideText())
+            }
+        }
+        // The server's own refusal, word for word (INV-2762): shown where the decision was made,
+        // and nothing else on the page moves.
+        refusedReason?.let { reason ->
+            Text(
+                text = reason,
+                color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.testTag("task-refused-reason"),
+            )
+        }
+        // Offline: the decision waits in the queue with the answers that went before it.
+        if (queuedOffline) {
+            Text(
+                pluralStringResource(R.plurals.inbox_offline_queue, 1, 1),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        decisionError?.let { message ->
+            Text(message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}
+
+/** A sub-task and what was made for it, nested under its parent, each row opening its own detail. */
+@Composable
+private fun WorkNodeRow(node: WorkNode, depth: Int, onOpenWork: (String) -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onOpenWork(node.work.id) }
+            .padding(start = (12.dp * depth) + 4.dp, top = 4.dp, bottom = 4.dp)
+            .testTag("task-child-${node.work.id}"),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = node.work.title,
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.weight(1f, fill = false),
+        )
+        Text(
+            text = workStateLabel(state = node.work.state, waitsOnMe = node.work.waitsOnMe),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+    for (child in node.children) {
+        WorkNodeRow(node = child, depth = depth + 1, onOpenWork = onOpenWork)
+    }
+}
+
+/** One change of the history: who, when, and what changed (INV-2762). */
+@Composable
+private fun HistoryRow(change: WorkChange) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 2.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        // Who: their name, else their id, else the kind itself in this app's words — never the
+        // server's own word for it. What is neither a person nor an agent is the installation itself
+        // (a reminder, a check, a restart).
+        val who = change.byName?.takeIf { it.isNotBlank() }
+            ?: change.byId?.takeIf { it.isNotBlank() }
+            ?: stringResource(historyWhoRes(change.byKind))
+        val moment = runCatching { LocalFormats.moment(LocalContext.current, change.at.toInstant()) }.getOrDefault("")
+        val line = listOfNotNull(who, moment.takeIf { it.isNotBlank() }).joinToString(" · ")
+        Text(line, style = MaterialTheme.typography.bodySmall)
+        change.state?.let { raw ->
+            Text(
+                stringResource(R.string.work_detail_history_moved_to, historyStateWord(raw)),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        change.agentId?.takeIf { it.isNotBlank() }?.let { agentId ->
+            Text(
+                stringResource(R.string.work_detail_history_handed_to, agentId),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        change.note?.takeIf { it.isNotBlank() }?.let { note ->
+            Text(
+                note,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+/** A history row's moved-to state, as this app says it; a state it was not built with, as sent. */
+@Composable
+private fun historyStateWord(raw: String): String =
+    workStateLabel(state = WorkStateKind.fromWire(raw), waitsOnMe = false)
+
+/** The word for whoever made a change that carries neither a name nor an id (`INV-2762`). */
+@StringRes
+internal fun historyWhoRes(byKind: String): Int = when (byKind) {
+    "person" -> R.string.work_detail_history_by_person
+    "agent" -> R.string.work_detail_history_by_agent
+    // Not a person and not an agent: the installation itself — a reminder, a check, a restart.
+    else -> R.string.work_detail_history_by_system
+}
+
+private const val TAG_WORK_DETAIL = "WorkDetail"
