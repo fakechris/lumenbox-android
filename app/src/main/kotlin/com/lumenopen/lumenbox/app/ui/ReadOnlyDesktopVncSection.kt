@@ -114,7 +114,7 @@ fun ReadOnlyDesktopVncSection(
             } catch (err: DesktopWatchException) {
                 actionError = err.problem.text(context)
             } catch (err: Throwable) {
-                Log.w(TAG_DESKTOP_SECTION, "refreshing the desktop agent list failed", err)
+                Log.w(TAG_DESKTOP_SECTION, "refreshing the desktop agent list failed: " + failureName(err))
                 actionError = agentListLoadFailed
             }
         }
@@ -212,7 +212,7 @@ fun ReadOnlyDesktopVncSection(
                                 } catch (err: DesktopWatchException) {
                                     actionError = err.problem.text(context)
                                 } catch (err: Throwable) {
-                                    Log.w(TAG_DESKTOP_SECTION, "starting the desktop watch failed", err)
+                                    Log.w(TAG_DESKTOP_SECTION, "starting the desktop watch failed: " + failureName(err))
                                     actionError = watchConnectFailed
                                 }
                             }

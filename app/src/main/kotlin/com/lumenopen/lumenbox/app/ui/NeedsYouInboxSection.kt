@@ -116,7 +116,7 @@ fun NeedsYouInboxSection(
                     actionFeedback = context.getString(R.string.inbox_submit_failed, err.envelope.code, err.envelope.error)
                 }
             } catch (err: Throwable) {
-                Log.w(TAG_INBOX_SECTION, "inbox decision failed", err)
+                Log.w(TAG_INBOX_SECTION, "inbox decision failed: " + failureName(err))
                 actionFeedback = actionFailedFeedback
             } finally {
                 busyItemId = null
@@ -149,7 +149,7 @@ fun NeedsYouInboxSection(
                                     if (err is ApiEnvelopeException && err.envelope.isAccessRemoved) {
                                         onAccessRemoved?.invoke()
                                     } else {
-                                        Log.w(TAG_INBOX_SECTION, "syncing the inbox failed", err)
+                                        Log.w(TAG_INBOX_SECTION, "syncing the inbox failed: " + failureName(err))
                                         actionFeedback = syncFailedFeedback
                                     }
                                 }
