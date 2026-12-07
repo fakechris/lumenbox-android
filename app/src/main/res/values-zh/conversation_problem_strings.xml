@@ -1,18 +1,18 @@
 <resources>
     <!-- 对话、看板或交付物那一步为什么失败（核心只给种类；这里是它的话）。 -->
     <string name="conversation_problem_message_empty">消息正文与附件不能同时为空</string>
-    <string name="conversation_problem_stop_not_sent_offline">这里做不了：当前离线，停止指令没有发出，什么都没有改动。</string>
-    <string name="conversation_problem_preview_link_offline">这里做不了：当前离线，交付物预览用的是短时签名链接，恢复连接后才能获取最新链接，什么都没有改动。</string>
+    <string name="conversation_problem_stop_not_sent_offline">这里做不了：现在离线，停止指令没有发出去。什么都没有改动。</string>
+    <string name="conversation_problem_preview_link_offline">这里做不了：现在离线。预览要用短时有效的签名链接，恢复连接后才能取到新的。什么都没有改动。</string>
     <string name="conversation_problem_deliverable_missing">交付物不存在或已不可用。</string>
-    <string name="conversation_problem_deliverable_download_offline">这里做不了：当前离线，交付物还没有下载，恢复连接后再试，什么都没有改动。</string>
+    <string name="conversation_problem_deliverable_download_offline">这里做不了：现在离线，交付物没有下载。恢复连接后再试。什么都没有改动。</string>
     <string name="conversation_problem_deliverable_link_expired">交付物链接已过期，请重新获取。</string>
 
     <!-- 发起对话或暂停自动化为什么失败。 -->
     <string name="conversation_problem_primary_agent_required">至少选择 1 位主责智能体</string>
-    <string name="conversation_problem_creation_unsupported">这里做不了：这台服务器还不支持新建对话，什么都没有改动。</string>
+    <string name="conversation_problem_creation_unsupported">这里做不了：这台服务器还不支持新建对话。什么都没有改动。</string>
     <string name="conversation_problem_creation_undelivered">未送达。你可以重试或删除这条草稿。</string>
     <string name="conversation_problem_routine_not_found">未找到这条自动化（%1$s）。</string>
-    <string name="conversation_problem_routine_toggle_offline">这里做不了：当前离线，远端自动化的状态改不了，本地开关已回滚，什么都没有改动。</string>
+    <string name="conversation_problem_routine_toggle_offline">这里做不了：现在离线，改不了这台安装上自动化的开关，手机上的开关已经改回去了。什么都没有改动。</string>
 
     <!-- 一个回合到现在做了什么：胶囊上显示的那行字。 -->
     <string name="conversation_segment_thinking">思考中…</string>

@@ -2,9 +2,9 @@
     <!-- Why a conversation, board or deliverable step failed (the coordinators raise the kind; these are its words). -->
     <string name="conversation_problem_message_empty">Write a message or attach a file first</string>
     <string name="conversation_problem_stop_not_sent_offline">This cannot be done here: you are offline, so the stop command was not sent. Nothing was changed.</string>
-    <string name="conversation_problem_preview_link_offline">This cannot be done here: you are offline, and a preview needs a short-lived signed link. Reconnect to get a fresh link. Nothing was changed.</string>
+    <string name="conversation_problem_preview_link_offline">This cannot be done here: you are offline. A preview needs a short-lived signed link; reconnect to get a fresh one. Nothing was changed.</string>
     <string name="conversation_problem_deliverable_missing">The deliverable no longer exists or is no longer available.</string>
-    <string name="conversation_problem_deliverable_download_offline">This cannot be done here: you are offline. Reconnect to download the deliverable. Nothing was changed.</string>
+    <string name="conversation_problem_deliverable_download_offline">This cannot be done here: you are offline, so the deliverable was not downloaded. Reconnect and try again. Nothing was changed.</string>
     <string name="conversation_problem_deliverable_link_expired">The deliverable\'s link has expired. Get a fresh one.</string>
 
     <!-- Why starting a conversation or pausing an automation failed. -->
@@ -12,7 +12,7 @@
     <string name="conversation_problem_creation_unsupported">This cannot be done here: this server does not support creating conversations yet. Nothing was changed.</string>
     <string name="conversation_problem_creation_undelivered">Not delivered. You can retry, or delete this draft.</string>
     <string name="conversation_problem_routine_not_found">Could not find the automation (%1$s).</string>
-    <string name="conversation_problem_routine_toggle_offline">This cannot be done here: you are offline, so the automation\'s switch could not be changed and was rolled back. Nothing was changed.</string>
+    <string name="conversation_problem_routine_toggle_offline">This cannot be done here: you are offline, so the automation\'s switch could not be changed, and the switch on this phone was put back. Nothing was changed.</string>
 
     <!-- What a turn has done so far, one line of it (the pill over the agent\'s steps). -->
     <string name="conversation_segment_thinking">Thinking…</string>
