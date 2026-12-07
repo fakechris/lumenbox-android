@@ -1,5 +1,7 @@
 package com.lumenopen.lumenbox.app.ui
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -21,6 +23,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.lumenopen.lumenbox.app.R
@@ -37,6 +40,11 @@ fun PushPreferencesSectionCard(
     isOnline: Boolean,
     store: InstallationStore,
     pushSyncCoordinator: DevicePushSyncCoordinator?,
+    // 「去开通知等级」 brings the person here from the diagnosis page (INV-2763): the levels are
+    // marked until one is chosen.
+    levelsHighlighted: Boolean = false,
+    onLevelsChosen: () -> Unit = {},
+    modifier: Modifier = Modifier,
 ) {
     if (pushSyncCoordinator == null) return
     val scope = rememberCoroutineScope()
@@ -52,7 +60,20 @@ fun PushPreferencesSectionCard(
     val syncedWithToken = stringResource(R.string.push_sync_success)
     val noNativeToken = stringResource(R.string.push_sync_no_token)
 
-    Card(modifier = Modifier.fillMaxWidth()) {
+    Card(
+        modifier = modifier
+            .fillMaxWidth()
+            .then(
+                if (levelsHighlighted) {
+                    Modifier.border(
+                        BorderStroke(2.dp, MaterialTheme.colorScheme.primary),
+                        MaterialTheme.shapes.medium,
+                    )
+                } else {
+                    Modifier
+                },
+            ),
+    ) {
         Column(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -78,6 +99,7 @@ fun PushPreferencesSectionCard(
                         onClick = {
                             val updated = prefs.copy(level = lvl)
                             prefs = updated
+                            onLevelsChosen()
                             pushSyncCoordinator.savePreferencesLocal(connectionId, updated)
                             if (isOnline) {
                                 scope.launch {
@@ -92,6 +114,7 @@ fun PushPreferencesSectionCard(
                                 }
                             }
                         },
+                        modifier = Modifier.testTag("me-push-level-${lvl.name.lowercase()}"),
                         label = { Text(label) },
                     )
                 }

@@ -150,6 +150,8 @@ class MainActivity : ComponentActivity() {
                         organisationCoordinator = organisationCoordinator,
                         pushSyncCoordinator = pushSyncCoordinator,
                         stepUpGateway = stepUpGateway,
+                        appearanceState = appearanceState,
+                        appLock = appLock,
                         pendingDeepLinkPairUri = pendingPairUri,
                         onConsumeDeepLinkPairUri = { pendingPairUri = null },
                         pendingOAuthCallbackUri = pendingOAuthCallbackUri,

@@ -72,9 +72,12 @@ import com.lumenopen.lumenbox.conversation.ConversationHapticTriggerDetector
 import com.lumenopen.lumenbox.conversation.HapticObservationSnapshot
 import com.lumenopen.lumenbox.desktop.DesktopBinaryStreamOpener
 import com.lumenopen.lumenbox.desktop.ReadOnlyDesktopSessionCoordinator
+import com.lumenopen.lumenbox.app.security.MeAppLockController
 import com.lumenopen.lumenbox.inbox.NeedsYouInboxCoordinator
 import com.lumenopen.lumenbox.inbox.NeedsYouOrdering
 import com.lumenopen.lumenbox.inbox.StepUpChallengeAuthenticator
+import com.lumenopen.lumenbox.me.ConnectionFailure
+import com.lumenopen.lumenbox.me.ConnectionStatuses
 import com.lumenopen.lumenbox.pairing.OrganisationDiscoveryConfirmationGate
 import com.lumenopen.lumenbox.pairing.PairingQrDecoder
 import com.lumenopen.lumenbox.pairing.QrScanOutcome
@@ -192,6 +195,9 @@ fun MultiInstallationShell(
     organisationCoordinator: OrganisationSessionCoordinator,
     pushSyncCoordinator: DevicePushSyncCoordinator? = null,
     stepUpGateway: StepUpBiometricGateway? = null,
+    // The 「我」 tab's appearance and app lock, held by the activity (INV-2763).
+    appearanceState: MeAppearanceState? = null,
+    appLock: MeAppLockController? = null,
     pendingDeepLinkPairUri: String?,
     onConsumeDeepLinkPairUri: () -> Unit,
     pendingOAuthCallbackUri: String?,
@@ -749,6 +755,24 @@ fun MultiInstallationShell(
                                 othersInboxRevision = othersInboxRevision,
                                 // This pane has just read its inbox from the server: the others are read now too.
                                 onInboxRead = { othersInboxRevision += 1 },
+                                // The 「我」 tab (INV-2763): what the activity holds, and the flows
+                                // only the shell can open — pairing, organisation sign-in, removal.
+                                appearanceState = appearanceState,
+                                appLock = appLock,
+                                onMeAddPersonalPairing = { scan ->
+                                    pairInitialUri = null
+                                    pairingError = null
+                                    startPairingWithCamera = scan
+                                    activeModal = ActiveModal.PairPersonalMac
+                                },
+                                onMeAddOrganisation = {
+                                    organisationCoordinator.resetOnboarding()
+                                    activeModal = ActiveModal.AddOrganisation()
+                                },
+                                onMeOrganisationSignInAgain = openOrganisationOffer,
+                                onMeRemoveOrganisation = { id ->
+                                    scope.launch { runCatching { organisationCoordinator.signOut(id) } }
+                                },
                             )
                         }
                     }
@@ -1058,6 +1082,13 @@ fun InstallationPane(
     othersInboxRevision: Int = 0,
     /** Called after this pane read its inbox from the server; the shell then reads the other installations'. */
     onInboxRead: () -> Unit = {},
+    // The 「我」 tab (INV-2763): what the activity holds, and the flows only the shell can open.
+    appearanceState: MeAppearanceState? = null,
+    appLock: MeAppLockController? = null,
+    onMeAddPersonalPairing: (scan: Boolean) -> Unit = {},
+    onMeAddOrganisation: () -> Unit = {},
+    onMeOrganisationSignInAgain: (serverOrigin: String) -> Unit = {},
+    onMeRemoveOrganisation: (connectionId: String) -> Unit = {},
 ) {
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
@@ -1079,6 +1110,9 @@ fun InstallationPane(
     var conversationDirectoryRevision by remember(connectionId) { mutableIntStateOf(0) }
     var devices by remember(connectionId) { mutableStateOf<List<PairedDeviceSummary>>(emptyList()) }
     var syncError by remember(connectionId) { mutableStateOf<String?>(null) }
+    // How this pane's own last failed refresh ended, for its connection's sentence (INV-2763):
+    // 「连不上服务器」 and 「登录过期了」 are told apart only by this memory of the refresh.
+    var orgConnectionFailure by remember(connectionId) { mutableStateOf<ConnectionFailure?>(null) }
     // The live desktop watches over the conversations tab (INV-2760); closing returns to what was there.
     var desktopViewerOpen by remember(connectionId) { mutableStateOf(false) }
     // Whether the conversations tab shows the directory (全部对话) instead of the roster.
@@ -1272,14 +1306,18 @@ fun InstallationPane(
             onInboxRead()
             devices = org.coordinator.listDevices(connectionId)
             runCatching { pushSyncCoordinator?.syncConnectionPush(connectionId) }
+            // A refresh that went through says nothing about a failure any more (INV-2763).
+            orgConnectionFailure = null
         } catch (err: ApiEnvelopeException) {
             if (err.envelope.isAccessRemoved) {
                 org.onAccessRemoved(org.projection.displayName)
                 return
             }
             syncError = context.getString(R.string.shell_sync_failed, err.envelope.code, err.envelope.error)
+            orgConnectionFailure = ConnectionStatuses.failureOf(err)
         } catch (err: Throwable) {
             syncError = err.message
+            orgConnectionFailure = ConnectionStatuses.failureOf(err)
         }
     }
 
@@ -1293,6 +1331,27 @@ fun InstallationPane(
         { accessRemoved() }
     } else {
         null
+    }
+    // The 「我」 tab's 设备 section revokes an organisation device (or signs this phone out) here,
+    // where the list and the access-removed word live (INV-2763).
+    val onMeRevokeOrganisationDevice: (String) -> Unit = if (installation is InstallationContext.Organisation) {
+        { deviceId ->
+            scope.launch {
+                runCatching {
+                    if (installation.coordinator.revokeDevice(connectionId, deviceId)) {
+                        // A sign-out of this phone wipes the installation; the list reads empty,
+                        // and the pane is switched by the store's own flow.
+                        devices = installation.coordinator.listDevices(connectionId)
+                    }
+                }.onFailure { err ->
+                    if (err is ApiEnvelopeException && err.envelope.isAccessRemoved) {
+                        installation.onAccessRemoved(installation.projection.displayName)
+                    }
+                }
+            }
+        }
+    } else {
+        {}
     }
 
     when (installation) {
@@ -1732,204 +1791,27 @@ fun InstallationPane(
                 }
 
                 WorkspacePrimaryDestination.ME -> {
-                    when (installation) {
-                        is InstallationContext.Organisation -> {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .verticalScroll(rememberScrollState())
-                                    .padding(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
-                                Card(
-                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
-                                    modifier = Modifier.fillMaxWidth(),
-                                ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(14.dp),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(installationName, style = MaterialTheme.typography.titleMedium)
-                                            Text(
-                                                stringResource(R.string.shell_org_transport_summary),
-                                                style = MaterialTheme.typography.bodySmall,
-                                            )
-                                        }
-                                        OutlinedButton(onClick = { scope.launch { refreshOrganisation() } }) {
-                                            Text(stringResource(R.string.shell_sync))
-                                        }
-                                    }
-                                }
-
-                                PushPreferencesSectionCard(
-                                    connectionId = connectionId,
-                                    isOnline = isOnline,
-                                    store = store,
-                                    pushSyncCoordinator = pushSyncCoordinator,
-                                )
-
-                                AppearanceSectionCard()
-
-                                Card(modifier = Modifier.fillMaxWidth()) {
-                                    Column(
-                                        modifier = Modifier.padding(16.dp),
-                                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                                    ) {
-                                        Text(stringResource(R.string.shell_my_devices), style = MaterialTheme.typography.titleMedium)
-                                        if (devices.isEmpty()) {
-                                            Text(stringResource(R.string.shell_no_registered_devices), style = MaterialTheme.typography.bodySmall)
-                                        } else {
-                                            val thisPhoneTag = stringResource(R.string.shell_device_this_phone)
-                                            for (dev in devices) {
-                                                Row(
-                                                    modifier = Modifier.fillMaxWidth(),
-                                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                ) {
-                                                    Column(modifier = Modifier.weight(1f)) {
-                                                        val selfTag = if (dev.isCurrentDevice) thisPhoneTag else ""
-                                                        Text("${dev.name}$selfTag", style = MaterialTheme.typography.bodyMedium)
-                                                        Text(
-                                                            listOfNotNull(dev.platform, dev.lastSeenAt).joinToString(" · "),
-                                                            style = MaterialTheme.typography.bodySmall,
-                                                        )
-                                                    }
-                                                    OutlinedButton(
-                                                        onClick = {
-                                                            scope.launch {
-                                                                runCatching {
-                                                                    if (installation.coordinator.revokeDevice(connectionId, dev.id) && !dev.isCurrentDevice) {
-                                                                        devices = installation.coordinator.listDevices(connectionId)
-                                                                    }
-                                                                }.onFailure { err ->
-                                                                    if (err is ApiEnvelopeException && err.envelope.isAccessRemoved) {
-                                                                        installation.onAccessRemoved(installation.projection.displayName)
-                                                                    }
-                                                                }
-                                                            }
-                                                        },
-                                                    ) {
-                                                        Text(
-                                                            if (dev.isCurrentDevice) {
-                                                                stringResource(R.string.shell_device_sign_out_this_phone)
-                                                            } else {
-                                                                stringResource(R.string.shell_device_revoke)
-                                                            },
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                        }
-                                        Spacer(modifier = Modifier.height(4.dp))
-                                        OutlinedButton(
-                                            onClick = {
-                                                scope.launch {
-                                                    installation.coordinator.signOut(connectionId)
-                                                }
-                                            },
-                                            modifier = Modifier.fillMaxWidth(),
-                                        ) {
-                                            Text(stringResource(R.string.shell_org_sign_out))
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        is InstallationContext.PersonalMac -> {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .verticalScroll(rememberScrollState())
-                                    .padding(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
-                                if (installation.state is PersonalMacSessionState.Online) {
-                                    val onlineState = installation.state
-                                    val directPathLabel = stringResource(R.string.shell_transport_direct)
-                                    val relayPathLabel = stringResource(R.string.shell_transport_relay)
-                                    val pathLabel = when (onlineState.mode) {
-                                        TransportPathMode.DIRECT -> directPathLabel
-                                        TransportPathMode.RELAY -> relayPathLabel
-                                    }
-                                    Card(
-                                        colors = CardDefaults.cardColors(
-                                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                                        ),
-                                        modifier = Modifier.fillMaxWidth(),
-                                    ) {
-                                        Column(
-                                            modifier = Modifier.padding(14.dp),
-                                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                                        ) {
-                                            Text(stringResource(R.string.shell_mac_online, onlineState.displayName), style = MaterialTheme.typography.titleMedium)
-                                            Text(stringResource(R.string.shell_encrypted_path, pathLabel), style = MaterialTheme.typography.bodySmall)
-                                        }
-                                    }
-                                }
-
-                                OutlinedButton(
-                                    onClick = { confirmUnpair = true },
-                                    modifier = Modifier.fillMaxWidth(),
-                                ) {
-                                    Text(stringResource(R.string.shell_unpair_personal_mac_button))
-                                }
-
-                                PushPreferencesSectionCard(
-                                    connectionId = connectionId,
-                                    isOnline = isOnline,
-                                    store = store,
-                                    pushSyncCoordinator = pushSyncCoordinator,
-                                )
-
-                                AppearanceSectionCard()
-
-                                Card(modifier = Modifier.fillMaxWidth()) {
-                                    Column(
-                                        modifier = Modifier.padding(16.dp),
-                                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            Text(stringResource(R.string.shell_paired_devices), style = MaterialTheme.typography.titleMedium)
-                                            OutlinedButton(onClick = installation.onRefreshDevices) {
-                                                Text(stringResource(R.string.shell_refresh))
-                                            }
-                                        }
-                                        val thisPhoneTag = stringResource(R.string.shell_device_this_phone)
-                                        for (device in installation.pairedDevices) {
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                horizontalArrangement = Arrangement.SpaceBetween,
-                                                verticalAlignment = Alignment.CenterVertically,
-                                            ) {
-                                                Column(modifier = Modifier.weight(1f)) {
-                                                    val suffix = if (device.isCurrentDevice) thisPhoneTag else ""
-                                                    Text("${device.name}$suffix", style = MaterialTheme.typography.bodyMedium)
-                                                    Text(
-                                                        listOfNotNull(device.platform, device.lastSeenAt).joinToString(" · "),
-                                                        style = MaterialTheme.typography.bodySmall,
-                                                    )
-                                                }
-                                                if (!device.isCurrentDevice && isOnline) {
-                                                    OutlinedButton(onClick = { installation.onRevokeDevice(device.id) }) {
-                                                        Text(stringResource(R.string.shell_remove))
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    // The 「我」 tab, one screen for both installation kinds (INV-2763); the
+                    // unpairing's confirmation stays the pane's own dialog.
+                    MeScreen(
+                        installationId = connectionId,
+                        store = store,
+                        projections = projections,
+                        installation = installation,
+                        pushSyncCoordinator = pushSyncCoordinator,
+                        personalState = (installation as? InstallationContext.PersonalMac)?.state,
+                        appearance = appearanceState,
+                        appLock = appLock,
+                        connectionFailure = orgConnectionFailure,
+                        onAddPersonalPairing = onMeAddPersonalPairing,
+                        onAddOrganisation = onMeAddOrganisation,
+                        onOrganisationSignInAgain = onMeOrganisationSignInAgain,
+                        onRemoveOrganisation = onMeRemoveOrganisation,
+                        onUnpairPersonalMac = { confirmUnpair = true },
+                        onReconnect = onPaneReconnect,
+                        organisationDevices = devices,
+                        onRevokeOrganisationDevice = onMeRevokeOrganisationDevice,
+                    )
                 }
             }
         }
