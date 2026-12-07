@@ -444,7 +444,7 @@ private fun InboxGroupRow(
             if (!agent.isNullOrBlank()) {
                 Text(agent, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            val deadline = formatRowDeadline(item.deadline)
+            val deadline = formatMomentOrRaw(item.deadline)
             if (deadline != null) {
                 if (agent != null) {
                     Text("·", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -482,9 +482,12 @@ private fun rowDetail(item: InboxDecisionItem): String = when (item) {
     else -> item.detail
 }
 
-/** The deadline as this phone writes a moment; the text as it came when it is not a moment. */
+/**
+ * The deadline as this phone writes a moment; the text as it came when it is not a moment. The
+ * task list reads its `due` through the same helper (`INV-2762`).
+ */
 @Composable
-private fun formatRowDeadline(raw: String?): String? {
+internal fun formatMomentOrRaw(raw: String?): String? {
     if (raw.isNullOrBlank()) return null
     return runCatching { LocalFormats.moment(LocalContext.current, OffsetDateTime.parse(raw).toInstant()) }
         .getOrNull()

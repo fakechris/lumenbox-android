@@ -1074,6 +1074,8 @@ fun InstallationPane(
     var highlightedInboxId by remember(connectionId) { mutableStateOf<String?>(null) }
     // INV-2762: the task whose detail stands over this pane, opened from a row of 需要你 or of 任务.
     var taskDetailWorkId by remember(connectionId) { mutableStateOf<String?>(null) }
+    // Bumped after a decision made in the detail, so the task list reads what changed.
+    var taskListRevision by remember(connectionId) { mutableIntStateOf(0) }
     var selectedConversationId by rememberSaveable(connectionId) { mutableStateOf<String?>(null) }
     var requestedDeliverableId by remember(connectionId) { mutableStateOf<String?>(null) }
     var inboxItems by remember(connectionId, installation.cacheKey) {
@@ -1227,6 +1229,30 @@ fun InstallationPane(
         if (open.installationId != connectionId) return@LaunchedEffect
         applyBoxRowOpen(open)
         onConsumeBoxRowOpen()
+    }
+
+    // INV-2762: the task's detail stands over this pane wherever it was opened from — a row of
+    // 需要你, a row or a card of 任务. Its decisions go through the inbox coordinator; afterwards
+    // the inbox and the task list read again.
+    taskDetailWorkId?.let { detailWorkId ->
+        WorkDetailDialog(
+            workId = detailWorkId,
+            coordinator = conversationCoordinator,
+            inboxCoordinator = inboxCoordinator,
+            isOnline = isOnline,
+            resolveDeliverablePreview = { deliverableId, forceRefresh ->
+                conversationCoordinator.resolveDeliverablePreview(deliverableId, forceRefresh = forceRefresh)
+            },
+            onOpenConversation = { conversationIdToOpen ->
+                taskDetailWorkId = null
+                openConversation(conversationIdToOpen, ConversationSelection.Origin.BOARD)
+                activeDest = WorkspacePrimaryDestination.CONVERSATIONS
+            },
+            onOpenWork = { workIdToOpen -> taskDetailWorkId = workIdToOpen },
+            onInboxItemsChanged = { inboxItems = it },
+            onWorkChanged = { taskListRevision += 1 },
+            onDismiss = { taskDetailWorkId = null },
+        )
     }
 
     LaunchedEffect(activeDest, selectedConversationId, desktopViewerOpen) {
@@ -1734,6 +1760,10 @@ fun InstallationPane(
                                         activeDest = WorkspacePrimaryDestination.CONVERSATIONS
                                     },
                                     onAccessRemoved = onPaneAccessRemoved,
+                                    // INV-2762: the list above the board and the detail its rows
+                                    // and cards open.
+                                    taskListRevision = taskListRevision,
+                                    onOpenTaskDetail = { taskDetailWorkId = it },
                                 )
                             }
 

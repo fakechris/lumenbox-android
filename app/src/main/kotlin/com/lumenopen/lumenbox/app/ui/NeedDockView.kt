@@ -608,7 +608,7 @@ private fun DockBadge(
 
 /** A state as a pill: tonal when it waits on the person, quiet when it does not. */
 @Composable
-private fun StatePill(text: String, emphasized: Boolean) {
+internal fun StatePill(text: String, emphasized: Boolean) {
     Surface(
         shape = RoundedCornerShape(percent = 50),
         color = if (emphasized) {

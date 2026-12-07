@@ -113,6 +113,9 @@ import com.lumenopen.lumenbox.app.sync.OutboundSyncWorker
 import com.lumenopen.lumenbox.app.words.displayPrompt
 import com.lumenopen.lumenbox.app.words.label
 import com.lumenopen.lumenbox.app.words.text
+import com.lumenopen.lumenbox.conversation.WaitKind
+import com.lumenopen.lumenbox.conversation.WorkFilter
+import com.lumenopen.lumenbox.conversation.WorkList
 import com.lumenopen.lumenbox.contract.ApiEnvelopeException
 import com.lumenopen.lumenbox.conversation.ConversationBoardException
 import com.lumenopen.lumenbox.conversation.LightManagementException
@@ -620,7 +623,7 @@ fun ConversationsSection(
             resolveDeliverablePreview = { delivId, forceRefresh ->
                 coordinator.resolveDeliverablePreview(delivId, forceRefresh = forceRefresh)
             },
-            fetchWork = { workId -> coordinator.getWork(workId) },
+            conversationCoordinator = coordinator,
             onAccessRemoved = onAccessRemoved,
             modifier = modifier,
         )
@@ -858,7 +861,8 @@ internal fun ImmersiveStreamingConversationScreen(
     otherConversations: List<ConversationSummary> = emptyList(),
     onSelectConversation: (String) -> Unit = {},
     resolveDeliverablePreview: suspend (String, Boolean) -> DeliverablePreviewTicket? = { _, _ -> null },
-    fetchWork: suspend (String) -> WorkItemSummary? = { null },
+    // INV-2762: the task's detail reads, decides and reloads over the coordinators themselves.
+    conversationCoordinator: ConversationAndBoardCoordinator? = null,
     onAccessRemoved: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
@@ -888,13 +892,9 @@ internal fun ImmersiveStreamingConversationScreen(
     var dockOpened by rememberSaveable(conversationId) { mutableStateOf(false) }
     var pinBarExpanded by rememberSaveable(conversationId) { mutableStateOf(false) }
     var otherConversationsOpen by remember { mutableStateOf(false) }
+    // INV-2762: the task whose detail stands over the conversation — the detail reads, decides and
+    // reloads by itself over the coordinators, so only the id is kept here.
     var detailWorkId by remember { mutableStateOf<String?>(null) }
-    var detailWork by remember { mutableStateOf<WorkItemSummary?>(null) }
-    var detailWorkLoading by remember { mutableStateOf(false) }
-    var detailWorkError by remember { mutableStateOf<String?>(null) }
-    // Which opening of a task's detail is the current one: an answer to an opening that was closed
-    // or replaced while it was still being read is not this page's to show.
-    var detailRequest by remember { mutableIntStateOf(0) }
     var activePreview by remember { mutableStateOf<DeliverablePreviewTicket?>(null) }
     var busyDeliverableId by remember { mutableStateOf<String?>(null) }
     var previewError by remember { mutableStateOf<String?>(null) }
@@ -965,31 +965,11 @@ internal fun ImmersiveStreamingConversationScreen(
     }
 
     fun openWorkDetail(workId: String) {
-        val request = detailRequest + 1
-        detailRequest = request
         detailWorkId = workId
-        detailWork = agentWork.firstOrNull { it.id == workId }
-        detailWorkLoading = true
-        detailWorkError = null
-        scope.launch {
-            try {
-                val fetched = fetchWork(workId)
-                if (detailRequest == request && fetched != null) detailWork = fetched
-            } catch (err: Throwable) {
-                if (detailRequest == request) detailWorkError = err.message
-            } finally {
-                if (detailRequest == request) detailWorkLoading = false
-            }
-        }
     }
 
     fun closeWorkDetail() {
-        // A read still on its way now answers to an opening that is over.
-        detailRequest += 1
         detailWorkId = null
-        detailWork = null
-        detailWorkLoading = false
-        detailWorkError = null
     }
 
     var inputDraft by rememberSaveable(conversationId) { mutableStateOf("") }
@@ -1730,18 +1710,24 @@ internal fun ImmersiveStreamingConversationScreen(
         }
 
         // INV-2761: a task's detail and a deliverable's preview open here, inside the conversation.
-        if (detailWorkId != null) {
+        // Since INV-2762 the detail decides over the coordinators, so it needs them both; without
+        // one there is nothing to read or decide with, and the pinned bar's way in stays closed.
+        val openDetailWorkId = detailWorkId
+        val detailConversationCoordinator = conversationCoordinator
+        if (openDetailWorkId != null && detailConversationCoordinator != null) {
             WorkDetailDialog(
-                work = detailWork,
-                loading = detailWorkLoading,
-                errorMessage = detailWorkError,
-                busyDeliverableId = busyDeliverableId,
+                workId = openDetailWorkId,
+                coordinator = detailConversationCoordinator,
+                inboxCoordinator = inboxCoordinator,
                 isOnline = isHostReachable,
-                onPreviewDeliverable = { delivId -> openDeliverablePreview(delivId) },
+                resolveDeliverablePreview = resolveDeliverablePreview,
                 onOpenConversation = { convId ->
                     closeWorkDetail()
                     onSelectConversation(convId)
                 },
+                onOpenWork = { workIdToOpen -> openWorkDetail(workIdToOpen) },
+                onInboxItemsChanged = onInboxItemsChanged,
+                onWorkChanged = {},
                 onDismiss = { closeWorkDetail() },
             )
         }
@@ -2582,6 +2568,10 @@ fun WorkBoardAndDeliverablesSection(
     onConsumeRequestedDeliverableId: () -> Unit,
     onJumpToConversation: (String) -> Unit,
     onAccessRemoved: (() -> Unit)? = null,
+    // INV-2762: the task list above the board, its filters, and the detail a row or a board card
+    // opens (hosted by the pane, which decides over the inbox coordinator).
+    taskListRevision: Int = 0,
+    onOpenTaskDetail: (String) -> Unit = {},
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -2590,6 +2580,9 @@ fun WorkBoardAndDeliverablesSection(
     var workItems by remember(connectionId) { mutableStateOf(coordinator.readCachedWorkItems()) }
     var deliverables by remember(connectionId) { mutableStateOf(coordinator.readCachedDeliverables()) }
     var waitsOnMeOnly by remember(connectionId) { mutableStateOf(false) }
+    // The task list's filters (INV-2762): what the person owes on first, one agent's, or everything.
+    var taskFilter by rememberSaveable(connectionId) { mutableStateOf(WorkFilter.OWES_ME) }
+    var taskAgentFilter by rememberSaveable(connectionId) { mutableStateOf<String?>(null) }
     var activePreview by remember { mutableStateOf<DeliverablePreviewTicket?>(null) }
     var busyDeliverableId by remember { mutableStateOf<String?>(null) }
     var errorMessage by remember(connectionId) { mutableStateOf<String?>(null) }
@@ -2617,7 +2610,7 @@ fun WorkBoardAndDeliverablesSection(
         }
     }
 
-    LaunchedEffect(connectionId, isOnline) {
+    LaunchedEffect(connectionId, isOnline, taskListRevision) {
         if (isOnline) {
             runCatching {
                 board = coordinator.refreshBoard()
@@ -2640,6 +2633,53 @@ fun WorkBoardAndDeliverablesSection(
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        // The task list (INV-2762): what the person owes on first, by agent or over all of them;
+        // a row and a board card open the task's detail, the board stays by column as it is.
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                val taskRows = WorkList.rows(workItems, taskFilter, taskAgentFilter)
+                Text(stringResource(R.string.task_list_title, taskRows.size), style = MaterialTheme.typography.titleMedium)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    for (filter in WorkFilter.entries) {
+                        FilterChip(
+                            selected = taskFilter == filter,
+                            onClick = { taskFilter = filter },
+                            label = { Text(filter.text()) },
+                            modifier = Modifier.testTag("task-filter-${filter.name.lowercase().replace('_', '-')}"),
+                        )
+                    }
+                    FilterChip(
+                        selected = taskAgentFilter == null,
+                        onClick = { taskAgentFilter = null },
+                        label = { Text(stringResource(R.string.task_filter_all_agents)) },
+                        modifier = Modifier.testTag("task-filter-all-agents"),
+                    )
+                    for (agent in WorkList.agents(workItems)) {
+                        FilterChip(
+                            selected = taskAgentFilter == agent.id,
+                            onClick = { taskAgentFilter = agent.id },
+                            label = { Text(agent.name, maxLines = 1) },
+                            modifier = Modifier.testTag("task-agent-${agent.id}"),
+                        )
+                    }
+                }
+                if (taskRows.isEmpty()) {
+                    Text(stringResource(R.string.task_list_empty), style = MaterialTheme.typography.bodyMedium)
+                } else {
+                    for (item in taskRows) {
+                        HorizontalDivider()
+                        TaskListRow(item = item, onOpenTaskDetail = onOpenTaskDetail)
+                    }
+                }
+            }
+        }
+
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(
                 modifier = Modifier.padding(16.dp),
@@ -2700,6 +2740,7 @@ fun WorkBoardAndDeliverablesSection(
                                 busyDeliverableId = busyDeliverableId,
                                 onJumpToConversation = onJumpToConversation,
                                 onPreviewDeliverable = { openDeliverablePreview(it) },
+                                onOpenTaskDetail = onOpenTaskDetail,
                             )
                         }
                     }
@@ -2715,6 +2756,7 @@ fun WorkBoardAndDeliverablesSection(
                                 busyDeliverableId = busyDeliverableId,
                                 onJumpToConversation = onJumpToConversation,
                                 onPreviewDeliverable = { openDeliverablePreview(it) },
+                                onOpenTaskDetail = onOpenTaskDetail,
                             )
                         }
                     }
@@ -2771,6 +2813,7 @@ private fun WorkCardRow(
     busyDeliverableId: String?,
     onJumpToConversation: (String) -> Unit,
     onPreviewDeliverable: (String) -> Unit,
+    onOpenTaskDetail: (String) -> Unit = {},
 ) {
     val stateLabel = when (val st = item.state) {
         // The board's states (`Work.state`); `waitsOnMe` says whether the person is what it waits on.
@@ -2780,7 +2823,10 @@ private fun WorkCardRow(
     Surface(
         color = MaterialTheme.colorScheme.surfaceVariant,
         shape = MaterialTheme.shapes.small,
-        modifier = Modifier.fillMaxWidth(),
+        // A board card opens the task's detail, as a row of the list does (INV-2762).
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onOpenTaskDetail(item.id) },
     ) {
         Column(
             modifier = Modifier.padding(10.dp),
@@ -2822,6 +2868,69 @@ private fun workStateLabelRes(state: WorkStateKind, waitsOnMe: Boolean): Int = w
     WorkStateKind.DROPPED -> R.string.board_state_dropped
 }
 
+/**
+ * One row of the task list (INV-2762): its title and state — a visible mark when it waits on the
+ * person —, the agent it is with, when it is due, and what is owed on it. Tapping opens the
+ * task's detail.
+ */
+@Composable
+private fun TaskListRow(item: WorkItemSummary, onOpenTaskDetail: (String) -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onOpenTaskDetail(item.id) }
+            .padding(vertical = 6.dp)
+            .testTag("task-row-${item.id}"),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                item.title,
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 2,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            StatePill(
+                text = workStateLabel(state = item.state, waitsOnMe = item.waitsOnMe),
+                emphasized = item.waitsOnMe,
+            )
+        }
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            val agent = item.agentName ?: item.agentId
+            if (!agent.isNullOrBlank()) {
+                Text(agent, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            formatMomentOrRaw(item.due)?.let { due ->
+                Text(
+                    stringResource(R.string.task_row_due, due),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            when (val owed = WaitKind.of(item.waitKind)) {
+                is OpenEnum.Known -> Text(
+                    owed.value.text(),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                // A kind this client was not built with is shown as the server sent it.
+                is OpenEnum.Other -> Text(
+                    owed.rawValue,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                null -> Unit
+            }
+        }
+    }
+}
+
 @Composable
 private fun DeliverableMetadataRow(
     item: DeliverableMetadata,
@@ -2849,7 +2958,7 @@ private fun DeliverableMetadataRow(
 }
 
 @Composable
-private fun DeliverablePreviewDialog(
+internal fun DeliverablePreviewDialog(
     ticket: DeliverablePreviewTicket,
     onRefreshTicket: () -> Unit,
     onOpenExternalUrl: (String) -> Unit,
