@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 「我 › 外观」：这个 app 说的语言（INV-2764）。`appearance_language_self` 是这份目录在说自己，
+     所以它的值本来就因语言而异：每种语言用自己的话报出自己的名字，和系统设置里的写法一致。 -->
+<resources>
+    <string name="appearance_title">外观</string>
+    <string name="appearance_language">语言</string>
+    <string name="appearance_language_self">简体中文</string>
+    <string name="appearance_language_hint">语言在系统设置里为这个 app 选择。</string>
+    <!-- Android 13 之前的系统没有单个 app 的语言设置：那一行打开的是整台手机的语言列表。 -->
+    <string name="appearance_language_hint_system">语言跟着这台手机的系统语言；那一行打开的是系统设置，改的是整台手机，别的 app 也会跟着变。</string>
+</resources>

@@ -1175,6 +1175,8 @@ private fun OrganisationInstallationPane(
                             pushSyncCoordinator = pushSyncCoordinator,
                         )
 
+                        AppearanceSectionCard()
+
                         Card(modifier = Modifier.fillMaxWidth()) {
                             Column(
                                 modifier = Modifier.padding(16.dp),
@@ -1589,6 +1591,8 @@ private fun PersonalMacInstallationPane(
                             store = store,
                             pushSyncCoordinator = pushSyncCoordinator,
                         )
+
+                        AppearanceSectionCard()
 
                         Card(modifier = Modifier.fillMaxWidth()) {
                             Column(

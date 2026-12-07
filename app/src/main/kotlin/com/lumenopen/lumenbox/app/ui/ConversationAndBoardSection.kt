@@ -1498,7 +1498,7 @@ internal fun ImmersiveStreamingConversationScreen(
                                     stagedAttachments = stagedAttachments.filterNot { it.localId == att.localId }
                                 },
                                 label = {
-                                    Text("${att.fileName} (${formatByteSize(att.bytes.size.toLong())}) ×")
+                                    Text("${att.fileName} (${byteSize(att.bytes.size.toLong())}) ×")
                                 },
                             )
                         }
@@ -2060,7 +2060,7 @@ private fun FixedAspectAttachmentFrame(
     sizeBytes: Long?,
     aspectRatio: Float,
 ) {
-    val sizeSuffix = sizeBytes?.let { " · ${formatByteSize(it)}" }.orEmpty()
+    val sizeSuffix = sizeBytes?.let { " · ${byteSize(it)}" }.orEmpty()
     if (kind == AttachmentMediaKind.IMAGE) {
         Surface(
             color = MaterialTheme.colorScheme.surfaceVariant,
@@ -2772,7 +2772,7 @@ private fun DeliverableMetadataRow(
     ) {
         Column(modifier = Modifier.weight(1f)) {
             Text(item.title, style = MaterialTheme.typography.bodyMedium)
-            val sizeText = item.sizeBytes?.let { formatByteSize(it) }
+            val sizeText = item.sizeBytes?.let { byteSize(it) }
             Text(
                 listOfNotNull(item.mimeType, sizeText, item.createdAt).joinToString(" · "),
                 style = MaterialTheme.typography.bodySmall,
@@ -2888,8 +2888,6 @@ private fun startVoiceRecording(context: Context): Result<Pair<MediaRecorder, Fi
     }
 }
 
-private fun formatByteSize(bytes: Long): String = when {
-    bytes >= 1_048_576L -> String.format(java.util.Locale.US, "%.1f MB", bytes / 1_048_576.0)
-    bytes >= 1_024L -> String.format(java.util.Locale.US, "%.1f KB", bytes / 1_024.0)
-    else -> "$bytes B"
-}
+/** A size the way this phone writes it (`INV-2764`). */
+@Composable
+private fun byteSize(bytes: Long): String = LocalFormats.byteSize(LocalContext.current, bytes)
