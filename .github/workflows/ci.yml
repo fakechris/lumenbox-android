@@ -10,8 +10,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          # The list of sentences still written into the code is compared with the base branch's (INV-2764).
+          fetch-depth: 0
       - name: Check public content, secrets, and untracked research rules
         run: python3 scripts/check-public-repo.py
+      - name: The list of sentences still written into the code only gets shorter
+        run: bash scripts/baseline-only-shrinks.sh origin/main
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -22,16 +27,32 @@ jobs:
         run: bash scripts/verify-release-build.sh
       - name: Run Android lint
         run: ./gradlew :app:lintDebug
+      - name: Run the gates over the string resources and the sentences written into the code
+        run: ./gradlew :app:testDebugUnitTest
 
   instrumented:
     # The crypto runs on Android's providers, not OpenJDK's: an algorithm name or a JDK API that
     # exists on the JVM can be missing on a device (INV-2290). minSdk and the image we test locally.
+    # The app speaks two languages (INV-2764): the tests run in each, on each API, and a test
+    # says the app really showed the language asked for (LanguageOnDeviceTest).
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        api-level: [28, 33]
+        include:
+          - api-level: 28
+            locale: en-US
+            language: en
+          - api-level: 28
+            locale: zh-CN
+            language: zh
+          - api-level: 33
+            locale: en-US
+            language: en
+          - api-level: 33
+            locale: zh-CN
+            language: zh
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -43,7 +64,7 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - name: Instrumented tests on the emulator (API ${{ matrix.api-level }})
+      - name: Instrumented tests on the emulator (API ${{ matrix.api-level }}, ${{ matrix.locale }})
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: ${{ matrix.api-level }}
@@ -51,4 +72,5 @@ jobs:
           arch: x86_64
           disable-animations: true
           emulator-options: -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect
-          script: ./gradlew :app:connectedDebugAndroidTest --console=plain
+          # One line: the action joins a script's lines, so the steps are a script of the repository's.
+          script: bash scripts/device-tests.sh "${{ matrix.locale }}" "${{ matrix.language }}"

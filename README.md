@@ -60,6 +60,8 @@ the file is what `ParsedPairingOffer.parse` has to follow.
 
 ```bash
 ./gradlew :core:test                      # JVM unit tests (OpenJDK's crypto providers)
+./gradlew :app:testDebugUnitTest          # the gates over the string resources (see below)
+./gradlew :app:lintDebug                  # Android lint; a translation missing or extra fails
 ./gradlew :app:connectedDebugAndroidTest  # instrumented tests on a running emulator or device
 ```
 
@@ -86,8 +88,61 @@ against the Android API 28 surface (the Gummy Bears signature, `com.toasttab.and
 and fails the build on any JDK call that `minSdk` does not have, such as `BigInteger.TWO` or
 `URLDecoder.decode(String, Charset)`. If it fires, use the older overload; do not raise the check.
 
-CI runs the same task on API 28 and API 33 emulators (`instrumented` job in
-`.github/workflows/ci.yml`).
+CI runs the same task on API 28 and API 33 emulators, in English and in Chinese (`instrumented` job
+in `.github/workflows/ci.yml`: the emulator's system language is set before the tests, and the
+language is passed to the run too — `LanguageOnDeviceTest` fails if the app did not show the
+language the run asked for). CI runs `scripts/device-tests.sh <system locale> <language>`, which
+does the same on a running emulator of your own, where `adb root` works (an AOSP image):
+
+```bash
+scripts/device-tests.sh zh-CN zh      # the system language is set first, then the tests
+scripts/device-tests.sh en-US en      # the emulator as it booted
+```
+
+On Android 13 and later the app's language can be set on its own, with no root, once it is
+installed: `adb shell cmd locale set-app-locales com.lumenopen.lumenbox --locales zh-CN`, and taken
+away again with `--locales ""`. It comes before the system's language, so `scripts/device-tests.sh`
+takes it away first: a run asks for the system's language.
+
+## Strings and languages
+
+The app speaks English and Simplified Chinese. A sentence a person reads comes from the resources,
+in both languages, and never from the code:
+
+- `app/src/main/res/values/` is the default language, English; `values-zh/` is Chinese. A key is
+  lower snake case and names the sentence, not the screen (`conversation_back_to_list`).
+- Every translatable string is in both. A format argument keeps its position and its type in every
+  language: `%1$s` there is `%1$s` here. Write arguments positionally (`%1$s`, `%2$d`) so a language
+  can change their order.
+- Counts are `<plurals>`, with an `other` item in every language and a `one` item in English.
+- Read them with `stringResource(R.string.…)` and `pluralStringResource(…)` in Compose, with
+  `getString(…)` — and `resources.getQuantityString(R.plurals.…, count, …)` for a plural — everywhere
+  else. A brand name is a `translatable="false"` string.
+- `res/xml/locales_config.xml` declares both languages, so from Android 13 on a person can choose
+  this app's language in the system settings apart from the phone's.
+- One concept, one word, in both languages, as `docs/glossary.md` in the server's repository keeps
+  it.
+
+`./gradlew :app:testDebugUnitTest` is the gate over this (`app/src/test/kotlin/com/lumenopen/lumenbox/app/i18n/`).
+It reads files and needs no device:
+
+- `StringResourceCatalogTest`: every translatable string in every language and none extra, format
+  arguments the same in every form of a string and in every language, plurals complete, names, and
+  the declared locales against the `values` directories.
+- `HardcodedStringTest`: no Chinese in a string literal in `app/src/main` or `core/src/main`, and no
+  literal handed as it is to `Text(…)`, a `contentDescription`, a notification builder, a dialog
+  button or a toast. What is still written into the code is listed in
+  `app/src/test/resources/i18n/hardcoded-strings.tsv`, and the list can only get shorter: a sentence
+  not listed fails, and so does a line the code no longer says. The tests cannot tell a row added
+  together with a new sentence from one that was there, so CI also compares the list with the base
+  branch's (`scripts/baseline-only-shrinks.sh`): a row the base does not have fails the build. An
+  English word put on the screen some other way — a name chosen in a `when`, a value read from a
+  field — is not caught here; read the code.
+- `ChineseWordingTest`: the Chinese names each thing by its one word; no retired synonym — in the
+  catalog and in any configuration that overrides it, such as night mode.
+
+Android lint (`app/lint.xml`) fails the build on a translation that is missing or extra and on a
+format string whose arguments do not agree.
 
 ## License
 

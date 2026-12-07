@@ -1,0 +1,4 @@
+<resources>
+    <!-- The product's name is the same in every language. -->
+    <string name="app_name" translatable="false">LumenBox</string>
+</resources>

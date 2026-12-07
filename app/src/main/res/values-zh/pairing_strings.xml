@@ -13,7 +13,7 @@
     <string name="pairing_connect">连接</string>
     <string name="pairing_cancel">取消</string>
     <string name="pairing_mac_name">Mac 显示名称</string>
-    <string name="pairing_phone_name">本机设备名称</string>
+    <string name="pairing_phone_name">这台手机的名称</string>
     <string name="pairing_camera_needed">需要相机权限以扫描 Mac 屏幕上的配对二维码。</string>
     <string name="pairing_camera_allow">授予相机权限</string>
     <string name="pairing_verify">验证并配对</string>
