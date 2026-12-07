@@ -1,6 +1,6 @@
 <resources>
     <!-- 工作看板及其状态。 -->
-    <string name="board_title">工作看板 (/api/v1/board)</string>
+    <string name="board_title">工作看板</string>
     <string name="board_waits_on_me_filter">仅看等我处理</string>
     <string name="board_refresh">刷新</string>
     <string name="board_no_cards">暂无进行中或已完成工作卡片。</string>

@@ -42,6 +42,6 @@
     <string name="management_spend_guard_reason">⚠ 预算熔断已暂停（Spend Guard）：%1$s</string>
 
     <!-- 自动化开关失败后的反馈。 -->
-    <string name="management_routine_update_failed">更新自动化失败，已回滚本地状态</string>
-    <string name="management_routine_update_failed_rolled_back">更新自动化失败（%1$s）：%2$s（已回滚开关状态）</string>
+    <string name="management_routine_update_failed">没能更新自动化。什么都没有改动。</string>
+    <string name="management_routine_update_failed_rolled_back">没能更新自动化（%1$s）：%2$s。什么都没有改动。</string>
 </resources>

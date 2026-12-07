@@ -80,7 +80,7 @@ class KotlinStringLiteralsTest {
 
     @Test
     fun `a wrapper does not hide where a literal stands, and a boundary does not lend it a call`() {
-        // Wrappers, passed through: parentheses, a comment, a branch of an `if` or a `when`, an `?:`.
+        // Wrappers, passed through: parentheses, a comment, a branch of an `if` or a `when`, an `?:`, a `+`.
         assertEquals(listOf(Triple("Text", 0, "text")), places("Text(text = (\"Send\"))"))
         assertEquals(listOf(Triple("Text", 0, null)), places("Text /* the title */ (\"Send\")"))
         assertEquals(listOf(Triple("Text", 0, "text")), places("Text(\n    text = /* the sentence */ \"Send\",\n)"))
@@ -102,6 +102,11 @@ class KotlinStringLiteralsTest {
         assertEquals(listOf(Triple("Text", 0, "text"), Triple("Text", 0, "text")), places("Text(text = \"${'$'}{\"Send\"}\")"))
         // A name it is assigned to, wherever it stands.
         assertEquals(listOf(Triple(null, -1, "text")), places("text = \"Send\""))
+        // What turns the words into something else is not passed through: a comparison answers yes or
+        // no, so the word it looks at is not what the screen is given — inside a template or bare.
+        assertEquals(listOf(Triple(null, -1, null), Triple("Text", 0, "text")), places("Text(text = \"${'$'}{kind == \"assistant\"}\")"))
+        assertEquals(listOf(Triple(null, -1, null), Triple("Text", 0, "text")), places("Text(text = \"${'$'}{open && kind == \"assistant\"} · ${'$'}{count}\")"))
+        assertEquals(listOf(Triple(null, -1, null)), places("Text(text = title == \"Send\")"))
     }
 
     @Test

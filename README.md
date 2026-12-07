@@ -133,10 +133,13 @@ It reads files and needs no device:
   literal handed as it is to `Text(…)`, a `contentDescription`, a notification builder, a dialog
   button or a toast. What is still written into the code is listed in
   `app/src/test/resources/i18n/hardcoded-strings.tsv`, and the list can only get shorter: a sentence
-  not listed fails, and so does a line the code no longer says. An English word put on the screen
-  some other way — a name chosen in a `when`, a value read from a field — is not caught here; read
-  the code.
-- `ChineseWordingTest`: the Chinese names each thing by its one word; no retired synonym.
+  not listed fails, and so does a line the code no longer says. The tests cannot tell a row added
+  together with a new sentence from one that was there, so CI also compares the list with the base
+  branch's (`scripts/baseline-only-shrinks.sh`): a row the base does not have fails the build. An
+  English word put on the screen some other way — a name chosen in a `when`, a value read from a
+  field — is not caught here; read the code.
+- `ChineseWordingTest`: the Chinese names each thing by its one word; no retired synonym — in the
+  catalog and in any configuration that overrides it, such as night mode.
 
 Android lint (`app/lint.xml`) fails the build on a translation that is missing or extra and on a
 format string whose arguments do not agree.
