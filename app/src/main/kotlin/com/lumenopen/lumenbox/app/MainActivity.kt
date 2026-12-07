@@ -5,7 +5,6 @@ import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -15,6 +14,8 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.lumenopen.lumenbox.app.security.AndroidKeyStoreVault
 import com.lumenopen.lumenbox.app.security.AndroidKeystoreStepUpSigner
 import com.lumenopen.lumenbox.app.security.StepUpBiometricGateway
+import com.lumenopen.lumenbox.app.ui.MeAppearanceState
+import com.lumenopen.lumenbox.app.ui.MeTheme
 import com.lumenopen.lumenbox.app.ui.MultiInstallationShell
 import com.lumenopen.lumenbox.auth.OrganisationTokenManager
 import com.lumenopen.lumenbox.auth.PkceOAuthClient
@@ -34,6 +35,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var personalCoordinator: PersonalMacSessionCoordinator
     private lateinit var organisationCoordinator: OrganisationSessionCoordinator
     private lateinit var pushSyncCoordinator: DevicePushSyncCoordinator
+    private lateinit var appearanceState: MeAppearanceState
     private var pendingPairUri by mutableStateOf<String?>(null)
     private var pendingOrganisationUri by mutableStateOf<String?>(null)
     private var pendingOAuthCallbackUri by mutableStateOf<String?>(null)
@@ -106,8 +108,12 @@ class MainActivity : ComponentActivity() {
             repeatOnLifecycle(Lifecycle.State.STARTED) { personalCoordinator.maintainConnection() }
         }
 
+        // The 「我」 tab's appearance choice (INV-2763): held here so a chip's tap lays the activity
+        // out again at once, and kept in SharedPreferences so it survives a restart.
+        appearanceState = MeAppearanceState(applicationContext)
+
         setContent {
-            MaterialTheme {
+            MeTheme(appearanceState) {
                 MultiInstallationShell(
                     store = installationStore,
                     personalCoordinator = personalCoordinator,
