@@ -1260,7 +1260,12 @@ fun InstallationPane(
         }
     }
 
-    // The roster is the conversations tab's first face: nothing open, no directory asked for.
+    // The roster is the conversations tab's standing face: the directory (全部对话) is asked for
+    // for a visit, and the roster is there again when the person comes back to the tab (INV-2760).
+    LaunchedEffect(activeDest) {
+        if (activeDest != WorkspacePrimaryDestination.CONVERSATIONS) directoryRequested = false
+    }
+
     val rosterVisible = activeDest == WorkspacePrimaryDestination.CONVERSATIONS &&
         selectedConversationId == null && !directoryRequested && !desktopViewerOpen
 

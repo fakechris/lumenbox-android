@@ -30,6 +30,7 @@ import com.lumenopen.lumenbox.relay.TransportPathMode
 import com.lumenopen.lumenbox.session.PersonalMacSessionState
 import com.lumenopen.lumenbox.storage.InMemoryKeyStoreVault
 import com.lumenopen.lumenbox.storage.InstallationConnection
+import com.lumenopen.lumenbox.storage.InstallationPresence
 import com.lumenopen.lumenbox.storage.InstallationStore
 import com.lumenopen.lumenbox.transport.ApiTransport
 import com.lumenopen.lumenbox.transport.TransportResponse
@@ -77,6 +78,9 @@ class RosterOnDeviceTest {
                 serverOriginOrRelayUrl = "https://b.lumenbox.example",
             ),
         )
+        // The sessions would have: both hosts reachable, so both shares count in the box.
+        store.updatePresence("org-a", InstallationPresence.OnlineDirect)
+        store.updatePresence("org-b", InstallationPresence.OnlineRelay)
 
         // Five things wait: the box's three, then two beyond it — one of them on another
         // installation, read from that installation's own cache.
