@@ -1,0 +1,16 @@
+<resources>
+    <!-- 观看桌面为什么结束，或者为什么没能开始（每个原因一句）。 -->
+    <string name="desktop_problem_watch_cancelled">连接桌面流已取消。</string>
+    <string name="desktop_problem_ticket_request_failed">申请只读桌面票据失败。</string>
+    <string name="desktop_problem_stream_connect_failed">连接桌面流失败。</string>
+    <string name="desktop_problem_rfb_protocol_error">桌面画面流出现协议错误，观看已停止。</string>
+    <string name="desktop_problem_stream_closed_by_peer">桌面画面流已关闭。</string>
+    <string name="desktop_problem_relay_mux_offline">个人 Mac 的加密通道未在线，无法打开只读桌面流。</string>
+    <string name="desktop_problem_offline_ticket_unavailable">当前处于离线状态，无法申请 60 秒单次桌面观看票据。</string>
+    <string name="desktop_problem_stream_opener_missing">桌面二进制流通道未就绪。</string>
+    <string name="desktop_watch_ended_line">%1$s · %2$s</string>
+
+    <!-- 个人 Mac 的会话。 -->
+    <string name="mac_problem_disconnected">与 Mac 的连接已断开，请重新连接。</string>
+    <string name="mac_problem_pairing_credential_lost">这台 Mac 在配对时登录过这台手机，但凭据已不在，请重新配对。</string>
+</resources>

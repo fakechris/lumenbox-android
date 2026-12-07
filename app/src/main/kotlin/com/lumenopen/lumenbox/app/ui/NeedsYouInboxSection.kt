@@ -48,12 +48,16 @@ import com.lumenopen.lumenbox.app.R
 import com.lumenopen.lumenbox.contract.ApiEnvelopeException
 import com.lumenopen.lumenbox.contract.ApprovalGrantScope
 import com.lumenopen.lumenbox.contract.InboxDecisionItem
+import com.lumenopen.lumenbox.inbox.InboxRefusedException
 import com.lumenopen.lumenbox.inbox.NeedsYouInboxCoordinator
 import com.lumenopen.lumenbox.inbox.ToolApprovalDecision
 import com.lumenopen.lumenbox.inbox.WorkResolutionKind
 import com.lumenopen.lumenbox.app.security.DeviceAuthCapabilityProbe
+import com.lumenopen.lumenbox.app.words.text
+import com.lumenopen.lumenbox.security.StepUpAuthenticationException
 import com.lumenopen.lumenbox.security.StepUpCancelledException
 import com.lumenopen.lumenbox.security.StepUpScreenLockRequiredException
+import android.util.Log
 import kotlinx.coroutines.launch
 
 /**
@@ -80,6 +84,7 @@ fun NeedsYouInboxSection(
     val context = LocalContext.current
     val stepUpCancelledFeedback = stringResource(R.string.inbox_step_up_cancelled)
     val actionFailedFeedback = stringResource(R.string.inbox_action_failed)
+    val syncFailedFeedback = stringResource(R.string.inbox_problem_sync_failed)
     var activeSecretPrompt by remember { mutableStateOf<InboxDecisionItem.SecretPrompt?>(null) }
     var actionFeedback by remember { mutableStateOf<String?>(null) }
     var approvalConfirmed by remember { mutableStateOf(false) }
@@ -98,8 +103,12 @@ fun NeedsYouInboxSection(
             } catch (_: StepUpCancelledException) {
                 actionFeedback = stepUpCancelledFeedback
             } catch (err: StepUpScreenLockRequiredException) {
-                actionFeedback = err.message
+                actionFeedback = err.problem.text(context)
                 showEnrollScreenLockCta = true
+            } catch (err: InboxRefusedException) {
+                actionFeedback = err.reason.text(context)
+            } catch (err: StepUpAuthenticationException) {
+                actionFeedback = err.problem.text(context)
             } catch (err: ApiEnvelopeException) {
                 if (err.envelope.isAccessRemoved) {
                     onAccessRemoved?.invoke()
@@ -107,7 +116,8 @@ fun NeedsYouInboxSection(
                     actionFeedback = context.getString(R.string.inbox_submit_failed, err.envelope.code, err.envelope.error)
                 }
             } catch (err: Throwable) {
-                actionFeedback = err.message ?: actionFailedFeedback
+                Log.w(TAG_INBOX_SECTION, "inbox decision failed", err)
+                actionFeedback = actionFailedFeedback
             } finally {
                 busyItemId = null
             }
@@ -139,7 +149,8 @@ fun NeedsYouInboxSection(
                                     if (err is ApiEnvelopeException && err.envelope.isAccessRemoved) {
                                         onAccessRemoved?.invoke()
                                     } else {
-                                        actionFeedback = err.message
+                                        Log.w(TAG_INBOX_SECTION, "syncing the inbox failed", err)
+                                        actionFeedback = syncFailedFeedback
                                     }
                                 }
                             }
@@ -675,6 +686,8 @@ internal fun AskSecretSecureDialog(
         }
     }
 }
+
+private const val TAG_INBOX_SECTION = "NeedsYouInboxSection"
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this

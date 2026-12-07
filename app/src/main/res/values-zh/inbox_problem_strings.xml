@@ -1,0 +1,22 @@
+<resources>
+    <!-- 手机为什么不能在这里回答某条需要你处理的事项（每个原因一句）。 -->
+    <string name="inbox_problem_allow_not_offered">这里做不了：这个审批不接受「允许」，什么都没有改动。</string>
+    <string name="inbox_problem_deny_not_offered">这里做不了：这个审批不接受「拒绝」，什么都没有改动。</string>
+    <string name="inbox_problem_only_once">这里做不了：这个审批只能允许一次，什么都没有改动。</string>
+    <string name="inbox_problem_answer_not_offered">这里做不了：这条不能在这里回答，什么都没有改动。</string>
+    <string name="inbox_problem_approve_not_offered">这里做不了：这条草稿不能在这里确认发送，什么都没有改动。</string>
+    <string name="inbox_problem_reject_not_offered">这里做不了：这条草稿不能在这里拒绝，什么都没有改动。</string>
+    <string name="inbox_problem_edit_not_offered">这里做不了：这条草稿不能在这里改写，什么都没有改动。</string>
+    <string name="inbox_problem_secret_empty">密钥内容不能为空。</string>
+    <string name="inbox_problem_secret_offline">这里做不了：当前离线，而密钥不会写入这台手机的缓存，只直接提交到服务器保险库。请恢复在线后再保存，什么都没有改动。</string>
+    <string name="inbox_problem_sync_failed">无法同步等待你处理的事项，请重试。</string>
+
+    <!-- 高危回答为什么没能确认：没有签署，也没有发送任何内容。 -->
+    <string name="inbox_problem_step_up_screen_lock_required">组织策略要求这台手机开启系统锁屏（指纹、面容或锁屏密码），请先到系统设置开启锁屏保护。没有签署，也没有发送任何内容。</string>
+    <string name="inbox_problem_step_up_code_mismatch">两位确认数字输入不匹配，高危操作未放行，没有签署，也没有发送任何内容。</string>
+    <string name="inbox_problem_step_up_authenticator_unavailable">该高危操作需要硬件生物识别签名（指纹、面容或锁屏密码），当前设备未就绪。没有签署，也没有发送任何内容。</string>
+    <string name="inbox_problem_step_up_device_id_missing">这台设备没有凭据 id，无法签名：请重新登录后再试。没有签署，也没有发送任何内容。</string>
+    <string name="inbox_problem_step_up_empty_proof">签名结果为空，已拒绝发送。</string>
+    <string name="inbox_problem_step_up_key_missing">这台手机上找不到身份验证密钥，没有签署，也没有发送任何内容。</string>
+    <string name="inbox_problem_step_up_auth_failed">身份验证没有成功，没有签署，也没有发送任何内容。</string>
+</resources>
