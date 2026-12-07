@@ -343,21 +343,23 @@ class RosterOnDeviceTest {
         composeRule.onNodeWithTag("roster-row-status-agent-2", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("roster-row-status-agent-3", useUnmergedTree = true).assertIsDisplayed()
         // The rows carry the agents' own words, and agent-1's desktop is offered.
-        composeRule.onNodeWithText("Nova").assertIsDisplayed()
-        composeRule.onNodeWithText("Ora").assertIsDisplayed()
-        composeRule.onNodeWithText("Rex").assertIsDisplayed()
+        composeRule.onNodeWithText("Nova", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Ora", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Rex", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("roster-row-desktop-agent-1", useUnmergedTree = true).assertExists()
 
-        // The box: the three tightest, then the overflow line; the rest stays out of sight.
+        // The box: the three tightest, then the overflow line; the rest stays out of sight. A
+        // box row says its words in one line — verb, title, agent — so the titles are matched
+        // within the line rather than whole.
         composeRule.onNodeWithTag("roster-needs-you-box", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithText("Send weekly report").assertIsDisplayed()
-        composeRule.onNodeWithText("Run shell command").assertIsDisplayed()
-        composeRule.onNodeWithText("Which region?").assertIsDisplayed()
+        composeRule.onNodeWithText("Send weekly report", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Run shell command", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Which region?", substring = true).assertIsDisplayed()
         composeRule.onNodeWithTag("roster-box-row-0", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("roster-box-row-1", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("roster-box-row-2", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("roster-box-more", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithText("Deploy on Friday?").assertDoesNotExist()
-        composeRule.onNodeWithText("Other server question").assertDoesNotExist()
+        composeRule.onNodeWithText("Deploy on Friday?", substring = true).assertDoesNotExist()
+        composeRule.onNodeWithText("Other server question", substring = true).assertDoesNotExist()
     }
 }
