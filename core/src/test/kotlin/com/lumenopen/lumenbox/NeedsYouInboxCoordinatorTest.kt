@@ -9,6 +9,8 @@ import com.lumenopen.lumenbox.generated.models.DecisionAck
 import com.lumenopen.lumenbox.generated.models.InboxAnswer
 import com.lumenopen.lumenbox.generated.models.InboxPage
 import com.lumenopen.lumenbox.generated.models.WorkDecision
+import com.lumenopen.lumenbox.inbox.InboxRefusedException
+import com.lumenopen.lumenbox.inbox.InboxRefusal
 import com.lumenopen.lumenbox.inbox.NeedsYouInboxCoordinator
 import com.lumenopen.lumenbox.inbox.ToolApprovalDecision
 import com.lumenopen.lumenbox.inbox.WorkResolutionKind
@@ -16,6 +18,7 @@ import com.lumenopen.lumenbox.security.JcaP256StepUpSigner
 import com.lumenopen.lumenbox.security.StepUpAuthenticationException
 import com.lumenopen.lumenbox.security.StepUpCancelledException
 import com.lumenopen.lumenbox.security.StepUpChallenge
+import com.lumenopen.lumenbox.security.StepUpProblem
 import com.lumenopen.lumenbox.security.StepUpVerifier
 import com.lumenopen.lumenbox.storage.InMemoryKeyStoreVault
 import com.lumenopen.lumenbox.storage.InstallationConnection
@@ -224,11 +227,16 @@ class NeedsYouInboxCoordinatorTest {
                 stepUpAuthenticator = null,
                 deviceIdProvider = { deviceId },
             )
-            assertThrows(StepUpAuthenticationException::class.java) {
+            val noAuthenticator = runCatching {
                 kotlinx.coroutines.runBlocking {
                     noBiometricCoordinator.submitToolApproval(highRiskItem, ToolApprovalDecision.Allow(ApprovalGrantScope.SESSION))
                 }
-            }
+            }.exceptionOrNull()
+            assertTrue(
+                noAuthenticator is StepUpAuthenticationException &&
+                    noAuthenticator.problem == StepUpProblem.AUTHENTICATOR_UNAVAILABLE,
+                "no authenticator wired: the reason says so, not a sentence",
+            )
             assertEquals(reqCountBeforeCancel, recordedRequests.size)
 
             // Without the device's credential id there is no text to sign.
@@ -238,11 +246,16 @@ class NeedsYouInboxCoordinatorTest {
                 transportProvider = { transport },
                 stepUpAuthenticator = { challenge, _ -> signer.sign(challenge) },
             )
-            assertThrows(StepUpAuthenticationException::class.java) {
+            val noCredentialId = runCatching {
                 kotlinx.coroutines.runBlocking {
                     noDeviceId.submitToolApproval(highRiskItem, ToolApprovalDecision.Allow(ApprovalGrantScope.ONCE))
                 }
-            }
+            }.exceptionOrNull()
+            assertTrue(
+                noCredentialId is StepUpAuthenticationException &&
+                    noCredentialId.problem == StepUpProblem.DEVICE_CREDENTIAL_ID_MISSING,
+                "no device credential id: the reason says so",
+            )
 
             // 3. Allowing with the key's signature: `ApprovalDecision { decision, scope, stepUp }` to the approval's operation.
             userCancelsBiometrics = false
@@ -276,22 +289,30 @@ class NeedsYouInboxCoordinatorTest {
 
             // Only what the item offers: this one may be allowed once only.
             val before = recordedRequests.size
-            assertThrows(IllegalArgumentException::class.java) {
+            val onlyOnce = runCatching {
                 kotlinx.coroutines.runBlocking {
                     coordinator.submitToolApproval(items[1] as InboxDecisionItem.ToolApproval, ToolApprovalDecision.Allow(ApprovalGrantScope.SESSION))
                 }
-            }
+            }.exceptionOrNull()
+            assertTrue(
+                onlyOnce is InboxRefusedException && onlyOnce.reason == InboxRefusal.ONLY_ONCE,
+                "a session grant on a once-only approval is refused by reason",
+            )
             assertEquals(before, recordedRequests.size)
 
             // 4. A secret goes straight to the vault, and the proof covers the value itself.
             val secretItem = items[2] as InboxDecisionItem.SecretPrompt
             isOnline = false
             val offlineSecret = "whsec_do_not_persist_offline".toCharArray()
-            assertThrows(IllegalStateException::class.java) {
+            val offline = runCatching {
                 kotlinx.coroutines.runBlocking {
                     coordinator.submitSecretDirectToVault(secretItem, offlineSecret)
                 }
-            }
+            }.exceptionOrNull()
+            assertTrue(
+                offline is InboxRefusedException && offline.reason == InboxRefusal.SECRET_OFFLINE,
+                "offline secret saving is refused by reason, nothing cached",
+            )
             assertTrue(offlineSecret.all { it == '\u0000' }, "Secret chars must be zeroed even on offline failure")
             assertEquals(0, store.openOfflineStore("org-sec").pendingOutboundCount())
 

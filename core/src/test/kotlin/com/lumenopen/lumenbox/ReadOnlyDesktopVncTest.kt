@@ -5,6 +5,7 @@ import com.lumenopen.lumenbox.contract.LumenBoxJson
 import com.lumenopen.lumenbox.desktop.DesktopBinaryStreamOpener
 import com.lumenopen.lumenbox.desktop.DesktopClipboardRefusal
 import com.lumenopen.lumenbox.desktop.DesktopViewerSessionState
+import com.lumenopen.lumenbox.desktop.DesktopWatchProblem
 import com.lumenopen.lumenbox.desktop.ReadOnlyDesktopSessionCoordinator
 import com.lumenopen.lumenbox.desktop.ReadOnlyRfb38Decoder
 import com.lumenopen.lumenbox.desktop.RfbFrameSnapshot
@@ -412,7 +413,7 @@ class ReadOnlyDesktopVncTest {
 
             assertZeroInputMessages(capturedClientRfbBytes)
 
-            coordinator.disconnect("Backgrounded")
+            coordinator.disconnect(DesktopWatchProblem.RELEASED_BACKGROUND)
             withContext(Dispatchers.Default) {
                 withTimeout(3_000) { while (!serverStreamClosed.get()) delay(15) }
             }
@@ -427,7 +428,7 @@ class ReadOnlyDesktopVncTest {
             assertTrue(coordinator.state.value is DesktopViewerSessionState.ConnectingStream)
             assertFalse(opening.isCompleted)
 
-            coordinator.disconnect("Backgrounded during upgrade")
+            coordinator.disconnect(DesktopWatchProblem.RELEASED_BACKGROUND)
             withContext(Dispatchers.Default) {
                 withTimeout(3_000) {
                     opening.join()
@@ -437,7 +438,7 @@ class ReadOnlyDesktopVncTest {
             assertTrue(runCatching { stalledStream.send(byteArrayOf(0x82.toByte(), 0)) }.isFailure)
             assertEquals(packetsBeforeUpgrade, capturedClientRfbBytes.size)
             assertEquals(
-                DesktopViewerSessionState.Disconnected("agent-coder", "Backgrounded during upgrade"),
+                DesktopViewerSessionState.Disconnected("agent-coder", DesktopWatchProblem.RELEASED_BACKGROUND),
                 coordinator.state.value,
             )
         } finally {

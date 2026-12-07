@@ -17,8 +17,38 @@ import java.util.Base64
 /** The user declined, cancelled, or dismissed the step-up challenge. */
 class StepUpCancelledException(message: String) : RuntimeException(message)
 
-/** Step-up authentication failed in a non-recoverable way. */
-open class StepUpAuthenticationException(message: String) : RuntimeException(message)
+/**
+ * Why a step-up proof could not be made (`INV-2764`). The kind the app turns into words from
+ * resources; `message` stays a short English log line, never a sentence for the person.
+ */
+enum class StepUpProblem {
+    /** Organisation policy requires a system screen lock; the phone has none (`KeyguardManager.isDeviceSecure == false`). */
+    SCREEN_LOCK_REQUIRED,
+
+    /** The typed two-digit confirmation did not match; nothing was signed or sent. */
+    EXPLICIT_CODE_MISMATCH,
+
+    /** No step-up authenticator is wired on this device, so a proof cannot be made here. */
+    AUTHENTICATOR_UNAVAILABLE,
+
+    /** This device's own credential id is missing, so the server's text cannot be bound; sign in again. */
+    DEVICE_CREDENTIAL_ID_MISSING,
+
+    /** The proof came back with a blank key id or signature; sending it was refused. */
+    EMPTY_PROOF,
+
+    /** The step-up key entry is missing from the keystore. */
+    KEY_ENTRY_MISSING,
+
+    /** Authentication with the biometric or the screen lock failed (never a person's own cancellation). */
+    AUTHENTICATION_FAILED,
+}
+
+/** Step-up authentication failed in a non-recoverable way; [detail] is for logs and tests. */
+open class StepUpAuthenticationException(
+    val problem: StepUpProblem,
+    val detail: String? = null,
+) : RuntimeException("step_up: ${problem.name}")
 
 /**
  * Thrown when organisation policy requires at least a system screen lock (`PIN` / `Pattern` /
@@ -26,13 +56,11 @@ open class StepUpAuthenticationException(message: String) : RuntimeException(mes
  */
 class StepUpScreenLockRequiredException(
     val settingsActionHint: String,
-    message: String = "当前组织策略要求手机开启系统锁屏（指纹/面容或锁屏密码），请先前往系统设置启用锁屏保护。",
-) : StepUpAuthenticationException(message)
+) : StepUpAuthenticationException(StepUpProblem.SCREEN_LOCK_REQUIRED)
 
 /** Thrown when the user enters a mismatched 2-digit explicit confirmation code on an unsecured personal device. */
-class StepUpExplicitChallengeMismatchException(
-    message: String = "两位确认数字输入不匹配，高危操作未放行。",
-) : StepUpAuthenticationException(message)
+class StepUpExplicitChallengeMismatchException :
+    StepUpAuthenticationException(StepUpProblem.EXPLICIT_CODE_MISMATCH)
 
 /**
  * Detected authentication capability of the current Android device (`INV-2273`):
