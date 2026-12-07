@@ -1,6 +1,6 @@
 <resources>
     <!-- The work board and its states. -->
-    <string name="board_title">Work board (/api/v1/board)</string>
+    <string name="board_title">Work board</string>
     <string name="board_waits_on_me_filter">Waiting on me</string>
     <string name="board_refresh">Refresh</string>
     <string name="board_no_cards">No in-progress or completed work cards.</string>

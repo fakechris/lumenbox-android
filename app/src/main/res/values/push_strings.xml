@@ -9,7 +9,7 @@
     <string name="push_level_needs_you_and_completions">Needs you + finished tasks</string>
     <string name="push_level_needs_you_only">Needs you only</string>
     <string name="push_level_off">Turn off push</string>
-    <string name="push_synced_api">Synced to /api/v1/devices/self/push</string>
+    <string name="push_synced_api">Push settings synced.</string>
     <string name="push_saved_local">Saved on this phone. It uploads automatically once the native push token is ready.</string>
     <string name="push_sync_success">Synced the LumenPushToken capability token and preferences</string>
     <string name="push_sync_no_token">This environment returned no native push token. DingTalk/Feishu card links (lumenbox://open/...) still open the app directly.</string>

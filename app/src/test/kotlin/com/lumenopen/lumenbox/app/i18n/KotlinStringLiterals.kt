@@ -121,8 +121,9 @@ object KotlinStringLiterals {
 
     /**
      * Where the literal stands. Walking up from it, an expression that only wraps it is passed through — a pair of
-     * parentheses, a branch of an `if` or of a `when`, an `?:`, a `+`; the literal is as much the argument's as it
-     * would be bare. A comparison is passed through too, and stops where its truth is asked: the condition. The first thing that is not a wrapper says where it is.
+     * parentheses, a comment, a branch of an `if` or of a `when`, a join with `+`, a fallback with `?:`; the literal
+     * is as much the argument's as it would be bare. An operation that turns the literal into something else is not
+     * passed through: a comparison answers yes or no, and the word it looks at never reaches the screen.
      */
     private fun placeOf(literal: KtStringTemplateExpression): Place {
         var node: PsiElement = literal
@@ -135,7 +136,8 @@ object KotlinStringLiterals {
                 parent is KtContainerNodeForControlStructureBody -> node = parent
                 parent is KtIfExpression && node !== parent.condition -> node = parent
                 parent is KtWhenEntry && node === parent.expression && parent.parent is KtWhenExpression -> node = parent.parent
-                parent is KtBinaryExpression && !KtTokens.ALL_ASSIGNMENTS.contains(parent.operationToken) -> node = parent
+                // A join and a fallback keep the words; a comparison (`==`, `in`, `&&`) does not.
+                parent is KtBinaryExpression && (parent.operationToken == KtTokens.PLUS || parent.operationToken == KtTokens.ELVIS) -> node = parent
                 parent is KtValueArgument -> {
                     val call = (parent.parent as? KtValueArgumentList)?.parent as? KtCallExpression
                     return Place(
@@ -145,8 +147,8 @@ object KotlinStringLiterals {
                     )
                 }
                 parent is KtProperty && node === parent.initializer -> return Place(null, -1, parent.name)
-                // Assigned to a name: `text = "…"`, wherever it stands.
-                parent is KtBinaryExpression && node === parent.right -> {
+                // Assigned to a name: `text = "…"`, wherever it stands. (An operand of a comparison is not.)
+                parent is KtBinaryExpression && node === parent.right && KtTokens.ALL_ASSIGNMENTS.contains(parent.operationToken) -> {
                     val name = parent.left as? KtNameReferenceExpression
                     return Place(null, -1, name?.getReferencedName())
                 }
@@ -158,13 +160,12 @@ object KotlinStringLiterals {
     }
 
     /**
-     * What stands between the quotes, as written and as read. A string that never closes ends at its line: the
-     * compiler stops reading it there.
+     * What stands between the quotes, as written and as read. A string that never closes ends where the compiler
+     * stops reading it: at the end of its line.
      */
     private fun written(template: KtStringTemplateExpression, source: String): Pair<String, String> {
         val node = template.node
         // Three quotes open a raw string, one a regular string; the same number closes it.
-        val raw = node.firstChildNode.textLength == 3
         val quotes = node.firstChildNode.textLength
         val from = node.startOffset + quotes
         val closed = node.lastChildNode.elementType == KtTokens.CLOSING_QUOTE
@@ -179,7 +180,7 @@ object KotlinStringLiterals {
                 }
             }
         }
-        return if (raw || closed) text to read.toString() else text.substringBefore('\n') to read.substringBefore('\n')
+        return text to read.toString()
     }
 
     /** An escape as the compiler reads it: `\n` a newline, `\u4e2d` the character it names, `\"` a quote, `\\$` a dollar. */

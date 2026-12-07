@@ -9,8 +9,8 @@
     <string name="inbox_empty">Nothing waits on you.</string>
     <string name="inbox_deeplink_chip">Opened from a link · %1$s</string>
     <plurals name="inbox_offline_queue">
-        <item quantity="one">%1$d decision waits in the offline replay queue</item>
-        <item quantity="other">%1$d decisions wait in the offline replay queue</item>
+        <item quantity="one">%1$d decision has not reached the server yet and is sent when connected</item>
+        <item quantity="other">%1$d decisions have not reached the server yet and are sent when connected</item>
     </plurals>
     <string name="inbox_enroll_screen_lock">Turn on a screen lock or fingerprint in system settings</string>
 
@@ -34,8 +34,8 @@
     <string name="inbox_secret_offline">The secret cannot be entered offline. Reconnect first.</string>
     <string name="inbox_handle_on_page_admin">This cannot be done here: only an admin can save secrets. Nothing was changed.</string>
     <string name="inbox_secret_dialog_title">Write-only vault secret · %1$s</string>
-    <string name="inbox_secret_dialog_explanation">FLAG_SECURE blocks screenshots and screen recordings. The secret is written encrypted straight into the server vault, never into this phone\'s cache or the conversation.</string>
-    <string name="inbox_save_to_vault">Save straight to the vault</string>
+    <string name="inbox_secret_dialog_explanation">This window cannot be captured in a screenshot or a recording. The secret is encrypted and written straight into the server vault; it is never kept on this phone or in the conversation.</string>
+    <string name="inbox_save_to_vault">Save to the vault</string>
 
     <!-- A draft that waits to be sent. -->
     <string name="inbox_outbox_title">Waiting for you to confirm sending · %1$s</string>

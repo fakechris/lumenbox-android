@@ -42,6 +42,6 @@
     <string name="management_spend_guard_reason">⚠ Budget circuit breaker paused (Spend Guard): %1$s</string>
 
     <!-- Feedback after an automation switch fails. -->
-    <string name="management_routine_update_failed">Could not update the automation. The change was rolled back.</string>
-    <string name="management_routine_update_failed_rolled_back">Could not update the automation (%1$s): %2$s (the switch was rolled back)</string>
+    <string name="management_routine_update_failed">Could not update the automation. Nothing was changed.</string>
+    <string name="management_routine_update_failed_rolled_back">Could not update the automation (%1$s): %2$s. Nothing was changed.</string>
 </resources>

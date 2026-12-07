@@ -5,9 +5,9 @@
     <string name="conversation_message_copied">Message copied</string>
 
     <!-- Conversation directory: the title line, its sync status, and the list. -->
-    <string name="conversation_directory_title">Messages &amp; conversations (%1$d)</string>
-    <string name="conversation_ledger_position">Ledger position #%1$d</string>
-    <string name="conversation_offline_read_only">Offline: read-only, sends queue once</string>
+    <string name="conversation_directory_title">All conversations (%1$d)</string>
+    <string name="conversation_ledger_position">Synced to #%1$d</string>
+    <string name="conversation_offline_read_only">Offline: you can read, sends wait in a queue</string>
     <plurals name="conversation_pending_sync_count">
         <item quantity="one">%1$d to sync</item>
         <item quantity="other">%1$d to sync</item>
@@ -17,12 +17,12 @@
     <string name="conversation_running_chip">Working</string>
     <string name="conversation_disconnected_paused_chip">Paused (disconnected)</string>
     <string name="conversation_kind_chat">External conversation</string>
-    <string name="conversation_kind_other">Other thread</string>
+    <string name="conversation_kind_other">Other conversation</string>
     <string name="conversation_new_conversation">+ New conversation</string>
 
     <!-- Load and send feedback for a conversation. -->
     <string name="conversation_action_failed">Could not complete the action. Check your connection and try again.</string>
-    <string name="conversation_create_failed_draft">Could not create the conversation. The draft was not delivered.</string>
+    <string name="conversation_create_failed_draft">Could not create the conversation. The draft was not sent and is still here.</string>
     <string name="conversation_create_failed">Could not create the conversation</string>
     <string name="conversation_send_failed">Send failed (%1$s): %2$s</string>
     <string name="conversation_load_failed">Could not load the conversation. Check your connection and try again.</string>
@@ -38,7 +38,7 @@
     <string name="conversation_search">Search</string>
     <string name="conversation_hide_search">Hide search</string>
     <string name="conversation_stop">Stop</string>
-    <string name="conversation_offline_banner">The connection is down or the Mac is asleep, so live work is paused; you are viewing the encrypted local history, and messages you send are queued encrypted and resent once the connection is back.</string>
+    <string name="conversation_offline_banner">The connection is down or the Mac is asleep, so live work is paused. You are reading what is saved on this phone; messages you send are kept here, encrypted, and sent when the connection is back.</string>
     <string name="conversation_search_hint">Search keywords, tool output, or cards in this conversation…</string>
     <string name="conversation_no_matches">No matches</string>
     <plurals name="conversation_match_count">
@@ -67,7 +67,7 @@
     <string name="conversation_start_recording_failed">Could not start the recording: %1$s</string>
     <string name="conversation_finish_recording_failed">Could not finish the recording: %1$s</string>
     <string name="conversation_message_hint">Message the agent…</string>
-    <string name="conversation_offline_hint">Offline input (sent once on reconnect)…</string>
+    <string name="conversation_offline_hint">Offline: write it now, it is sent when connected…</string>
     <string name="conversation_send">Send</string>
     <string name="conversation_queue">Queue</string>
 

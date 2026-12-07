@@ -14,7 +14,7 @@
     <string name="shell_installation_kind_organisation">Organisation</string>
 
     <!-- Banners across the whole shell. -->
-    <string name="shell_banner_deep_link_not_signed_in">A DingTalk or Feishu card link arrived, but this phone has not signed in to that server.</string>
+    <string name="shell_banner_deep_link_not_signed_in">You opened a link from a DingTalk or Feishu card, but this phone has not signed in to that server yet.</string>
     <string name="shell_banner_access_removed">Your access to %1$s changed or the device was removed. The organisation\'s credentials and offline cache on this phone were erased automatically.</string>
     <string name="shell_close">Close</string>
 
@@ -28,7 +28,7 @@
     <string name="shell_offline_cache_banner">%1$s is unreachable right now. Showing this phone\'s encrypted cache.</string>
     <string name="shell_sync">Sync</string>
     <string name="shell_org_transport_summary">HTTPS + 15-minute in-memory token · /changes durable incremental sync</string>
-    <string name="shell_my_devices">My devices (/api/v1/devices)</string>
+    <string name="shell_my_devices">My devices</string>
     <string name="shell_no_registered_devices">No devices registered yet.</string>
     <string name="shell_device_this_phone">(this phone)</string>
     <string name="shell_device_sign_out_this_phone">Sign out</string>

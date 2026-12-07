@@ -10,8 +10,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          # The list of sentences still written into the code is compared with the base branch's (INV-2764).
+          fetch-depth: 0
       - name: Check public content, secrets, and untracked research rules
         run: python3 scripts/check-public-repo.py
+      - name: The list of sentences still written into the code only gets shorter
+        run: bash scripts/baseline-only-shrinks.sh origin/main
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
