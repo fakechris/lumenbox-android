@@ -5,9 +5,9 @@
     <string name="conversation_message_copied">已复制消息</string>
 
     <!-- 对话目录：标题行、同步状态与列表。 -->
-    <string name="conversation_directory_title">消息与对话 (%1$d)</string>
-    <string name="conversation_ledger_position">账本水位 #%1$d</string>
-    <string name="conversation_offline_read_only">离线只读/幂等入队</string>
+    <string name="conversation_directory_title">全部对话（%1$d）</string>
+    <string name="conversation_ledger_position">已同步到 #%1$d</string>
+    <string name="conversation_offline_read_only">离线中：可以看，发送会排队</string>
     <plurals name="conversation_pending_sync_count">
         <item quantity="other">待同步 %1$d 条</item>
     </plurals>
@@ -16,12 +16,12 @@
     <string name="conversation_running_chip">执行中</string>
     <string name="conversation_disconnected_paused_chip">已断连暂停</string>
     <string name="conversation_kind_chat">外部对话</string>
-    <string name="conversation_kind_other">其他线程</string>
+    <string name="conversation_kind_other">其他对话</string>
     <string name="conversation_new_conversation">+ 新建对话</string>
 
     <!-- 加载与发送的反馈。 -->
     <string name="conversation_action_failed">未能完成操作。请检查连接后重试。</string>
-    <string name="conversation_create_failed_draft">创建对话失败。草稿未送达。</string>
+    <string name="conversation_create_failed_draft">创建对话失败。草稿没有发出去，还留着。</string>
     <string name="conversation_create_failed">创建对话失败</string>
     <string name="conversation_send_failed">发送失败（%1$s）：%2$s</string>
     <string name="conversation_load_failed">无法加载对话。请检查连接后重试。</string>
@@ -37,7 +37,7 @@
     <string name="conversation_search">搜索</string>
     <string name="conversation_hide_search">收起搜索</string>
     <string name="conversation_stop">停止</string>
-    <string name="conversation_offline_banner">连接已断开或 Mac 已休眠，实时工作态已暂停；当前浏览本地加密历史，你发送的消息将加密入队并在重连后幂等重发。</string>
+    <string name="conversation_offline_banner">连接断了，或者 Mac 睡着了，实时的工作先停一停。现在看到的是这台手机上存着的记录；你发的消息会加密留在这里，连上后再发出去。</string>
     <string name="conversation_search_hint">搜索当前对话关键词、工具输出或卡片…</string>
     <string name="conversation_no_matches">未找到匹配项</string>
     <plurals name="conversation_match_count">
@@ -64,7 +64,7 @@
     <string name="conversation_start_recording_failed">启动录音失败：%1$s</string>
     <string name="conversation_finish_recording_failed">完成录音失败：%1$s</string>
     <string name="conversation_message_hint">给智能体发消息…</string>
-    <string name="conversation_offline_hint">离线输入（重连自动幂等发送）…</string>
+    <string name="conversation_offline_hint">离线中：先写下来，连上后发送…</string>
     <string name="conversation_send">发送</string>
     <string name="conversation_queue">入队</string>
 

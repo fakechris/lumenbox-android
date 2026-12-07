@@ -19,7 +19,7 @@ class ChineseWordingTest {
     /** Retired synonyms (`docs/glossary.md`) and this app's own words for what M8 renames: nowhere in Chinese. */
     private val retired = listOf(
         "机器人", "电脑", "盒子", "沙箱", "箱子", "工作机", "小队", "宿主", "一道门", "subagent", "Subagent",
-        "agent", "Agent", "你的 Mac", "本机", "待决", "去 Mac 处理", "运行态",
+        "agent", "Agent", "你的 Mac", "本机", "待决", "去 Mac 处理", "运行态", "未送达",
     )
 
     /** A word with one right use, and every sentence it may be in. */

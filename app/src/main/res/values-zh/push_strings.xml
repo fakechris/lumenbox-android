@@ -9,7 +9,7 @@
     <string name="push_level_needs_you_and_completions">需要你 + 任务完成</string>
     <string name="push_level_needs_you_only">仅需要你</string>
     <string name="push_level_off">关闭推送</string>
-    <string name="push_synced_api">已同步至 /api/v1/devices/self/push</string>
+    <string name="push_synced_api">推送设置已同步。</string>
     <string name="push_saved_local">偏好已本地保存（待原生推送令牌就绪后自动上报）</string>
     <string name="push_sync_success">已成功同步 LumenPushToken 能力令牌与偏好</string>
     <string name="push_sync_no_token">当前环境未返回原生推送码，钉钉/飞书卡片 lumenbox://open/... 深链仍可直接唤起</string>

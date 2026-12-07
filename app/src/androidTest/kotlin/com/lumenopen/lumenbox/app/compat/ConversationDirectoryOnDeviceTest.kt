@@ -33,7 +33,7 @@ class ConversationDirectoryOnDeviceTest {
                         isHostReachable = true,
                         pendingPromptCount = drafts.value.size,
                         durableSeq = 0,
-                        feedback = if (drafts.value.isEmpty()) null else "创建会话失败。草稿未送达。",
+                        feedback = if (drafts.value.isEmpty()) null else activity.getString(R.string.conversation_create_failed_draft),
                         load = ConversationLoad.Loaded,
                         canCreateConversation = true,
                         undeliveredConversations = drafts.value,
