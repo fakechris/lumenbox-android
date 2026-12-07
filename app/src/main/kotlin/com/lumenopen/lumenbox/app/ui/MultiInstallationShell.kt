@@ -71,6 +71,7 @@ import com.lumenopen.lumenbox.conversation.HapticObservationSnapshot
 import com.lumenopen.lumenbox.desktop.DesktopBinaryStreamOpener
 import com.lumenopen.lumenbox.desktop.ReadOnlyDesktopSessionCoordinator
 import com.lumenopen.lumenbox.inbox.NeedsYouInboxCoordinator
+import com.lumenopen.lumenbox.inbox.NeedsYouOrdering
 import com.lumenopen.lumenbox.inbox.StepUpChallengeAuthenticator
 import com.lumenopen.lumenbox.pairing.OrganisationDiscoveryConfirmationGate
 import com.lumenopen.lumenbox.pairing.PairingQrDecoder
@@ -82,6 +83,12 @@ import com.lumenopen.lumenbox.relay.TransportPathMode
 import com.lumenopen.lumenbox.roster.ConversationSelection
 import com.lumenopen.lumenbox.roster.ConversationSelectionRules
 import com.lumenopen.lumenbox.roster.ConversationReadMarkers
+import com.lumenopen.lumenbox.roster.InstallationNeedsYou
+import com.lumenopen.lumenbox.roster.NeedsYouEntry
+import com.lumenopen.lumenbox.roster.NeedsYouTotals
+import com.lumenopen.lumenbox.roster.Roster
+import com.lumenopen.lumenbox.roster.RosterInput
+import com.lumenopen.lumenbox.roster.RosterRow
 import com.lumenopen.lumenbox.security.StepUpCancelledException
 import com.lumenopen.lumenbox.security.StepUpSecurityPolicy
 import com.lumenopen.lumenbox.session.OrganisationOnboardingState
@@ -684,6 +691,7 @@ fun MultiInstallationShell(
                                 installationId = selectedProjection.installationId,
                                 installationName = selectedProjection.displayName,
                                 store = store,
+                                projections = projections,
                                 installation = installation,
                                 inboxCoordinator = inboxCoordinator,
                                 conversationCoordinator = conversationCoordinator,
@@ -693,6 +701,20 @@ fun MultiInstallationShell(
                                 routedOpenTarget = routedOpenTarget,
                                 onConsumeRoutedOpenTarget = { routedOpenTarget = null },
                                 onImmersiveConversationChanged = { isImmersiveConversationOpen = it },
+                                // A box row that names another installation switches there first; the
+                                // routed open then lands on that installation's 需要你 with its card lit.
+                                onOpenNeedsYouEntry = { entry ->
+                                    if (entry.installationId != selectedProjection.installationId) {
+                                        store.selectActiveInstallation(entry.installationId)
+                                    }
+                                    routedOpenTarget = OpenDeepLinkTarget(
+                                        // Not a parsed link: the box row's own open, through the same routing.
+                                        rawUri = "",
+                                        installationId = entry.installationId,
+                                        inboxId = entry.item.id,
+                                        conversationId = entry.item.conversationId,
+                                    )
+                                },
                             )
                         }
                     }
@@ -922,6 +944,7 @@ fun InstallationPane(
     installationId: String,
     installationName: String,
     store: InstallationStore,
+    projections: List<NeedsYouProjection>,
     installation: InstallationContext,
     inboxCoordinator: NeedsYouInboxCoordinator,
     conversationCoordinator: ConversationAndBoardCoordinator,
@@ -931,6 +954,7 @@ fun InstallationPane(
     routedOpenTarget: OpenDeepLinkTarget?,
     onConsumeRoutedOpenTarget: () -> Unit,
     onImmersiveConversationChanged: (Boolean) -> Unit,
+    onOpenNeedsYouEntry: (NeedsYouEntry) -> Unit,
 ) {
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
@@ -953,6 +977,26 @@ fun InstallationPane(
     var syncError by remember(connectionId) { mutableStateOf<String?>(null) }
     // The live desktop watches over the conversations tab (INV-2760); closing returns to what was there.
     var desktopViewerOpen by remember(connectionId) { mutableStateOf(false) }
+    // Whether the conversations tab shows the directory (全部对话) instead of the roster.
+    var directoryRequested by remember(connectionId) { mutableStateOf(false) }
+
+    // The roster's inputs (INV-2760), all read from this phone first: the agents, the conversations,
+    // what waits, what is under way, and what the person has already seen.
+    var rosterAgents by remember(connectionId) {
+        mutableStateOf(lightManagementCoordinator.readCachedAgents())
+    }
+    var rosterConversations by remember(connectionId) {
+        mutableStateOf(conversationCoordinator.readCachedConversations())
+    }
+    var doingByAgent by remember(connectionId) { mutableStateOf<Map<String, Int>>(emptyMap()) }
+    var readMarkers by remember(connectionId) {
+        mutableStateOf(ConversationReadMarkers { store.openOfflineStore(connectionId) }.lastOpened())
+    }
+    // Bumped whenever the roster comes back into view, so it reads what changed while it was away.
+    var rosterRevision by remember(connectionId) { mutableIntStateOf(0) }
+    var rosterTeamFilter by rememberSaveable(connectionId) { mutableStateOf<String?>(null) }
+    // The agent a new-conversation flow was asked for from the roster; consumed by the directory's sheet.
+    var newConversationForAgentId by remember(connectionId) { mutableStateOf<String?>(null) }
 
     // How the open conversation came to be open (INV-2760). A value, not a holder of the open id —
     // the id stays its own saveable state — so the rules about what moves it are kept in one place.
@@ -962,9 +1006,6 @@ fun InstallationPane(
 
     val isOnline = installation.online
     val isPersonalMac = installation is InstallationContext.PersonalMac
-
-    // What the pane counts while nothing is added up over the installations yet: its own inbox.
-    val paneNeedsYouCount = inboxItems.size
 
     var confirmUnpair by remember(connectionId) { mutableStateOf(false) }
     if (confirmUnpair) {
@@ -997,12 +1038,28 @@ fun InstallationPane(
     fun openConversation(conversationIdToOpen: String, origin: ConversationSelection.Origin) {
         selectedConversationId = conversationIdToOpen
         desktopViewerOpen = false
+        directoryRequested = false
         val markers = ConversationReadMarkers { store.openOfflineStore(connectionId) }
         val updatedAt = conversationCoordinator.readCachedConversations()
             .firstOrNull { it.id == conversationIdToOpen }?.updatedAt
         runCatching {
             markers.opened(conversationIdToOpen, updatedAt)
             selection = ConversationSelectionRules.opened(conversationIdToOpen, null, origin)
+        }
+        readMarkers = ConversationReadMarkers { store.openOfflineStore(connectionId) }.lastOpened()
+    }
+
+    /**
+     * An agent is opened from the roster: its main conversation when it has one; none yet, and
+     * the existing new-conversation flow opens with the agent chosen (INV-2760).
+     */
+    fun openAgentFromRoster(row: RosterRow) {
+        ConversationSelectionRules.afterAgentTapped(row, selection)?.let { opened ->
+            selection = opened
+            openConversation(opened.conversationId, ConversationSelection.Origin.ROSTER)
+        } ?: run {
+            directoryRequested = true
+            newConversationForAgentId = row.agentId
         }
     }
 
@@ -1142,6 +1199,93 @@ fun InstallationPane(
         }
     }
 
+    // The roster is the conversations tab's first face: nothing open, no directory asked for.
+    val rosterVisible = activeDest == WorkspacePrimaryDestination.CONVERSATIONS &&
+        selectedConversationId == null && !directoryRequested && !desktopViewerOpen
+
+    // The roster reads what it keeps whenever it comes back into view, and refreshes online (INV-2760).
+    LaunchedEffect(rosterVisible) {
+        if (rosterVisible) rosterRevision += 1
+    }
+    LaunchedEffect(connectionId, isOnline, rosterRevision) {
+        if (!rosterVisible) return@LaunchedEffect
+        rosterConversations = conversationCoordinator.readCachedConversations()
+        rosterAgents = lightManagementCoordinator.readCachedAgents()
+        readMarkers = ConversationReadMarkers { store.openOfflineStore(connectionId) }.lastOpened()
+        if (!isOnline) return@LaunchedEffect
+        runCatching { rosterAgents = lightManagementCoordinator.refreshAgents() }
+        runCatching { rosterConversations = conversationCoordinator.refreshConversations(requireConnection = true) }
+        runCatching {
+            // One read for every agent; a read that fails leaves the counts unknown, and the rows
+            // say working without a number rather than a number they cannot stand behind.
+            doingByAgent = conversationCoordinator
+                .refreshWorkItems(stateFilter = "doing", agentId = null, waitsOnMe = null, limit = 50)
+                .filter { it.agentId != null }
+                .groupBy { it.agentId!! }
+                .mapValues { (_, items) -> items.size }
+        }
+    }
+
+    // The list of conversations changed: the open one stays open, unless it is gone from the list
+    // — then nothing is open, and the roster is the first screen again (INV-2760). After a process
+    // death the rules hold nothing, and what was restored is left as it was.
+    LaunchedEffect(rosterConversations) {
+        val current = selection ?: return@LaunchedEffect
+        selection = ConversationSelectionRules.afterConversationsChanged(
+            current,
+            rosterConversations.map { it.id }.toSet(),
+        )
+        if (selection == null) selectedConversationId = null
+    }
+
+    val rosterRows = remember(rosterAgents, rosterConversations, inboxItems, doingByAgent, readMarkers) {
+        Roster.rows(
+            RosterInput(
+                agents = rosterAgents,
+                conversations = rosterConversations,
+                inbox = inboxItems,
+                doing = doingByAgent,
+                lastOpened = readMarkers,
+            )
+        )
+    }
+    val rosterTeams = remember(rosterRows) { Roster.teams(rosterRows) }
+    val rosterFilteredRows = remember(rosterRows, rosterTeamFilter) {
+        if (rosterTeamFilter == null) rosterRows else rosterRows.filter { rosterTeamFilter in it.teams }
+    }
+    // For each waiting agent, what its tightest item waits for: which waiting word its row says.
+    val waitingLevelByAgent = remember(inboxItems) {
+        inboxItems
+            .mapNotNull { item -> item.agentId?.let { it to item } }
+            .groupBy({ (agentId, _) -> agentId }, { (_, item) -> item })
+            .mapValues { (_, items) -> NeedsYouOrdering.levelOf(NeedsYouOrdering.sorted(items).first()) }
+    }
+
+    /**
+     * What waits on the person over every installation (`INV-2760`): each installation's cache
+     * read in turn, reachable taken from its presence. Two discounts are known on purpose — an
+     * installation this phone cannot reach is not counted (the box names it instead), and work
+     * and automations are not added up — and one more in how it is read: an installation that is
+     * not this pane's own is read from its cache, which refreshes when the pane of it is open.
+     */
+    val needsYouTotals = remember(inboxItems, projections) {
+        NeedsYouTotals.of(
+            projections.map { projection ->
+                InstallationNeedsYou(
+                    installationId = projection.installationId,
+                    installationName = projection.displayName,
+                    reachable = projection.presence is InstallationPresence.OnlineDirect ||
+                        projection.presence is InstallationPresence.OnlineRelay,
+                    items = if (projection.installationId == connectionId) {
+                        inboxItems
+                    } else {
+                        NeedsYouInboxCoordinator.readCachedItemsOf(store, projection.installationId)
+                    },
+                )
+            }
+        )
+    }
+
     val inImmersiveChat = activeDest == WorkspacePrimaryDestination.CONVERSATIONS &&
         (selectedConversationId != null || desktopViewerOpen)
 
@@ -1270,75 +1414,103 @@ fun InstallationPane(
         ) {
             when (activeDest) {
                 WorkspacePrimaryDestination.CONVERSATIONS -> {
-                    if (desktopViewerOpen) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .verticalScroll(rememberScrollState())
-                                .padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
+                    when {
+                        desktopViewerOpen -> {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .verticalScroll(rememberScrollState())
+                                    .padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
-                                Text(
-                                    stringResource(R.string.shell_desktop_live_title),
-                                    style = MaterialTheme.typography.titleMedium,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                OutlinedButton(onClick = { desktopViewerOpen = false }) {
-                                    Text(stringResource(R.string.shell_close))
-                                }
-                            }
-                            ReadOnlyDesktopVncSection(
-                                connectionId = connectionId,
-                                isOnline = isOnline,
-                                coordinator = desktopCoordinator,
-                                onAccessRemoved = { accessRemoved() },
-                            )
-                        }
-                    } else {
-                        destinationStateHolder.SaveableStateProvider(
-                            conversationComposerSaveableStateKey(connectionId, selectedConversationId),
-                        ) {
-                            ConversationsSection(
-                                connectionId = connectionId,
-                                isOnline = isOnline,
-                                coordinator = conversationCoordinator,
-                                lightManagementCoordinator = lightManagementCoordinator,
-                                enableOrganisationStreamRecovery = !isPersonalMac,
-                                directoryRefreshRevision = if (installation is InstallationContext.PersonalMac) null else conversationDirectoryRevision,
-                                selectedConversationId = selectedConversationId,
-                                onSelectConversationId = { conversationIdToOpen ->
-                                    if (conversationIdToOpen == null) {
-                                        // Going back clears the selection: the roster is the first screen again (INV-2760).
-                                        selection = null
-                                        selectedConversationId = null
-                                    } else {
-                                        openConversation(conversationIdToOpen, ConversationSelection.Origin.LIST)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        stringResource(R.string.shell_desktop_live_title),
+                                        style = MaterialTheme.typography.titleMedium,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    OutlinedButton(onClick = { desktopViewerOpen = false }) {
+                                        Text(stringResource(R.string.shell_close))
                                     }
-                                },
-                                pendingQuestions = inboxItems.filterIsInstance<InboxDecisionItem.Question>(),
-                                // INV-2761: the whole inbox, so a conversation's dock can answer what waits in it.
-                                inboxItems = inboxItems,
-                                inboxCoordinator = inboxCoordinator,
-                                onInboxItemsChanged = { inboxItems = it },
-                                composerAttachmentDrafts = composerAttachmentDrafts,
-                                onOpenQuestionInbox = { itemId ->
-                                    highlightedInboxId = itemId
+                                }
+                                ReadOnlyDesktopVncSection(
+                                    connectionId = connectionId,
+                                    isOnline = isOnline,
+                                    coordinator = desktopCoordinator,
+                                    onAccessRemoved = { accessRemoved() },
+                                )
+                            }
+                        }
+
+                        // The conversation directory (全部对话), or an open conversation over it.
+                        selectedConversationId != null || directoryRequested -> {
+                            destinationStateHolder.SaveableStateProvider(
+                                conversationComposerSaveableStateKey(connectionId, selectedConversationId),
+                            ) {
+                                ConversationsSection(
+                                    connectionId = connectionId,
+                                    isOnline = isOnline,
+                                    coordinator = conversationCoordinator,
+                                    lightManagementCoordinator = lightManagementCoordinator,
+                                    enableOrganisationStreamRecovery = !isPersonalMac,
+                                    directoryRefreshRevision = if (installation is InstallationContext.PersonalMac) null else conversationDirectoryRevision,
+                                    selectedConversationId = selectedConversationId,
+                                    onSelectConversationId = { conversationIdToOpen ->
+                                        if (conversationIdToOpen == null) {
+                                            // Going back clears the selection: the roster is the first screen again (INV-2760).
+                                            selection = null
+                                            selectedConversationId = null
+                                        } else {
+                                            openConversation(conversationIdToOpen, ConversationSelection.Origin.LIST)
+                                        }
+                                    },
+                                    pendingQuestions = inboxItems.filterIsInstance<InboxDecisionItem.Question>(),
+                                    // INV-2761: the whole inbox, so a conversation's dock can answer what waits in it.
+                                    inboxItems = inboxItems,
+                                    inboxCoordinator = inboxCoordinator,
+                                    onInboxItemsChanged = { inboxItems = it },
+                                    composerAttachmentDrafts = composerAttachmentDrafts,
+                                    onOpenQuestionInbox = { itemId ->
+                                        highlightedInboxId = itemId
+                                        segment = MattersSegment.NEEDS_YOU
+                                        activeDest = WorkspacePrimaryDestination.MATTERS
+                                    },
+                                    onOpenDeliverableId = { delivId ->
+                                        selectedConversationId = null
+                                        requestedDeliverableId = delivId
+                                        segment = MattersSegment.BOARD_DELIVERABLES
+                                        activeDest = WorkspacePrimaryDestination.MATTERS
+                                    },
+                                    onAccessRemoved = onPaneAccessRemoved,
+                                    onReconnect = onPaneReconnect,
+                                    // INV-2760: the roster opens the same new-conversation flow, an agent chosen.
+                                    newConversationForAgentId = newConversationForAgentId,
+                                    onConsumeNewConversationRequest = { newConversationForAgentId = null },
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            }
+                        }
+
+                        else -> {
+                            RosterScreen(
+                                rows = rosterFilteredRows,
+                                teams = rosterTeams,
+                                waitingLevelByAgent = waitingLevelByAgent,
+                                totals = needsYouTotals,
+                                showInstallationNames = projections.size > 1,
+                                selectedTeam = rosterTeamFilter,
+                                onSelectTeam = { rosterTeamFilter = it },
+                                onOpenAgent = { row -> openAgentFromRoster(row) },
+                                onOpenNeedsYouEntry = onOpenNeedsYouEntry,
+                                onOpenAllNeedsYou = {
                                     segment = MattersSegment.NEEDS_YOU
                                     activeDest = WorkspacePrimaryDestination.MATTERS
                                 },
-                                onOpenDeliverableId = { delivId ->
-                                    selectedConversationId = null
-                                    requestedDeliverableId = delivId
-                                    segment = MattersSegment.BOARD_DELIVERABLES
-                                    activeDest = WorkspacePrimaryDestination.MATTERS
-                                },
-                                onAccessRemoved = onPaneAccessRemoved,
-                                onReconnect = onPaneReconnect,
+                                onWatchDesktop = { desktopViewerOpen = true },
                                 modifier = Modifier.fillMaxSize(),
                             )
                         }
@@ -1608,10 +1780,11 @@ fun InstallationPane(
         if (!inImmersiveChat) {
             WorkspaceBottomNavigationBar(
                 selectedDestination = activeDest,
-                needsYouCount = paneNeedsYouCount,
+                // The badge adds every reachable installation's share up (INV-2760); see needsYouTotals.
+                needsYouCount = needsYouTotals.count,
                 onSelectDestination = { dest ->
                     // The matters tab lands on 需要你 while something waits; otherwise on the segment last used (INV-2760).
-                    if (dest == WorkspacePrimaryDestination.MATTERS && paneNeedsYouCount > 0) {
+                    if (dest == WorkspacePrimaryDestination.MATTERS && needsYouTotals.count > 0) {
                         segment = MattersSegment.NEEDS_YOU
                     }
                     activeDest = dest

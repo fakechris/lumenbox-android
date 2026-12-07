@@ -1,0 +1,27 @@
+<resources>
+    <!-- 第一屏的智能体名册（INV-2760）。 -->
+    <string name="roster_team_all">全部团队</string>
+    <string name="roster_team_empty">这个团队里没有智能体</string>
+    <string name="roster_empty_installation">这个安装里还没有智能体。在 Mac 上建一个。</string>
+    <string name="roster_desktop_watchable">有可观看的桌面</string>
+    <plurals name="roster_status_doing">
+        <item quantity="other">正在做 %1$d 件事</item>
+    </plurals>
+    <string name="roster_status_working_unknown">在干活</string>
+    <string name="roster_status_news">有新动态</string>
+    <string name="roster_status_idle">空闲</string>
+    <!-- 等待中的那一行说什么，看它最紧的一件事在等什么；首屏方框的行也说这些词。 -->
+    <string name="roster_status_waiting_confirmation">等你确认</string>
+    <string name="roster_status_waiting_reply">等你回答</string>
+    <string name="roster_status_waiting_other">等你处理</string>
+
+    <!-- 第一屏的「需要你」方框，每个安装加在一起（INV-2760）。 -->
+    <string name="inbox_box_title">需要你 · %1$d</string>
+    <string name="inbox_box_none">没有事等你</string>
+    <plurals name="inbox_box_more">
+        <item quantity="other">还有 %1$d 条 ›</item>
+    </plurals>
+    <plurals name="inbox_box_unreachable">
+        <item quantity="other">还有 %1$d 个安装连不上，它的事没算进来</item>
+    </plurals>
+</resources>

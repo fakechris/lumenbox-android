@@ -4,6 +4,7 @@ import android.content.Context
 import android.text.format.DateUtils
 import android.text.format.Formatter
 import java.time.Instant
+import java.time.OffsetDateTime
 
 /**
  * A time and a size the way this phone writes them (`INV-2764`): in the app's language, by the system's
@@ -26,4 +27,21 @@ object LocalFormats {
      * the system counts, by thousands.
      */
     fun byteSize(context: Context, bytes: Long): String = Formatter.formatShortFileSize(context, bytes)
+
+    /**
+     * A moment relative to now — `3 minutes ago`, `3 分钟前` — as the system writes it, from the
+     * server's own timestamp of a conversation (`INV-2760`). A time that cannot be read is no
+     * time: nothing is said where one would stand.
+     */
+    fun relative(context: Context, at: String?): String? {
+        if (at.isNullOrBlank()) return null
+        val instant = runCatching { OffsetDateTime.parse(at).toInstant() }.getOrNull()
+            ?: runCatching { Instant.parse(at) }.getOrNull()
+            ?: return null
+        return DateUtils.getRelativeTimeSpanString(
+            instant.toEpochMilli(),
+            System.currentTimeMillis(),
+            DateUtils.MINUTE_IN_MILLIS,
+        ).toString()
+    }
 }

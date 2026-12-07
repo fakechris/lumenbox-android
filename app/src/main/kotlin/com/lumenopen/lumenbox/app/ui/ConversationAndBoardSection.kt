@@ -222,6 +222,9 @@ fun ConversationsSection(
     modifier: Modifier = Modifier,
     enableOrganisationStreamRecovery: Boolean = false,
     directoryRefreshRevision: Int? = null,
+    // INV-2760: the roster opens the same new-conversation flow with an agent already chosen.
+    newConversationForAgentId: String? = null,
+    onConsumeNewConversationRequest: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -384,6 +387,14 @@ fun ConversationsSection(
         }
     }
 
+    // INV-2760: asked for from the roster, the sheet opens with that agent chosen. The request is
+    // consumed when the sheet goes away, so the chosen agent is still known while it stands.
+    LaunchedEffect(newConversationForAgentId) {
+        if (newConversationForAgentId != null && lightManagementCoordinator != null && selectedConversationId == null) {
+            showNewConversationSheet = true
+        }
+    }
+
     if (selectedConversationId == null) {
         ConversationDirectoryScreen(
             conversations = conversations,
@@ -435,7 +446,11 @@ fun ConversationsSection(
                 isHostReachable = isOnline,
                 isSubmitting = creatingConversation,
                 errorMessage = createConversationError,
-                onDismiss = { showNewConversationSheet = false },
+                preselectedAgentId = newConversationForAgentId,
+                onDismiss = {
+                    showNewConversationSheet = false
+                    onConsumeNewConversationRequest()
+                },
                 onCreateRequested = { primaryId, primaryName, participantIds, title, templateId, initialText ->
                     creatingConversation = true
                     createConversationError = null
@@ -451,10 +466,12 @@ fun ConversationsSection(
                             )
                             conversations = coordinator.readCachedConversations()
                             showNewConversationSheet = false
+                            onConsumeNewConversationRequest()
                             onSelectConversationId(created.id)
                         } catch (err: ApiEnvelopeException) {
                             if (err.envelope.isAccessRemoved) {
                                 showNewConversationSheet = false
+                                onConsumeNewConversationRequest()
                                 onAccessRemoved?.invoke()
                             } else {
                                 showNewConversationSheet = false
@@ -463,6 +480,7 @@ fun ConversationsSection(
                         } catch (err: Exception) {
                             if (err is CancellationException) throw err
                             showNewConversationSheet = false
+                            onConsumeNewConversationRequest()
                             feedback = when (err) {
                                 is LightManagementException -> err.reason.text(context, err.argument)
                                 else -> err.message ?: createFailedMessage

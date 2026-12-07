@@ -136,12 +136,19 @@ class NeedsYouInboxCoordinator(
 
         /** Neutral English sent as a denial's `reason` when the caller gives none; the app may pass a localized one. */
         private const val DEFAULT_REJECTION_REASON = "Refused on the phone"
+
+        /**
+         * Another installation's cached inbox, read without building a coordinator of its own
+         * (`INV-2760`): the box over every installation reads each installation's cache in turn.
+         * An installation that has no cache on this phone has nothing cached: nothing.
+         */
+        fun readCachedItemsOf(store: InstallationStore, connectionId: String): List<InboxDecisionItem> {
+            val offline = runCatching { store.openOfflineStore(connectionId) }.getOrNull() ?: return emptyList()
+            return InboxCache.views(offline)
+        }
     }
 
-    fun readCachedItems(): List<InboxDecisionItem> {
-        val offline = runCatching { store.openOfflineStore(connectionId) }.getOrNull() ?: return emptyList()
-        return InboxCache.views(offline)
-    }
+    fun readCachedItems(): List<InboxDecisionItem> = readCachedItemsOf(store, connectionId)
 
     /**
      * Reads `GET /api/v1/inbox`, every page up to [MAX_INBOX_PAGES], sending `If-None-Match` when an
