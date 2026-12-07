@@ -40,6 +40,8 @@ data class AgentDesktopSummary(
     val title: String? = null,
     val status: String? = null,
     val hasDesktop: Boolean = true,
+    /** The teams it is in (`Agent.teams`): what the roster's filter offers (INV-2760). */
+    val teams: List<String> = emptyList(),
 )
 
 data class IssuedReadOnlyDesktopTicket(

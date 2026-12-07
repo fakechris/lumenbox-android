@@ -67,8 +67,15 @@ object NeedsYouOrdering {
      * The items in order. The sort is stable: items of the same rank keep the order they came
      * in, so the server's own order still decides between two equal ones.
      */
-    fun sorted(items: List<InboxDecisionItem>): List<InboxDecisionItem> =
-        items.map { it to rankOf(it) }.sortedBy { it.second }.map { it.first }
+    fun sorted(items: List<InboxDecisionItem>): List<InboxDecisionItem> = sortedBy(items) { it }
+
+    /**
+     * Other things that hold an item — an item with the installation it came from (INV-2760) —
+     * in the same order, by the same ranks: the box over every installation and the list of one
+     * installation do not differ in what comes first.
+     */
+    fun <T> sortedBy(values: List<T>, itemOf: (T) -> InboxDecisionItem): List<T> =
+        values.map { it to rankOf(itemOf(it)) }.sortedBy { it.second }.map { it.first }
 
     /** The item that waits tightest, or nothing when nothing waits. */
     fun tightest(items: List<InboxDecisionItem>): InboxDecisionItem? = sorted(items).firstOrNull()

@@ -393,6 +393,7 @@ class LightManagementCoordinator(
                 title = it.title,
                 status = it.status,
                 hasDesktop = it.hasDesktop ?: false,
+                teams = it.teams,
             )
         }
         store.openOfflineStore(connectionId).putJson(
