@@ -25,7 +25,10 @@
     <!-- @-mention and /-skill suggestions above the composer. -->
     <string name="management_mention_label">Mention an agent (@%1$s)</string>
     <string name="management_no_skill_match">No skill matches /%1$s (you can still send the slash command)</string>
-    <string name="management_skills_available">Available slash skills (%1$d)</string>
+    <plurals name="management_skills_available">
+        <item quantity="one">%1$d slash skill available</item>
+        <item quantity="other">%1$d slash skills available</item>
+    </plurals>
     <string name="management_fill_in">Insert</string>
 
     <!-- Automations: scheduled routines and their switches. -->
