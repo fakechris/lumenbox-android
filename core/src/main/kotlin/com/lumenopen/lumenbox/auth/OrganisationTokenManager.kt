@@ -146,7 +146,7 @@ class OrganisationTokenManager(
         roundTrip: suspend (baseOrigin: String, request: TransportRequest, headers: Map<String, String>) -> TransportResponse,
     ): ApiTransport = ApiTransport { request ->
         val conn = store.findById(connectionId)
-            ?: throw OrganisationAuthException("connection_missing", "组织连接不存在或已被远程擦除")
+            ?: throw OrganisationAuthException(AuthProblem.CONNECTION_MISSING)
         val token = validAccessToken(connectionId, forceRefresh = false)
         val firstResponse = executeOnce(conn.serverOriginOrRelayUrl, connectionId, request, token, roundTrip)
         if (firstResponse.statusCode != 401) {
@@ -163,9 +163,9 @@ class OrganisationTokenManager(
         forceRefresh: Boolean,
     ): String {
         val connection = store.findById(connectionId)
-            ?: throw OrganisationAuthException("connection_missing", "组织连接不存在或已被远程擦除")
+            ?: throw OrganisationAuthException(AuthProblem.CONNECTION_MISSING)
         val storedRefreshToken = store.readRefreshToken(connectionId)
-            ?: throw OrganisationAuthException("missing_refresh_token", "缺少设备刷新凭据，请重新登录")
+            ?: throw OrganisationAuthException(AuthProblem.MISSING_REFRESH_TOKEN)
         val storedRtHash = sha256Hex(storedRefreshToken)
         // Below this point `presentedToken` is the token the request carries, which a `409` may change.
 
@@ -248,19 +248,19 @@ class OrganisationTokenManager(
                 if (env != null) {
                     throw ApiEnvelopeException(401, env)
                 }
-                throw OrganisationAuthException("refresh_unauthorized", "刷新设备令牌被拒绝（HTTP 401）")
+                throw OrganisationAuthException(AuthProblem.REFRESH_DENIED_HTTP, httpStatus = 401)
             }
             if (response.statusCode !in 200..299) {
                 val env = decodeErrorEnvelopeOrNull(response.body)
                 if (env != null) throw ApiEnvelopeException(response.statusCode, env)
-                throw OrganisationAuthException("refresh_failed", "刷新设备令牌失败（HTTP ${response.statusCode}）")
+                throw OrganisationAuthException(AuthProblem.REFRESH_FAILED_HTTP, httpStatus = response.statusCode)
             }
 
             val obj = LumenBoxJson.default.parseToJsonElement(String(response.body, StandardCharsets.UTF_8)).jsonObject
             val nextAccessToken = obj["accessToken"]?.jsonPrimitive?.contentOrNull
-                ?: throw OrganisationAuthException("invalid_refresh_response", "刷新响应缺少 accessToken")
+                ?: throw OrganisationAuthException(AuthProblem.REFRESH_RESPONSE_MISSING_ACCESS_TOKEN)
             val nextRefreshToken = obj["refreshToken"]?.jsonPrimitive?.contentOrNull
-                ?: throw OrganisationAuthException("invalid_refresh_response", "刷新响应缺少 refreshToken")
+                ?: throw OrganisationAuthException(AuthProblem.REFRESH_RESPONSE_MISSING_REFRESH_TOKEN)
             val expiresIn = obj["expiresInSeconds"]?.jsonPrimitive?.longOrNull
                 ?: obj["expiresIn"]?.jsonPrimitive?.longOrNull
                 ?: DEFAULT_ACCESS_TOKEN_TTL_SECONDS

@@ -4,34 +4,3 @@
 # HardcodedStringTest fails on a sentence not listed here, and on a line nothing in the code
 # says any more — cut it down as sentences go into res/values and values-zh (README, Strings
 # and languages).
-core/src/main/kotlin/com/lumenopen/lumenbox/auth/OrganisationTokenManager.kt	刷新响应缺少 accessToken
-core/src/main/kotlin/com/lumenopen/lumenbox/auth/OrganisationTokenManager.kt	刷新响应缺少 refreshToken
-core/src/main/kotlin/com/lumenopen/lumenbox/auth/OrganisationTokenManager.kt	刷新设备令牌失败（HTTP ${response.statusCode}）
-core/src/main/kotlin/com/lumenopen/lumenbox/auth/OrganisationTokenManager.kt	刷新设备令牌被拒绝（HTTP 401）
-core/src/main/kotlin/com/lumenopen/lumenbox/auth/OrganisationTokenManager.kt	组织连接不存在或已被远程擦除
-core/src/main/kotlin/com/lumenopen/lumenbox/auth/OrganisationTokenManager.kt	缺少设备刷新凭据，请重新登录
-core/src/main/kotlin/com/lumenopen/lumenbox/auth/PkceOAuthClient.kt	OAuth 回调缺少授权码 code
-core/src/main/kotlin/com/lumenopen/lumenbox/auth/PkceOAuthClient.kt	OAuth 授权地址必须使用 HTTPS
-core/src/main/kotlin/com/lumenopen/lumenbox/auth/PkceOAuthClient.kt	企业授权未完成：$detail
-core/src/main/kotlin/com/lumenopen/lumenbox/auth/PkceOAuthClient.kt	企业组织服务器必须使用 HTTPS（docs/106 §5 R1）
-core/src/main/kotlin/com/lumenopen/lumenbox/auth/PkceOAuthClient.kt	安全校验失败：OAuth state 不匹配，已拒绝登录。
-core/src/main/kotlin/com/lumenopen/lumenbox/auth/PkceOAuthClient.kt	已向组织管理员提交激活申请，审批通过后即可使用。
-core/src/main/kotlin/com/lumenopen/lumenbox/auth/PkceOAuthClient.kt	无效的 OAuth 回调地址
-core/src/main/kotlin/com/lumenopen/lumenbox/auth/PkceOAuthClient.kt	服务器地址格式无效：$trimmed
-core/src/main/kotlin/com/lumenopen/lumenbox/auth/PkceOAuthClient.kt	服务端返回了本客户端不认识的登录状态（${signIn.status}），请更新 App。
-core/src/main/kotlin/com/lumenopen/lumenbox/auth/PkceOAuthClient.kt	服务端返回的授权地址无效
-core/src/main/kotlin/com/lumenopen/lumenbox/auth/PkceOAuthClient.kt	登录会话已超时，请重新发起企业登录。
-core/src/main/kotlin/com/lumenopen/lumenbox/auth/PkceOAuthClient.kt	登录应答缺少 tokens
-core/src/main/kotlin/com/lumenopen/lumenbox/auth/PkceOAuthClient.kt	组织服务器地址不得携带凭据、查询参数或 #fragment
-core/src/main/kotlin/com/lumenopen/lumenbox/auth/PkceOAuthClient.kt	缺少协议头 https://
-core/src/main/kotlin/com/lumenopen/lumenbox/auth/PkceOAuthClient.kt	缺少有效域名或主机名
-core/src/main/kotlin/com/lumenopen/lumenbox/auth/PkceOAuthClient.kt	该地址不是企业组织服务器（当前模式：${mode.rawValue}），个人 Mac 请使用扫码配对。
-core/src/main/kotlin/com/lumenopen/lumenbox/auth/PkceOAuthClient.kt	该组织服务器尚未启用钉钉或飞书登录渠道。
-core/src/main/kotlin/com/lumenopen/lumenbox/auth/PkceOAuthClient.kt	请求失败（HTTP ${res.statusCode}）
-core/src/main/kotlin/com/lumenopen/lumenbox/auth/PkceOAuthClient.kt	请输入组织服务器地址（https://...）
-core/src/main/kotlin/com/lumenopen/lumenbox/auth/PkceOAuthClient.kt	钉钉
-core/src/main/kotlin/com/lumenopen/lumenbox/auth/PkceOAuthClient.kt	非预期的 OAuth 回调路径：$callbackUriString
-core/src/main/kotlin/com/lumenopen/lumenbox/auth/PkceOAuthClient.kt	飞书
-core/src/main/kotlin/com/lumenopen/lumenbox/session/OrganisationSessionCoordinator.kt	企业登录授权码兑换失败
-core/src/main/kotlin/com/lumenopen/lumenbox/session/OrganisationSessionCoordinator.kt	无法发起企业单点登录
-core/src/main/kotlin/com/lumenopen/lumenbox/session/OrganisationSessionCoordinator.kt	登录请求已失效，请重新开始。
