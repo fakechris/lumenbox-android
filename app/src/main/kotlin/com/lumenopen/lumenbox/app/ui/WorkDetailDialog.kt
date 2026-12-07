@@ -41,6 +41,7 @@ import android.net.Uri
 import android.util.Log
 import com.lumenopen.lumenbox.app.R
 import com.lumenopen.lumenbox.app.words.decideText
+import com.lumenopen.lumenbox.app.words.failureText
 import com.lumenopen.lumenbox.app.words.text
 import com.lumenopen.lumenbox.contract.InboxDecisionItem
 import com.lumenopen.lumenbox.conversation.ConversationAndBoardCoordinator
@@ -129,7 +130,8 @@ internal fun WorkDetailDialog(
         } catch (err: ConversationBoardException) {
             errorMessage = err.reason.text(context)
         } catch (err: Throwable) {
-            errorMessage = err.message
+            // A sign-in that ran out says so in words, not as `auth: …` (INV-2764); the rest as before.
+            errorMessage = err.failureText(context)
         } finally {
             if (request == currentRequest) loading = false
         }
@@ -145,8 +147,8 @@ internal fun WorkDetailDialog(
         decisionError = null
         scope.launch {
             val result = runWorkDecision { inbox.decideWork(workId, kind, note = null, until = until) }
-            // Only the failure's kind: an exception's message may carry more than a log should hold.
-            if (result is DecisionResult.Failed) Log.w(TAG_WORK_DETAIL, "work decision failed: " + result.cause::class.java.simpleName)
+            // The failure's kind and code only: an exception's message may carry more than a log should hold.
+            if (result is DecisionResult.Failed) Log.w(TAG_WORK_DETAIL, "work decision failed: " + failureName(result.cause))
             refusedReason = (result as? DecisionResult.Refused)?.reason
             queuedOffline = result is DecisionResult.Queued
             decisionError = if (result is DecisionResult.Failed) decisionFailedFeedback else null
