@@ -1,0 +1,149 @@
+package com.lumenopen.lumenbox.conversation
+
+import com.lumenopen.lumenbox.contract.LumenBoxJson
+import com.lumenopen.lumenbox.generated.models.Message
+import com.lumenopen.lumenbox.generated.models.MessagePage
+import com.lumenopen.lumenbox.storage.InMemoryKeyStoreVault
+import com.lumenopen.lumenbox.storage.InstallationConnection
+import com.lumenopen.lumenbox.storage.InstallationStore
+import com.lumenopen.lumenbox.transport.ApiTransport
+import com.lumenopen.lumenbox.transport.TransportResponse
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.KSerializer
+import kotlinx.serialization.builtins.serializer
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Test
+import java.io.File
+import java.nio.charset.StandardCharsets
+import java.nio.file.Files
+import java.time.Instant
+import java.time.OffsetDateTime
+import java.time.ZoneOffset
+
+/**
+ * What the live bubble shows beside the record while a turn runs (`INV-2660`, `INV-2766`): the
+ * words the server has not saved yet. The record is a checkpoint only when it is of this turn,
+ * and a record this phone never saw the words of still counts — the stream replays nothing, so
+ * what was missed while away is known only from what was saved.
+ */
+class LiveTurnTextReconciliationTest {
+    private val json = LumenBoxJson.default
+
+    private fun textFrame(delta: String): SseFrame =
+        SseFrame(event = "text", data = """{"kind":"text","text":{"delta":${json.encodeToString(String.serializer(), delta)}}}""")
+
+    private fun <T> ok(serializer: KSerializer<T>, value: T): TransportResponse =
+        TransportResponse(200, mapOf("content-type" to "application/json"), json.encodeToString(serializer, value).toByteArray(StandardCharsets.UTF_8))
+
+    /** A host whose saved messages are whatever the test says they are. */
+    private class Host {
+        private val json = LumenBoxJson.default
+        val saved = mutableListOf<Message>()
+        val store = InstallationStore(InMemoryKeyStoreVault(), File(Files.createTempDirectory("lumenbox-live-turn").toFile(), "store"))
+        val transport = ApiTransport { req ->
+            check(req.path.startsWith("/api/v1/conversations/c1/messages")) { "unexpected ${req.path}" }
+            val body = json.encodeToString(MessagePage.serializer(), MessagePage(items = saved.toList()))
+            TransportResponse(200, mapOf("content-type" to "application/json"), body.toByteArray(StandardCharsets.UTF_8))
+        }
+
+        /** Saves a record on the server at a moment of the server's clock: records are placed by these, as the cache sorts them. */
+        fun save(id: String, seconds: Long, text: String): Message {
+            val message = Message(
+                id = id,
+                conversationId = "c1",
+                kind = "agent",
+                at = OffsetDateTime.ofInstant(Instant.ofEpochSecond(1_764_279_000L + seconds), ZoneOffset.UTC),
+                text = text,
+            )
+            saved += message
+            return message
+        }
+    }
+
+    private fun coordinator(host: Host): ConversationAndBoardCoordinator {
+        host.store.addConnection(
+            InstallationConnection(
+                id = "live-turn",
+                connId = "c_live",
+                kind = InstallationConnection.Kind.ORGANISATION,
+                displayName = "live-turn",
+                serverOriginOrRelayUrl = "https://live.lumenbox.example",
+            ),
+        )
+        return ConversationAndBoardCoordinator(
+            connectionId = "live-turn",
+            store = host.store,
+            transportProvider = { host.transport },
+        )
+    }
+
+    private fun liveText(coordinator: ConversationAndBoardCoordinator): String? =
+        coordinator.liveTurns.value["c1"]?.responseText
+
+    @Test
+    fun `words missed while away are not shown twice once the catch-up saves them`() = runTest {
+        val host = Host()
+        val coordinator = coordinator(host)
+        coordinator.applyConversationStreamFrame("c1", textFrame("A"))
+        assertEquals("A", liveText(coordinator))
+
+        // Away while "B" is spoken: the catch-up finds "AB" saved. The stream replays nothing, so
+        // "B" is known only from what was saved — and it is saved, so nothing of it is unsaved.
+        val checkpoint = host.save("m1", 5, "AB")
+        coordinator.refreshConversationMessages("c1", requireConnection = true)
+        assertEquals("", liveText(coordinator), "AB is saved under m1; nothing of it is unsaved")
+
+        // "C" arrives live and is saved under the same message: only what is not saved is shown,
+        // and then nothing once the record has it — the bubble never shows saved words again.
+        coordinator.applyConversationStreamFrame("c1", textFrame("C"))
+        assertEquals("C", liveText(coordinator), "only the word not yet saved")
+        host.saved[host.saved.indexOf(checkpoint)] = checkpoint.copy(text = "ABC")
+        coordinator.refreshConversationMessages("c1", requireConnection = true)
+        assertEquals("", liveText(coordinator), "ABC is saved; the record and the bubble do not both show C")
+    }
+
+    @Test
+    fun `an earlier turn's record landing late does not cut this turn's words`() = runTest {
+        val host = Host()
+        val coordinator = coordinator(host)
+        // The draft begins on a record that stands before everything saved of this turn.
+        host.save("m_base", 10, "earlier")
+        coordinator.refreshConversationMessages("c1", requireConnection = true)
+
+        coordinator.applyConversationStreamFrame("c1", textFrame("A"))
+        assertEquals("A", liveText(coordinator))
+
+        // The last turn's "A" was saved before the baseline record and reaches this phone only
+        // now: not in the baseline, and its words match this turn's — but it is an earlier turn's.
+        host.save("m0", 5, "A")
+        coordinator.refreshConversationMessages("c1", requireConnection = true)
+        assertEquals(listOf("m0", "m_base"), coordinator.readCachedMessages("c1").map { it.id }, "the refresh brought it in, before the baseline")
+        assertEquals("A", liveText(coordinator), "an earlier turn's words are not this turn's checkpoint")
+
+        // This turn's own record stands after the baseline, and cuts as it should.
+        host.save("m1", 20, "AB")
+        coordinator.applyConversationStreamFrame("c1", textFrame("B"))
+        coordinator.refreshConversationMessages("c1", requireConnection = true)
+        assertEquals("", liveText(coordinator), "this turn's own record is its checkpoint")
+    }
+
+    @Test
+    fun `a record that cannot be placed stops nothing`() = runTest {
+        val host = Host()
+        val coordinator = coordinator(host)
+        coordinator.applyConversationStreamFrame("c1", textFrame("A"))
+        assertEquals("A", liveText(coordinator))
+
+        // One record whose words match nothing this turn said — of this turn by its place, and
+        // not placeable all the same — stands before this turn's real checkpoint.
+        host.save("m_odd", 10, "unrelated")
+        host.save("m1", 20, "AB")
+        coordinator.applyConversationStreamFrame("c1", textFrame("B"))
+        coordinator.refreshConversationMessages("c1", requireConnection = true)
+        assertEquals("", liveText(coordinator), "the record after the unplaceable one is still this turn's checkpoint")
+
+        // And once the odd one is passed, what is saved after it is trimmed too.
+        coordinator.applyConversationStreamFrame("c1", textFrame("C"))
+        assertEquals("C", liveText(coordinator))
+    }
+}

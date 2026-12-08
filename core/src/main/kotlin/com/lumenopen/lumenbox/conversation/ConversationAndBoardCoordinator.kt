@@ -271,7 +271,19 @@ class ConversationAndBoardCoordinator(
         var persistedResponseText: String = "",
         /** Counted once per text delta from the stream: what reconciliation trims is not stream progress. */
         var streamRevision: Long = 0,
+        /**
+         * Where the newest record stood when the draft began, in the server's own order
+         * (`INV-2766`). The stream carries no time, and the phone's clock is not the server's:
+         * order is what tells this turn's records from an earlier turn's late one.
+         */
+        val baselineEdge: MessageOrder?,
     )
+
+    /** A record's place in the server's order, as the cache sorts them: by time, then by id. */
+    private data class MessageOrder(val createdAt: String, val id: String) : Comparable<MessageOrder> {
+        override fun compareTo(other: MessageOrder): Int =
+            compareBy<MessageOrder>({ it.createdAt }, { it.id }).compare(this, other)
+    }
     private val liveTurnTextReconciliations = mutableMapOf<String, LiveTurnTextReconciliation>()
     private sealed interface TurnEventState {
         object Idle : TurnEventState
@@ -1529,14 +1541,11 @@ class ConversationAndBoardCoordinator(
             clearLiveTurn(conversationId)
         }
         val prev = _liveTurns.value[conversationId] ?: run {
-            val baselineAgentMessageIds = readCachedMessages(conversationId)
-                .asSequence()
-                .filter { it.kind == "agent" }
-                .map { it.id }
-                .toSet()
+            val baseline = readCachedMessages(conversationId)
             liveTurnTextReconciliations[conversationId] = LiveTurnTextReconciliation(
                 turnId = turnId ?: "turn_live",
-                baselineAgentMessageIds = baselineAgentMessageIds,
+                baselineAgentMessageIds = baseline.asSequence().filter { it.kind == "agent" }.map { it.id }.toSet(),
+                baselineEdge = baseline.maxOfOrNull { MessageOrder(it.createdAt, it.id) },
             )
             LiveTurnDraft(conversationId = conversationId, turnId = turnId ?: "turn_live")
         }
@@ -1556,6 +1565,33 @@ class ConversationAndBoardCoordinator(
         reconcileLiveTurnText(conversationId, readCachedMessages(conversationId))
     }
 
+    /**
+     * Trims what the server has saved of this turn from the words shown live (`INV-2660`),
+     * so the bubble shows only what is not saved yet.
+     *
+     * A record cuts nothing unless it is of this turn (`INV-2766`): it stands after the newest
+     * record the draft began on, in the server's own order. An earlier turn's record that lands
+     * after the draft began has the same words as this turn's beginning, and would cut words
+     * nothing was saved for. Order is compared, not time against the phone's clock: the stream
+     * carries no time, and the two clocks need not agree. A record without a time of its own
+     * sorts before everything, so it cannot be placed this way, and goes by its words alone.
+     *
+     * How a record's words stand to what was saved before it is one of three, and the stream
+     * replays nothing, so words that arrived while this phone was away are known only from the
+     * record (`INV-2766`):
+     * - **The same message, grown** — its words start with what was saved, and this phone has
+     *   all of them: the record is the whole of it so far.
+     * - **A new piece after it** — what was saved followed by its words is what this phone
+     *   received, or the start of it: each record holds its own piece, and the pieces add up.
+     * - **More than this phone heard** — its words start with everything this phone received:
+     *   the rest arrived while away. The record is what was said, so it is all saved — and the
+     *   words this phone holds are made whole from it, or the next word received could never
+     *   line up with the record again.
+     *
+     * A record that is none of these stops nothing: the records after it are still looked at,
+     * since a record not yet placeable can sit among them. Nothing is guessed — the live words
+     * stay as they are. Shown twice for a moment is better than cut before its time.
+     */
     private fun reconcileLiveTurnText(conversationId: String, messages: List<CommittedMessage>) {
         val draft = _liveTurns.value[conversationId] ?: return
         if (!draft.isRunning) return
@@ -1571,17 +1607,33 @@ class ConversationAndBoardCoordinator(
                 reconciliation.reconciledAgentMessageIds.add(message.id)
                 continue
             }
+            if (savedBeforeDraft(message, reconciliation.baselineEdge)) {
+                // An earlier turn's, landed late: not this turn's checkpoint, and not looked at again.
+                reconciliation.reconciledAgentMessageIds.add(message.id)
+                continue
+            }
+            val received = reconciliation.streamedResponseText
             val persisted = reconciliation.persistedResponseText
             val appended = persisted + message.text
             val nextPersisted = when {
-                appended.length > persisted.length && reconciliation.streamedResponseText.startsWith(appended) -> appended
-                message.text.length > persisted.length &&
-                    message.text.startsWith(persisted) &&
-                    reconciliation.streamedResponseText.startsWith(message.text) -> message.text
-                else -> break
+                // The same message, grown: the record is the whole of what was said so far.
+                message.text.startsWith(persisted) && received.startsWith(message.text) -> message.text
+                // A new piece after what was saved, of which this phone has the start.
+                appended.length > persisted.length && received.startsWith(appended) -> appended
+                // More than this phone heard: the record is what was said, missed words included.
+                message.text.length > received.length && message.text.startsWith(received) -> {
+                    reconciliation.streamedResponseText = message.text
+                    message.text
+                }
+                // Not placeable yet: looked past, not stopped at.
+                else -> continue
             }
             reconciliation.persistedResponseText = nextPersisted
-            reconciliation.reconciledAgentMessageIds.add(message.id)
+            // A record is done with only once it can take nothing more: one that has just grown
+            // may grow again, and what it then holds is still this turn's, still to be trimmed.
+            if (nextPersisted == received) {
+                reconciliation.reconciledAgentMessageIds.add(message.id)
+            }
         }
 
         val current = _liveTurns.value[conversationId] ?: return
@@ -1589,6 +1641,17 @@ class ConversationAndBoardCoordinator(
         if (current.responseText != unsavedSuffix) {
             _liveTurns.value = _liveTurns.value + (conversationId to current.copy(responseText = unsavedSuffix))
         }
+    }
+
+    /**
+     * Whether a record stood before a draft began: an earlier turn's, by the server's own order.
+     * A record without a time sorts before everything, so it cannot be placed this way, and is
+     * not said to be either's.
+     */
+    private fun savedBeforeDraft(message: CommittedMessage, baselineEdge: MessageOrder?): Boolean {
+        if (message.createdAt == EARLIEST_INSTANT) return false
+        val edge = baselineEdge ?: return false
+        return MessageOrder(message.createdAt, message.id) <= edge
     }
 
     private fun isCurrentTurnEvent(conversationId: String, turnId: String?): Boolean {
