@@ -1726,6 +1726,9 @@ internal fun ImmersiveStreamingConversationScreen(
                 inboxCoordinator = inboxCoordinator,
                 isOnline = isHostReachable,
                 resolveDeliverablePreview = resolveDeliverablePreview,
+                // What the bar already holds of this task stands first; the read replaces it, and
+                // when the read fails it is still there to be read.
+                initialWork = agentWork.firstOrNull { it.id == openDetailWorkId },
                 onOpenConversation = { convId ->
                     closeWorkDetail()
                     onSelectConversation(convId)
@@ -2711,9 +2714,10 @@ fun WorkBoardAndDeliverablesSection(
                                         runCatching {
                                             coordinator.syncDurableChanges()
                                             board = coordinator.refreshBoard()
-                                            workItems = coordinator.refreshWorkItems(
-                                                waitsOnMe = if (waitsOnMeOnly) true else null
-                                            )
+                                            // The whole list, always: the board's filter is applied
+                                            // where the board is drawn, and the task list above it
+                                            // reads this same list under a filter of its own.
+                                            workItems = coordinator.refreshWorkItems()
                                             deliverables = coordinator.readCachedDeliverables()
                                         }.onFailure { err ->
                                             if (err is ApiEnvelopeException && err.envelope.isAccessRemoved) {

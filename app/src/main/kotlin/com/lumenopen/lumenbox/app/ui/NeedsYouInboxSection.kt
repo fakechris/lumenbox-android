@@ -70,6 +70,7 @@ import com.lumenopen.lumenbox.inbox.InboxLanding
 import com.lumenopen.lumenbox.inbox.InboxRefusedException
 import com.lumenopen.lumenbox.inbox.NeedsYouInboxCoordinator
 import com.lumenopen.lumenbox.inbox.ToolApprovalDecision
+import com.lumenopen.lumenbox.inbox.WorkDecisionRefusedException
 import com.lumenopen.lumenbox.inbox.WorkResolutionKind
 import com.lumenopen.lumenbox.security.StepUpAuthenticationException
 import com.lumenopen.lumenbox.security.StepUpCancelledException
@@ -137,6 +138,9 @@ fun NeedsYouInboxSection(
                 showEnrollScreenLockCta = true
             } catch (err: InboxRefusedException) {
                 actionFeedback = err.reason.text(context)
+            } catch (err: WorkDecisionRefusedException) {
+                // A decision about work the server refused (INV-2762): its own sentence, as it came.
+                actionFeedback = err.reason
             } catch (err: StepUpAuthenticationException) {
                 actionFeedback = err.problem.text(context)
             } catch (err: ApiEnvelopeException) {
@@ -434,13 +438,41 @@ private fun InboxGroupRow(
                 )
             }
         }
-        if (item.detail.isNotBlank()) {
+        // What the row says under the title. For an approval that is the action exactly as it will
+        // run, which is not its `detail`: so it is the text itself that is looked at before the
+        // line is drawn, not the field it may or may not come from.
+        val detail = rowDetail(item)
+        if (detail.isNotBlank()) {
             Text(
-                text = rowDetail(item),
+                text = detail,
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.testTag("inbox-row-detail-${item.id}"),
             )
+        }
+        if (item is InboxDecisionItem.OutboxDraft) {
+            // What is to be sent, before it is confirmed (INV-2762): where, to whom and what. The
+            // title and the detail need not carry any of it, and consent is asked for all three.
+            Text(
+                stringResource(R.string.inbox_outbox_title, item.channel),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag("inbox-row-outbox-channel-${item.id}"),
+            )
+            item.recipient?.takeIf { it.isNotBlank() }?.let { recipient ->
+                Text(
+                    stringResource(R.string.inbox_recipient, recipient),
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.testTag("inbox-row-outbox-recipient-${item.id}"),
+                )
+            }
+            item.draftBody?.takeIf { it.isNotBlank() }?.let { body ->
+                Text(
+                    body,
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.testTag("inbox-row-outbox-body-${item.id}"),
+                )
+            }
         }
         Row(
             horizontalArrangement = Arrangement.spacedBy(6.dp),

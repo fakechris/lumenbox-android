@@ -65,6 +65,7 @@ import com.lumenopen.lumenbox.inbox.InboxRefusedException
 import com.lumenopen.lumenbox.inbox.NeedDockLayout
 import com.lumenopen.lumenbox.inbox.NeedsYouInboxCoordinator
 import com.lumenopen.lumenbox.inbox.ToolApprovalDecision
+import com.lumenopen.lumenbox.inbox.WorkDecisionRefusedException
 import com.lumenopen.lumenbox.inbox.WorkResolutionKind
 import com.lumenopen.lumenbox.app.words.text
 import com.lumenopen.lumenbox.security.StepUpAuthenticationException
@@ -176,6 +177,9 @@ internal fun ConversationNeedDock(
                 showEnrollScreenLockCta = true
             } catch (err: InboxRefusedException) {
                 feedback = err.reason.text(context)
+            } catch (err: WorkDecisionRefusedException) {
+                // A decision about work the server refused (INV-2762): its own sentence, as it came.
+                feedback = err.reason
             } catch (err: StepUpAuthenticationException) {
                 feedback = err.problem.text(context)
             } catch (err: ApiEnvelopeException) {
