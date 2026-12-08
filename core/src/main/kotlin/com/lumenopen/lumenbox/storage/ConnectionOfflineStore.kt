@@ -77,7 +77,7 @@ class ConnectionOfflineStore private constructor(
 ) {
     internal val conversationOutboxMutex = Mutex()
     private val lock = Any()
-    private var activeSubmission: Pair<String, CompletableDeferred<Unit>>? = null
+    private var activeSubmission: ConversationSubmission? = null
     private val random = SecureRandom()
     private val keySpec = SecretKeySpec(dbKey.copyOf(), ChaCha20Poly1305.KEY_ALGORITHM)
     // Unknown keys are ignored so a row written by another version still reads; the adapters are the
@@ -90,6 +90,14 @@ class ConnectionOfflineStore private constructor(
     private val tables = HashMap<String, HashMap<String, ByteArray>>()
     private val loadedTables = HashSet<String>()
     private var closed = false
+
+    private class ConversationSubmission(val clientMessageId: String) {
+        val discards = mutableListOf<DeferredDiscard>()
+    }
+
+    private class DeferredDiscard(val action: () -> Unit) {
+        val completion = CompletableDeferred<Result<Unit>>()
+    }
 
     companion object {
         private val MAGIC: ByteArray = "LBX1".toByteArray(StandardCharsets.US_ASCII)
@@ -112,24 +120,26 @@ class ConnectionOfflineStore private constructor(
 
     internal fun beginConversationSubmission(clientMessageId: String) = synchronized(lock) {
         check(activeSubmission == null)
-        activeSubmission = clientMessageId to CompletableDeferred()
+        activeSubmission = ConversationSubmission(clientMessageId)
     }
 
     internal fun endConversationSubmission() {
-        val settled = synchronized(lock) {
-            checkNotNull(activeSubmission).second.also { activeSubmission = null }
+        val discards = synchronized(lock) {
+            val submission = checkNotNull(activeSubmission)
+            activeSubmission = null
+            // Apply Delete before the queue can retry a refused POST, even if the screen has closed.
+            submission.discards.map { it.completion to runCatching(it.action) }
         }
-        settled.complete(Unit)
+        discards.forEach { (completion, result) -> completion.complete(result) }
     }
 
     internal suspend fun discardWhenNotSubmitting(clientMessageId: String, discard: () -> Unit) {
-        while (true) {
-            val settled = synchronized(lock) {
-                activeSubmission?.takeIf { it.first == clientMessageId }?.second
-                    ?: return discard()
-            }
-            settled.await()
+        val pending = synchronized(lock) {
+            val submission = activeSubmission?.takeIf { it.clientMessageId == clientMessageId }
+                ?: return discard()
+            DeferredDiscard(discard).also { submission.discards.add(it) }
         }
+        pending.completion.await().getOrThrow()
     }
 
     internal fun <T> updateJson(

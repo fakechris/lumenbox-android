@@ -937,6 +937,11 @@ class ConversationStreamingSyncAndUploadTest {
     }
 
     @Test
+    fun `discard during an expired attachment post wins over automatic re-upload`() = runTest {
+        verifyAttachmentExpiry(expireAfterSubmission = false, legacyMissingFile = false, discardDuringPost = true)
+    }
+
+    @Test
     fun `an expired attachment never makes a possibly accepted draft post with new ids`() = runTest {
         verifyAttachmentExpiry(expireAfterSubmission = true, legacyMissingFile = false)
     }
@@ -946,7 +951,11 @@ class ConversationStreamingSyncAndUploadTest {
         verifyAttachmentExpiry(expireAfterSubmission = false, legacyMissingFile = true)
     }
 
-    private suspend fun TestScope.verifyAttachmentExpiry(expireAfterSubmission: Boolean, legacyMissingFile: Boolean) {
+    private suspend fun TestScope.verifyAttachmentExpiry(
+        expireAfterSubmission: Boolean,
+        legacyMissingFile: Boolean,
+        discardDuringPost: Boolean = false,
+    ) {
         val directory = Files.createTempDirectory("lumenbox-attachment-expiry").toFile()
         try {
             val vault = InMemoryKeyStoreVault()
@@ -1013,6 +1022,21 @@ class ConversationStreamingSyncAndUploadTest {
             val reopened = coordinator(reopenedStore)
             val foreground = async { reopened.flushPendingConversationsQueue() }
             expiredPostStarted.await()
+            if (discardDuringPost) {
+                val discard = launch(start = CoroutineStart.UNDISPATCHED) {
+                    reopened.deleteUndeliveredMessage("c1", "draft")
+                }
+                discard.cancelAndJoin()
+                allowExpiredPostToReturn.complete(Unit)
+                assertEquals(0, foreground.await())
+                assertEquals(1, messageRequests.size, "a refused submission must not retry after Delete")
+                assertEquals(0, deliveries)
+                assertEquals(3, uploadRequests.size, "the source files must not be re-uploaded")
+                assertTrue(reopened.readCachedMessages("c1").isEmpty())
+                assertEquals(0, reopened.pendingPromptCount())
+                assertTrue(reopenedStore.openOfflineStore("org").rowKeys("stagedUploadBlobs").isEmpty())
+                return
+            }
             val requestsBeforeWorker = messageRequests.size
             val worker = async(start = CoroutineStart.UNDISPATCHED) {
                 coordinator(reopenedStore).flushPendingConversationsQueue()
