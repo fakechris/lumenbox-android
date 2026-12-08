@@ -329,7 +329,7 @@ class ConversationAndBoardCoordinator(
     private fun stagedPromptsInOrder(offline: ConnectionOfflineStore): List<StagedPromptBundle> =
         offline.rowKeys(STAGED_BUNDLES_TABLE)
             .mapNotNull { key -> offline.getJson(STAGED_BUNDLES_TABLE, key, StagedPromptBundle.serializer()) }
-            .sortedBy { it.createdAt }
+            .sortedBy { Instant.parse(it.createdAt) }
 
     suspend fun deleteUndeliveredMessage(conversationId: String, clientMessageId: String) = flushMutex.withLock {
         val offline = store.openOfflineStore(connectionId)

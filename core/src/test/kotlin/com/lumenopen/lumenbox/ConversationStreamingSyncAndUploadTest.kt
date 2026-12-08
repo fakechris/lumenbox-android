@@ -956,7 +956,7 @@ class ConversationStreamingSyncAndUploadTest {
                 listOf(LocalUploadAttachment("local", "note.txt", "text/plain", AttachmentMediaKind.FILE, byteArrayOf(1))),
                 explicitClientMessageId = "attachment",
             )
-            time = time.plusSeconds(1)
+            time = time.plusMillis(250)
             coordinator.sendMessageWithAttachments("blocked", "What is the answer?", explicitClientMessageId = "follow-up")
             assertFalse(coordinator.hasAutomaticallyRetriablePrompts())
             assertEquals(0, coordinator.retryUndeliveredMessage("blocked", "follow-up"))
