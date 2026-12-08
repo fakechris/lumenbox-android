@@ -12,6 +12,10 @@ import com.lumenopen.lumenbox.storage.InstallationStore
 import com.lumenopen.lumenbox.transport.ApiTransport
 import com.lumenopen.lumenbox.transport.TransportRequest
 import com.lumenopen.lumenbox.transport.TransportResponse
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -223,46 +227,136 @@ class PushMasterSwitchTest {
     }
 
     @Test
-    fun `a response that finishes after preferences changed does not mark the newer level as told`() = runTest {
+    fun `a response that finishes after preferences changed reconciles before marking told and stays untold if unreachable`() = runTest {
         val tmpDir = Files.createTempDirectory("lumenbox-push-told-race").toFile()
         try {
             val store = store(tmpDir)
             lateinit var coordinator: DevicePushSyncCoordinator
             var mutateInFlight: (() -> Unit)? = null
+            var reachable = true
+            val wireCalls = mutableListOf<String>()
             val transport = ApiTransport { request ->
                 mutateInFlight?.invoke()
                 mutateInFlight = null
                 val body = request.body?.toString(StandardCharsets.UTF_8).orEmpty()
                 val json = runCatching { LumenBoxJson.default.parseToJsonElement(body).jsonObject }.getOrNull()
-                val levelSent = json?.get("level")?.jsonPrimitive?.content ?: "needs-you"
+                val levelSent = json?.get("level")?.jsonPrimitive?.content
+                wireCalls += if (levelSent != null) "${request.method} $levelSent" else request.method
                 TransportResponse(
                     200,
                     emptyMap(),
-                    """{"deviceId":"dev_1","connId":"c_a","level":"$levelSent","updatedAt":"2026-12-07T10:00:00Z"}"""
+                    """{"deviceId":"dev_1","connId":"c_a","level":"${levelSent ?: "needs-you"}","updatedAt":"2026-12-07T10:00:00Z"}"""
                         .toByteArray(StandardCharsets.UTF_8),
                 )
             }
             coordinator = DevicePushSyncCoordinator(
                 store = store,
                 gatewayClient = PushGatewayClient(store = store),
-                transportForConnection = { id -> if (id == "org-a") transport else null },
+                transportForConnection = { id -> if (id == "org-a" && reachable) transport else null },
             )
 
-            // Mid-flight change during PUT: PUT completes for NEEDS_YOU_AND_COMPLETIONS after local changed to NEEDS_YOU_ONLY.
+            // Mid-flight change during PUT while still online: reconciles to the newer level before marking told.
             coordinator.savePreferencesLocal("org-a", ConnectionPushPreferences(level = PushNotificationLevel.NEEDS_YOU_AND_COMPLETIONS))
             mutateInFlight = {
                 coordinator.savePreferencesLocal("org-a", ConnectionPushPreferences(level = PushNotificationLevel.NEEDS_YOU_ONLY))
             }
             assertTrue(coordinator.syncConnectionPush("org-a"))
-            assertFalse(coordinator.installationTold("org-a"))
+            assertEquals(listOf("PUT needs-you-and-completions", "PUT needs-you"), wireCalls)
+            assertTrue(coordinator.installationTold("org-a"))
 
-            // Mid-flight change during DELETE: DELETE completes after local changed back to NEEDS_YOU_ONLY.
+            // Mid-flight change during DELETE while still online: reconciles back to NEEDS_YOU_ONLY before marking told.
+            wireCalls.clear()
             coordinator.savePreferencesLocal("org-a", ConnectionPushPreferences(level = PushNotificationLevel.OFF))
             mutateInFlight = {
                 coordinator.savePreferencesLocal("org-a", ConnectionPushPreferences(level = PushNotificationLevel.NEEDS_YOU_ONLY))
             }
             assertTrue(coordinator.syncConnectionPush("org-a"))
+            assertEquals(listOf("DELETE", "PUT needs-you"), wireCalls)
+            assertTrue(coordinator.installationTold("org-a"))
+
+            // Mid-flight change followed by losing connectivity: cannot reconcile, so told stays false.
+            wireCalls.clear()
+            coordinator.savePreferencesLocal("org-a", ConnectionPushPreferences(level = PushNotificationLevel.NEEDS_YOU_AND_COMPLETIONS))
+            mutateInFlight = {
+                coordinator.savePreferencesLocal("org-a", ConnectionPushPreferences(level = PushNotificationLevel.OFF))
+                reachable = false
+            }
+            assertFalse(coordinator.syncConnectionPush("org-a"))
+            assertEquals(listOf("PUT needs-you-and-completions"), wireCalls)
             assertFalse(coordinator.installationTold("org-a"))
+        } finally {
+            tmpDir.deleteRecursively()
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `concurrent ON PUT and OFF DELETE are serialized so an older PUT never lands after DELETE`() = runTest {
+        val tmpDir = Files.createTempDirectory("lumenbox-push-serialized").toFile()
+        try {
+            val store = store(tmpDir)
+            val firstStarted = CompletableDeferred<Unit>()
+            val releaseFirst = CompletableDeferred<Unit>()
+            var inFlight = 0
+            var maxInFlight = 0
+            val wireCalls = mutableListOf<String>()
+            val transport = ApiTransport { request ->
+                inFlight += 1
+                if (inFlight > maxInFlight) maxInFlight = inFlight
+                try {
+                    if (!firstStarted.isCompleted) {
+                        firstStarted.complete(Unit)
+                        releaseFirst.await()
+                    }
+                    val body = request.body?.toString(StandardCharsets.UTF_8).orEmpty()
+                    val json = runCatching { LumenBoxJson.default.parseToJsonElement(body).jsonObject }.getOrNull()
+                    val levelSent = json?.get("level")?.jsonPrimitive?.content
+                    wireCalls += if (levelSent != null) "${request.method} $levelSent" else request.method
+                    TransportResponse(
+                        200,
+                        emptyMap(),
+                        """{"deviceId":"dev_1","connId":"c_a","level":"${levelSent ?: "needs-you"}","updatedAt":"2026-12-07T10:00:00Z"}"""
+                            .toByteArray(StandardCharsets.UTF_8),
+                    )
+                } finally {
+                    inFlight -= 1
+                }
+            }
+            val coordinator = DevicePushSyncCoordinator(
+                store = store,
+                gatewayClient = PushGatewayClient(store = store),
+                transportForConnection = { id -> if (id == "org-a") transport else null },
+            )
+
+            val onJob = async {
+                coordinator.syncConnectionPush(
+                    "org-a",
+                    ConnectionPushPreferences(level = PushNotificationLevel.NEEDS_YOU_AND_COMPLETIONS),
+                )
+            }
+            firstStarted.await()
+
+            val offJob = async {
+                coordinator.syncConnectionPush(
+                    "org-a",
+                    ConnectionPushPreferences(level = PushNotificationLevel.OFF),
+                )
+            }
+            runCurrent()
+            // While the ON PUT is still blocked (e.g. awaiting a 401 refresh retry), DELETE has not entered transport.
+            assertEquals(1, inFlight)
+            assertTrue(wireCalls.isEmpty())
+
+            releaseFirst.complete(Unit)
+            assertTrue(onJob.await())
+            assertTrue(offJob.await())
+
+            assertEquals(1, maxInFlight)
+            assertEquals("PUT needs-you-and-completions", wireCalls.first())
+            assertEquals("DELETE", wireCalls.last())
+            assertTrue(wireCalls.drop(1).all { it == "DELETE" })
+            assertEquals(PushNotificationLevel.OFF, coordinator.readPreferences("org-a").level)
+            assertTrue(coordinator.installationTold("org-a"))
         } finally {
             tmpDir.deleteRecursively()
         }

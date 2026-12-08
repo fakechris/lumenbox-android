@@ -10,10 +10,13 @@ import com.lumenopen.lumenbox.storage.InstallationStore
 import com.lumenopen.lumenbox.transport.ApiTransport
 import com.lumenopen.lumenbox.transport.TransportRequest
 import com.lumenopen.lumenbox.transport.TransportResponse
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import java.nio.charset.StandardCharsets
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Push delivery channel identifier (`docs/110 §5.3–§5.4`, INV-2259):
@@ -224,7 +227,13 @@ class DevicePushSyncCoordinator(
         private const val PREFS_ROW = "self"
         private const val TOLD_ROW = "told"
         private const val REMEMBERED_ROW = "remembered"
+        private const val MAX_RECONCILE_PASSES = 4
     }
+
+    private val syncMutexes = ConcurrentHashMap<String, Mutex>()
+
+    private fun syncMutexFor(connectionId: String): Mutex =
+        syncMutexes.computeIfAbsent(connectionId) { Mutex() }
 
     fun readPreferences(connectionId: String): ConnectionPushPreferences =
         runCatching {
@@ -248,23 +257,27 @@ class DevicePushSyncCoordinator(
     }
 
     /**
-     * Whether this installation has been told what is stored for it (`INV-2763`): the last sync of
-     * it went through, and nothing was changed here since.
-     */
-    /**
-     * Whether the installation was told of the preferences this phone holds now. The marker
-     * carries what was sent, and is checked against what is held: a response that arrives after
-     * preferences changed does not mark the newer preference as acknowledged.
+     * Whether the installation was told of the preferences this phone holds now (`INV-2763`).
+     * The marker carries what was sent, and is checked against what is held; syncs per installation
+     * are serialized so an older request cannot overtake a newer one and leave a stale marker.
      */
     fun installationTold(connectionId: String): Boolean {
         val told = runCatching { store.openOfflineStore(connectionId).getText(PREFS_TABLE, TOLD_ROW) }.getOrNull() ?: return false
         return told == fingerprintOf(readPreferences(connectionId))
     }
 
-    private fun markTold(connectionId: String, preferences: ConnectionPushPreferences) {
+    private fun clearTold(connectionId: String) {
+        store.openOfflineStore(connectionId).deleteRow(PREFS_TABLE, TOLD_ROW)
+    }
+
+    private fun markTold(connectionId: String, preferences: ConnectionPushPreferences): Boolean {
         val fingerprint = fingerprintOf(preferences)
-        if (fingerprintOf(readPreferences(connectionId)) != fingerprint) return
+        if (fingerprintOf(readPreferences(connectionId)) != fingerprint) {
+            clearTold(connectionId)
+            return false
+        }
         store.openOfflineStore(connectionId).putText(PREFS_TABLE, TOLD_ROW, fingerprint)
+        return true
     }
 
     /** The preferences as they went over the wire, to know an acknowledgement by. */
@@ -342,24 +355,43 @@ class DevicePushSyncCoordinator(
     }
 
     /**
-     * Syncs `PUT /api/v1/devices/self/push` for one installation connection.
+     * Syncs `PUT /api/v1/devices/self/push` (or `DELETE` when off) for one installation connection.
+     *
+     * Serializes per installation — including transport-level retries — reads current local
+     * preferences inside that lock, and reconciles intervening changes before marking them told.
      */
     suspend fun syncConnectionPush(
         connectionId: String,
         preferencesOverride: ConnectionPushPreferences? = null,
     ): Boolean {
-        val connection = store.findById(connectionId) ?: return false
-        val prefs = preferencesOverride?.also { savePreferencesLocal(connectionId, it) }
-            ?: readPreferences(connectionId)
+        if (store.findById(connectionId) == null) return false
+        preferencesOverride?.let { savePreferencesLocal(connectionId, it) }
 
-        if (prefs.level == PushNotificationLevel.OFF) {
-            return disableConnectionPush(connectionId, prefs)
+        return syncMutexFor(connectionId).withLock {
+            repeat(MAX_RECONCILE_PASSES) {
+                val connection = store.findById(connectionId) ?: return@withLock false
+                val prefs = readPreferences(connectionId)
+                val ok = if (prefs.level == PushNotificationLevel.OFF) {
+                    sendDeleteLocked(connectionId)
+                } else {
+                    sendPutLocked(connection, prefs)
+                }
+                if (!ok) return@withLock false
+                if (markTold(connectionId, prefs)) return@withLock true
+            }
+            clearTold(connectionId)
+            false
         }
+    }
 
-        val (capabilityToken, channel) = ensureCapabilityToken() ?: return false
+    private suspend fun sendPutLocked(
+        connection: com.lumenopen.lumenbox.storage.InstallationConnection,
+        prefs: ConnectionPushPreferences,
+    ): Boolean {
+        val (capabilityToken, _) = ensureCapabilityToken() ?: return false
         require(LumenPushToken.isValid(capabilityToken)) { "Invalid LumenPushToken" }
 
-        val transport = transportForConnection(connectionId) ?: return false
+        val transport = transportForConnection(connection.id) ?: return false
         // `DevicePushRequest { pushToken, connId, level?, quietFrom?, quietUntil?, timeZone? }` (docs/110 §5.1):
         // the server's `level` is `needs-you` or `needs-you-and-completions`; off is `DELETE`, made above.
         val wireLevel = when (prefs.level) {
@@ -396,19 +428,19 @@ class DevicePushSyncCoordinator(
             DevicePush.serializer(),
             String(res.body, StandardCharsets.UTF_8),
         )
-        val told = push.deviceId.isNotBlank() && push.connId == connection.connId
-        if (told) markTold(connectionId, prefs)
-        return told
+        return push.deviceId.isNotBlank() && push.connId == connection.connId
     }
 
     /** Calls `DELETE /api/v1/devices/self/push` on the target installation. */
     suspend fun disableConnectionPush(connectionId: String): Boolean =
-        disableConnectionPush(connectionId, readPreferences(connectionId).copy(level = PushNotificationLevel.OFF))
+        syncMutexFor(connectionId).withLock {
+            val sent = readPreferences(connectionId).copy(level = PushNotificationLevel.OFF)
+            if (!sendDeleteLocked(connectionId)) return@withLock false
+            markTold(connectionId, sent)
+            true
+        }
 
-    private suspend fun disableConnectionPush(
-        connectionId: String,
-        sentPreferences: ConnectionPushPreferences,
-    ): Boolean {
+    private suspend fun sendDeleteLocked(connectionId: String): Boolean {
         val transport = transportForConnection(connectionId) ?: return false
         val res = transport.send(
             TransportRequest(
@@ -419,7 +451,6 @@ class DevicePushSyncCoordinator(
             )
         )
         throwIfError(res.statusCode, res.body)
-        markTold(connectionId, sentPreferences)
         return true
     }
 

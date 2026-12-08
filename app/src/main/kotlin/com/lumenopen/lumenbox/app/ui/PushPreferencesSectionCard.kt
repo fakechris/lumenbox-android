@@ -108,8 +108,9 @@ fun PushPreferencesSectionCard(
                             onLevelSaved()
                             if (isOnline) {
                                 scope.launch {
+                                    // Local preferences were just persisted above; sync reads the latest stored state inside the coordinator lock.
                                     val synced = runCatching {
-                                        pushSyncCoordinator.syncConnectionPush(connectionId, updated)
+                                        pushSyncCoordinator.syncConnectionPush(connectionId)
                                     }.getOrDefault(false)
                                     syncNotice = if (synced) {
                                         syncedToApi
@@ -147,7 +148,7 @@ fun PushPreferencesSectionCard(
                 OutlinedButton(
                     onClick = {
                         scope.launch {
-                            val ok = runCatching { pushSyncCoordinator.syncConnectionPush(connectionId, prefs) }
+                            val ok = runCatching { pushSyncCoordinator.syncConnectionPush(connectionId) }
                                 .getOrDefault(false)
                             syncNotice = if (ok) {
                                 syncedWithToken
