@@ -45,7 +45,7 @@ class ConversationSelectionTest {
     }
 
     @Test
-    fun `tapping a row opens the agent's main conversation, and a row without one opens nothing new`() {
+    fun `tapping a row opens the agent's main conversation, and a row without one answers nothing`() {
         val withMain = RosterRow("a1", "A", null, emptyList(), false, AgentAttention.IDLE, 0, null, null, "c-main")
         val withoutMain = withMain.copy(agentId = "a2", mainConversationId = null)
         val open = ConversationSelectionRules.opened("c-other", "a9", ConversationSelection.Origin.LIST)
@@ -54,7 +54,20 @@ class ConversationSelectionTest {
             ConversationSelection("c-main", "a1", origin = ConversationSelection.Origin.ROSTER),
             ConversationSelectionRules.afterAgentTapped(withMain, open),
         )
-        assertSame(open, ConversationSelectionRules.afterAgentTapped(withoutMain, open))
+        // Another conversation being open does not turn a tap on this agent into reopening that one.
+        assertNull(ConversationSelectionRules.afterAgentTapped(withoutMain, open))
         assertNull(ConversationSelectionRules.afterAgentTapped(withoutMain, null))
+    }
+
+    @Test
+    fun `a conversation is gone only from a list read to its end`() {
+        val open = ConversationSelectionRules.opened("c1", "a1", ConversationSelection.Origin.ROSTER)
+
+        // The whole list was read, and it is not in it.
+        assertNull(ConversationSelectionRules.afterConversationsRead(open, setOf("c2"), complete = true))
+        assertSame(open, ConversationSelectionRules.afterConversationsRead(open, setOf("c1", "c2"), complete = true))
+        // The newest page of a long list, or what is cached: the conversation may be beyond it.
+        assertSame(open, ConversationSelectionRules.afterConversationsRead(open, setOf("c2"), complete = false))
+        assertNull(ConversationSelectionRules.afterConversationsRead(null, setOf("c2"), complete = true))
     }
 }

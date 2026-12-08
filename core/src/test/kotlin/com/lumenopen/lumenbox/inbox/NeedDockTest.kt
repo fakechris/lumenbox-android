@@ -90,4 +90,19 @@ class NeedDockTest {
         assertEquals("approval", NeedDock.tightest("conv-a", "agent-1", items)?.id)
         assertNull(NeedDock.tightest("conv-a", "agent-1", emptyList()))
     }
+
+    @Test
+    fun `the card a row asked for by name is the one shown, while it still stands here`() {
+        // A confirmation ranks before a question; the row the person tapped was the question's.
+        val items = listOf(
+            dockItem(id = "approval", kind = "approval", conversationId = "conv-a"),
+            dockItem(id = "question", kind = "question", conversationId = "conv-a", deadline = "2026-12-07T09:00:00Z"),
+        )
+
+        assertEquals("approval", NeedDock.cardOf("conv-a", "agent-1", items)?.id)
+        assertEquals("question", NeedDock.cardOf("conv-a", "agent-1", items, askedForItemId = "question")?.id)
+        // Asked for an item that is not in this conversation (it was answered since): the tightest.
+        assertEquals("approval", NeedDock.cardOf("conv-a", "agent-1", items, askedForItemId = "gone")?.id)
+        assertNull(NeedDock.cardOf("conv-b", "agent-1", items, askedForItemId = "question"))
+    }
 }
