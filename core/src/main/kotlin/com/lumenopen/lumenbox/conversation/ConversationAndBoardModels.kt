@@ -221,6 +221,12 @@ data class WorkItemSummary(
     val description: String? = null,
     val deliverableIds: List<String> = emptyList(),
     val deliverables: List<DeliverableMetadata> = emptyList(),
+    /** The work this was made for, when it was made for another (`INV-2762`). */
+    val parentId: String? = null,
+    /** The top-level work it belongs to: its own id when nothing made it. */
+    val topLevelId: String? = null,
+    /** When it is due, as given: a date or a time. */
+    val due: String? = null,
     val createdAt: String? = null,
     val updatedAt: String,
 )

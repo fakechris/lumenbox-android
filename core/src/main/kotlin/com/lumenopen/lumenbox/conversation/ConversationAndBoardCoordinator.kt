@@ -134,6 +134,24 @@ data class MainConversations(
     val unresolved: Set<String>,
 )
 
+/** What one read of the work list came to (`INV-2762`): what was read, and whether that is the whole of what was asked for. */
+data class WorkListRead(
+    val items: List<WorkItemSummary>,
+    val complete: Boolean,
+)
+
+/** What was made for one top-level piece of work, and whether the whole of it was read (`INV-2762`). */
+data class WorkUnderRead(
+    val items: List<WorkItemSummary>,
+    val complete: Boolean,
+)
+
+/** A task's history, oldest first, and whether its last change was read (`INV-2762`). */
+data class WorkHistoryRead(
+    val changes: List<WorkChange>,
+    val complete: Boolean,
+)
+
 /** Carries [reason] and nothing else a person reads; `message` stays short English for logs and tests. */
 class ConversationBoardException(
     val reason: ConversationBoardProblem,
@@ -1251,32 +1269,111 @@ class ConversationAndBoardCoordinator(
         agentId: String? = null,
         waitsOnMe: Boolean? = null,
         limit: Int = 50,
+        // What was made for one top-level work (`GET /work?topLevelId=`): the breakdown of a task (`INV-2762`).
+        topLevelId: String? = null,
     ): List<WorkItemSummary> {
-        val transport = transportProvider() ?: return cachedWorkItems(stateFilter, agentId, waitsOnMe)
+        val transport = transportProvider() ?: return cachedWorkItems(stateFilter, agentId, waitsOnMe, topLevelId)
         val query = buildList {
             add("limit=${limit.coerceIn(1, 100)}")
             if (!stateFilter.isNullOrBlank()) add("state=${urlEncode(stateFilter)}")
             if (!agentId.isNullOrBlank()) add("agentId=${urlEncode(agentId)}")
             if (waitsOnMe != null) add("waitsOnMe=$waitsOnMe")
+            if (!topLevelId.isNullOrBlank()) add("topLevelId=${urlEncode(topLevelId)}")
         }.joinToString("&")
         // A page that cannot be read leaves what was kept before it — under the same question.
-        val page = fetch(transport, "/api/v1/work?$query", WorkPage.serializer()) ?: return cachedWorkItems(stateFilter, agentId, waitsOnMe)
+        val page = fetch(transport, "/api/v1/work?$query", WorkPage.serializer()) ?: return cachedWorkItems(stateFilter, agentId, waitsOnMe, topLevelId)
         val items = page.items.map { it.toDomain() }
-        if (stateFilter == null && agentId == null && waitsOnMe == null) {
+        if (stateFilter == null && agentId == null && waitsOnMe == null && topLevelId == null) {
             putWorkItems(store.openOfflineStore(connectionId), items)
         }
         return items
     }
 
     /**
+     * Every page of the work list under one question (`INV-2762`), for a list that filters what it
+     * shows: a task on the second page is as much on the list as one on the first, so the pages
+     * are followed before anything is left out. A page that cannot be read ends the reading with
+     * what was read before it, and the read says it is not the whole; with no way to ask, what
+     * was kept is handed back the same way.
+     */
+    suspend fun readAllWorkItems(
+        stateFilter: String? = null,
+        agentId: String? = null,
+        waitsOnMe: Boolean? = null,
+        limit: Int = 50,
+        maxPages: Int = 10,
+    ): WorkListRead {
+        val transport = transportProvider()
+            ?: return WorkListRead(cachedWorkItems(stateFilter, agentId, waitsOnMe, null), complete = false)
+        val items = ArrayList<WorkItemSummary>()
+        var cursor: String? = null
+        var pages = 0
+        while (true) {
+            pages += 1
+            val query = buildList {
+                add("limit=${limit.coerceIn(1, 100)}")
+                if (!stateFilter.isNullOrBlank()) add("state=${urlEncode(stateFilter)}")
+                if (!agentId.isNullOrBlank()) add("agentId=${urlEncode(agentId)}")
+                if (waitsOnMe != null) add("waitsOnMe=$waitsOnMe")
+                if (!cursor.isNullOrBlank()) add("cursor=${urlEncode(cursor)}")
+            }.joinToString("&")
+            val page = fetch(transport, "/api/v1/work?$query", WorkPage.serializer()) ?: break
+            items += page.items.map { it.toDomain() }
+            if (page.nextCursor.isNullOrBlank()) {
+                if (stateFilter == null && agentId == null && waitsOnMe == null) {
+                    putWorkItems(store.openOfflineStore(connectionId), items)
+                }
+                return WorkListRead(items, complete = true)
+            }
+            cursor = page.nextCursor
+            if (pages >= maxPages) break
+        }
+        return WorkListRead(items, complete = false)
+    }
+
+    /**
+     * What was made for one top-level piece of work — the breakdown of a task (`INV-2762`) — with
+     * every page followed, so a task with more than a page of sub-tasks is shown whole. A page
+     * that cannot be read ends the reading with what was read before it, and the read says it is
+     * not the whole of it: half a tree is not shown as the tree. Nothing here touches the kept
+     * list of work: this is one task's tree, not the list.
+     */
+    suspend fun readWorkUnder(topLevelId: String, limit: Int = 50, maxPages: Int = 10): WorkUnderRead {
+        val transport = transportProvider() ?: return WorkUnderRead(emptyList(), complete = false)
+        val items = ArrayList<WorkItemSummary>()
+        var cursor: String? = null
+        var pages = 0
+        while (true) {
+            pages += 1
+            val query = buildList {
+                add("topLevelId=${urlEncode(topLevelId)}")
+                add("limit=${limit.coerceIn(1, 100)}")
+                if (!cursor.isNullOrBlank()) add("cursor=${urlEncode(cursor)}")
+            }.joinToString("&")
+            val page = fetch(transport, "/api/v1/work?$query", WorkPage.serializer()) ?: break
+            items += page.items.map { it.toDomain() }
+            cursor = page.nextCursor?.takeIf { it.isNotBlank() } ?: return WorkUnderRead(items, complete = true)
+            if (pages >= maxPages) break
+        }
+        return WorkUnderRead(items, complete = false)
+    }
+
+    /**
      * What was kept of the work list, asked the same question the page that could not be read was
      * asked (`INV-2760`): a caller counting what is under way must not be handed what is done.
      */
-    private fun cachedWorkItems(stateFilter: String?, agentId: String?, waitsOnMe: Boolean?): List<WorkItemSummary> =
+    private fun cachedWorkItems(
+        stateFilter: String?,
+        agentId: String?,
+        waitsOnMe: Boolean?,
+        // What was made for one top-level work: asked of what was kept too, so a tree is not handed another tree's.
+        topLevelId: String? = null,
+    ): List<WorkItemSummary> =
         readCachedWorkItems().filter { item ->
             (stateFilter.isNullOrBlank() || item.state.rawValue == stateFilter) &&
                 (agentId.isNullOrBlank() || item.agentId == agentId) &&
-                (waitsOnMe == null || item.waitsOnMe == waitsOnMe)
+                (waitsOnMe == null || item.waitsOnMe == waitsOnMe) &&
+                (topLevelId.isNullOrBlank() || item.topLevelId == topLevelId)
         }
 
     /** `GET /api/v1/work/{id}`: one piece of work, as a change record is followed to it. */
@@ -1287,7 +1384,10 @@ class ConversationAndBoardCoordinator(
         return work.toDomain()
     }
 
-    /** `GET /api/v1/work/{id}/history`: who did what to it, newest first. */
+    /**
+     * `GET /api/v1/work/{id}/history`: who did what to it, oldest first, as the contract orders a
+     * page of it — the story reads down the page (`INV-2762`).
+     */
     suspend fun getWorkHistory(workId: String, limit: Int = 50, cursor: String? = null): List<WorkChange> {
         val transport = transportProvider() ?: return emptyList()
         val query = buildList {
@@ -1295,6 +1395,31 @@ class ConversationAndBoardCoordinator(
             if (!cursor.isNullOrBlank()) add("cursor=${urlEncode(cursor)}")
         }.joinToString("&")
         return fetch(transport, "/api/v1/work/${urlEncodePath(workId)}/history?$query", WorkChangePage.serializer())?.items.orEmpty()
+    }
+
+    /**
+     * The whole of a task's history, oldest first, so that its last change is the last line
+     * (`INV-2762`): a task with more than a page of changes is not shown without its latest. A
+     * page that cannot be read ends the reading with what was read before it, and the read says it
+     * is not the whole of it; with no way to ask, the same is said of nothing.
+     */
+    suspend fun readAllWorkHistory(workId: String, limit: Int = 50, maxPages: Int = 10): WorkHistoryRead {
+        val transport = transportProvider() ?: return WorkHistoryRead(emptyList(), complete = false)
+        val changes = ArrayList<WorkChange>()
+        var cursor: String? = null
+        var pages = 0
+        while (true) {
+            pages += 1
+            val query = buildList {
+                add("limit=${limit.coerceIn(1, 100)}")
+                if (!cursor.isNullOrBlank()) add("cursor=${urlEncode(cursor)}")
+            }.joinToString("&")
+            val page = fetch(transport, "/api/v1/work/${urlEncodePath(workId)}/history?$query", WorkChangePage.serializer()) ?: break
+            changes += page.items
+            cursor = page.nextCursor?.takeIf { it.isNotBlank() } ?: return WorkHistoryRead(changes, complete = true)
+            if (pages >= maxPages) break
+        }
+        return WorkHistoryRead(changes, complete = false)
     }
 
     /** `GET /api/v1/agents/{id}`. */

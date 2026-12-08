@@ -19,17 +19,22 @@ fun dockItem(
     conversationId: String? = null,
     agentId: String? = null,
     deadline: String? = null,
+    // What the row offers and whether it is a decision at all (`INV-2762`); the work it is about.
+    actions: List<String> = listOf("answer"),
+    decision: Boolean = true,
+    workId: String? = null,
 ): InboxDecisionItem = InboxDecisionItem.from(
     InboxItem(
         id = id,
         kind = kind,
         title = title,
         detail = title,
-        decision = true,
-        actions = listOf("answer"),
+        decision = decision,
+        actions = actions,
         stepUpRequired = false,
         conversationId = conversationId,
         agentId = agentId,
         deadline = deadline?.let { OffsetDateTime.parse(it) },
+        workId = workId,
     )
 )

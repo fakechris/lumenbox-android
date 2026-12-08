@@ -7,6 +7,7 @@
     <string name="inbox_problem_approve_not_offered">这里做不了：这条草稿不能在这里确认发送。什么都没有改动。</string>
     <string name="inbox_problem_reject_not_offered">这里做不了：这条草稿不能在这里拒绝发送。什么都没有改动。</string>
     <string name="inbox_problem_edit_not_offered">这里做不了：这条草稿不能在这里改写。什么都没有改动。</string>
+    <string name="inbox_problem_dismiss_not_offered">这里做不了：这一条不能在这里标为看过。什么都没有改动。</string>
     <string name="inbox_problem_secret_empty">密钥内容不能为空。</string>
     <string name="inbox_problem_secret_offline">这里做不了：现在离线。密钥不会存在这台手机上，要连上以后直接交到服务器的保险库。什么都没有改动。</string>
     <string name="inbox_problem_sync_failed">无法同步等待你处理的事项，请重试。</string>

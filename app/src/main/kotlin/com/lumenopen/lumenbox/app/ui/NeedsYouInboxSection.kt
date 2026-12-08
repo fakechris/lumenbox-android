@@ -1,9 +1,11 @@
 package com.lumenopen.lumenbox.app.ui
 
+import androidx.annotation.StringRes
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.view.WindowManager
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -11,12 +13,16 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -24,6 +30,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -33,6 +40,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -40,34 +48,50 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
+import android.util.Log
 import com.lumenopen.lumenbox.app.R
+import com.lumenopen.lumenbox.app.security.DeviceAuthCapabilityProbe
+import com.lumenopen.lumenbox.app.words.buttonTextOrNull
+import com.lumenopen.lumenbox.app.words.text
+import com.lumenopen.lumenbox.app.words.verb
 import com.lumenopen.lumenbox.contract.ApiEnvelopeException
 import com.lumenopen.lumenbox.contract.ApprovalGrantScope
 import com.lumenopen.lumenbox.contract.InboxDecisionItem
+import com.lumenopen.lumenbox.inbox.InboxAction
+import com.lumenopen.lumenbox.inbox.InboxActions
+import com.lumenopen.lumenbox.inbox.InboxGroup
+import com.lumenopen.lumenbox.inbox.InboxGrouped
+import com.lumenopen.lumenbox.inbox.InboxGrouping
+import com.lumenopen.lumenbox.inbox.InboxKind
+import com.lumenopen.lumenbox.inbox.InboxLanding
 import com.lumenopen.lumenbox.inbox.InboxRefusedException
 import com.lumenopen.lumenbox.inbox.NeedsYouInboxCoordinator
 import com.lumenopen.lumenbox.inbox.ToolApprovalDecision
+import com.lumenopen.lumenbox.inbox.WorkDecisionRefusedException
 import com.lumenopen.lumenbox.inbox.WorkResolutionKind
-import com.lumenopen.lumenbox.app.security.DeviceAuthCapabilityProbe
-import com.lumenopen.lumenbox.app.words.text
 import com.lumenopen.lumenbox.security.StepUpAuthenticationException
 import com.lumenopen.lumenbox.security.StepUpCancelledException
 import com.lumenopen.lumenbox.security.StepUpScreenLockRequiredException
-import android.util.Log
+import java.time.OffsetDateTime
 import kotlinx.coroutines.launch
 
 /**
- * Polymorphic `Needs you` Compose inbox section (`docs/106 §4.2`, `docs/110 §1, §4.4`, INV-2256).
+ * The 「事 › 需要你」 section (`docs/106 §4.2`, `docs/110 §1, §4.4`; INV-2256, grouped since INV-2762):
+ * the five groups the Mac names and orders (`InboxGrouping`), one row per thing that waits.
  *
- * - Tool approvals expose ONLY `once` and `session` (never `"always"`), invoking hardware
- *   `BiometricPrompt` when `stepUpRequired == true`.
- * - `SecretPrompt` (`AskSecret`) opens a `FLAG_SECURE` screenshot/screen-recording-protected
- *   write-only dialog that submits straight into the server vault without local caching.
- * - Unknown decision kinds (`Other`) render `summary` gracefully and guide the user to desktop/web.
+ * - A row is its kind's verb and its own title, then its `detail`, the agent and the deadline, and
+ *   a lock when answering needs the identity check first. Its buttons are its item's own `actions`
+ *   and nothing else (`InboxActions`); one that offers none is read-only and shows its detail.
+ * - Tapping a row opens where the thing waits (`InboxLanding`): its conversation with the card
+ *   raised on the dock, or the task's detail — a thing with neither is answered in the row itself.
+ * - Tool approvals expose ONLY `once` and `session` (never `"always"`), with the hardware
+ *   `BiometricPrompt` when `stepUpRequired == true`; a secret goes into the `FLAG_SECURE`
+ *   write-only sheet straight to the vault, never onto local disk or the offline queue.
  */
 @Composable
 fun NeedsYouInboxSection(
@@ -79,6 +103,12 @@ fun NeedsYouInboxSection(
     onClearHighlightedInboxId: (() -> Unit)? = null,
     onItemsChanged: (List<InboxDecisionItem>) -> Unit,
     onAccessRemoved: (() -> Unit)? = null,
+    // INV-2762: an item's agent names its main conversation, for the landing of a row that is with
+    // an agent and in no conversation of its own.
+    mainConversationOf: (agentId: String) -> String? = { null },
+    // INV-2762: where a tapped row opens — its conversation with the card up, or the task's detail.
+    onOpenLanding: (InboxLanding) -> Unit = {},
+
     // INV-2760: this inbox was read again from the installation — the box over every installation
     // reads the others with it. Only a read calls it; answering a card does not.
     onRefreshed: () -> Unit = {},
@@ -93,6 +123,10 @@ fun NeedsYouInboxSection(
     var approvalConfirmed by remember { mutableStateOf(false) }
     var showEnrollScreenLockCta by remember { mutableStateOf(false) }
     var busyItemId by remember { mutableStateOf<String?>(null) }
+    // The two decisions that ask a question first (INV-2762): the row opens the dialog, the
+    // answer goes to the same work decision the detail makes.
+    var putOffRequest by remember { mutableStateOf<InboxDecisionItem?>(null) }
+    var stopRequest by remember { mutableStateOf<InboxDecisionItem?>(null) }
 
     fun executeDecision(itemId: String, block: suspend () -> Unit) {
         busyItemId = itemId
@@ -110,6 +144,9 @@ fun NeedsYouInboxSection(
                 showEnrollScreenLockCta = true
             } catch (err: InboxRefusedException) {
                 actionFeedback = err.reason.text(context)
+            } catch (err: WorkDecisionRefusedException) {
+                // A decision about work the server refused (INV-2762): its own sentence, as it came.
+                actionFeedback = err.reason
             } catch (err: StepUpAuthenticationException) {
                 actionFeedback = err.problem.text(context)
             } catch (err: ApiEnvelopeException) {
@@ -213,93 +250,119 @@ fun NeedsYouInboxSection(
             if (items.isEmpty()) {
                 Text(stringResource(R.string.inbox_empty), style = MaterialTheme.typography.bodyMedium)
             } else {
-                val orderedItems = if (!highlightedInboxId.isNullOrBlank()) {
-                    val focused = items.filter { it.id == highlightedInboxId }
-                    val rest = items.filterNot { it.id == highlightedInboxId }
-                    focused + rest
-                } else {
-                    items
+                // The lit card (a link or a box row opened it) first in its group, as the flat list
+                // kept it first in the list; its way out stands above the groups.
+                val highlighted = items.firstOrNull { it.id == highlightedInboxId }
+                if (highlighted != null) {
+                    Row(modifier = Modifier.fillMaxWidth()) {
+                        AssistChip(
+                            onClick = { onClearHighlightedInboxId?.invoke() },
+                            label = { Text(stringResource(R.string.inbox_deeplink_chip, highlighted.id)) },
+                        )
+                    }
                 }
-                for (item in orderedItems) {
-                    HorizontalDivider()
-                    if (item.id == highlightedInboxId) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            AssistChip(
-                                onClick = { onClearHighlightedInboxId?.invoke() },
-                                label = { Text(stringResource(R.string.inbox_deeplink_chip, item.id)) },
+                val groups = remember(items, highlightedInboxId) {
+                    InboxGrouping.grouped(items).map { grouped ->
+                        if (highlighted == null || grouped.items.firstOrNull { it.id == highlighted.id } == null) {
+                            grouped
+                        } else {
+                            InboxGrouped(
+                                grouped.group,
+                                listOf(highlighted) + grouped.items.filterNot { it.id == highlighted.id },
                             )
                         }
                     }
-                    val isItemBusy = busyItemId == item.id
-                    when (item) {
-                        is InboxDecisionItem.ToolApproval -> ToolApprovalCard(
+                }
+                for ((index, grouped) in groups.withIndex()) {
+                    key(grouped.group) {
+                    if (index > 0) HorizontalDivider()
+                    Text(
+                        text = groupedTitle(grouped),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier
+                            .padding(top = 4.dp)
+                            .testTag("inbox-group-${groupTagSuffix(grouped.group)}"),
+                    )
+                    for (item in grouped.items) {
+                        key(item.id) {
+                        InboxGroupRow(
                             item = item,
-                            busy = isItemBusy,
-                            onDecision = { decision ->
-                                executeDecision(item.id) {
-                                    val delivered = coordinator.submitToolApproval(item, decision)
-                                    approvalConfirmed = delivered && decision is ToolApprovalDecision.Allow
-                                }
-                            },
-                        )
-
-                        is InboxDecisionItem.SecretPrompt -> SecretPromptCard(
-                            item = item,
-                            busy = isItemBusy,
+                            busy = busyItemId == item.id,
                             isOnline = isOnline,
-                            onOpenSecureSheet = { activeSecretPrompt = item },
-                        )
-
-                        is InboxDecisionItem.OutboxDraft -> OutboxDraftCard(
-                            item = item,
-                            busy = isItemBusy,
-                            onApprove = { approve ->
-                                executeDecision(item.id) {
-                                    val delivered = coordinator.decideOutboxDraft(item, approve)
-                                    approvalConfirmed = delivered && approve
+                            mainConversationOf = mainConversationOf,
+                            onOpenLanding = onOpenLanding,
+                            onToolApproval = { decision ->
+                                (item as? InboxDecisionItem.ToolApproval)?.let { approval ->
+                                    executeDecision(approval.id) {
+                                        val delivered = coordinator.submitToolApproval(approval, decision)
+                                        approvalConfirmed = delivered && decision is ToolApprovalDecision.Allow
+                                    }
                                 }
                             },
-                        )
-
-                        is InboxDecisionItem.Question -> QuestionCard(
-                            item = item,
-                            busy = isItemBusy,
-                            onSubmitAnswer = { answer ->
-                                executeDecision(item.id) {
-                                    coordinator.answerQuestion(item, answer)
+                            onOutboxDecision = { approve ->
+                                (item as? InboxDecisionItem.OutboxDraft)?.let { draft ->
+                                    executeDecision(draft.id) {
+                                        val delivered = coordinator.decideOutboxDraft(draft, approve)
+                                        approvalConfirmed = delivered && approve
+                                    }
                                 }
                             },
-                        )
-
-                        is InboxDecisionItem.CloseProposal -> CloseProposalCard(
-                            item = item,
-                            busy = isItemBusy,
-                            onResolve = { kind ->
-                                executeDecision(item.id) {
-                                    coordinator.resolveWorkItem(item.id, item.workId.orEmpty(), kind)
+                            onEditDraft = { newBody ->
+                                (item as? InboxDecisionItem.OutboxDraft)?.let { draft ->
+                                    executeDecision(draft.id) { coordinator.editOutboxDraft(draft, newBody) }
                                 }
                             },
-                        )
-
-                        is InboxDecisionItem.ExceptionRecovery -> ExceptionRecoveryCard(
-                            item = item,
-                            busy = isItemBusy,
-                            onResolve = { kind ->
+                            onAnswer = { answer, accepted ->
                                 executeDecision(item.id) {
-                                    coordinator.resolveWorkItem(item.id, item.workId.orEmpty(), kind)
+                                    coordinator.answer(item, answer)
+                                    // Only now, with the answer taken (or put in the queue), is
+                                    // the field cleared: a refused answer keeps its words to be
+                                    // changed and sent again.
+                                    accepted()
                                 }
                             },
+                            onOpenSecretSheet = { activeSecretPrompt = item as? InboxDecisionItem.SecretPrompt },
+                            onDismissItem = {
+                                executeDecision(item.id) { coordinator.dismissItem(item) }
+                            },
+                            onResolveWork = { kind ->
+                                val workId = item.workId?.takeIf { it.isNotBlank() } ?: return@InboxGroupRow
+                                executeDecision(item.id) {
+                                    coordinator.resolveWorkItem(item.id, workId, kind)
+                                }
+                            },
+                            onAskPutOff = { putOffRequest = item },
+                            onAskStop = { stopRequest = item },
                         )
-
-                        is InboxDecisionItem.Other -> UnknownOtherCard(item = item)
+                        }
+                    }
                     }
                 }
             }
         }
+    }
+
+    putOffRequest?.let { item ->
+        PutOffDialog(
+            onPick = { until ->
+                putOffRequest = null
+                val workId = item.workId?.takeIf { it.isNotBlank() } ?: return@PutOffDialog
+                executeDecision(item.id) { coordinator.resolveWorkItem(item.id, workId, WorkResolutionKind.PUT_OFF, until = until) }
+            },
+            onDismiss = { putOffRequest = null },
+        )
+    }
+    stopRequest?.let { item ->
+        StopConfirmDialog(
+            onConfirm = {
+                stopRequest = null
+                val workId = item.workId?.takeIf { it.isNotBlank() } ?: return@StopConfirmDialog
+                executeDecision(item.id) { coordinator.resolveWorkItem(item.id, workId, WorkResolutionKind.STOP) }
+            },
+            onDismiss = { stopRequest = null },
+            busy = busyItemId == item.id,
+        )
     }
 
     activeSecretPrompt?.let { prompt ->
@@ -314,6 +377,348 @@ fun NeedsYouInboxSection(
                 }
             },
         )
+    }
+}
+
+/** The group's title, as the app says it. */
+@Composable
+private fun groupedTitle(grouped: InboxGrouped): String = grouped.group.text()
+
+/** The tag a group header answers to, in kebab-case (`inbox-group-answer` and the like). */
+private fun groupTagSuffix(group: InboxGroup): String =
+    group.name.lowercase()
+
+/**
+ * One row of the grouped list (INV-2762): its kind's verb and its title, then its detail, the
+ * agent and the deadline, a lock when the identity check comes first — and, below all that, the
+ * buttons its item's own `actions` offer, or nothing when it offers none. Tapping the row opens
+ * where the thing waits; a thing that waits nowhere else is answered in the row itself.
+ */
+@Composable
+private fun InboxGroupRow(
+    item: InboxDecisionItem,
+    busy: Boolean,
+    isOnline: Boolean,
+    mainConversationOf: (agentId: String) -> String?,
+    onOpenLanding: (InboxLanding) -> Unit,
+    onToolApproval: (ToolApprovalDecision) -> Unit,
+    onOutboxDecision: (Boolean) -> Unit,
+    onEditDraft: (String) -> Unit,
+    onAnswer: (String, () -> Unit) -> Unit,
+    onOpenSecretSheet: () -> Unit,
+    onDismissItem: () -> Unit,
+    onResolveWork: (WorkResolutionKind) -> Unit,
+    onAskPutOff: () -> Unit,
+    onAskStop: () -> Unit,
+) {
+    // A thing with a conversation or a task to open goes there; one with neither is answered here,
+    // so its row is not a way somewhere else and does not pretend to be one.
+    val landing = InboxLanding.of(item, mainConversationOf)
+    val opensElsewhere = landing !is InboxLanding.InPlace
+    val rowModifier = if (opensElsewhere) {
+        Modifier
+            .fillMaxWidth()
+            .clickable { onOpenLanding(landing) }
+            .testTag("inbox-row-${item.id}")
+    } else {
+        Modifier
+            .fillMaxWidth()
+            .testTag("inbox-row-${item.id}")
+    }
+    Column(
+        modifier = rowModifier.padding(vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = rowTitle(item),
+                style = MaterialTheme.typography.titleSmall,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            if (item.stepUpRequired) {
+                Icon(
+                    imageVector = Icons.Filled.Lock,
+                    contentDescription = stringResource(R.string.inbox_step_up_chip),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+        }
+        // What the row says under the title. For an approval that is the action exactly as it will
+        // run, which is not its `detail`: so it is the text itself that is looked at before the
+        // line is drawn, not the field it may or may not come from.
+        val detail = rowDetail(item)
+        if (detail.isNotBlank()) {
+            Text(
+                text = detail,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag("inbox-row-detail-${item.id}"),
+            )
+        }
+        if (item is InboxDecisionItem.OutboxDraft) {
+            // What is to be sent, before it is confirmed (INV-2762): where, to whom and what. The
+            // title and the detail need not carry any of it, and consent is asked for all three.
+            Text(
+                stringResource(R.string.inbox_outbox_title, item.channel),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag("inbox-row-outbox-channel-${item.id}"),
+            )
+            item.recipient?.takeIf { it.isNotBlank() }?.let { recipient ->
+                Text(
+                    stringResource(R.string.inbox_recipient, recipient),
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.testTag("inbox-row-outbox-recipient-${item.id}"),
+                )
+            }
+            item.draftBody?.takeIf { it.isNotBlank() }?.let { body ->
+                Text(
+                    body,
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.testTag("inbox-row-outbox-body-${item.id}"),
+                )
+            }
+        }
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            val agent = item.agentName ?: item.agentId
+            if (!agent.isNullOrBlank()) {
+                Text(agent, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            val deadline = formatMomentOrRaw(item.deadline)
+            if (deadline != null) {
+                if (agent != null) {
+                    Text("·", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Text(deadline, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        InboxRowActions(
+            item = item,
+            busy = busy,
+            isOnline = isOnline,
+            onToolApproval = onToolApproval,
+            onOutboxDecision = onOutboxDecision,
+            onEditDraft = onEditDraft,
+            onAnswer = onAnswer,
+            onOpenSecretSheet = onOpenSecretSheet,
+            onDismissItem = onDismissItem,
+            onResolveWork = onResolveWork,
+            onAskPutOff = onAskPutOff,
+            onAskStop = onAskStop,
+        )
+    }
+}
+
+/** The row's first line: the kind's verb and the item's own title; an unknown kind has no verb. */
+@Composable
+private fun rowTitle(item: InboxDecisionItem): String =
+    InboxKind.of(item.wire.kind).verb()?.let { verb ->
+        stringResource(R.string.inbox_row_title, verb, item.summary)
+    } ?: item.summary
+
+/**
+ * What the row says under the title: for an approval, the action exactly as it will run; for a
+ * secret, what it is for — said on the row, before anything is typed into it, not only in the sheet.
+ */
+internal fun rowDetail(item: InboxDecisionItem): String = when (item) {
+    is InboxDecisionItem.ToolApproval -> item.description
+    is InboxDecisionItem.SecretPrompt -> item.detail.ifBlank { item.hint.orEmpty() }
+    else -> item.detail
+}
+
+/**
+ * The word on a row's stop button (`INV-2762`): a proposal to end the work says it stops the
+ * task; a run that stopped and wants a person says only "stop".
+ */
+@StringRes
+internal fun stopLabel(kind: String): Int =
+    if (kind == "close-proposal") R.string.inbox_stop_task else R.string.inbox_stop
+
+/**
+ * The deadline as this phone writes a moment; the text as it came when it is not a moment. The
+ * task list reads its `due` through the same helper (`INV-2762`).
+ */
+@Composable
+internal fun formatMomentOrRaw(raw: String?): String? {
+    if (raw.isNullOrBlank()) return null
+    return runCatching { LocalFormats.moment(LocalContext.current, OffsetDateTime.parse(raw).toInstant()) }
+        .getOrNull()
+        ?: raw
+}
+
+/**
+ * The buttons a row offers: its item's own `actions`, in their order, each answered the way the
+ * contract says (`InboxActions`). A notice — `decision: false` — and an item whose actions are all
+ * unknown stand here with nothing, read-only.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun InboxRowActions(
+    item: InboxDecisionItem,
+    busy: Boolean,
+    isOnline: Boolean,
+    onToolApproval: (ToolApprovalDecision) -> Unit,
+    onOutboxDecision: (Boolean) -> Unit,
+    onEditDraft: (String) -> Unit,
+    onAnswer: (String, () -> Unit) -> Unit,
+    onOpenSecretSheet: () -> Unit,
+    onDismissItem: () -> Unit,
+    onResolveWork: (WorkResolutionKind) -> Unit,
+    onAskPutOff: () -> Unit,
+    onAskStop: () -> Unit,
+) {
+    val offered = InboxActions.offered(item)
+    if (offered.isEmpty()) return
+    // Only a decision about work that is known here may be made from the row; without the work's
+    // id there is nothing to decide about, so those buttons do not stand.
+    val workId = item.workId?.takeIf { it.isNotBlank() }
+    FlowRow(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("inbox-row-actions-${item.id}"),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        for (action in offered) {
+            when (action) {
+                InboxAction.ALLOW -> if (item is InboxDecisionItem.ToolApproval) {
+                    if (ApprovalGrantScope.ONCE.wireName in item.scopes) {
+                        Button(onClick = { onToolApproval(ToolApprovalDecision.Allow(ApprovalGrantScope.ONCE)) }, enabled = !busy) {
+                            Text(if (item.stepUpRequired) stringResource(R.string.inbox_allow_once_step_up) else stringResource(R.string.inbox_allow_once))
+                        }
+                    }
+                    if (ApprovalGrantScope.SESSION.wireName in item.scopes) {
+                        OutlinedButton(onClick = { onToolApproval(ToolApprovalDecision.Allow(ApprovalGrantScope.SESSION)) }, enabled = !busy) {
+                            Text(stringResource(R.string.inbox_allow_session))
+                        }
+                    }
+                }
+
+                InboxAction.DENY -> if (item is InboxDecisionItem.ToolApproval) {
+                    OutlinedButton(onClick = { onToolApproval(ToolApprovalDecision.Deny()) }, enabled = !busy) {
+                        Text(stringResource(R.string.inbox_refuse))
+                    }
+                }
+
+                InboxAction.ANSWER -> AnswerInRow(item = item, busy = busy, onAnswer = onAnswer)
+
+                InboxAction.APPROVE -> if (item is InboxDecisionItem.OutboxDraft) {
+                    Button(onClick = { onOutboxDecision(true) }, enabled = !busy) {
+                        Text(if (item.stepUpRequired) stringResource(R.string.inbox_confirm_sending_step_up) else stringResource(R.string.inbox_confirm_sending))
+                    }
+                }
+
+                InboxAction.REJECT -> if (item is InboxDecisionItem.OutboxDraft) {
+                    OutlinedButton(onClick = { onOutboxDecision(false) }, enabled = !busy) {
+                        Text(stringResource(R.string.inbox_refuse_sending))
+                    }
+                }
+
+                InboxAction.EDIT -> if (item is InboxDecisionItem.OutboxDraft) {
+                    EditInRow(item = item, busy = busy, onEditDraft = onEditDraft)
+                }
+
+                InboxAction.SAVE -> if (item is InboxDecisionItem.SecretPrompt) {
+                    Button(onClick = onOpenSecretSheet, enabled = !busy && isOnline) {
+                        Text(if (isOnline) stringResource(R.string.inbox_secret_enter) else stringResource(R.string.inbox_secret_offline))
+                    }
+                }
+
+                InboxAction.DISMISS -> OutlinedButton(onClick = onDismissItem, enabled = !busy) {
+                    Text(InboxAction.DISMISS.buttonTextOrNull().orEmpty())
+                }
+
+                InboxAction.DONE -> if (workId != null) {
+                    Button(onClick = { onResolveWork(WorkResolutionKind.COUNT_AS_DONE) }, enabled = !busy) {
+                        Text(stringResource(R.string.inbox_count_as_done))
+                    }
+                }
+
+                InboxAction.KEEP_OPEN -> if (workId != null) {
+                    OutlinedButton(onClick = { onResolveWork(WorkResolutionKind.KEEP_OPEN) }, enabled = !busy) {
+                        Text(stringResource(R.string.inbox_keep_open))
+                    }
+                }
+
+                InboxAction.PUT_OFF -> if (workId != null) {
+                    OutlinedButton(onClick = onAskPutOff, enabled = !busy) {
+                        Text(stringResource(R.string.inbox_put_off))
+                    }
+                }
+
+                InboxAction.STOP -> if (workId != null) {
+                    OutlinedButton(onClick = onAskStop, enabled = !busy) {
+                        Text(stringResource(stopLabel(item.wire.kind)))
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * The answer a row takes in place (INV-2762): a question's own options as buttons, and — for a
+ * question or anything else that offers `answer` — a field and its way out. The field is cleared
+ * only once the answer was taken, through [onAnswer]'s second argument; an answer the installation
+ * refused keeps its words where they were typed.
+ */
+@Composable
+private fun AnswerInRow(item: InboxDecisionItem, busy: Boolean, onAnswer: (String, () -> Unit) -> Unit) {
+    var text by remember(item.id) { mutableStateOf("") }
+    val options = (item as? InboxDecisionItem.Question)?.options.orEmpty()
+    for (option in options) {
+        OutlinedButton(onClick = { onAnswer(option) {} }, enabled = !busy) {
+            Text(option)
+        }
+    }
+    OutlinedTextField(
+        value = text,
+        onValueChange = { text = it },
+        placeholder = { Text(stringResource(R.string.inbox_reply_placeholder)) },
+        singleLine = true,
+        enabled = !busy,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("inbox-row-answer-${item.id}"),
+    )
+    Button(
+        onClick = { onAnswer(text) { text = "" } },
+        enabled = !busy && text.isNotBlank(),
+        modifier = Modifier.testTag("inbox-row-answer-submit-${item.id}"),
+    ) {
+        Text(stringResource(R.string.inbox_row_answer_submit))
+    }
+}
+
+/** Rewrites a draft where it stands (`InboxAnswer { action: edit }`), then it goes. */
+@Composable
+private fun EditInRow(item: InboxDecisionItem.OutboxDraft, busy: Boolean, onEditDraft: (String) -> Unit) {
+    var text by remember(item.id) { mutableStateOf(item.draftBody.orEmpty()) }
+    OutlinedTextField(
+        value = text,
+        onValueChange = { text = it },
+        placeholder = { Text(stringResource(R.string.inbox_reply_placeholder)) },
+        singleLine = true,
+        enabled = !busy,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("inbox-row-edit-${item.id}"),
+    )
+    Button(
+        onClick = { onEditDraft(text) },
+        enabled = !busy && text.isNotBlank(),
+        modifier = Modifier.testTag("inbox-row-edit-submit-${item.id}"),
+    ) {
+        Text(InboxAction.EDIT.buttonTextOrNull().orEmpty())
     }
 }
 
@@ -567,8 +972,13 @@ internal fun ExceptionRecoveryCard(
     }
 }
 
+/**
+ * A kind this phone does not know, read-only (INV-2762): its own title and its detail, and
+ * nothing to press. What offers nothing to do here says what it is; it does not send the person
+ * somewhere else.
+ */
 @Composable
-internal fun UnknownOtherCard(item: InboxDecisionItem.Other) {
+internal fun ReadOnlyOtherCard(item: InboxDecisionItem) {
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
         modifier = Modifier.fillMaxWidth(),
@@ -577,12 +987,8 @@ internal fun UnknownOtherCard(item: InboxDecisionItem.Other) {
             modifier = Modifier.padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            Text(stringResource(R.string.inbox_unknown_title, item.rawKind), style = MaterialTheme.typography.titleSmall)
-            Text(item.summary, style = MaterialTheme.typography.bodyMedium)
-            Text(
-                stringResource(R.string.inbox_unknown_hint),
-                style = MaterialTheme.typography.bodySmall,
-            )
+            Text(item.summary, style = MaterialTheme.typography.titleSmall)
+            Text(item.detail, style = MaterialTheme.typography.bodyMedium)
         }
     }
 }

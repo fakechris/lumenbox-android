@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What an app chosen to show a deliverable may read: the cache's `deliverables/`, nothing else (INV-2762). -->
+<paths>
+    <cache-path name="deliverables" path="deliverables/" />
+</paths>

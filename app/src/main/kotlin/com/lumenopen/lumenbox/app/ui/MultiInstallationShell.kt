@@ -74,6 +74,7 @@ import com.lumenopen.lumenbox.conversation.ConversationHapticTriggerDetector
 import com.lumenopen.lumenbox.conversation.HapticObservationSnapshot
 import com.lumenopen.lumenbox.desktop.DesktopBinaryStreamOpener
 import com.lumenopen.lumenbox.desktop.ReadOnlyDesktopSessionCoordinator
+import com.lumenopen.lumenbox.inbox.InboxLanding
 import com.lumenopen.lumenbox.inbox.NeedsYouInboxCoordinator
 import com.lumenopen.lumenbox.inbox.NeedsYouOrdering
 import com.lumenopen.lumenbox.inbox.StepUpChallengeAuthenticator
@@ -138,10 +139,10 @@ enum class WorkspacePrimaryDestination(@StringRes val label: Int, val glyph: Str
 }
 
 /** The three segments of the matters tab (`INV-2760`); the order is the order they stand in. */
-internal enum class MattersSegment(@StringRes val label: Int) {
-    NEEDS_YOU(R.string.shell_segment_needs_you),
-    BOARD_DELIVERABLES(R.string.shell_segment_tasks),
-    ROUTINES(R.string.shell_segment_automations),
+internal enum class MattersSegment(@StringRes val label: Int, val tag: String) {
+    NEEDS_YOU(R.string.shell_segment_needs_you, "needs-you"),
+    BOARD_DELIVERABLES(R.string.shell_segment_tasks, "tasks"),
+    ROUTINES(R.string.shell_segment_automations, "automations"),
 }
 
 /**
@@ -1110,6 +1111,10 @@ fun InstallationPane(
     val destinationStateHolder = rememberSaveableStateHolder()
     val composerAttachmentDrafts = remember(connectionId) { ConversationComposerAttachmentDrafts(connectionId) }
     var highlightedInboxId by remember(connectionId) { mutableStateOf<String?>(null) }
+    // INV-2762: the task whose detail stands over this pane, opened from a row of 需要你 or of 任务.
+    var taskDetailWorkId by remember(connectionId) { mutableStateOf<String?>(null) }
+    // Bumped after a decision made in the detail, so the task list reads what changed.
+    var taskListRevision by remember(connectionId) { mutableIntStateOf(0) }
     var selectedConversationId by rememberSaveable(connectionId) { mutableStateOf<String?>(null) }
     var requestedDeliverableId by remember(connectionId) { mutableStateOf<String?>(null) }
     var inboxItems by remember(connectionId, installation.cacheKey) {
@@ -1331,6 +1336,30 @@ fun InstallationPane(
         if (open.installationId != connectionId) return@LaunchedEffect
         applyBoxRowOpen(open)
         onConsumeBoxRowOpen()
+    }
+
+    // INV-2762: the task's detail stands over this pane wherever it was opened from — a row of
+    // 需要你, a row or a card of 任务. Its decisions go through the inbox coordinator; afterwards
+    // the inbox and the task list read again.
+    taskDetailWorkId?.let { detailWorkId ->
+        WorkDetailDialog(
+            workId = detailWorkId,
+            coordinator = conversationCoordinator,
+            inboxCoordinator = inboxCoordinator,
+            isOnline = isOnline,
+            resolveDeliverablePreview = { deliverableId, forceRefresh ->
+                conversationCoordinator.resolveDeliverablePreview(deliverableId, forceRefresh = forceRefresh)
+            },
+            onOpenConversation = { conversationIdToOpen ->
+                taskDetailWorkId = null
+                openConversation(conversationIdToOpen, ConversationSelection.Origin.BOARD)
+                activeDest = WorkspacePrimaryDestination.CONVERSATIONS
+            },
+            onOpenWork = { workIdToOpen -> taskDetailWorkId = workIdToOpen },
+            onInboxItemsChanged = { inboxItems = it },
+            onWorkChanged = { taskListRevision += 1 },
+            onDismiss = { taskDetailWorkId = null },
+        )
     }
 
     LaunchedEffect(activeDest, selectedConversationId, desktopViewerOpen) {
@@ -1886,6 +1915,22 @@ fun InstallationPane(
                                     onClearHighlightedInboxId = { highlightedInboxId = null },
                                     onItemsChanged = { inboxItems = it },
                                     onAccessRemoved = onPaneAccessRemoved,
+                                    // INV-2762: a row opens where the thing waits — the conversation
+                                    // its card stands on, or the task's detail over this pane.
+                                    mainConversationOf = { agentId ->
+                                        Roster.mainConversationOf(rosterConversations, agentId)?.id
+                                    },
+                                    onOpenLanding = { landing ->
+                                        when (landing) {
+                                            is InboxLanding.Conversation ->
+                                                applyBoxRowOpen(
+                                                    BoxRowOpen.InConversation(connectionId, landing.inboxId, landing.conversationId),
+                                                )
+                                            is InboxLanding.TaskDetail -> taskDetailWorkId = landing.workId
+                                            is InboxLanding.InPlace -> Unit
+                                        }
+                                    },
+
                                     onRefreshed = onInboxRead,
                                 )
                             }
@@ -1902,6 +1947,10 @@ fun InstallationPane(
                                         activeDest = WorkspacePrimaryDestination.CONVERSATIONS
                                     },
                                     onAccessRemoved = onPaneAccessRemoved,
+                                    // INV-2762: the list above the board and the detail its rows
+                                    // and cards open.
+                                    taskListRevision = taskListRevision,
+                                    onOpenTaskDetail = { taskDetailWorkId = it },
                                 )
                             }
 
@@ -2152,6 +2201,7 @@ private fun SegmentSelectorRow(
                 selected = selected == mode,
                 onClick = { onSelect(mode) },
                 label = { Text(stringResource(mode.label)) },
+                modifier = Modifier.testTag("matters-segment-${mode.tag}"),
             )
         }
     }

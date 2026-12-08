@@ -59,6 +59,4 @@
     <string name="inbox_exception_title">Stuck%1$s</string>
 
     <!-- A decision the phone cannot make. -->
-    <string name="inbox_unknown_title">Needs you (kind: %1$s)</string>
-    <string name="inbox_unknown_hint">This cannot be done here: it is a kind this app was not built with, so only its summary is shown. Nothing was changed.</string>
 </resources>
