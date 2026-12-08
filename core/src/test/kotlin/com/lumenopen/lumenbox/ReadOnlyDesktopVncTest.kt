@@ -243,7 +243,7 @@ class ReadOnlyDesktopVncTest {
             val hostHandlers = object : HostMuxHandlers {
                 override suspend fun onHttpRequest(req: VirtualHttpRequest, deviceId: String?): VirtualHttpResponse {
                     return when {
-                        req.method == "GET" && req.path == "/api/v1/agents" -> {
+                        req.method == "GET" && req.path == "/api/v1/agents?limit=50" -> {
                             VirtualHttpResponse(
                                 status = 200,
                                 headers = mapOf("content-type" to "application/json"),

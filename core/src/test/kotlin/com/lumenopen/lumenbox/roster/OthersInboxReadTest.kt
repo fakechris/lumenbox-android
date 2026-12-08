@@ -5,8 +5,15 @@ import com.lumenopen.lumenbox.auth.OrganisationAuthException
 import com.lumenopen.lumenbox.contract.ApiEnvelopeException
 import com.lumenopen.lumenbox.contract.ApiErrorEnvelope
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
@@ -45,5 +52,42 @@ class OthersInboxReadTest {
         assertThrows(CancellationException::class.java) {
             runBlocking { OthersInboxRead.read { throw CancellationException("closed") } }
         }
+    }
+
+    @Test
+    fun `a read that runs out of time did not get through, when whoever asked still waits`() = runTest {
+        // What a timeout leaves, taken from a real one.
+        val timedOut = runCatching { withTimeout(1) { delay(10_000) } }.exceptionOrNull() as TimeoutCancellationException
+
+        val read = OthersInboxRead.read { throw timedOut }
+
+        assertTrue(read.isFailure)
+        assertTrue(OthersInboxRead.unreachableAfter(read.exceptionOrNull()!!))
+        // The same exception in a coroutine that was cancelled: that is the cancellation, passed on.
+        var passedOn = false
+        val job = launch(start = CoroutineStart.UNDISPATCHED) {
+            currentCoroutineContext().cancel()
+            try {
+                OthersInboxRead.read { throw timedOut }
+            } catch (err: TimeoutCancellationException) {
+                passedOn = true
+            }
+        }
+        job.join()
+        assertTrue(passedOn)
+    }
+
+    @Test
+    fun `what a round publishes keeps what the active installation said meanwhile`() {
+        val round = setOf("b", "c")
+        // The round began with the active installation reached; its own read did not get through meanwhile.
+        assertEquals(setOf("a", "b", "c"), OthersInboxRead.published(round, current = setOf("a"), activeId = "a"))
+        // The round began with it not reached; its own read got through meanwhile.
+        assertEquals(setOf("b", "c"), OthersInboxRead.published(round, current = emptySet(), activeId = "a"))
+        // The round says nothing of the active installation, whatever it read: what is current stands.
+        assertEquals(setOf("a", "b"), OthersInboxRead.published(setOf("a", "b"), current = setOf("a"), activeId = "a"))
+        assertEquals(setOf("b"), OthersInboxRead.published(setOf("a", "b"), current = emptySet(), activeId = "a"))
+        // With no active installation, the round's answer is the whole of it.
+        assertEquals(setOf("a", "b"), OthersInboxRead.published(setOf("a", "b"), current = setOf("a"), activeId = null))
     }
 }
