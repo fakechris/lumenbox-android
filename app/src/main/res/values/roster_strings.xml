@@ -34,4 +34,5 @@
         <item quantity="one">%1$d installation cannot be reached; what waits there is not counted in.</item>
         <item quantity="other">%1$d installations cannot be reached; what waits there is not counted in.</item>
     </plurals>
+    <string name="roster_lookup_failed">Could not look up the conversations of this agent. Tap it again in a moment.</string>
 </resources>

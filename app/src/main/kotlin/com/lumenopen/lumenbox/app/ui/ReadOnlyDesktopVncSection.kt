@@ -72,6 +72,27 @@ import android.util.Log
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
+/** Where the desktop viewer starts, and what it still waits for (`INV-2760`). */
+internal data class DesktopViewerStart(
+    /** The agent selected to begin with. */
+    val selected: String?,
+    /** The agent asked for when what is held here does not have it yet; selected when the refresh brings it. */
+    val askedForLater: String?,
+)
+
+/**
+ * The agent asked for is selected at once when it is among [agents] — the cache holds it, so
+ * nothing waits for a refresh — and otherwise waited for. Without one asked for, the first agent
+ * with a desktop is selected, and failing that the first agent.
+ */
+internal fun desktopViewerStart(preferredAgentId: String?, agents: List<AgentDesktopSummary>): DesktopViewerStart {
+    val askedForNow = preferredAgentId?.takeIf { wanted -> agents.any { it.id == wanted } }
+    return DesktopViewerStart(
+        selected = askedForNow ?: agents.firstOrNull { it.hasDesktop }?.id ?: agents.firstOrNull()?.id,
+        askedForLater = preferredAgentId?.takeIf { wanted -> agents.none { it.id == wanted } },
+    )
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ReadOnlyDesktopVncSection(
@@ -92,14 +113,9 @@ fun ReadOnlyDesktopVncSection(
     var agents by remember(connectionId) { mutableStateOf(coordinator.readCachedAgents()) }
     // The agent asked for is selected as soon as it is known here — from the cache, or from the
     // refresh when the cache held nothing — and that once: what the person picks afterwards stands.
-    var askedForAgentId by remember(connectionId) { mutableStateOf(preferredAgentId) }
-    var selectedAgentId by rememberSaveable(connectionId) {
-        mutableStateOf(
-            askedForAgentId?.takeIf { wanted -> agents.any { it.id == wanted } }
-                ?: agents.firstOrNull { it.hasDesktop }?.id
-                ?: agents.firstOrNull()?.id,
-        )
-    }
+    val start = remember(connectionId) { desktopViewerStart(preferredAgentId, agents) }
+    var askedForAgentId by remember(connectionId) { mutableStateOf(start.askedForLater) }
+    var selectedAgentId by rememberSaveable(connectionId) { mutableStateOf(start.selected) }
     var actionError by remember(connectionId) { mutableStateOf<String?>(null) }
 
     // Resolved here so the lambdas below (effects, coroutines, callbacks) capture ready-made strings.
@@ -190,7 +206,11 @@ fun ReadOnlyDesktopVncSection(
                         for (agent in agents) {
                             FilterChip(
                                 selected = selectedAgentId == agent.id,
-                                onClick = { selectedAgentId = agent.id },
+                                // A pick puts the preference away: the refresh does not select over it.
+                                onClick = {
+                                    askedForAgentId = null
+                                    selectedAgentId = agent.id
+                                },
                                 enabled = agent.hasDesktop,
                                 label = {
                                     val rolePart = agent.title?.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()

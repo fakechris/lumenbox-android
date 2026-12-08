@@ -122,6 +122,18 @@ data class ConversationListRead(
     val complete: Boolean,
 )
 
+/** How the lookup of agents' `main` conversations ended (`INV-2760`). */
+data class MainConversations(
+    /** For each agent whose `main` conversation was found: it. */
+    val main: Map<String, ConversationSummary>,
+    /**
+     * The agents the lookup could not finish for: a read the installation did not answer, or
+     * pages that ran out. Such an agent may well have a conversation; the roster must not offer
+     * to start one until the lookup has been made to its end.
+     */
+    val unresolved: Set<String>,
+)
+
 /** Carries [reason] and nothing else a person reads; `message` stays short English for logs and tests. */
 class ConversationBoardException(
     val reason: ConversationBoardProblem,
@@ -478,9 +490,13 @@ class ConversationAndBoardCoordinator(
         val page = fetch(transport, "/api/v1/conversations?$query", ConversationPage.serializer())
             ?: return ConversationListRead(readCachedConversations(), complete = false)
         // The newest page is the list as the installation holds it; what was kept of a page read
-        // before it is dropped, except a legacy conversation, which the list does not carry.
-        val kept = keepConversations(page.items.map { it.toDomain() }, keepWhatWasKept = cursor != null)
-        return ConversationListRead(kept, complete = page.nextCursor.isNullOrBlank())
+        // before it is dropped, except a legacy conversation, which the list does not carry —
+        // unless more pages follow it: a list not read to its end cannot say a conversation it
+        // does not show is gone, so what was kept stays (a conversation read on a later page, one
+        // the roster asked for by name).
+        val whole = page.nextCursor.isNullOrBlank()
+        val kept = keepConversations(page.items.map { it.toDomain() }, keepWhatWasKept = cursor != null || !whole)
+        return ConversationListRead(kept, complete = whole)
     }
 
     /**
@@ -489,29 +505,36 @@ class ConversationAndBoardCoordinator(
      * changed before the page's end is not on it, and the roster would offer to start a
      * conversation the agent already has. So each such agent's conversations are read, newest
      * first, until its `main` one is there or its list ends; what is read is kept with the rest.
-     * An agent that could not be read is left out, as one without a conversation is: the roster
-     * offers to start one, which the installation answers either way.
+     * An agent whose list was read to its end without one has none. An agent the lookup could
+     * not finish for — the installation did not answer, or its pages ran out — is [MainConversations.unresolved]:
+     * it is neither, and the roster asks again before offering to start one.
      */
-    suspend fun findMainConversations(agentIds: Collection<String>, limit: Int = 50, maxPages: Int = 5): Map<String, ConversationSummary> {
-        val transport = transportProvider() ?: return emptyMap()
+    suspend fun findMainConversations(agentIds: Collection<String>, limit: Int = 50, maxPages: Int = 5): MainConversations {
+        val transport = transportProvider() ?: return MainConversations(emptyMap(), agentIds.toSet())
         val found = LinkedHashMap<String, ConversationSummary>()
+        val unresolved = LinkedHashSet<String>()
         for (agentId in agentIds.distinct()) {
             var cursor: String? = null
             var pages = 0
-            while (pages < maxPages) {
+            while (true) {
                 pages += 1
                 val query = buildList {
                     add("agentId=${urlEncode(agentId)}")
                     add("limit=${limit.coerceIn(1, 100)}")
                     if (!cursor.isNullOrBlank()) add("cursor=${urlEncode(cursor)}")
                 }.joinToString("&")
-                val page = try {
-                    fetch(transport, "/api/v1/conversations?$query", ConversationPage.serializer())
+                var page: ConversationPage? = null
+                try {
+                    page = fetch(transport, "/api/v1/conversations?$query", ConversationPage.serializer())
                 } catch (err: CancellationException) {
                     throw err
                 } catch (_: Exception) {
-                    null
-                } ?: break
+                    // The installation did not answer this one: not known either way.
+                    unresolved += agentId
+                    break
+                }
+                // The installation has no such API: nothing is known here either.
+                if (page == null) break
                 val items = page.items.map { it.toDomain() }
                 keepConversations(items, keepWhatWasKept = true)
                 val main = items.firstOrNull { it.kind == "main" }
@@ -520,9 +543,14 @@ class ConversationAndBoardCoordinator(
                     break
                 }
                 cursor = page.nextCursor?.takeIf { it.isNotBlank() } ?: break
+                if (pages >= maxPages) {
+                    // The agent's list runs past as many pages as this phone will read.
+                    unresolved += agentId
+                    break
+                }
             }
         }
-        return found
+        return MainConversations(found, unresolved)
     }
 
     /**

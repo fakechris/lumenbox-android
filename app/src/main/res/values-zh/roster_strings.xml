@@ -31,4 +31,5 @@
     <plurals name="inbox_box_unreachable">
         <item quantity="other">还有 %1$d 个安装连不上，那里的事没算进来</item>
     </plurals>
+    <string name="roster_lookup_failed">没查到这个智能体有没有对话，稍后再点一次。</string>
 </resources>

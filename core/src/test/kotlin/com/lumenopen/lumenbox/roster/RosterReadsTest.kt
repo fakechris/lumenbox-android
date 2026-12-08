@@ -3,6 +3,7 @@ package com.lumenopen.lumenbox.roster
 import com.lumenopen.lumenbox.contract.ApiEnvelopeException
 import com.lumenopen.lumenbox.contract.LumenBoxJson
 import com.lumenopen.lumenbox.conversation.ConversationAndBoardCoordinator
+import com.lumenopen.lumenbox.conversation.LightManagementCoordinator
 import com.lumenopen.lumenbox.generated.models.Conversation
 import com.lumenopen.lumenbox.generated.models.ConversationPage
 import com.lumenopen.lumenbox.generated.models.Work
@@ -205,14 +206,146 @@ class RosterReadsTest {
 
             val found = coordinator.findMainConversations(listOf("a-old", "a-none", "a-old"))
 
-            assertEquals(setOf("a-old"), found.keys)
-            assertEquals("c-old", found.getValue("a-old").id)
+            assertEquals(setOf("a-old"), found.main.keys)
+            assertEquals("c-old", found.main.getValue("a-old").id)
             // Asked for once, although named twice (its list then takes a second page); its
             // conversation now stands with the rest.
             assertEquals(1, asked.count { it.startsWith("agentId=a-old&") && !it.contains("cursor=") })
             assertEquals("c-old", Roster.mainConversationOf(coordinator.readCachedConversations(), "a-old")?.id)
             // What was kept of the newest page is kept still.
             assertTrue(coordinator.readCachedConversations().any { it.id == "c-new" })
+            // The agent whose list ended without one has none, and is neither found nor unresolved.
+            assertTrue(found.unresolved.isEmpty())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `a newest page that is not the whole list keeps a conversation read on a later page`() = runTest {
+        val dir = Files.createTempDirectory("lumenbox-roster-reads").toFile()
+        try {
+            val store = store(dir)
+            val pages = mutableMapOf(
+                "limit=50" to conversationPage(listOf(conversation("c-new", "a1")), nextCursor = "p2"),
+                "limit=50&cursor=p2" to conversationPage(listOf(conversation("c-old", "a2", updatedAt = "2026-01-01T10:00:00Z"))),
+            )
+            var secondPageReads = true
+            val coordinator = ConversationAndBoardCoordinator("c1", store, {
+                ApiTransport { request ->
+                    val query = request.path.removePrefix("/api/v1/conversations?")
+                    if (!secondPageReads && query.contains("cursor=")) apiNotFound else ok(pages.getValue(query))
+                }
+            })
+            coordinator.refreshConversationsPage()
+            coordinator.refreshConversationsPage(cursor = "p2")
+            assertEquals(listOf("c-new", "c-old"), coordinator.readCachedConversations().map { it.id })
+
+            // The newest page again, and the page after it cannot be read this time.
+            secondPageReads = false
+            val read = coordinator.refreshConversationsPage()
+
+            assertFalse(read.complete)
+            // The conversation screen still finds the older conversation: its title, its desktop shortcut.
+            assertEquals(listOf("c-new", "c-old"), read.conversations.map { it.id })
+
+            // The newest page is the whole list: a conversation it does not show is gone.
+            pages["limit=50"] = conversationPage(listOf(conversation("c-new", "a1")))
+            secondPageReads = true
+            assertEquals(listOf("c-new"), coordinator.refreshConversationsPage().conversations.map { it.id })
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `an agent whose list runs past every page read is not said to have no conversation`() = runTest {
+        val dir = Files.createTempDirectory("lumenbox-roster-reads").toFile()
+        try {
+            val store = store(dir)
+            var transport: ApiTransport? = ApiTransport { request ->
+                when {
+                    request.path.contains("agentId=a-long") -> ok(conversationPage(listOf(conversation("k1", "a-long", kind = "chat")), nextCursor = "more"))
+                    request.path.contains("agentId=a-none") -> ok(conversationPage(emptyList()))
+                    else -> apiNotFound
+                }
+            }
+            val coordinator = ConversationAndBoardCoordinator("c1", store, { transport })
+
+            val ranOut = coordinator.findMainConversations(listOf("a-long", "a-none"), maxPages = 3)
+
+            // Read as many pages as this phone will read and still not the end: neither found
+            // nor known to have none. The one whose list ended has none.
+            assertTrue(ranOut.main.isEmpty())
+            assertEquals(setOf("a-long"), ranOut.unresolved)
+
+            // An installation that has no such API: nothing is known, and the roster goes on as
+            // it did before this distinction — an agent it knows no conversation of is offered a new one.
+            transport = ApiTransport { apiNotFound }
+            val noApi = coordinator.findMainConversations(listOf("a-none"))
+            assertTrue(noApi.main.isEmpty())
+            assertTrue(noApi.unresolved.isEmpty())
+
+            // No way to ask at all: nothing is known for any of them.
+            transport = null
+            assertEquals(setOf("a-none"), coordinator.findMainConversations(listOf("a-none")).unresolved)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `the roster's agents are read page by page`() = runTest {
+        val dir = Files.createTempDirectory("lumenbox-roster-reads").toFile()
+        try {
+            val store = store(dir)
+            val asked = mutableListOf<String>()
+            val first = """{"items":[{"id":"a1","name":"A1","title":"t","boxId":"box_1","boxName":"Home","teams":[],"status":"idle","isHome":true,"hasDesktop":false}],"nextCursor":"p2"}"""
+            val second = """{"items":[{"id":"a2","name":"A2","title":"t","boxId":"box_1","boxName":"Home","teams":[],"status":"idle","isHome":false}]}"""
+            var transport: ApiTransport? = ApiTransport { request ->
+                val query = request.path.removePrefix("/api/v1/agents?")
+                asked += query
+                when (query) {
+                    "limit=50" -> ok(first.toByteArray(StandardCharsets.UTF_8))
+                    "limit=50&cursor=p2" -> ok(second.toByteArray(StandardCharsets.UTF_8))
+                    else -> TransportResponse(404, emptyMap(), ByteArray(0))
+                }
+            }
+            val coordinator = LightManagementCoordinator(connectionId = "c1", store = store, transportProvider = { transport })
+
+            val agents = coordinator.readAllAgents()!!
+
+            // An agent beyond the first page is on the roster too.
+            assertEquals(listOf("a1", "a2"), agents.map { it.id })
+            assertEquals(listOf("limit=50", "limit=50&cursor=p2"), asked)
+            // Said to have none: none. Not said: watched for, as the desktop viewer reads it.
+            assertFalse(agents[0].hasDesktop)
+            assertTrue(agents[1].hasDesktop)
+            assertEquals(listOf("a1", "a2"), coordinator.readCachedAgents().map { it.id })
+
+            // The list runs past as many pages as this phone will read: nothing is kept of half
+            // a roster, and what was kept whole stays.
+            val endless = ApiTransport { ok("""{"items":[{"id":"x","name":"X","title":"t","boxId":"box_1","boxName":"Home","teams":[],"status":"idle","isHome":false}],"nextCursor":"more"}""".toByteArray(StandardCharsets.UTF_8)) }
+            transport = endless
+            assertNull(coordinator.readAllAgents(maxPages = 3))
+            assertEquals(listOf("a1", "a2"), coordinator.readCachedAgents().map { it.id })
+
+            // The installation's own error on a later page is a failed read, not a short roster.
+            transport = ApiTransport { request ->
+                if (request.path.contains("cursor=")) {
+                    TransportResponse(500, emptyMap(), """{"code":"internal","error":"later"}""".toByteArray(StandardCharsets.UTF_8))
+                } else {
+                    ok(first.toByteArray(StandardCharsets.UTF_8))
+                }
+            }
+            assertThrows(ApiEnvelopeException::class.java) { runBlocking { coordinator.readAllAgents() } }
+            assertEquals(listOf("a1", "a2"), coordinator.readCachedAgents().map { it.id })
+
+            // No way to ask: what is kept is the roster.
+            transport = null
+            assertNull(coordinator.readAllAgents())
+            assertEquals(listOf("a1", "a2"), coordinator.refreshAgents().map { it.id })
+            assertNull(LightManagementCoordinator(connectionId = "c1", store = store, transportProvider = { null }).readAllAgents())
         } finally {
             dir.deleteRecursively()
         }
@@ -237,7 +370,11 @@ class RosterReadsTest {
                 },
             )
 
-            assertEquals(setOf("a-fine"), coordinator.findMainConversations(listOf("a-broken", "a-fine")).keys)
+            val found = coordinator.findMainConversations(listOf("a-broken", "a-fine"))
+
+            assertEquals(setOf("a-fine"), found.main.keys)
+            // The agent that could not be read is not one without a conversation.
+            assertEquals(setOf("a-broken"), found.unresolved)
         } finally {
             dir.deleteRecursively()
         }

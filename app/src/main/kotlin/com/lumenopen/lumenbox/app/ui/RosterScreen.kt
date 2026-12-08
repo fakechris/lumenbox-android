@@ -66,6 +66,8 @@ fun RosterScreen(
     onOpenAllNeedsYou: () -> Unit,
     onOpenAllConversations: () -> Unit,
     onWatchDesktop: (RosterRow) -> Unit,
+    /** Said above the rows when a tap on an agent could not be answered (`INV-2760`). */
+    notice: String? = null,
     modifier: Modifier = Modifier,
 ) {
     // The moments on the rows are said again as time passes (`INV-2760`): one clock for the whole
@@ -108,6 +110,15 @@ fun RosterScreen(
         }
 
         TeamFilterRow(teams = teams, selectedTeam = selectedTeam, onSelectTeam = onSelectTeam)
+
+        notice?.let { said ->
+            Text(
+                text = said,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag("roster-notice"),
+            )
+        }
 
         if (rows.isEmpty()) {
             Text(

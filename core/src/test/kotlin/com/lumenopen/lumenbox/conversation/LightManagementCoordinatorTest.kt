@@ -296,7 +296,7 @@ class LightManagementCoordinatorTest {
             var templatesStatus = 404
             val transport = ApiTransport { req ->
                 when (req.path) {
-                    "/api/v1/agents" -> TransportResponse(
+                    "/api/v1/agents?limit=50" -> TransportResponse(
                         statusCode = 200,
                         headers = emptyMap(),
                         body = """{"items":[{"id":"main","name":"主控管家","title":"Coordinator","boxId":"box_1","boxName":"Home","teams":[],"status":"idle","isHome":true,"hasDesktop":true}]}"""
