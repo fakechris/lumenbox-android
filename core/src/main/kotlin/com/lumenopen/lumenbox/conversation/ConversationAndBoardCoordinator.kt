@@ -267,7 +267,8 @@ class ConversationAndBoardCoordinator(
     private data class LiveTurnTextReconciliation(
         var turnId: String,
         val baselineAgentMessageIds: Set<String>,
-        val reconciledAgentMessageIds: MutableSet<String> = mutableSetOf(),
+        /** Each record the words it held when it was last applied: unchanged, it is not applied again. */
+        val appliedRecordTexts: MutableMap<String, String> = mutableMapOf(),
         var streamedResponseText: String = "",
         var persistedResponseText: String = "",
         /** Counted once per text delta from the stream: what reconciliation trims is not stream progress. */
@@ -1580,19 +1581,22 @@ class ConversationAndBoardCoordinator(
      * after the draft began has the same words as this turn's beginning, and would cut words
      * nothing was saved for. Order is compared, not time against the phone's clock: the stream
      * carries no time, and the two clocks need not agree. A record without a time of its own
-     * sorts before everything, so it cannot be placed this way, and goes by its words alone.
+     * cannot be placed this way, and goes by its words alone.
      *
-     * How a record's words stand to what was saved before it is one of three, and the stream
-     * replays nothing, so words that arrived while this phone was away are known only from the
-     * record (`INV-2766`):
-     * - **The same message, grown** — its words start with what was saved, and this phone has
-     *   all of them: the record is the whole of it so far.
-     * - **A new piece after it** — what was saved followed by its words is what this phone
-     *   received, or the start of it: each record holds its own piece, and the pieces add up.
-     * - **More than this phone heard** — its words start with everything this phone received:
-     *   the rest arrived while away. The record is what was said, so it is all saved — and the
-     *   words this phone holds are made whole from it, or the next word received could never
-     *   line up with the record again.
+     * Each record is applied for what it holds, and is not applied again while it holds the same
+     * words — two records can hold the same piece, and a refresh brings the same records back.
+     * A record that grows is applied again for what it now holds. What was saved is a run of the
+     * words from the start, so a record stands to it in one of three ways, and the stream replays
+     * nothing, so words that arrived while this phone was away are known only from the record:
+     * - **Grown** — the record is the one that ended what was saved, and now says more: it is the
+     *   whole of what was said so far, and what was saved grows to all of it.
+     * - **A new piece after it** — the record stands after what was saved, and what was saved
+     *   followed by its words is what this phone received, or the start of it: each record holds
+     *   its own piece, and the pieces add up.
+     * - **More than this phone heard** — its words start with everything this phone received: the
+     *   rest arrived while away. The record is what was said, so it is all saved — and the words
+     *   this phone holds are made whole from it, or the next word received could never line up
+     *   with the record again.
      *
      * A record that is none of these stops nothing: the records after it are still looked at,
      * since a record not yet placeable can sit among them. Nothing is guessed — the live words
@@ -1605,27 +1609,20 @@ class ConversationAndBoardCoordinator(
         if (draft.turnId != reconciliation.turnId) return
 
         for (message in messages) {
-            if (message.kind != "agent" ||
-                message.id in reconciliation.baselineAgentMessageIds ||
-                message.id in reconciliation.reconciledAgentMessageIds
-            ) continue
-            if (message.text.isEmpty()) {
-                reconciliation.reconciledAgentMessageIds.add(message.id)
-                continue
-            }
-            if (savedBeforeDraft(message, reconciliation.baselineEdge)) {
-                // An earlier turn's, landed late: not this turn's checkpoint, and not looked at again.
-                reconciliation.reconciledAgentMessageIds.add(message.id)
-                continue
-            }
+            if (message.kind != "agent" || message.id in reconciliation.baselineAgentMessageIds) continue
+            if (savedBeforeDraft(message, reconciliation.baselineEdge)) continue
+            // Applied for these very words already: nothing more to take from it.
+            if (reconciliation.appliedRecordTexts[message.id] == message.text) continue
+
             val received = reconciliation.streamedResponseText
             val persisted = reconciliation.persistedResponseText
             val appended = persisted + message.text
             val nextPersisted = when {
-                // The same message, grown: the record is the whole of what was said so far.
-                message.text.startsWith(persisted) && received.startsWith(message.text) -> message.text
+                // Grown: the record is the one that ended what was saved, and now says more.
+                message.text.startsWith(persisted) && message.text.length > persisted.length &&
+                    received.startsWith(message.text) -> message.text
                 // A new piece after what was saved, of which this phone has the start.
-                appended.length > persisted.length && received.startsWith(appended) -> appended
+                message.text.isNotEmpty() && received.startsWith(appended) -> appended
                 // More than this phone heard: the record is what was said, missed words included.
                 message.text.length > received.length && message.text.startsWith(received) -> {
                     reconciliation.streamedResponseText = message.text
@@ -1635,11 +1632,7 @@ class ConversationAndBoardCoordinator(
                 else -> continue
             }
             reconciliation.persistedResponseText = nextPersisted
-            // A record is done with only once it can take nothing more: one that has just grown
-            // may grow again, and what it then holds is still this turn's, still to be trimmed.
-            if (nextPersisted == received) {
-                reconciliation.reconciledAgentMessageIds.add(message.id)
-            }
+            reconciliation.appliedRecordTexts[message.id] = message.text
         }
 
         val current = _liveTurns.value[conversationId] ?: return

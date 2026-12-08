@@ -199,4 +199,53 @@ class LiveTurnTextReconciliationTest {
         coordinator.refreshConversationMessages("c1", requireConnection = true)
         assertEquals("", liveText(coordinator), "the phone's own stamp is not where the server's order begins")
     }
+
+    @Test
+    fun `two records each holding the same piece both count`() = runTest {
+        val host = Host()
+        val coordinator = coordinator(host)
+        coordinator.applyConversationStreamFrame("c1", textFrame("AA"))
+        assertEquals("AA", liveText(coordinator))
+
+        // The turn said "A" twice, and each is its own record: both are saved, so nothing is unsaved.
+        host.save("m1", 10, "A")
+        host.save("m2", 20, "A")
+        coordinator.refreshConversationMessages("c1", requireConnection = true)
+        assertEquals("", liveText(coordinator), "both A's are saved, one under each record")
+    }
+
+    @Test
+    fun `a refresh that brings nothing new changes nothing`() = runTest {
+        val host = Host()
+        val coordinator = coordinator(host)
+        coordinator.applyConversationStreamFrame("c1", textFrame("ABABX"))
+        host.save("m1", 10, "A")
+        host.save("m2", 20, "B")
+        coordinator.refreshConversationMessages("c1", requireConnection = true)
+        assertEquals("ABX", liveText(coordinator), "the first A and B are saved")
+
+        // The same records, read again: no more is saved than a moment ago.
+        coordinator.refreshConversationMessages("c1", requireConnection = true)
+        coordinator.refreshConversationMessages("c1", requireConnection = true)
+        assertEquals("ABX", liveText(coordinator), "an unchanged record saves nothing more")
+    }
+
+    @Test
+    fun `a record that grows after a catch-up is trimmed again`() = runTest {
+        val host = Host()
+        val coordinator = coordinator(host)
+        coordinator.applyConversationStreamFrame("c1", textFrame("A"))
+
+        // The catch-up finds more than this phone heard, and makes its words whole from the record.
+        host.save("m1", 10, "AB")
+        coordinator.refreshConversationMessages("c1", requireConnection = true)
+        assertEquals("", liveText(coordinator), "AB is saved")
+
+        // Then the same record grows, as the turn goes on.
+        coordinator.applyConversationStreamFrame("c1", textFrame("C"))
+        assertEquals("C", liveText(coordinator))
+        host.saved[0] = host.saved[0].copy(text = "ABC")
+        coordinator.refreshConversationMessages("c1", requireConnection = true)
+        assertEquals("", liveText(coordinator), "the grown record still trims what it now holds")
+    }
 }
