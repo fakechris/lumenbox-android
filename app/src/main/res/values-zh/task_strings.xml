@@ -33,4 +33,5 @@
     <string name="work_detail_history_unavailable">历史这会儿读不到，稍后再看。</string>
     <string name="work_detail_breakdown_unavailable">任务拆解这会儿读不到，稍后再看。</string>
     <string name="work_detail_preview_unavailable">这份交付物这会儿预览不了。</string>
+    <string name="task_list_not_whole">任务没有读全，下面是读到的那些，稍后再刷新。</string>
 </resources>
