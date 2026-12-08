@@ -289,7 +289,7 @@ class LightManagementCoordinatorTest {
     }
 
     @Test
-    fun `templates, skills, and agents refresh cleanly and fall back to DefaultStarterTemplates on 404`() = runTest {
+    fun `templates and agents refresh cleanly and templates fall back to DefaultStarterTemplates on 404`() = runTest {
         val tmpDir = Files.createTempDirectory("lumenbox-inv2270-tpl").toFile()
         try {
             val store = newTestStore(tmpDir)
@@ -312,12 +312,6 @@ class LightManagementCoordinatorTest {
                                 .toByteArray(StandardCharsets.UTF_8),
                         )
                     }
-                    "/api/v1/skills" -> TransportResponse(
-                        statusCode = 200,
-                        headers = emptyMap(),
-                        body = """{"items":[{"name":"code-review","summary":"审查变更集","argumentHint":"<PR#>"}]}"""
-                            .toByteArray(StandardCharsets.UTF_8),
-                    )
                     else -> TransportResponse(statusCode = 404, headers = emptyMap(), body = ByteArray(0))
                 }
             }
@@ -343,11 +337,53 @@ class LightManagementCoordinatorTest {
             assertEquals(listOf("srv_tpl_1"), liveTemplates.map { it.id })
             assertEquals(listOf("srv_tpl_1"), coord.readCachedTemplates().map { it.id })
 
-            val skills = coord.refreshSkills()
-            assertEquals(listOf("code-review"), skills.map { it.name })
-            assertEquals(listOf("code-review"), coord.readCachedSkills().map { it.name })
         } finally {
             tmpDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `skill completion uses the current Agent and locale and clears its cache on denied access`() = runTest {
+        val directory = Files.createTempDirectory("lumenbox-agent-skills").toFile()
+        try {
+            val store = newTestStore(directory)
+            var denyWriter = false
+            var online = true
+            val transport = ApiTransport { req ->
+                assertEquals("GET", req.method)
+                assertEquals("zh-CN", req.headers["Accept-Language"])
+                when (req.path) {
+                    "/api/v1/skills?agentId=writer%40shared" -> if (denyWriter) TransportResponse(404) else
+                        TransportResponse(200, body = """{"items":[{"slug":"read-only-review","name":"审核","description":"只读审查","useText":"使用审核技能。"}]}""".toByteArray())
+                    "/api/v1/skills?agentId=coder" -> TransportResponse(
+                        200, body = """{"items":[{"name":"build","summary":"Compile","argumentHint":"<target>"}]}""".toByteArray(),
+                    )
+                    "/api/v1/skills?agentId=empty" -> TransportResponse(200, body = """{"items":[]}""".toByteArray())
+                    else -> error("Unexpected skill query: ${req.path}")
+                }
+            }
+            val coord = LightManagementCoordinator("conn_alpha", store, { transport.takeIf { online } })
+            val writer = coord.refreshSkills("writer@shared", "zh-CN")
+            val skill = ComposerLexicalTriggerParser.filterSkills(writer, "read-only").single()
+            assertEquals("审核", skill.name)
+            assertEquals("只读审查", skill.summary)
+            val input = "/rea"
+            val trigger = requireNotNull(ComposerLexicalTriggerParser.detect(input))
+            assertEquals("使用审核技能。" to "使用审核技能。".length, ComposerLexicalTriggerParser.applySlashSkill(input, trigger, skill))
+            assertTrue(coord.readCachedSkills("coder", "zh-CN").isEmpty())
+            assertEquals("<target>", coord.refreshSkills("coder", "zh-CN").single().argumentHint)
+            assertTrue(coord.refreshSkills("empty", "zh-CN").isEmpty())
+
+            online = false
+            assertEquals(writer, coord.refreshSkills("writer@shared", "zh-CN"))
+            assertTrue(coord.refreshSkills("writer@shared", "en-US").isEmpty())
+            online = true
+            denyWriter = true
+            assertTrue(runCatching { coord.refreshSkills("writer@shared", "zh-CN") }.isFailure)
+            assertTrue(coord.readCachedSkills("writer@shared", "zh-CN").isEmpty())
+            assertEquals("build", coord.readCachedSkills("coder", "zh-CN").single().name)
+        } finally {
+            directory.deleteRecursively()
         }
     }
 

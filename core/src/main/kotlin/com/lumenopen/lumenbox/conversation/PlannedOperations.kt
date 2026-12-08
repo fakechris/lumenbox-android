@@ -83,6 +83,9 @@ data class PlannedSlashSkillSummary(
     val name: String,
     val summary: String? = null,
     val argumentHint: String? = null,
+    val slug: String? = null,
+    val description: String? = null,
+    val useText: String? = null,
 )
 
 @Serializable

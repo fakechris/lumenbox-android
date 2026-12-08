@@ -431,6 +431,7 @@ fun ComposerAutocompleteSuggestionBar(
     trigger: ComposerLexicalTrigger,
     agents: List<AgentDesktopSummary>,
     skills: List<SlashSkillSummary>,
+    skillStatus: Int?,
     onPickAgent: (AgentDesktopSummary) -> Unit,
     onPickSkill: (SlashSkillSummary) -> Unit,
 ) {
@@ -488,10 +489,10 @@ fun ComposerAutocompleteSuggestionBar(
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Text(
-                        text = if (matches.isEmpty()) {
-                            stringResource(R.string.management_no_skill_match, trigger.query)
-                        } else {
-                            pluralStringResource(R.plurals.management_skills_available, matches.size, matches.size)
+                        text = when {
+                            skillStatus != null -> stringResource(skillStatus)
+                            matches.isEmpty() -> stringResource(R.string.management_no_skill_match, trigger.query)
+                            else -> pluralStringResource(R.plurals.management_skills_available, matches.size, matches.size)
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSecondaryContainer,
@@ -517,9 +518,9 @@ fun ComposerAutocompleteSuggestionBar(
                                             val cleanName = skill.name.removePrefix("/")
                                             val argHint = skill.argumentHint?.takeIf { it.isNotBlank() }?.let { " $it" }.orEmpty()
                                             Text(
-                                                "/$cleanName$argHint",
+                                                if (skill.useText.isNullOrBlank()) "/$cleanName$argHint" else skill.name,
                                                 style = MaterialTheme.typography.labelMedium,
-                                                fontFamily = FontFamily.Monospace,
+                                                fontFamily = if (skill.useText.isNullOrBlank()) FontFamily.Monospace else null,
                                             )
                                             skill.summary?.takeIf { it.isNotBlank() }?.let { desc ->
                                                 Text(

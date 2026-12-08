@@ -82,6 +82,7 @@
     <string name="conversation_answer_question">Answer this question</string>
     <string name="conversation_view_questions">View pending questions</string>
     <string name="conversation_not_delivered">Message not delivered</string>
+    <string name="conversation_upload_sandbox_not_running">File not sent. Try again when the agent’s sandbox is running.</string>
     <string name="conversation_delete">Delete</string>
     <string name="conversation_image_attachment">Image attachment · %1$s%2$s</string>
     <string name="conversation_voice_attachment">Voice memo · %1$s%2$s</string>

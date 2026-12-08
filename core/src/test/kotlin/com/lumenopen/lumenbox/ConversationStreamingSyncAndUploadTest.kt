@@ -812,7 +812,10 @@ class ConversationStreamingSyncAndUploadTest {
                                 Upload(id = "att_srv_img_1", conversationId = "conv_media", name = "screen.png", mimeType = "image/png", kind = "image", sizeBytes = 4, expiresAt = at(1_764_280_000L)),
                             )
                         } else if (attemptPhase == 1) {
-                            TransportResponse(statusCode = 503)
+                            TransportResponse(
+                                statusCode = 503,
+                                body = """{"code":"box-not-running","error":"The agent's sandbox is not running."}""".toByteArray(),
+                            )
                         } else {
                             ok(
                                 Upload.serializer(),
@@ -868,7 +871,9 @@ class ConversationStreamingSyncAndUploadTest {
             )
             assertTrue(firstMsg.pendingSend)
             assertEquals("person", firstMsg.kind)
+            assertEquals(com.lumenopen.lumenbox.conversation.PendingUploadProblem.SANDBOX_NOT_RUNNING, firstMsg.pendingUploadProblem)
             assertEquals(1, coordinator.pendingPromptCount())
+            assertFalse(coordinator.hasAutomaticallyRetriablePrompts())
             assertEquals(2, uploadCalls.size) // image (200) + voice (503)
             assertEquals(0, sendMessageCalls.size)
             val voiceFirstIdemKey = uploadCalls[1].idempotencyKey
@@ -878,10 +883,17 @@ class ConversationStreamingSyncAndUploadTest {
             assertEquals("image/png", uploadCalls[0].headers["Content-Type"])
             assertTrue(uploadCalls[0].body!!.contentEquals(byteArrayOf(1, 2, 3, 4)))
 
-            // Phase 2: retry uploads ONLY the remaining voice attachment (with same Idempotency-Key!), then drops on message POST
+            // Phase 2: automatic sync leaves the draft alone; explicit retry after sandbox startup
+            // uploads only the remaining voice attachment, then the message POST drops.
             attemptPhase = 2
-            val deliveredInPhase2 = coordinator.flushPendingConversationsQueue()
+            val reopened = ConversationAndBoardCoordinator("org-upload", store, transportProvider = { transport })
+            assertEquals(firstMsg.pendingUploadProblem, reopened.readCachedMessages("conv_media").single().pendingUploadProblem)
+            assertEquals(0, reopened.flushPendingConversationsQueue())
+            assertEquals(2, uploadCalls.size)
+            val deliveredInPhase2 = coordinator.retryUndeliveredMessage("conv_media", "cmsg_fixed_1")
             assertEquals(0, deliveredInPhase2)
+            assertNull(coordinator.readCachedMessages("conv_media").single().pendingUploadProblem)
+            assertTrue(coordinator.hasAutomaticallyRetriablePrompts())
             assertEquals(3, uploadCalls.size) // only voice retried!
             assertEquals("/api/v1/uploads?conversationId=conv_media&name=note.m4a", uploadCalls[2].path)
             assertEquals(voiceFirstIdemKey, uploadCalls[2].idempotencyKey)
@@ -906,6 +918,7 @@ class ConversationStreamingSyncAndUploadTest {
             val timeline = coordinator.readCachedMessages("conv_media")
             assertEquals(1, timeline.size)
             assertFalse(timeline.single().pendingSend)
+            assertNull(timeline.single().pendingUploadProblem)
             assertEquals("srv_msg_99", timeline.single().id)
             assertEquals(0L, coordinator.currentDurableSeq(), "the answer names the message, not a position in the ledger")
         } finally {

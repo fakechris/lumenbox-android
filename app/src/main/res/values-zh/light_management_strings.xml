@@ -25,6 +25,10 @@
     <!-- 输入框上方的 @ 提及与 / 技能建议。 -->
     <string name="management_mention_label">提及协同的智能体 (@%1$s)</string>
     <string name="management_no_skill_match">未找到匹配 /%1$s 的技能（可直接发送斜杠指令）</string>
+    <string name="management_no_skills">该智能体暂无可用技能。</string>
+    <string name="management_skills_failed">无法加载该智能体的技能。</string>
+    <string name="management_skills_loading">正在加载技能…</string>
+    <string name="management_skills_offline">联网后可查看可用技能。</string>
     <plurals name="management_skills_available">
         <item quantity="other">可用的斜杠技能：%1$d 条</item>
     </plurals>
