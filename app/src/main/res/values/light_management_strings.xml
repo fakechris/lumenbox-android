@@ -1,6 +1,12 @@
 <resources>
     <!-- Starting a new conversation: picking a lead agent and collaborators. -->
     <string name="management_new_title">New conversation</string>
+    <string name="management_send_to_agent">Message an agent</string>
+    <string name="management_send_to_agent_hint">Choose an agent to send a message to its main conversation.</string>
+    <string name="management_send_now">Send message</string>
+    <string name="management_queue_message">Queue message</string>
+    <string name="management_first_message_required">Enter a message to send.</string>
+    <string name="management_message_placeholder">Write a message…</string>
     <string name="management_multi_hint">Multi-agent mode: choose the lead agent, then add collaborators</string>
     <string name="management_single_hint">Choose one agent for a direct chat, or switch to multi-agent mode</string>
     <string name="management_multi_chip">Multi-agent collaboration</string>

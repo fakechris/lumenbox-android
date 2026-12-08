@@ -17,6 +17,9 @@ import java.nio.file.Files
 import java.time.Instant
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
@@ -230,6 +233,90 @@ class LightManagementCoordinatorTest {
             assertEquals(0L, convCoord.currentDurableSeq(), "the planned operation's answer names no position in the ledger")
         } finally {
             tmpDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `released startConversation sends one message to the agent main and retries idempotently`() = runTest {
+        val directory = Files.createTempDirectory("lumenbox-stable-start").toFile()
+        try {
+            val store = newTestStore(directory)
+            val requests = mutableListOf<TransportRequest>()
+            var result = 0
+            val transport = ApiTransport { request ->
+                when (request.path) {
+                    "/api/v1/meta" -> TransportResponse(200, body = """
+                        {"api":"1.27","server":"0.4.28","installation":{"mode":"organisation"},
+                         "capabilities":["listConversations","startConversation"],"preview":[]}
+                    """.trimIndent().toByteArray())
+                    "/api/v1/conversations" -> {
+                        assertEquals("POST", request.method)
+                        requests += request
+                        val body = Json.parseToJsonElement(requireNotNull(request.body).decodeToString()).jsonObject
+                        val messageId = body.getValue("clientMessageId").jsonPrimitive.content
+                        when (result) {
+                            0 -> throw java.io.IOException("Disconnected before acknowledgement")
+                            404 -> TransportResponse(404, body = """{"code":"api-not-found","error":"Not found"}""".toByteArray())
+                            else -> TransportResponse(200, body = """
+                                {"conversation":{"id":"main-for-ada","agentId":"ada","agentName":"Ada",
+                                 "kind":"main","title":"Ada","running":false,"canWrite":true},
+                                 "sent":{"messageId":"sent-first","clientMessageId":"$messageId",
+                                 "conversationId":"main-for-ada","acceptedAt":"2026-04-18T10:00:05Z"}}
+                            """.trimIndent().toByteArray())
+                        }
+                    }
+                    else -> error("Unexpected request ${request.path}")
+                }
+            }
+            val coordinator = LightManagementCoordinator("conn_alpha", store, { transport })
+            val chat = ConversationAndBoardCoordinator("conn_alpha", store, { transport })
+            assertTrue(coordinator.refreshConversationCreationSupport())
+            assertEquals(ConversationStartMode.SEND_TO_AGENT, coordinator.conversationStartMode())
+
+            val blank = runCatching { coordinator.createConversation(primaryAgentId = "ada", initialText = " ") }
+            assertEquals(LightManagementProblem.FIRST_MESSAGE_REQUIRED, (blank.exceptionOrNull() as LightManagementException).reason)
+            val multi = runCatching {
+                coordinator.createConversation("ada", participantAgentIds = listOf("helper"), initialText = "Hello")
+            }
+            assertTrue(multi.exceptionOrNull() is ConversationCreationUnavailable)
+            assertEquals(0, coordinator.pendingCreateConversationCount())
+            assertTrue(requests.isEmpty())
+
+            val disconnected = runCatching { coordinator.createConversation("ada", initialText = "Hello Ada") }
+            assertTrue(disconnected.exceptionOrNull() is ConversationCreationUndelivered)
+            assertTrue(chat.readCachedConversations().isEmpty())
+            val key = coordinator.undeliveredConversations().single().key
+            val restored = LightManagementCoordinator("conn_alpha", store, { transport })
+            assertTrue(restored.hasAutomaticallyRetriableConversationDrafts())
+            result = 404
+            assertTrue(restored.flushPendingConversationCreations().isEmpty())
+            assertFalse(restored.hasAutomaticallyRetriableConversationDrafts())
+            assertEquals(ConversationStartMode.SEND_TO_AGENT, restored.conversationStartMode())
+            assertTrue(restored.flushPendingConversationCreations().isEmpty())
+            assertEquals(2, requests.size, "A missing target leaves a manual draft, not repeated automatic sends")
+
+            result = 200
+            val opened = restored.retryUndeliveredConversation(key)!!
+            assertEquals("main-for-ada", opened.id)
+            assertEquals("main", opened.kind)
+            assertEquals(0, restored.pendingCreateConversationCount())
+            val first = chat.readCachedMessages(opened.id).single()
+            assertEquals("sent-first", first.id)
+            assertEquals("Hello Ada", first.text)
+            assertEquals("2026-04-18T10:00:05Z", first.createdAt)
+            assertFalse(first.pendingSend)
+            assertEquals(3, requests.size)
+            for (request in requests) {
+                val body = Json.parseToJsonElement(requireNotNull(request.body).decodeToString()).jsonObject
+                assertEquals(setOf("clientMessageId", "agentId", "text"), body.keys)
+                assertEquals("ada", body.getValue("agentId").jsonPrimitive.content)
+                assertEquals("Hello Ada", body.getValue("text").jsonPrimitive.content)
+                assertEquals(first.clientMessageId, body.getValue("clientMessageId").jsonPrimitive.content)
+                assertNotNull(request.idempotencyKey)
+                assertEquals(requests.first().idempotencyKey, request.idempotencyKey)
+            }
+        } finally {
+            directory.deleteRecursively()
         }
     }
 

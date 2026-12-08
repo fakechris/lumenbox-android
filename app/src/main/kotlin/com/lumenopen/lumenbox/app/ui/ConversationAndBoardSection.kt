@@ -142,6 +142,8 @@ import com.lumenopen.lumenbox.conversation.ConversationNoiseReducer
 import com.lumenopen.lumenbox.conversation.ConversationQuestionInboxLinker
 import com.lumenopen.lumenbox.conversation.ConversationNotFoundException
 import com.lumenopen.lumenbox.conversation.ConversationSummary
+import com.lumenopen.lumenbox.conversation.ConversationCreationUndelivered
+import com.lumenopen.lumenbox.conversation.ConversationStartMode
 import com.lumenopen.lumenbox.conversation.DeliverableMetadata
 import com.lumenopen.lumenbox.conversation.DeliverablePreviewTicket
 import com.lumenopen.lumenbox.conversation.HapticObservationSnapshot
@@ -281,9 +283,11 @@ fun ConversationsSection(
     }
     var directoryAttempt by remember(connectionId) { mutableIntStateOf(0) }
     var timelineAttempt by remember(connectionId, selectedConversationId) { mutableIntStateOf(0) }
-    var canCreate by remember(connectionId) {
-        mutableStateOf(lightManagementCoordinator?.canCreateConversation() == true)
+    var conversationStartMode by remember(connectionId) {
+        mutableStateOf(lightManagementCoordinator?.conversationStartMode() ?: ConversationStartMode.UNAVAILABLE)
     }
+    val canCreate = conversationStartMode != ConversationStartMode.UNAVAILABLE
+    val startsInMainConversation = conversationStartMode == ConversationStartMode.SEND_TO_AGENT
     var undeliveredConversations by remember(connectionId) {
         mutableStateOf(lightManagementCoordinator?.undeliveredConversations().orEmpty())
     }
@@ -353,7 +357,7 @@ fun ConversationsSection(
                 }
             }
         }
-        canCreate = lightManagementCoordinator?.canCreateConversation() == true
+        conversationStartMode = lightManagementCoordinator?.conversationStartMode() ?: ConversationStartMode.UNAVAILABLE
         undeliveredConversations = lightManagementCoordinator?.undeliveredConversations().orEmpty()
     }
 
@@ -420,6 +424,7 @@ fun ConversationsSection(
             feedback = feedback,
             load = directoryLoad,
             canCreateConversation = canCreate && isOnline,
+            startsInMainConversation = startsInMainConversation,
             undeliveredConversations = undeliveredConversations,
             onUndeliveredAction = { key, retry ->
                 scope.launch {
@@ -438,7 +443,7 @@ fun ConversationsSection(
                         if (err is ApiEnvelopeException && err.envelope.isAccessRemoved) onAccessRemoved?.invoke()
                         else feedback = actionFailedMessage
                     } finally {
-                        canCreate = lightManagementCoordinator?.canCreateConversation() == true
+                        conversationStartMode = lightManagementCoordinator?.conversationStartMode() ?: ConversationStartMode.UNAVAILABLE
                         undeliveredConversations = lightManagementCoordinator?.undeliveredConversations().orEmpty()
                     }
                 }
@@ -463,6 +468,7 @@ fun ConversationsSection(
                 isSubmitting = creatingConversation,
                 errorMessage = createConversationError,
                 preselectedAgentId = newConversationForAgentId,
+                startsInMainConversation = startsInMainConversation,
                 onDismiss = {
                     showNewConversationSheet = false
                     onConsumeNewConversationRequest()
@@ -495,19 +501,28 @@ fun ConversationsSection(
                                 // its own the next time the directory is shown; the draft stays.
                                 showNewConversationSheet = false
                                 onConsumeNewConversationRequest()
-                                feedback = createFailedDraftMessage
+                                feedback = if (startsInMainConversation) {
+                                    context.getString(R.string.conversation_problem_creation_undelivered)
+                                } else {
+                                    createFailedDraftMessage
+                                }
                             }
                         } catch (err: Exception) {
                             if (err is CancellationException) throw err
                             showNewConversationSheet = false
                             onConsumeNewConversationRequest()
+                            if (startsInMainConversation && err is ConversationCreationUndelivered &&
+                                lightManagementCoordinator.hasAutomaticallyRetriableConversationDrafts()
+                            ) {
+                                OutboundSyncWorker.enqueueForConnection(context, connectionId)
+                            }
                             feedback = when (err) {
                                 is LightManagementException -> err.reason.text(context, err.argument)
                                 is OrganisationAuthException -> err.failureText(context)
                                 else -> err.message ?: createFailedMessage
                             }
                         } finally {
-                            canCreate = lightManagementCoordinator.canCreateConversation()
+                            conversationStartMode = lightManagementCoordinator.conversationStartMode()
                             undeliveredConversations = lightManagementCoordinator.undeliveredConversations()
                             creatingConversation = false
                         }
@@ -713,6 +728,7 @@ internal fun ConversationDirectoryScreen(
     onRefresh: () -> Unit,
     onOpenConversation: (String) -> Unit,
     modifier: Modifier = Modifier,
+    startsInMainConversation: Boolean = false,
 ) {
     val listState = rememberLazyListState()
     val firstDraftKey = undeliveredConversations.firstOrNull()?.key
@@ -861,7 +877,7 @@ internal fun ConversationDirectoryScreen(
                 .align(Alignment.BottomEnd)
                 .padding(16.dp),
         ) {
-            Text(stringResource(R.string.conversation_new_conversation))
+            Text(stringResource(if (startsInMainConversation) R.string.management_send_to_agent else R.string.conversation_new_conversation))
         }
     }
     }
