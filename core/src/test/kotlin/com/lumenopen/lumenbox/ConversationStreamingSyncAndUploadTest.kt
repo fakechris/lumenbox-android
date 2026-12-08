@@ -56,9 +56,13 @@ import com.lumenopen.lumenbox.transport.ApiTransport
 import com.lumenopen.lumenbox.transport.EncryptedRelayTransport
 import com.lumenopen.lumenbox.transport.TransportRequest
 import com.lumenopen.lumenbox.transport.TransportResponse
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -942,7 +946,7 @@ class ConversationStreamingSyncAndUploadTest {
         verifyAttachmentExpiry(expireAfterSubmission = false, legacyMissingFile = true)
     }
 
-    private suspend fun verifyAttachmentExpiry(expireAfterSubmission: Boolean, legacyMissingFile: Boolean) {
+    private suspend fun TestScope.verifyAttachmentExpiry(expireAfterSubmission: Boolean, legacyMissingFile: Boolean) {
         val directory = Files.createTempDirectory("lumenbox-attachment-expiry").toFile()
         try {
             val vault = InMemoryKeyStoreVault()
@@ -954,6 +958,8 @@ class ConversationStreamingSyncAndUploadTest {
             val uploadRequests = mutableListOf<TransportRequest>()
             val uploadsByKey = mutableMapOf<String, Upload>()
             val messageRequests = mutableListOf<Pair<String, SendMessage>>()
+            val expiredPostStarted = CompletableDeferred<Unit>()
+            val allowExpiredPostToReturn = CompletableDeferred<Unit>()
             val repliesByKey = mutableMapOf<String, TransportResponse>()
             var deliveries = 0
             var now = Instant.parse("2026-12-08T20:00:00Z")
@@ -978,7 +984,10 @@ class ConversationStreamingSyncAndUploadTest {
                     repliesByKey[requestKey] ?: if (message.attachmentIds!!.any { id ->
                             uploadsByKey.values.none { it.id == id && it.expiresAt.toInstant() > now }
                         }) {
-                        uploadUnknown.also { repliesByKey[requestKey] = it }
+                        repliesByKey[requestKey] = uploadUnknown
+                        expiredPostStarted.complete(Unit)
+                        allowExpiredPostToReturn.await()
+                        uploadUnknown
                     } else {
                         deliveries += 1
                         repliesByKey[requestKey] =
@@ -1002,7 +1011,17 @@ class ConversationStreamingSyncAndUploadTest {
             if (expireAfterSubmission) repliesByKey.clear() // Outside the server's message replay window too.
             val reopenedStore = InstallationStore(vault, directory)
             val reopened = coordinator(reopenedStore)
-            assertEquals(0, reopened.flushPendingConversationsQueue())
+            val foreground = async { reopened.flushPendingConversationsQueue() }
+            expiredPostStarted.await()
+            val requestsBeforeWorker = messageRequests.size
+            val worker = async(start = CoroutineStart.UNDISPATCHED) {
+                coordinator(reopenedStore).flushPendingConversationsQueue()
+            }
+            val requestsWithReplyPending = messageRequests.size
+            allowExpiredPostToReturn.complete(Unit)
+            assertEquals(requestsBeforeWorker, requestsWithReplyPending, "a second coordinator must not resend an in-flight draft")
+            assertEquals(0, foreground.await())
+            assertEquals(if (legacyMissingFile || expireAfterSubmission) 0 else 1, worker.await())
 
             if (legacyMissingFile || expireAfterSubmission) {
                 val expected = if (legacyMissingFile) PendingUploadProblem.SOURCE_MISSING else PendingUploadProblem.DELIVERY_UNCONFIRMED
@@ -1025,7 +1044,6 @@ class ConversationStreamingSyncAndUploadTest {
             assertEquals(listOf("upload-3", "upload-4"), replacementPost.second.attachmentIds)
             assertTrue(firstPost.first != replacementPost.first, "the host caches the refusal under the original POST key")
             assertEquals("draft", replacementPost.second.clientMessageId)
-            assertEquals(1, coordinator(reopenedStore).flushPendingConversationsQueue())
             assertEquals(replacementPost, messageRequests[2], "a lost acknowledgement must replay the exact admitted request")
             assertEquals(1, deliveries)
             assertFalse(reopened.readCachedMessages("c1").single().pendingSend)

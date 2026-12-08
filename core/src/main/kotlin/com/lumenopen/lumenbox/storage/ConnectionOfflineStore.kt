@@ -1,6 +1,7 @@
 package com.lumenopen.lumenbox.storage
 
 import com.lumenopen.lumenbox.crypto.ChaCha20Poly1305
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -73,6 +74,7 @@ class ConnectionOfflineStore private constructor(
     private val directory: File,
     private val dbKey: ByteArray,
 ) {
+    internal val conversationOutboxMutex = Mutex()
     private val lock = Any()
     private val random = SecureRandom()
     private val keySpec = SecretKeySpec(dbKey.copyOf(), ChaCha20Poly1305.KEY_ALGORITHM)

@@ -36,7 +36,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collect
-import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
@@ -252,8 +251,12 @@ class ConversationAndBoardCoordinator(
         }
     }
 
-    private val flushMutex = Mutex()
     private val previewCache = ConcurrentHashMap<String, DeliverablePreviewTicket>()
+
+    private suspend inline fun <T> withOutboxLock(action: (ConnectionOfflineStore) -> T): T {
+        val offline = store.openOfflineStore(connectionId)
+        return offline.conversationOutboxMutex.withLock { action(offline) }
+    }
 
     private val _liveTurns = MutableStateFlow<Map<String, LiveTurnDraft>>(emptyMap())
     val liveTurns: StateFlow<Map<String, LiveTurnDraft>> = _liveTurns.asStateFlow()
@@ -332,11 +335,11 @@ class ConversationAndBoardCoordinator(
             .mapNotNull { key -> offline.getJson(STAGED_BUNDLES_TABLE, key, StagedPromptBundle.serializer()) }
             .sortedBy { Instant.parse(it.createdAt) }
 
-    suspend fun deleteUndeliveredMessage(conversationId: String, clientMessageId: String) = flushMutex.withLock {
+    suspend fun deleteUndeliveredMessage(conversationId: String, clientMessageId: String) {
         val offline = store.openOfflineStore(connectionId)
         val bundle = offline.getJson(STAGED_BUNDLES_TABLE, clientMessageId, StagedPromptBundle.serializer())
-            ?: return@withLock
-        if (bundle.conversationId != conversationId) return@withLock
+            ?: return
+        if (bundle.conversationId != conversationId) return
         offline.deleteRow(STAGED_BUNDLES_TABLE, clientMessageId)
         offline.putJson(
             MESSAGES_TABLE, conversationId, ListSerializer(CommittedMessage.serializer()),
@@ -1120,9 +1123,8 @@ class ConversationAndBoardCoordinator(
     suspend fun retryUndeliveredMessage(conversationId: String, clientMessageId: String): Int =
         flushPendingConversationsQueue(target = conversationId to clientMessageId)
 
-    private suspend fun flushPendingConversationsQueue(target: Pair<String, String>?): Int = flushMutex.withLock {
-        val transport = transportProvider() ?: return@withLock 0
-        val offline = store.openOfflineStore(connectionId)
+    private suspend fun flushPendingConversationsQueue(target: Pair<String, String>?): Int = withOutboxLock { offline ->
+        val transport = transportProvider() ?: return@withOutboxLock 0
         var deliveredCount = 0
 
         val bundles = stagedPromptsInOrder(offline).listIterator()
@@ -1324,9 +1326,8 @@ class ConversationAndBoardCoordinator(
         deliveredCount
     }
 
-    private suspend fun flushPendingCardActions(): Int = flushMutex.withLock {
-        val transport = transportProvider() ?: return@withLock 0
-        val offline = store.openOfflineStore(connectionId)
+    private suspend fun flushPendingCardActions(): Int = withOutboxLock { offline ->
+        val transport = transportProvider() ?: return@withOutboxLock 0
         flushPendingCardActionsInternal(transport, offline)
     }
 
