@@ -2058,9 +2058,12 @@ private fun CommittedMessageBubble(
                 }
                 if (message.pendingSend && onUndeliveredAction != null) {
                     UndeliveredActions(
-                        canRetry = isHostReachable,
+                        canRetry = isHostReachable && message.pendingUploadProblem?.canRetry != false,
                         label = when (message.pendingUploadProblem) {
                             PendingUploadProblem.SANDBOX_NOT_RUNNING -> R.string.conversation_upload_sandbox_not_running
+                            PendingUploadProblem.UPLOADS_REJECTED -> R.string.conversation_uploads_rejected
+                            PendingUploadProblem.SOURCE_MISSING -> R.string.conversation_upload_source_missing
+                            PendingUploadProblem.DELIVERY_UNCONFIRMED -> R.string.conversation_upload_delivery_unconfirmed
                             null -> R.string.conversation_not_delivered
                         },
                         onAction = onUndeliveredAction,

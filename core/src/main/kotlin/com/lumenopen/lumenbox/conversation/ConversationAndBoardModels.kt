@@ -197,8 +197,11 @@ data class CommittedMessage(
 )
 
 @Serializable
-enum class PendingUploadProblem {
-    SANDBOX_NOT_RUNNING,
+enum class PendingUploadProblem(val canRetry: Boolean) {
+    SANDBOX_NOT_RUNNING(true),
+    UPLOADS_REJECTED(true),
+    SOURCE_MISSING(false),
+    DELIVERY_UNCONFIRMED(false),
 }
 
 data class LiveTurnDraft(

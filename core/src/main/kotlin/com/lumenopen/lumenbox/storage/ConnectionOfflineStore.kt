@@ -1,6 +1,8 @@
 package com.lumenopen.lumenbox.storage
 
 import com.lumenopen.lumenbox.crypto.ChaCha20Poly1305
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -73,7 +75,9 @@ class ConnectionOfflineStore private constructor(
     private val directory: File,
     private val dbKey: ByteArray,
 ) {
+    internal val conversationOutboxMutex = Mutex()
     private val lock = Any()
+    private var activeSubmission: ConversationSubmission? = null
     private val random = SecureRandom()
     private val keySpec = SecretKeySpec(dbKey.copyOf(), ChaCha20Poly1305.KEY_ALGORITHM)
     // Unknown keys are ignored so a row written by another version still reads; the adapters are the
@@ -86,6 +90,14 @@ class ConnectionOfflineStore private constructor(
     private val tables = HashMap<String, HashMap<String, ByteArray>>()
     private val loadedTables = HashSet<String>()
     private var closed = false
+
+    private class ConversationSubmission(val clientMessageId: String) {
+        val discards = mutableListOf<DeferredDiscard>()
+    }
+
+    private class DeferredDiscard(val action: () -> Unit) {
+        val completion = CompletableDeferred<Result<Unit>>()
+    }
 
     companion object {
         private val MAGIC: ByteArray = "LBX1".toByteArray(StandardCharsets.US_ASCII)
@@ -105,6 +117,36 @@ class ConnectionOfflineStore private constructor(
     }
 
     // ---- generic sealed key-value rows ----
+
+    internal fun beginConversationSubmission(clientMessageId: String) = synchronized(lock) {
+        check(activeSubmission == null)
+        activeSubmission = ConversationSubmission(clientMessageId)
+    }
+
+    internal fun endConversationSubmission() {
+        val discards = synchronized(lock) {
+            val submission = checkNotNull(activeSubmission)
+            activeSubmission = null
+            // Apply Delete before the queue can retry a refused POST, even if the screen has closed.
+            submission.discards.map { it.completion to runCatching(it.action) }
+        }
+        discards.forEach { (completion, result) -> completion.complete(result) }
+    }
+
+    internal suspend fun discardWhenNotSubmitting(clientMessageId: String, discard: () -> Unit) {
+        val pending = synchronized(lock) {
+            val submission = activeSubmission?.takeIf { it.clientMessageId == clientMessageId }
+                ?: return discard()
+            DeferredDiscard(discard).also { submission.discards.add(it) }
+        }
+        pending.completion.await().getOrThrow()
+    }
+
+    internal fun <T> updateJson(
+        tableName: String, primaryKey: String, serializer: KSerializer<T>, update: (T?) -> T,
+    ): T = synchronized(lock) {
+        update(getJson(tableName, primaryKey, serializer)).also { putJson(tableName, primaryKey, serializer, it) }
+    }
 
     fun put(tableName: String, primaryKey: String, value: ByteArray) = synchronized(lock) {
         ensureLoaded(tableName)
