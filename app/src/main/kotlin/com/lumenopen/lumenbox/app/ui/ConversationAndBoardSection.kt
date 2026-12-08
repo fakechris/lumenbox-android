@@ -142,6 +142,7 @@ import com.lumenopen.lumenbox.conversation.ConversationNoiseReducer
 import com.lumenopen.lumenbox.conversation.ConversationQuestionInboxLinker
 import com.lumenopen.lumenbox.conversation.ConversationNotFoundException
 import com.lumenopen.lumenbox.conversation.ConversationSummary
+import com.lumenopen.lumenbox.conversation.ConversationCreationUndelivered
 import com.lumenopen.lumenbox.conversation.ConversationStartMode
 import com.lumenopen.lumenbox.conversation.DeliverableMetadata
 import com.lumenopen.lumenbox.conversation.DeliverablePreviewTicket
@@ -510,6 +511,11 @@ fun ConversationsSection(
                             if (err is CancellationException) throw err
                             showNewConversationSheet = false
                             onConsumeNewConversationRequest()
+                            if (startsInMainConversation && err is ConversationCreationUndelivered &&
+                                lightManagementCoordinator.hasAutomaticallyRetriableConversationDrafts()
+                            ) {
+                                OutboundSyncWorker.enqueueForConnection(context, connectionId)
+                            }
                             feedback = when (err) {
                                 is LightManagementException -> err.reason.text(context, err.argument)
                                 is OrganisationAuthException -> err.failureText(context)
