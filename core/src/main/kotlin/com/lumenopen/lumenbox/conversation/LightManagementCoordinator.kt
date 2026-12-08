@@ -371,30 +371,53 @@ class LightManagementCoordinator(
 
     // ---- 1. Agents Roster (`GET /api/v1/agents`) ----
 
-    suspend fun refreshAgents(): List<AgentDesktopSummary> {
-        val transport = transportProvider() ?: return readCachedAgents()
-        val res = transport.send(
-            TransportRequest(
-                method = "GET",
-                path = "/api/v1/agents",
-                headers = mapOf("Accept" to "application/json"),
-            )
-        )
-        throwIfError(res.statusCode, res.body)
+    /** What is cached when the whole list could not be read, and nothing else (`INV-2760`). */
+    suspend fun refreshAgents(): List<AgentDesktopSummary> = readAllAgents() ?: readCachedAgents()
 
-        val page = LumenBoxJson.default.decodeFromString(
-            AgentPage.serializer(),
-            String(res.body, StandardCharsets.UTF_8),
-        )
-        val agents = page.items.map {
-            AgentDesktopSummary(
-                id = it.id,
-                name = it.name,
-                title = it.title,
-                status = it.status,
-                hasDesktop = it.hasDesktop ?: false,
-                teams = it.teams,
+    /**
+     * Every agent of the installation, page by page (`INV-2760`), and what was read is kept as
+     * the whole roster. `null` when the whole was not read — this phone holds no transport, or
+     * the list runs past [maxPages] — so that a roster is never replaced by half of one; the
+     * installation's own error is thrown, as any read's is.
+     */
+    suspend fun readAllAgents(limit: Int = 50, maxPages: Int = 10): List<AgentDesktopSummary>? {
+        val transport = transportProvider() ?: return null
+        val agents = ArrayList<AgentDesktopSummary>()
+        var cursor: String? = null
+        var pages = 0
+        while (true) {
+            pages += 1
+            val query = buildList {
+                add("limit=${limit.coerceIn(1, 100)}")
+                if (!cursor.isNullOrBlank()) add("cursor=${urlEncode(cursor)}")
+            }.joinToString("&")
+            val res = transport.send(
+                TransportRequest(
+                    method = "GET",
+                    path = "/api/v1/agents?$query",
+                    headers = mapOf("Accept" to "application/json"),
+                )
             )
+            throwIfError(res.statusCode, res.body)
+
+            val page = LumenBoxJson.default.decodeFromString(
+                AgentPage.serializer(),
+                String(res.body, StandardCharsets.UTF_8),
+            )
+            agents += page.items.map {
+                AgentDesktopSummary(
+                    id = it.id,
+                    name = it.name,
+                    title = it.title,
+                    status = it.status,
+                    // Not said: the roster shows the agent, and whether it has a desktop is
+                    // found out when a ticket is asked for — as the desktop viewer reads it.
+                    hasDesktop = it.hasDesktop ?: true,
+                    teams = it.teams,
+                )
+            }
+            cursor = page.nextCursor?.takeIf { it.isNotBlank() } ?: break
+            if (pages >= maxPages) return null
         }
         store.openOfflineStore(connectionId).putJson(
             AGENTS_TABLE,
@@ -821,6 +844,8 @@ class LightManagementCoordinator(
         if (env != null) throw ApiEnvelopeException(statusCode, env)
         throw IllegalStateException("API call failed with HTTP $statusCode")
     }
+
+    private fun urlEncode(value: String): String = URLEncoder.encode(value, StandardCharsets.UTF_8.name())
 
     private fun urlEncodePath(segment: String): String =
         URLEncoder.encode(segment, StandardCharsets.UTF_8.name()).replace("+", "%20")

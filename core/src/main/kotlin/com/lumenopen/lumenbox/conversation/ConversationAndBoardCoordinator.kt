@@ -112,6 +112,28 @@ enum class ConversationBoardProblem {
     DELIVERABLE_LINK_EXPIRED,
 }
 
+/**
+ * What one read of the conversation list came to (`INV-2760`): what is kept of the list, and
+ * whether that is the whole of it.
+ */
+data class ConversationListRead(
+    val conversations: List<ConversationSummary>,
+    /** The page read was the list's last one: no conversation of this installation is outside what was kept. */
+    val complete: Boolean,
+)
+
+/** How the lookup of agents' `main` conversations ended (`INV-2760`). */
+data class MainConversations(
+    /** For each agent whose `main` conversation was found: it. */
+    val main: Map<String, ConversationSummary>,
+    /**
+     * The agents the lookup could not finish for: a read the installation did not answer, or
+     * pages that ran out. Such an agent may well have a conversation; the roster must not offer
+     * to start one until the lookup has been made to its end.
+     */
+    val unresolved: Set<String>,
+)
+
 /** Carries [reason] and nothing else a person reads; `message` stays short English for logs and tests. */
 class ConversationBoardException(
     val reason: ConversationBoardProblem,
@@ -443,21 +465,127 @@ class ConversationAndBoardCoordinator(
 
     // ---- 2. Conversations & Committed Messages ----
 
-    suspend fun refreshConversations(limit: Int = 50, cursor: String? = null, requireConnection: Boolean = false): List<ConversationSummary> {
+    suspend fun refreshConversations(limit: Int = 50, cursor: String? = null, requireConnection: Boolean = false): List<ConversationSummary> =
+        refreshConversationsPage(limit, cursor, requireConnection).conversations
+
+    /**
+     * [refreshConversations], and whether the page read was the list's last one (`INV-2760`). The
+     * roster may conclude that a conversation is gone only from a list it read to its end; a page
+     * that stopped short, or what is cached, says nothing. A later page read to its end makes the
+     * kept list whole too, as the pages before it were read in turn.
+     */
+    suspend fun refreshConversationsPage(
+        limit: Int = 50,
+        cursor: String? = null,
+        requireConnection: Boolean = false,
+    ): ConversationListRead {
         val transport = transportProvider() ?: run {
             check(!requireConnection) { "Conversation transport disconnected" }
-            return readCachedConversations()
+            return ConversationListRead(readCachedConversations(), complete = false)
         }
         val query = buildList {
             add("limit=${limit.coerceIn(1, 100)}")
             if (!cursor.isNullOrBlank()) add("cursor=${urlEncode(cursor)}")
         }.joinToString("&")
-        val page = fetch(transport, "/api/v1/conversations?$query", ConversationPage.serializer()) ?: return readCachedConversations()
+        val page = fetch(transport, "/api/v1/conversations?$query", ConversationPage.serializer())
+            ?: return ConversationListRead(readCachedConversations(), complete = false)
+        // The newest page is the list as the installation holds it; what was kept of a page read
+        // before it is dropped, except a legacy conversation, which the list does not carry —
+        // unless more pages follow it: a list not read to its end cannot say a conversation it
+        // does not show is gone, so what was kept stays (a conversation read on a later page, one
+        // the roster asked for by name).
+        val whole = page.nextCursor.isNullOrBlank()
+        val kept = keepConversations(page.items.map { it.toDomain() }, keepWhatWasKept = cursor != null || !whole)
+        return ConversationListRead(kept, complete = whole)
+    }
+
+    /**
+     * The `main` conversations of agents that a page of the list did not show (`INV-2760`). The
+     * newest page holds the conversations that changed last; an agent whose own conversation
+     * changed before the page's end is not on it, and the roster would offer to start a
+     * conversation the agent already has. So each such agent's conversations are read, newest
+     * first, until its `main` one is there or its list ends; what is read is kept with the rest.
+     * An agent whose list was read to its end without one has none. An agent the lookup could
+     * not finish for — the installation did not answer, or its pages ran out — is [MainConversations.unresolved]:
+     * it is neither, and the roster asks again before offering to start one.
+     */
+    suspend fun findMainConversations(agentIds: Collection<String>, limit: Int = 50, maxPages: Int = 5): MainConversations {
+        val transport = transportProvider() ?: return MainConversations(emptyMap(), agentIds.toSet())
+        val found = LinkedHashMap<String, ConversationSummary>()
+        val unresolved = LinkedHashSet<String>()
+        for (agentId in agentIds.distinct()) {
+            var cursor: String? = null
+            var pages = 0
+            while (true) {
+                pages += 1
+                val query = buildList {
+                    add("agentId=${urlEncode(agentId)}")
+                    add("limit=${limit.coerceIn(1, 100)}")
+                    if (!cursor.isNullOrBlank()) add("cursor=${urlEncode(cursor)}")
+                }.joinToString("&")
+                var page: ConversationPage? = null
+                try {
+                    page = fetch(transport, "/api/v1/conversations?$query", ConversationPage.serializer())
+                } catch (err: CancellationException) {
+                    throw err
+                } catch (_: Exception) {
+                    // The installation did not answer this one: not known either way.
+                    unresolved += agentId
+                    break
+                }
+                // The installation has no such API: nothing is known here either.
+                if (page == null) break
+                val items = page.items.map { it.toDomain() }
+                keepConversations(items, keepWhatWasKept = true)
+                val main = items.firstOrNull { it.kind == "main" }
+                if (main != null) {
+                    found[agentId] = main
+                    break
+                }
+                cursor = page.nextCursor?.takeIf { it.isNotBlank() } ?: break
+                if (pages >= maxPages) {
+                    // The agent's list runs past as many pages as this phone will read.
+                    unresolved += agentId
+                    break
+                }
+            }
+        }
+        return MainConversations(found, unresolved)
+    }
+
+    /**
+     * How many pieces of work are under way for each agent, for the roster (`INV-2760`): every
+     * page of the list is followed, so an agent with more than a page is counted whole. `null`
+     * when the number cannot stand — this phone holds no transport, the installation did not
+     * answer, the list runs past [maxPages] — and the roster then says working without a number,
+     * rather than a number it cannot stand behind. Work that is nobody's is not counted.
+     */
+    suspend fun countDoingByAgent(limit: Int = 50, maxPages: Int = 10): Map<String, Int>? {
+        val transport = transportProvider() ?: return null
+        val counts = HashMap<String, Int>()
+        var cursor: String? = null
+        var pages = 0
+        while (true) {
+            val query = buildList {
+                add("state=doing")
+                add("limit=${limit.coerceIn(1, 100)}")
+                if (!cursor.isNullOrBlank()) add("cursor=${urlEncode(cursor)}")
+            }.joinToString("&")
+            val page = fetch(transport, "/api/v1/work?$query", WorkPage.serializer()) ?: return null
+            for (item in page.items) item.agentId?.let { counts[it] = (counts[it] ?: 0) + 1 }
+            cursor = page.nextCursor?.takeIf { it.isNotBlank() } ?: return counts
+            pages += 1
+            if (pages >= maxPages) return null
+        }
+    }
+
+    /** Keeps what was read of the list with what was kept before it, newest first (`INV-2760`). */
+    private suspend fun keepConversations(incoming: List<ConversationSummary>, keepWhatWasKept: Boolean): List<ConversationSummary> {
         val offline = store.openOfflineStore(connectionId)
         val mergedMap = readCachedConversations()
-            .filter { cursor != null || it.id.startsWith(LEGACY_CONVERSATION_PREFIX) }
+            .filter { keepWhatWasKept || it.id.startsWith(LEGACY_CONVERSATION_PREFIX) }
             .associateByTo(LinkedHashMap()) { it.id }
-        for (item in page.items) mergedMap[item.id] = item.toDomain()
+        for (item in incoming) mergedMap[item.id] = item
         val merged = mergedMap.values.sortedByDescending { it.updatedAt }
         offline.putJson(CONVERSATIONS_TABLE, CONVERSATIONS_ROW, ListSerializer(ConversationSummary.serializer()), merged)
         return merged
@@ -1083,7 +1211,7 @@ class ConversationAndBoardCoordinator(
         // What was made for one top-level work (`GET /work?topLevelId=`): the breakdown of a task (`INV-2762`).
         topLevelId: String? = null,
     ): List<WorkItemSummary> {
-        val transport = transportProvider() ?: return readCachedWorkItems()
+        val transport = transportProvider() ?: return cachedWorkItems(stateFilter, agentId, waitsOnMe)
         val query = buildList {
             add("limit=${limit.coerceIn(1, 100)}")
             if (!stateFilter.isNullOrBlank()) add("state=${urlEncode(stateFilter)}")
@@ -1091,7 +1219,8 @@ class ConversationAndBoardCoordinator(
             if (waitsOnMe != null) add("waitsOnMe=$waitsOnMe")
             if (!topLevelId.isNullOrBlank()) add("topLevelId=${urlEncode(topLevelId)}")
         }.joinToString("&")
-        val page = fetch(transport, "/api/v1/work?$query", WorkPage.serializer()) ?: return readCachedWorkItems()
+        // A page that cannot be read leaves what was kept before it — under the same question.
+        val page = fetch(transport, "/api/v1/work?$query", WorkPage.serializer()) ?: return cachedWorkItems(stateFilter, agentId, waitsOnMe)
         val items = page.items.map { it.toDomain() }
         if (stateFilter == null && agentId == null && waitsOnMe == null && topLevelId == null) {
             putWorkItems(store.openOfflineStore(connectionId), items)
@@ -1123,6 +1252,17 @@ class ConversationAndBoardCoordinator(
         }
         return items
     }
+
+    /**
+     * What was kept of the work list, asked the same question the page that could not be read was
+     * asked (`INV-2760`): a caller counting what is under way must not be handed what is done.
+     */
+    private fun cachedWorkItems(stateFilter: String?, agentId: String?, waitsOnMe: Boolean?): List<WorkItemSummary> =
+        readCachedWorkItems().filter { item ->
+            (stateFilter.isNullOrBlank() || item.state.rawValue == stateFilter) &&
+                (agentId.isNullOrBlank() || item.agentId == agentId) &&
+                (waitsOnMe == null || item.waitsOnMe == waitsOnMe)
+        }
 
     /** `GET /api/v1/work/{id}`: one piece of work, as a change record is followed to it. */
     suspend fun getWork(workId: String): WorkItemSummary? {

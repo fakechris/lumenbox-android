@@ -91,6 +91,7 @@ import com.lumenopen.lumenbox.roster.ConversationSelectionRules
 import com.lumenopen.lumenbox.roster.ConversationReadMarkers
 import com.lumenopen.lumenbox.roster.InstallationNeedsYou
 import com.lumenopen.lumenbox.roster.NeedsYouEntry
+import com.lumenopen.lumenbox.roster.OthersInboxRead
 import com.lumenopen.lumenbox.roster.NeedsYouTotals
 import com.lumenopen.lumenbox.roster.Roster
 import com.lumenopen.lumenbox.roster.RosterInput
@@ -318,29 +319,40 @@ fun MultiInstallationShell(
     // shown. Best effort: an installation this phone cannot reach keeps what its cache has and
     // is named under the box instead of counted.
     var othersInboxRevision by remember { mutableIntStateOf(0) }
+    // The installations whose inbox this phone did not get through to on the last round
+    // (`INV-2760`). Their presence may still say online, but what is cached of their inbox may be
+    // long old, so the box names them instead of counting them — until a read gets through again.
+    // An installation that answered with an error of its own was reached: it is not on this list.
+    var othersUnreachable by remember { mutableStateOf<Set<String>>(emptySet()) }
+    // Bumped once a round of reads is done, so the totals below read the caches the round refilled.
+    var othersCacheRevision by remember { mutableIntStateOf(0) }
     LaunchedEffect(
         projections.map { it.installationId to it.presence::class },
         activeId,
         othersInboxRevision,
     ) {
+        // The active installation's inbox is read by its own pane, which says whether it got
+        // through; a round here adds to that what it finds of the others.
+        var unreachable = othersUnreachable.filter { it == activeId }.toSet()
         for (projection in projections) {
             val id = projection.installationId
             val reachable = projection.presence is InstallationPresence.OnlineDirect ||
                 projection.presence is InstallationPresence.OnlineRelay
             if (id == activeId || !reachable) continue
-            runCatching {
-                NeedsYouInboxCoordinator(
-                    connectionId = id,
-                    store = store,
-                    transportProvider = {
-                        when (projection.kind) {
-                            InstallationConnection.Kind.PERSONAL_MAC -> personalCoordinator.activeApiTransport()
-                            InstallationConnection.Kind.ORGANISATION -> organisationCoordinator.transportForOrganisation(id)
-                        }
-                    },
-                ).refreshInbox()
+            val transport = when (projection.kind) {
+                InstallationConnection.Kind.PERSONAL_MAC -> personalCoordinator.activeApiTransport()
+                InstallationConnection.Kind.ORGANISATION -> organisationCoordinator.transportForOrganisation(id)
             }
+            // A round that is cancelled says nothing: cancellation is passed on, and what was
+            // said before stands.
+            val read = OthersInboxRead.read {
+                NeedsYouInboxCoordinator(connectionId = id, store = store, transportProvider = { transport }).refreshInbox()
+            }
+            val notThrough = read.exceptionOrNull()?.let(OthersInboxRead::unreachableAfter) == true
+            if (transport == null || notThrough) unreachable = unreachable + id
         }
+        othersUnreachable = unreachable
+        othersCacheRevision += 1
     }
 
     LaunchedEffect(selectedProjection?.installationId) {
@@ -750,8 +762,21 @@ fun MultiInstallationShell(
                                 boxRowOpen = boxRowOpen,
                                 onConsumeBoxRowOpen = { boxRowOpen = null },
                                 othersInboxRevision = othersInboxRevision,
-                                // This pane has just read its inbox from the server: the others are read now too.
-                                onInboxRead = { othersInboxRevision += 1 },
+                                othersUnreachable = othersUnreachable,
+                                othersCacheRevision = othersCacheRevision,
+                                // This pane has just read its inbox from the server: it is reached,
+                                // and the others are read now too.
+                                onInboxRead = {
+                                    othersUnreachable = othersUnreachable - selectedProjection.installationId
+                                    othersInboxRevision += 1
+                                },
+                                // This pane's own read did not get through, or did and was refused:
+                                // said the same way of this installation as the round says it of the others.
+                                onInboxReadFailed = { err ->
+                                    val id = selectedProjection.installationId
+                                    othersUnreachable =
+                                        if (OthersInboxRead.unreachableAfter(err)) othersUnreachable + id else othersUnreachable - id
+                                },
                             )
                         }
                     }
@@ -1059,8 +1084,15 @@ fun InstallationPane(
     onConsumeBoxRowOpen: () -> Unit = {},
     // Bumped whenever the other installations' inboxes have been read (INV-2760), so the box reads them anew.
     othersInboxRevision: Int = 0,
+    // The installations the shell did not get through to on its last round of reads, and a counter
+    // that moves once each round is done: the box counts what the round refilled, and leaves out
+    // what it could not reach.
+    othersUnreachable: Set<String> = emptySet(),
+    othersCacheRevision: Int = 0,
     /** Called after this pane read its inbox from the server; the shell then reads the other installations'. */
     onInboxRead: () -> Unit = {},
+    /** Called when this pane's read of its own inbox failed (`INV-2760`): the shell keeps whether the installation is reached. */
+    onInboxReadFailed: (Throwable) -> Unit = {},
 ) {
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
@@ -1088,6 +1120,10 @@ fun InstallationPane(
     var syncError by remember(connectionId) { mutableStateOf<String?>(null) }
     // The live desktop watches over the conversations tab (INV-2760); closing returns to what was there.
     var desktopViewerOpen by remember(connectionId) { mutableStateOf(false) }
+    // The agent whose desktop was asked for (`INV-2760`): a roster row's icon names its own agent
+    // and a conversation's icon the agent of that conversation. Without one the viewer takes the
+    // first agent that has a desktop.
+    var desktopViewerAgentId by remember(connectionId) { mutableStateOf<String?>(null) }
     // Whether the conversations tab shows the directory (全部对话) instead of the roster.
     var directoryRequested by remember(connectionId) { mutableStateOf(false) }
 
@@ -1099,7 +1135,19 @@ fun InstallationPane(
     var rosterConversations by remember(connectionId) {
         mutableStateOf(conversationCoordinator.readCachedConversations())
     }
+    // Whether what the roster holds of the conversations is the whole list (`INV-2760`): a
+    // conversation may be called gone only from a list that was read to its end.
+    var rosterConversationsComplete by remember(connectionId) { mutableStateOf(false) }
     var doingByAgent by remember(connectionId) { mutableStateOf<Map<String, Int>>(emptyMap()) }
+    // The agents whose `main` conversation could not be looked up to the end (`INV-2760`): a tap
+    // looks again before offering to start one.
+    var rosterUnresolvedAgents by remember(connectionId) { mutableStateOf<Set<String>>(emptySet()) }
+    // Said on the roster when a tap could not be answered.
+    var rosterNotice by remember(connectionId) { mutableStateOf<String?>(null) }
+    val rosterLookupFailed = stringResource(R.string.roster_lookup_failed)
+    // The revision of the conversation directory this pane last took a change from. The one at
+    // composition is not a change: the roster's own read covers it.
+    var directoryRevisionSeen by remember(connectionId) { mutableIntStateOf(conversationDirectoryRevision) }
     var readMarkers by remember(connectionId) {
         mutableStateOf(ConversationReadMarkers { store.openOfflineStore(connectionId) }.lastOpened())
     }
@@ -1142,6 +1190,11 @@ fun InstallationPane(
         }
     }
 
+    // The thing waiting whose row asked for the card (`INV-2760`). A conversation can hold more
+    // than one; the dock shows the card of the one that was tapped, not the first by rank. It is
+    // asked for by opening the conversation from that row, and for that open only.
+    var dockCardUpInboxId by remember(connectionId) { mutableStateOf<String?>(null) }
+
     /**
      * A conversation is opened, from wherever: remembered for its `updatedAt` so what changes
      * after this is news on the roster (INV-2760), and anything it displaced is put away.
@@ -1150,13 +1203,16 @@ fun InstallationPane(
         selectedConversationId = conversationIdToOpen
         desktopViewerOpen = false
         directoryRequested = false
+        // Opened from anywhere but a row of the needs-you box: nothing is asked for on the dock
+        // this time, whatever the open before asked for.
+        if (origin != ConversationSelection.Origin.INBOX) dockCardUpInboxId = null
         val markers = ConversationReadMarkers { store.openOfflineStore(connectionId) }
         val updatedAt = conversationCoordinator.readCachedConversations()
             .firstOrNull { it.id == conversationIdToOpen }?.updatedAt
-        runCatching {
-            markers.opened(conversationIdToOpen, updatedAt)
-            selection = ConversationSelectionRules.opened(conversationIdToOpen, null, origin)
-        }
+        // The rules follow where the person went, whatever becomes of the marker: a marker write
+        // that fails must not leave them pointing at the conversation just left.
+        selection = ConversationSelectionRules.opened(conversationIdToOpen, null, origin)
+        runCatching { markers.opened(conversationIdToOpen, updatedAt) }
         readMarkers = ConversationReadMarkers { store.openOfflineStore(connectionId) }.lastOpened()
     }
 
@@ -1165,12 +1221,37 @@ fun InstallationPane(
      * the existing new-conversation flow opens with the agent chosen (INV-2760).
      */
     fun openAgentFromRoster(row: RosterRow) {
-        ConversationSelectionRules.afterAgentTapped(row, selection)?.let { opened ->
-            selection = opened
-            openConversation(opened.conversationId, ConversationSelection.Origin.ROSTER)
-        } ?: run {
+        rosterNotice = null
+        fun openMain(conversationId: String) {
+            selection = ConversationSelectionRules.afterAgentTapped(row.copy(mainConversationId = conversationId), selection)
+            openConversation(conversationId, ConversationSelection.Origin.ROSTER)
+        }
+        fun startNew() {
             directoryRequested = true
             newConversationForAgentId = row.agentId
+        }
+        // Offline, a tap follows what is known: there is no lookup to make.
+        when (val first = nextAgentTap(row, if (isOnline) rosterUnresolvedAgents else emptySet())) {
+            is AgentTap.Open -> openMain(first.conversationId)
+            AgentTap.StartNew -> startNew()
+            AgentTap.SayNotLookedUp -> Unit
+            // Not known either way: looked up now, and what that says is done — once.
+            AgentTap.LookUpAgain -> scope.launch {
+                val lookup = conversationCoordinator.findMainConversations(listOf(row.agentId))
+                rosterUnresolvedAgents = rosterUnresolvedAgents - row.agentId + lookup.unresolved
+                val conversations = conversationCoordinator.readCachedConversations()
+                rosterConversations = conversations
+                val lookedUp = row.copy(
+                    mainConversationId = Roster.mainConversationOf(conversations, row.agentId)?.id ?: row.mainConversationId,
+                )
+                when (val next = nextAgentTap(lookedUp, rosterUnresolvedAgents, lookup)) {
+                    is AgentTap.Open -> openMain(next.conversationId)
+                    AgentTap.StartNew -> startNew()
+                    // Looked up once more and still not to its end: said, and nothing offered.
+                    AgentTap.SayNotLookedUp -> rosterNotice = rosterLookupFailed
+                    AgentTap.LookUpAgain -> Unit
+                }
+            }
         }
     }
 
@@ -1216,6 +1297,7 @@ fun InstallationPane(
             is BoxRowOpen.InConversation -> {
                 openConversation(open.conversationId, ConversationSelection.Origin.INBOX)
                 activeDest = WorkspacePrimaryDestination.CONVERSATIONS
+                dockCardUpInboxId = open.inboxId
                 dockCardUpRequest++
             }
             is BoxRowOpen.OnNeedsYou -> {
@@ -1299,8 +1381,12 @@ fun InstallationPane(
             lightManagementCoordinator.flushPendingConversationCreations()
             conversationCoordinator.flushPendingConversationsQueue()
             conversationCoordinator.syncDurableChanges()
-            inboxItems = inboxCoordinator.refreshInbox()
-            onInboxRead()
+            OthersInboxRead.read { inboxCoordinator.refreshInbox() }
+                .onSuccess { inboxItems = it; onInboxRead() }
+                .onFailure { err ->
+                    onInboxReadFailed(err)
+                    throw err
+                }
             devices = org.coordinator.listDevices(connectionId)
             runCatching { pushSyncCoordinator?.syncConnectionPush(connectionId) }
         } catch (err: ApiEnvelopeException) {
@@ -1356,8 +1442,12 @@ fun InstallationPane(
                     lightManagementCoordinator.flushPendingConversationCreations()
                     conversationCoordinator.flushPendingConversationsQueue()
                     conversationCoordinator.syncDurableChanges()
-                    inboxItems = inboxCoordinator.refreshInbox()
-                    onInboxRead()
+                    OthersInboxRead.read { inboxCoordinator.refreshInbox() }
+                        .onSuccess { inboxItems = it; onInboxRead() }
+                        .onFailure { err ->
+                            onInboxReadFailed(err)
+                            throw err
+                        }
                     pushSyncCoordinator?.syncConnectionPush(connectionId)
                 }
                 runCatching {
@@ -1387,28 +1477,82 @@ fun InstallationPane(
         rosterConversations = conversationCoordinator.readCachedConversations()
         rosterAgents = lightManagementCoordinator.readCachedAgents()
         readMarkers = ConversationReadMarkers { store.openOfflineStore(connectionId) }.lastOpened()
-        if (!isOnline) return@LaunchedEffect
-        runCatching { rosterAgents = lightManagementCoordinator.refreshAgents() }
-        runCatching { rosterConversations = conversationCoordinator.refreshConversations(requireConnection = true) }
+        rosterNotice = null
+        if (!isOnline) {
+            // What was counted before may be long over: offline, nothing is said to be under way.
+            doingByAgent = emptyMap()
+            return@LaunchedEffect
+        }
+        rosterConversationsComplete = false
+        // Every agent, page by page; when the list could not be read to its end, what was kept
+        // whole before stays, rather than half a roster.
+        runCatching { rosterAgents = lightManagementCoordinator.readAllAgents() ?: lightManagementCoordinator.readCachedAgents() }
         runCatching {
-            // One read for every agent; a read that fails leaves the counts unknown, and the rows
-            // say working without a number rather than a number they cannot stand behind.
-            doingByAgent = conversationCoordinator
-                .refreshWorkItems(stateFilter = "doing", agentId = null, waitsOnMe = null, limit = 50)
-                .filter { it.agentId != null }
-                .groupBy { it.agentId!! }
-                .mapValues { (_, items) -> items.size }
+            val read = conversationCoordinator.refreshConversationsPage(requireConnection = true)
+            rosterConversations = read.conversations
+            rosterConversationsComplete = read.complete
+            rosterUnresolvedAgents = emptySet()
+            // The list's newest page holds what changed last. When it is the whole list, every
+            // conversation is on it. When it is not, an agent whose own conversation changed before
+            // the page's end is missing from it, and the roster would offer to start a
+            // conversation the agent already has: such an agent is asked for by name. One the
+            // lookup could not finish for is remembered, and a tap looks again before offering.
+            if (!read.complete) {
+                val unshown = rosterAgents.map { it.id }.filter { Roster.mainConversationOf(read.conversations, it) == null }
+                if (unshown.isNotEmpty()) {
+                    val lookup = conversationCoordinator.findMainConversations(unshown)
+                    rosterUnresolvedAgents = lookup.unresolved
+                    rosterConversations = conversationCoordinator.readCachedConversations()
+                }
+            }
+        }
+        runCatching {
+            // Every page of what is under way, or no number at all: a read that fails leaves the
+            // counts unknown, and the rows say working without a number rather than a number they
+            // cannot stand behind.
+            doingByAgent = conversationCoordinator.countDoingByAgent().orEmpty()
+        }.onFailure { doingByAgent = emptyMap() }
+    }
+
+    // A change to the directory that came by an event — a conversation added, renamed, removed —
+    // is the roster's too, with a conversation open over the roster as well as in view: what the
+    // roster holds is read again, and the open conversation is checked against it below.
+    LaunchedEffect(conversationDirectoryRevision) {
+        if (conversationDirectoryRevision == directoryRevisionSeen) return@LaunchedEffect
+        directoryRevisionSeen = conversationDirectoryRevision
+        rosterConversations = conversationCoordinator.readCachedConversations()
+        readMarkers = ConversationReadMarkers { store.openOfflineStore(connectionId) }.lastOpened()
+        // From the cache alone nothing is concluded, and what it holds is not called whole: a
+        // long list may have one page of it. Online, the list is read afresh, and says.
+        rosterConversationsComplete = false
+        if (isOnline) {
+            // Until the list says, no agent is known either way.
+            rosterUnresolvedAgents = rosterAgents.map { it.id }.toSet()
+            runCatching {
+                val read = conversationCoordinator.refreshConversationsPage()
+                rosterConversations = read.conversations
+                rosterConversationsComplete = read.complete
+                // An agent the page does not show is not known either way until asked for by name.
+                rosterUnresolvedAgents = if (read.complete) {
+                    emptySet()
+                } else {
+                    rosterAgents.map { it.id }.filter { Roster.mainConversationOf(read.conversations, it) == null }.toSet()
+                }
+            }
         }
     }
 
-    // The list of conversations changed: the open one stays open, unless it is gone from the list
-    // — then nothing is open, and the roster is the first screen again (INV-2760). After a process
-    // death the rules hold nothing, and what was restored is left as it was.
-    LaunchedEffect(rosterConversations) {
+    // The list of conversations changed: the open one stays open, unless it is gone from a list
+    // read to its end — then nothing is open, and the roster is the first screen again
+    // (INV-2760). From a page that stopped short, or from what is cached, nothing is concluded: the
+    // conversation may be beyond it. After a process death the rules hold nothing, and what was
+    // restored is left as it was.
+    LaunchedEffect(rosterConversations, rosterConversationsComplete) {
         val current = selection ?: return@LaunchedEffect
-        selection = ConversationSelectionRules.afterConversationsChanged(
+        selection = ConversationSelectionRules.afterConversationsRead(
             current,
             rosterConversations.map { it.id }.toSet(),
+            rosterConversationsComplete,
         )
         if (selection == null) selectedConversationId = null
     }
@@ -1444,14 +1588,15 @@ fun InstallationPane(
      * not this pane's own is read from its cache, which the shell refills whenever this pane has
      * read its own inbox ([othersInboxRevision]).
      */
-    val needsYouTotals = remember(inboxItems, projections, othersInboxRevision) {
+    val needsYouTotals = remember(inboxItems, projections, othersInboxRevision, othersUnreachable, othersCacheRevision) {
         NeedsYouTotals.of(
             projections.map { projection ->
                 InstallationNeedsYou(
                     installationId = projection.installationId,
                     installationName = projection.displayName,
-                    reachable = projection.presence is InstallationPresence.OnlineDirect ||
-                        projection.presence is InstallationPresence.OnlineRelay,
+                    // Online by its presence, and reached on the last round of reads.
+                    reachable = (projection.presence is InstallationPresence.OnlineDirect ||
+                        projection.presence is InstallationPresence.OnlineRelay) && projection.installationId !in othersUnreachable,
                     items = if (projection.installationId == connectionId) {
                         inboxItems
                     } else {
@@ -1618,6 +1763,7 @@ fun InstallationPane(
                                     isOnline = isOnline,
                                     coordinator = desktopCoordinator,
                                     onAccessRemoved = { accessRemoved() },
+                                    preferredAgentId = desktopViewerAgentId,
                                 )
                             }
                         }
@@ -1664,12 +1810,16 @@ fun InstallationPane(
                                     onAccessRemoved = onPaneAccessRemoved,
                                     onReconnect = onPaneReconnect,
                                     // The desktop watches over this tab; an agent with one shows the icon (INV-2760).
-                                    onOpenDesktop = { desktopViewerOpen = true },
+                                    onOpenDesktop = { agentId ->
+                                        desktopViewerAgentId = agentId
+                                        desktopViewerOpen = true
+                                    },
                                     // INV-2760: the roster opens the same new-conversation flow, an agent chosen.
                                     newConversationForAgentId = newConversationForAgentId,
                                     onConsumeNewConversationRequest = { newConversationForAgentId = null },
                                     dockCardUpRequestId = dockCardUpRequest,
                                     onConsumeDockCardUpRequest = { dockCardUpRequest = 0 },
+                                    dockCardUpInboxId = dockCardUpInboxId,
                                     modifier = Modifier.fillMaxSize(),
                                 )
                             }
@@ -1685,6 +1835,7 @@ fun InstallationPane(
                                 selectedTeam = rosterTeamFilter,
                                 onSelectTeam = { rosterTeamFilter = it },
                                 onOpenAgent = { row -> openAgentFromRoster(row) },
+                                notice = rosterNotice,
                                 // A row of this installation's opens here; another installation's goes by the shell.
                                 onOpenNeedsYouEntry = { entry ->
                                     if (entry.installationId == connectionId) {
@@ -1698,7 +1849,10 @@ fun InstallationPane(
                                     activeDest = WorkspacePrimaryDestination.MATTERS
                                 },
                                 onOpenAllConversations = { directoryRequested = true },
-                                onWatchDesktop = { desktopViewerOpen = true },
+                                onWatchDesktop = { row ->
+                                    desktopViewerAgentId = row.agentId
+                                    desktopViewerOpen = true
+                                },
                                 modifier = Modifier.fillMaxSize(),
                             )
                         }
@@ -1747,6 +1901,8 @@ fun InstallationPane(
                                             is InboxLanding.InPlace -> Unit
                                         }
                                     },
+
+                                    onRefreshed = onInboxRead,
                                 )
                             }
 
