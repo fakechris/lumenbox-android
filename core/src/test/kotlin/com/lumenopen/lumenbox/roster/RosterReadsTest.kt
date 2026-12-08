@@ -155,6 +155,25 @@ class RosterReadsTest {
     }
 
     @Test
+    fun `a page the installation cannot give leaves what is cached, and says nothing about being whole`() = runTest {
+        val dir = Files.createTempDirectory("lumenbox-roster-reads").toFile()
+        try {
+            val store = store(dir)
+            var transport: ApiTransport? = ApiTransport { ok(conversationPage(listOf(conversation("c-new", "a1")))) }
+            val coordinator = ConversationAndBoardCoordinator("c1", store, { transport })
+            coordinator.refreshConversationsPage()
+
+            transport = ApiTransport { apiNotFound }
+            val cached = coordinator.refreshConversationsPage(requireConnection = true)
+
+            assertFalse(cached.complete)
+            assertEquals(listOf("c-new"), cached.conversations.map { it.id })
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
     fun `an agent whose conversation is older than the newest page is asked for by name`() = runTest {
         val dir = Files.createTempDirectory("lumenbox-roster-reads").toFile()
         try {
