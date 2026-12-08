@@ -1,0 +1,99 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The 「我」 tab (INV-2763): installations, notifications, troubleshooting, appearance, security,
+     devices, account. One sentence per connection status; never a "connection failed". -->
+<resources>
+    <!-- The seven sections of the tab. -->
+    <string name="me_section_installations_title">Installations</string>
+    <string name="me_section_notifications_title">Notifications</string>
+    <string name="me_section_troubleshooting_title">Troubleshooting</string>
+    <string name="me_section_security_title">Security</string>
+    <string name="me_section_devices_title">Devices</string>
+    <string name="me_section_account_title">Account</string>
+
+    <!-- Section 1 · installations: adding, one row per installation, its sentence, its next thing. -->
+    <string name="me_add_pair_scan">Scan to pair</string>
+    <string name="me_add_pair_paste">Paste link</string>
+    <string name="me_add_organisation">Sign in to an organisation</string>
+    <string name="me_transport_https">Over HTTPS</string>
+    <string name="me_status_direct">Connected · direct on the local network</string>
+    <string name="me_status_relay">Connected · through the relay</string>
+    <string name="me_status_connected_org">Connected · HTTPS</string>
+    <string name="me_status_reconnecting">Reconnecting…</string>
+    <string name="me_status_mac_asleep">%1$s is asleep</string>
+    <string name="me_status_mac_asleep_last_seen">%1$s is asleep · last seen %2$s</string>
+    <string name="me_status_away_last_seen">Last seen %1$s</string>
+    <string name="me_status_away_ever">Not connected yet</string>
+    <string name="me_status_pairing">Pairing…</string>
+    <string name="me_status_sign_in_expired">The sign-in ran out; sign in again</string>
+    <string name="me_status_server_unreachable">The server is not reached; check the network</string>
+    <string name="me_status_untrusted_certificate">The server\'s certificate is not trusted; check the server address</string>
+    <string name="me_status_not_paired">Not paired yet</string>
+    <string name="me_status_not_signed_in">Not signed in yet</string>
+    <string name="me_action_sign_in_again">Sign in again</string>
+    <string name="me_action_sign_in">Sign in</string>
+    <string name="me_action_pair">Pair</string>
+    <string name="me_org_sign_out_confirm_title">Sign out of %1$s?</string>
+    <string name="me_org_sign_out_confirm_message">The tokens and the encrypted local cache on this phone are erased; nothing on the server changes.</string>
+    <string name="me_org_sign_out_confirm_yes">Sign out</string>
+
+    <!-- Section 2 · notifications: one switch for every installation, and why no notification arrives. -->
+    <string name="me_push_all_label">Every installation\'s notifications</string>
+    <string name="me_push_all_told">Every installation was told.</string>
+    <plurals name="me_push_all_not_told">
+        <item quantity="one">%1$d installation could not be reached; it will be told when it is.</item>
+        <item quantity="other">%1$d installations could not be reached; they will be told when they are.</item>
+    </plurals>
+    <string name="me_diagnosis_entry">Why no notification arrives</string>
+    <string name="me_diagnosis_title">Why no notification arrives</string>
+    <string name="me_diagnosis_back">Back</string>
+    <string name="me_diagnosis_stopped_here">Stopped here</string>
+    <string name="me_verdict_passes">Passes</string>
+    <string name="me_verdict_blocked_here">Blocked here</string>
+    <string name="me_verdict_cannot_see">Cannot see</string>
+    <string name="me_stage_system_permission">The system\'s permission</string>
+    <string name="me_stage_system_permission_sentence">The system has to allow this app before it can post a notification.</string>
+    <string name="me_stage_push_token">The push token</string>
+    <string name="me_stage_push_token_sentence">This phone needs a push token to be woken gently.</string>
+    <string name="me_stage_told_installation">Telling the installation</string>
+    <string name="me_stage_told_installation_sentence">The token and the level have to be told to the installation, so it knows where to send.</string>
+    <string name="me_stage_level">The level</string>
+    <string name="me_stage_level_sentence">When the level is off, nothing is sent.</string>
+    <string name="me_stage_quiet_hours">Quiet hours</string>
+    <string name="me_stage_quiet_hours_sentence">Nothing arrives during quiet hours.</string>
+    <string name="me_stage_focus_mode">Focus mode</string>
+    <string name="me_stage_focus_mode_sentence">This app cannot see the system\'s focus mode; look at it in the settings.</string>
+    <string name="me_stage_installation_reachable">The installation\'s reach</string>
+    <string name="me_stage_installation_reachable_sentence">The notification is pulled back only while the installation is connected.</string>
+    <string name="me_fix_open_notification_settings">Open the system\'s notification settings</string>
+    <string name="me_fix_open_focus_settings">Open the focus settings</string>
+    <string name="me_fix_tell_again">Tell the installation again</string>
+    <string name="me_fix_turn_level_on">Go turn the level on</string>
+    <string name="me_fix_end_quiet_hours">Wait for the quiet hours to end, or change them where they are set.</string>
+    <string name="me_fix_connect">Wait for the installation to connect.</string>
+
+    <!-- Section 3 · troubleshooting: the sync watermark per installation, and the diagnostics bundle. -->
+    <string name="me_sync_watermark">Synced up to item %1$d</string>
+    <string name="me_export_diagnostics">Export the diagnostics bundle</string>
+    <string name="me_diagnostics_export_failed">The diagnostics bundle was not exported.</string>
+
+    <!-- Section 4 · appearance: theme and text size beside the language (the language\'s rows are theirs). -->
+    <string name="me_appearance_theme">Theme</string>
+    <string name="me_theme_system">Follow the system</string>
+    <string name="me_theme_light">Light</string>
+    <string name="me_theme_dark">Dark</string>
+    <string name="me_appearance_text_size">Text size</string>
+    <string name="me_text_size_standard">Standard</string>
+    <string name="me_text_size_large">Large</string>
+    <string name="me_text_size_extra_large">Extra large</string>
+
+    <!-- Section 5 · security: the app lock, and where the credentials live. -->
+    <string name="me_app_lock_switch">Opening the app asks for the fingerprint or the screen lock</string>
+    <string name="me_app_lock_no_lock">This phone has no screen lock set, so this cannot be done here and nothing was changed; set a screen lock in the system first, then come back and turn this on.</string>
+    <string name="me_app_lock_prompt_title">Unlock</string>
+    <string name="me_app_lock_prompt_subtitle">Open the app with the fingerprint or the screen lock.</string>
+    <string name="me_app_lock_unlock">Unlock</string>
+    <string name="me_security_details">The credentials live in the system\'s Android Keystore, one seat per installation. The connection is encrypted end to end: a personal Mac over Noise, an organisation over HTTPS with a short-lived token.</string>
+
+    <!-- Section 7 · account: signing out of an organisation (the personal Mac\'s is the unpairing\'s). -->
+    <string name="me_org_sign_out">Sign out</string>
+</resources>

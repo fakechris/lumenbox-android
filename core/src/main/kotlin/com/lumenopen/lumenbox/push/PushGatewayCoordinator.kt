@@ -10,10 +10,14 @@ import com.lumenopen.lumenbox.storage.InstallationStore
 import com.lumenopen.lumenbox.transport.ApiTransport
 import com.lumenopen.lumenbox.transport.TransportRequest
 import com.lumenopen.lumenbox.transport.TransportResponse
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import java.nio.charset.StandardCharsets
 import java.util.UUID
+import java.util.WeakHashMap
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Push delivery channel identifier (`docs/110 §5.3–§5.4`, INV-2259):
@@ -210,6 +214,9 @@ class PushGatewayClient(
  * optional `quietHours`) to each personal Mac (`Noise_IK`) or organisation server (`HTTPS`) via
  * `PUT /api/v1/devices/self/push` and `DELETE /api/v1/devices/self/push` (`docs/106 §4.2`, `docs/110 §5.3`).
  */
+/** What became of telling the installations after a change made to all of them (`INV-2763`). */
+data class PushSwitchOutcome(val told: List<String>, val notTold: List<String>)
+
 class DevicePushSyncCoordinator(
     private val store: InstallationStore,
     private val gatewayClient: PushGatewayClient,
@@ -219,7 +226,23 @@ class DevicePushSyncCoordinator(
     companion object {
         private const val PREFS_TABLE = "pushPreferences"
         private const val PREFS_ROW = "self"
+        private const val TOLD_ROW = "told"
+        private const val REMEMBERED_ROW = "remembered"
+        private const val MAX_RECONCILE_PASSES = 4
+
+        // Shared per InstallationStore so coordinators in MainActivity and LumenBoxMessagingService
+        // serialize syncs for the same installation across instances without leaking test stores.
+        private val storeSyncMutexes = WeakHashMap<InstallationStore, ConcurrentHashMap<String, Mutex>>()
+
+        private fun syncMutexFor(store: InstallationStore, connectionId: String): Mutex {
+            val byConnection = synchronized(storeSyncMutexes) {
+                storeSyncMutexes.getOrPut(store) { ConcurrentHashMap() }
+            }
+            return byConnection.computeIfAbsent(connectionId) { Mutex() }
+        }
     }
+
+    private fun syncMutexFor(connectionId: String): Mutex = syncMutexFor(store, connectionId)
 
     fun readPreferences(connectionId: String): ConnectionPushPreferences =
         runCatching {
@@ -230,13 +253,99 @@ class DevicePushSyncCoordinator(
             )
         }.getOrNull() ?: ConnectionPushPreferences()
 
+    /** A change made here is not told to the installation until it is synced: the mark goes, with the change. */
     fun savePreferencesLocal(connectionId: String, preferences: ConnectionPushPreferences) {
-        store.openOfflineStore(connectionId).putJson(
+        val offline = store.openOfflineStore(connectionId)
+        offline.putJson(
             PREFS_TABLE,
             PREFS_ROW,
             ConnectionPushPreferences.serializer(),
             preferences,
         )
+        offline.deleteRow(PREFS_TABLE, TOLD_ROW)
+    }
+
+    /**
+     * Whether the installation was told of the preferences this phone holds now (`INV-2763`).
+     * The marker carries what was sent, and is checked against what is held; syncs per installation
+     * are serialized so an older request cannot overtake a newer one and leave a stale marker.
+     */
+    fun installationTold(connectionId: String): Boolean {
+        val told = runCatching { store.openOfflineStore(connectionId).getText(PREFS_TABLE, TOLD_ROW) }.getOrNull() ?: return false
+        return told == fingerprintOf(readPreferences(connectionId))
+    }
+
+    private fun clearTold(connectionId: String) {
+        store.openOfflineStore(connectionId).deleteRow(PREFS_TABLE, TOLD_ROW)
+    }
+
+    private fun markTold(connectionId: String, preferences: ConnectionPushPreferences): Boolean {
+        val fingerprint = fingerprintOf(preferences)
+        if (fingerprintOf(readPreferences(connectionId)) != fingerprint) {
+            clearTold(connectionId)
+            return false
+        }
+        store.openOfflineStore(connectionId).putText(PREFS_TABLE, TOLD_ROW, fingerprint)
+        return true
+    }
+
+    /** The preferences as they went over the wire, to know an acknowledgement by. */
+    private fun fingerprintOf(preferences: ConnectionPushPreferences): String =
+        LumenBoxJson.default.encodeToString(ConnectionPushPreferences.serializer(), preferences)
+
+    /**
+     * Turns notifications from every installation off at once (`INV-2763`). The contract has no
+     * switch of its own, so this is what it is: every installation's level is set to off on this
+     * phone first — all of them, before any installation is told — and what each had is kept, to
+     * be given back by [restoreAll]. An installation this phone cannot reach now keeps its new
+     * level here and is told the next time it is synced.
+     */
+    suspend fun turnAllOff(onLocalSaved: () -> Unit = {}): PushSwitchOutcome {
+        val connections = store.listConnections()
+        for (connection in connections) {
+            val current = readPreferences(connection.id)
+            if (current.level != PushNotificationLevel.OFF) {
+                store.openOfflineStore(connection.id).putJson(
+                    PREFS_TABLE,
+                    REMEMBERED_ROW,
+                    ConnectionPushPreferences.serializer(),
+                    current,
+                )
+            }
+            savePreferencesLocal(connection.id, ConnectionPushPreferences(level = PushNotificationLevel.OFF, quietHours = current.quietHours))
+        }
+        onLocalSaved()
+        return tellEach(connections)
+    }
+
+    /**
+     * Turns them on again: what each installation had before [turnAllOff] is given back — one
+     * that was already off before the switch stays off — and stored first, then told.
+     */
+    suspend fun restoreAll(onLocalSaved: () -> Unit = {}): PushSwitchOutcome {
+        val connections = store.listConnections()
+        for (connection in connections) {
+            val offline = store.openOfflineStore(connection.id)
+            val remembered = runCatching {
+                offline.getJson(PREFS_TABLE, REMEMBERED_ROW, ConnectionPushPreferences.serializer())
+            }.getOrNull() ?: continue
+            // Save the restored preference before deleting what was remembered of it:
+            // interrupted in between, the next try still finds the remembered preference.
+            savePreferencesLocal(connection.id, remembered)
+            offline.deleteRow(PREFS_TABLE, REMEMBERED_ROW)
+        }
+        onLocalSaved()
+        return tellEach(connections)
+    }
+
+    private suspend fun tellEach(connections: List<com.lumenopen.lumenbox.storage.InstallationConnection>): PushSwitchOutcome {
+        val told = mutableListOf<String>()
+        val notTold = mutableListOf<String>()
+        for (connection in connections) {
+            val ok = runCatching { syncConnectionPush(connection.id) }.getOrDefault(false)
+            if (ok) told += connection.id else notTold += connection.id
+        }
+        return PushSwitchOutcome(told = told, notTold = notTold)
     }
 
     /**
@@ -257,24 +366,43 @@ class DevicePushSyncCoordinator(
     }
 
     /**
-     * Syncs `PUT /api/v1/devices/self/push` for one installation connection.
+     * Syncs `PUT /api/v1/devices/self/push` (or `DELETE` when off) for one installation connection.
+     *
+     * Serializes per installation — including transport-level retries — reads current local
+     * preferences inside that lock, and reconciles intervening changes before marking them told.
      */
     suspend fun syncConnectionPush(
         connectionId: String,
         preferencesOverride: ConnectionPushPreferences? = null,
     ): Boolean {
-        val connection = store.findById(connectionId) ?: return false
-        val prefs = preferencesOverride?.also { savePreferencesLocal(connectionId, it) }
-            ?: readPreferences(connectionId)
+        if (store.findById(connectionId) == null) return false
+        preferencesOverride?.let { savePreferencesLocal(connectionId, it) }
 
-        if (prefs.level == PushNotificationLevel.OFF) {
-            return disableConnectionPush(connectionId)
+        return syncMutexFor(connectionId).withLock {
+            repeat(MAX_RECONCILE_PASSES) {
+                val connection = store.findById(connectionId) ?: return@withLock false
+                val prefs = readPreferences(connectionId)
+                val ok = if (prefs.level == PushNotificationLevel.OFF) {
+                    sendDeleteLocked(connectionId)
+                } else {
+                    sendPutLocked(connection, prefs)
+                }
+                if (!ok) return@withLock false
+                if (markTold(connectionId, prefs)) return@withLock true
+            }
+            clearTold(connectionId)
+            false
         }
+    }
 
-        val (capabilityToken, channel) = ensureCapabilityToken() ?: return false
+    private suspend fun sendPutLocked(
+        connection: com.lumenopen.lumenbox.storage.InstallationConnection,
+        prefs: ConnectionPushPreferences,
+    ): Boolean {
+        val (capabilityToken, _) = ensureCapabilityToken() ?: return false
         require(LumenPushToken.isValid(capabilityToken)) { "Invalid LumenPushToken" }
 
-        val transport = transportForConnection(connectionId) ?: return false
+        val transport = transportForConnection(connection.id) ?: return false
         // `DevicePushRequest { pushToken, connId, level?, quietFrom?, quietUntil?, timeZone? }` (docs/110 §5.1):
         // the server's `level` is `needs-you` or `needs-you-and-completions`; off is `DELETE`, made above.
         val wireLevel = when (prefs.level) {
@@ -315,7 +443,15 @@ class DevicePushSyncCoordinator(
     }
 
     /** Calls `DELETE /api/v1/devices/self/push` on the target installation. */
-    suspend fun disableConnectionPush(connectionId: String): Boolean {
+    suspend fun disableConnectionPush(connectionId: String): Boolean =
+        syncMutexFor(connectionId).withLock {
+            val sent = readPreferences(connectionId).copy(level = PushNotificationLevel.OFF)
+            if (!sendDeleteLocked(connectionId)) return@withLock false
+            markTold(connectionId, sent)
+            true
+        }
+
+    private suspend fun sendDeleteLocked(connectionId: String): Boolean {
         val transport = transportForConnection(connectionId) ?: return false
         val res = transport.send(
             TransportRequest(

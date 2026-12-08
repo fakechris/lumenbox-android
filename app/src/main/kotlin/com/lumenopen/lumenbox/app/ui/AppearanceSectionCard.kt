@@ -9,10 +9,13 @@ import androidx.annotation.StringRes
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Card
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -23,14 +26,23 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.lumenopen.lumenbox.app.R
+import com.lumenopen.lumenbox.app.words.labelRes
+import com.lumenopen.lumenbox.me.TextSize
+import com.lumenopen.lumenbox.me.ThemeMode
 
 /**
- * 「我 › 外观」: where the app says how it looks and which language it speaks. Today that is the language alone —
- * it is the system's choice for this app, so the row leads to the system's settings; the app does not switch by
- * itself, as on the iPhone (`INV-2764`). Theme and text size join this card with `INV-2763`.
+ * 「我 › 外观」: where the app says how it looks and which language it speaks (`INV-2764`). The theme
+ * follows the system or is forced light or dark, and the text size multiplies the system's font
+ * scale — both chosen here and laid out again at once (`INV-2763`), kept across restarts by
+ * [appearance]. The language stays the system's choice for this app, so its row leads to the
+ * system's settings; the app does not switch by itself, as on the iPhone (`INV-2764`).
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun AppearanceSectionCard(modifier: Modifier = Modifier) {
+fun AppearanceSectionCard(
+    appearance: MeAppearanceState? = null,
+    modifier: Modifier = Modifier,
+) {
     val context = LocalContext.current
     Card(modifier = modifier.fillMaxWidth()) {
         Column(
@@ -38,6 +50,38 @@ fun AppearanceSectionCard(modifier: Modifier = Modifier) {
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(stringResource(R.string.appearance_title), style = MaterialTheme.typography.titleMedium)
+
+            if (appearance != null) {
+                Text(stringResource(R.string.me_appearance_theme), style = MaterialTheme.typography.bodyMedium)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    for (mode in ThemeMode.entries) {
+                        FilterChip(
+                            selected = appearance.themeMode == mode,
+                            onClick = { appearance.chooseTheme(mode) },
+                            modifier = Modifier.testTag("me-appearance-theme-${mode.name.lowercase()}"),
+                            label = { Text(stringResource(mode.labelRes())) },
+                        )
+                    }
+                }
+                Text(stringResource(R.string.me_appearance_text_size), style = MaterialTheme.typography.bodyMedium)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    for (size in TextSize.entries) {
+                        FilterChip(
+                            selected = appearance.textSize == size,
+                            onClick = { appearance.chooseTextSize(size) },
+                            modifier = Modifier.testTag("me-appearance-text-${size.name.lowercase()}"),
+                            label = { Text(stringResource(size.labelRes())) },
+                        )
+                    }
+                }
+            }
+
             Row(
                 // Each card stands inside a scrolling column: the row takes the click, not the scroll.
                 modifier = Modifier
