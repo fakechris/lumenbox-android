@@ -217,6 +217,13 @@ object DefaultStarterTemplates {
 }
 
 @Serializable
+enum class ConversationStartMode {
+    UNAVAILABLE,
+    CREATE,
+    SEND_TO_AGENT,
+}
+
+@Serializable
 private data class PendingCreateConversationRecord(
     val idempotencyKey: String,
     val clientConversationKey: String,
@@ -228,6 +235,8 @@ private data class PendingCreateConversationRecord(
     val templateId: String? = null,
     val initialText: String? = null,
     val createdAt: String,
+    val mode: ConversationStartMode = ConversationStartMode.CREATE,
+    val autoRetry: Boolean = true,
 )
 
 data class UndeliveredConversation(val key: String, val text: String)
@@ -239,6 +248,8 @@ data class UndeliveredConversation(val key: String, val text: String)
 enum class LightManagementProblem {
     /** No primary agent was chosen for the conversation. */
     PRIMARY_AGENT_REQUIRED,
+
+    FIRST_MESSAGE_REQUIRED,
 
     /** The installation's server cannot create conversations. */
     CONVERSATION_CREATION_UNSUPPORTED,
@@ -335,17 +346,38 @@ class LightManagementCoordinator(
     fun pendingCreateConversationCount(): Int =
         openStoreOrNull()?.rowKeys(PENDING_CREATE_CONV_TABLE)?.size ?: 0
 
-    fun canCreateConversation(): Boolean = openStoreOrNull()
-        ?.get(CREATE_SUPPORT_TABLE, CREATE_SUPPORT_ROW)?.firstOrNull() == 1.toByte()
+    fun hasAutomaticallyRetriableConversationDrafts(): Boolean {
+        val offline = openStoreOrNull() ?: return false
+        val mode = conversationStartMode()
+        return offline.rowKeys(PENDING_CREATE_CONV_TABLE).any { key ->
+            val record = offline.getJson(PENDING_CREATE_CONV_TABLE, key, PendingCreateConversationRecord.serializer())
+            record != null && record.mode == mode && record.autoRetry
+        }
+    }
+
+    fun conversationStartMode(): ConversationStartMode = when (
+        openStoreOrNull()?.get(CREATE_SUPPORT_TABLE, CREATE_SUPPORT_ROW)?.firstOrNull()?.toInt()
+    ) {
+        1 -> ConversationStartMode.CREATE
+        2 -> ConversationStartMode.SEND_TO_AGENT
+        else -> ConversationStartMode.UNAVAILABLE
+    }
+
+    fun canCreateConversation(): Boolean = conversationStartMode() != ConversationStartMode.UNAVAILABLE
 
     suspend fun refreshConversationCreationSupport(): Boolean = mutex.withLock {
         val transport = transportProvider() ?: return@withLock canCreateConversation()
         val response = transport.send(TransportRequest("GET", "/api/v1/meta"))
         throwIfError(response.statusCode, response.body)
         val meta = LumenBoxJson.default.decodeFromString(Meta.serializer(), String(response.body, StandardCharsets.UTF_8))
-        val supported = "createConversation" in meta.capabilities || "createConversation" in meta.preview
-        store.openOfflineStore(connectionId).put(CREATE_SUPPORT_TABLE, CREATE_SUPPORT_ROW, byteArrayOf(if (supported) 1 else 0))
-        supported
+        val capabilities = meta.capabilities + meta.preview
+        val mode: Byte = when {
+            "startConversation" in capabilities -> 2
+            "createConversation" in capabilities -> 1
+            else -> 0
+        }
+        store.openOfflineStore(connectionId).put(CREATE_SUPPORT_TABLE, CREATE_SUPPORT_ROW, byteArrayOf(mode))
+        mode != 0.toByte()
     }
 
     fun undeliveredConversations(): List<UndeliveredConversation> {
@@ -367,10 +399,10 @@ class LightManagementCoordinator(
     }
 
     suspend fun retryUndeliveredConversation(key: String): ConversationSummary? = mutex.withLock {
-        if (!canCreateConversation()) throw ConversationCreationUnavailable()
         val offline = store.openOfflineStore(connectionId)
         val record = offline.getJson(PENDING_CREATE_CONV_TABLE, key, PendingCreateConversationRecord.serializer())
             ?: return@withLock null
+        if (record.mode != conversationStartMode()) throw ConversationCreationUnavailable()
         deliverPendingConversationRecord(offline, record) ?: throw ConversationCreationUndelivered()
     }
 
@@ -515,11 +547,18 @@ class LightManagementCoordinator(
         if (primaryAgentId.isBlank()) {
             throw LightManagementException(LightManagementProblem.PRIMARY_AGENT_REQUIRED)
         }
-        if (!canCreateConversation()) throw ConversationCreationUnavailable()
+        val mode = conversationStartMode()
+        if (mode == ConversationStartMode.UNAVAILABLE) throw ConversationCreationUnavailable()
         val distinctParticipants = (listOf(primaryAgentId) + participantAgentIds)
             .map { it.trim() }
             .filter { it.isNotEmpty() }
             .distinct()
+        if (mode == ConversationStartMode.SEND_TO_AGENT) {
+            if (initialText.isNullOrBlank()) throw LightManagementException(LightManagementProblem.FIRST_MESSAGE_REQUIRED)
+            if (distinctParticipants.size != 1 || !title.isNullOrBlank() || !templateId.isNullOrBlank()) {
+                throw ConversationCreationUnavailable()
+            }
+        }
 
         val clientKey = explicitClientConversationKey?.takeIf { it.isNotBlank() }
             ?: "cconv_${UUID.randomUUID()}"
@@ -532,10 +571,11 @@ class LightManagementCoordinator(
             clientKey,
             PendingCreateConversationRecord.serializer(),
         )
+        if (existingPending != null && existingPending.mode != mode) throw ConversationCreationUnavailable()
         val idempotencyKey = existingPending?.idempotencyKey ?: UUID.randomUUID().toString()
         val localPlaceholderId = existingPending?.localPlaceholderConversationId ?: "$LEGACY_CONVERSATION_PREFIX$clientKey"
 
-        val record = PendingCreateConversationRecord(
+        val record = existingPending ?: PendingCreateConversationRecord(
             idempotencyKey = idempotencyKey,
             clientConversationKey = clientKey,
             localPlaceholderConversationId = localPlaceholderId,
@@ -545,7 +585,8 @@ class LightManagementCoordinator(
             participantAgentIds = distinctParticipants,
             templateId = templateId?.takeIf { it.isNotBlank() },
             initialText = initialText?.trim()?.takeIf { it.isNotEmpty() },
-            createdAt = existingPending?.createdAt ?: nowIso,
+            createdAt = nowIso,
+            mode = mode,
         )
         offline.putJson(PENDING_CREATE_CONV_TABLE, clientKey, PendingCreateConversationRecord.serializer(), record)
 
@@ -562,11 +603,16 @@ class LightManagementCoordinator(
         for (key in keys) {
             val rec = offline.getJson(PENDING_CREATE_CONV_TABLE, key, PendingCreateConversationRecord.serializer())
                 ?: continue
-            if (!canCreateConversation()) continue
+            if (rec.mode != conversationStartMode() || !rec.autoRetry) continue
             val res = try {
                 deliverPendingConversationRecord(offline, rec)
             } catch (_: ConversationCreationUnavailable) {
                 break
+            } catch (err: ApiEnvelopeException) {
+                if (rec.mode != ConversationStartMode.SEND_TO_AGENT || err.envelope.isAccessRemoved ||
+                    offline.getJson(PENDING_CREATE_CONV_TABLE, key, PendingCreateConversationRecord.serializer())?.autoRetry != false
+                ) throw err
+                continue
             }
             if (res != null) created.add(res)
             else if (offline.containsRow(PENDING_CREATE_CONV_TABLE, key)) break
@@ -579,30 +625,37 @@ class LightManagementCoordinator(
         record: PendingCreateConversationRecord,
     ): ConversationSummary? {
         val transport = transportProvider() ?: return null
-        val reqPayload = PlannedCreateConversationRequest(
-            clientConversationKey = record.clientConversationKey,
-            title = record.title ?: "",
-            agentId = record.primaryAgentId,
-            participantAgentIds = record.participantAgentIds.takeIf { it.size > 1 },
-            templateId = record.templateId,
-            initialText = record.initialText,
-        )
-        val bodyBytes = LumenBoxJson.default.encodeToString(
-            PlannedCreateConversationRequest.serializer(),
-            reqPayload,
-        ).toByteArray(StandardCharsets.UTF_8)
+        val startsInMain = record.mode == ConversationStartMode.SEND_TO_AGENT
+        val body = if (startsInMain) {
+            LumenBoxJson.default.encodeToString(
+                StartConversationRequest.serializer(),
+                StartConversationRequest(record.idempotencyKey, record.primaryAgentId, requireNotNull(record.initialText)),
+            )
+        } else {
+            LumenBoxJson.default.encodeToString(
+                PlannedCreateConversationRequest.serializer(),
+                PlannedCreateConversationRequest(
+                    clientConversationKey = record.clientConversationKey,
+                    title = record.title ?: "",
+                    agentId = record.primaryAgentId,
+                    participantAgentIds = record.participantAgentIds.takeIf { it.size > 1 },
+                    templateId = record.templateId,
+                    initialText = record.initialText,
+                ),
+            )
+        }
 
         val res = try {
             if (!offline.containsRow(PENDING_CREATE_CONV_TABLE, record.clientConversationKey)) return null
             transport.send(
                 TransportRequest(
                     method = "POST",
-                    path = "/api/v1/conversations",
+                    path = PlannedOperations.CREATE_CONVERSATION,
                     headers = mapOf(
                         "Content-Type" to "application/json",
                         "Accept" to "application/json",
                     ),
-                    body = bodyBytes,
+                    body = body.toByteArray(StandardCharsets.UTF_8),
                     idempotencyKey = record.idempotencyKey,
                 )
             )
@@ -614,43 +667,62 @@ class LightManagementCoordinator(
         if (res.statusCode == 401) {
             throwIfError(res.statusCode, res.body)
         }
-        if (res.statusCode == 404 || res.statusCode == 405) {
+        if (res.statusCode == 405 || (res.statusCode == 404 && !startsInMain)) {
             offline.put(CREATE_SUPPORT_TABLE, CREATE_SUPPORT_ROW, byteArrayOf(0))
             throw ConversationCreationUnavailable()
         }
+        if (startsInMain) when (res.statusCode) {
+            429, in 500..599 -> return null
+            400, 403, 404, 409 -> offline.putJsonIfPresent(
+                PENDING_CREATE_CONV_TABLE, record.clientConversationKey,
+                PendingCreateConversationRecord.serializer(), record.copy(autoRetry = false),
+            )
+        }
         throwIfError(res.statusCode, res.body)
 
-        val parsed = LumenBoxJson.default.decodeFromString(
-            PlannedCreateConversationResponse.serializer(),
-            String(res.body, StandardCharsets.UTF_8),
-        )
-
-        val serverSummary = ConversationSummary(
-            id = parsed.conversation.id,
-            title = parsed.conversation.title,
-            agentId = parsed.conversation.agentId,
-            agentName = parsed.conversation.agentName ?: record.primaryAgentName,
-            updatedAt = parsed.conversation.updatedAt,
-            running = parsed.conversation.running ?: false,
-        )
-
-        val initialMessage = parsed.initialMessage?.let { wireMsg ->
-            CommittedMessage(
-                id = wireMsg.id,
-                conversationId = wireMsg.conversationId,
-                clientMessageId = wireMsg.clientMessageId,
-                role = messageRoleFor(if (wireMsg.role == "user") "person" else "agent"),
-                text = wireMsg.text,
-                createdAt = wireMsg.createdAt ?: EARLIEST_INSTANT,
-                pendingSend = false,
+        val response = String(res.body, StandardCharsets.UTF_8)
+        val (serverSummary, initialMessage) = if (startsInMain) {
+            val parsed = LumenBoxJson.default.decodeFromString(StartConversationResponse.serializer(), response)
+            parsed.conversation.toDomain() to CommittedMessage(
+                id = parsed.sent.messageId,
+                conversationId = parsed.conversation.id,
+                clientMessageId = parsed.sent.clientMessageId,
+                role = messageRoleFor("person"),
+                text = requireNotNull(record.initialText),
+                createdAt = parsed.sent.acceptedAt.isoInstant(),
+                kind = "person",
             )
+        } else {
+            val parsed = LumenBoxJson.default.decodeFromString(PlannedCreateConversationResponse.serializer(), response)
+            val conversation = parsed.conversation
+            ConversationSummary(
+                id = conversation.id,
+                title = conversation.title,
+                agentId = conversation.agentId,
+                agentName = conversation.agentName ?: record.primaryAgentName,
+                updatedAt = conversation.updatedAt,
+                running = conversation.running ?: false,
+            ) to parsed.initialMessage?.let { wireMsg ->
+                CommittedMessage(
+                    id = wireMsg.id,
+                    conversationId = wireMsg.conversationId,
+                    clientMessageId = wireMsg.clientMessageId,
+                    role = messageRoleFor(if (wireMsg.role == "user") "person" else "agent"),
+                    text = wireMsg.text,
+                    createdAt = wireMsg.createdAt ?: EARLIEST_INSTANT,
+                    pendingSend = false,
+                )
+            }
         }
         val messagesSerializer = ListSerializer(CommittedMessage.serializer())
         val existingMessages = offline.getJson(MESSAGES_TABLE, serverSummary.id, messagesSerializer).orEmpty()
         val followUps = ConversationAndBoardCoordinator.migrateLegacyPendingMessages(
             offline, record.localPlaceholderConversationId, serverSummary.id,
         )
-        val messages = (existingMessages + listOfNotNull(initialMessage) + followUps)
+        val missingInitialMessage = initialMessage?.takeUnless { first ->
+            startsInMain && existingMessages.any { first.id in it.sentIds }
+        }
+        val messages = (existingMessages + listOfNotNull(missingInitialMessage) + followUps)
             .distinctBy { it.id }
             .sortedWith(compareBy<CommittedMessage> { it.createdAt }.thenBy { it.id })
         if (messages.isNotEmpty()) offline.putJson(MESSAGES_TABLE, serverSummary.id, messagesSerializer, messages)

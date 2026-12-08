@@ -124,7 +124,7 @@ class OutboundSyncWorker(
                 conversationCoordinator.syncDurableChanges()
 
                 if (conversationCoordinator.hasAutomaticallyRetriablePrompts() ||
-                    lightManagementCoordinator.pendingCreateConversationCount() > 0
+                    lightManagementCoordinator.hasAutomaticallyRetriableConversationDrafts()
                 ) {
                     shouldRetry = true
                 }

@@ -88,6 +88,7 @@ fun NewConversationRosterSheet(
     errorMessage: String?,
     // INV-2760: an agent chosen before the sheet opened (from the roster's row without a chat yet).
     preselectedAgentId: String? = null,
+    startsInMainConversation: Boolean = false,
     onDismiss: () -> Unit,
     onCreateRequested: (
         primaryAgentId: String,
@@ -105,7 +106,8 @@ fun NewConversationRosterSheet(
         )
     }
     var extraParticipantIds by remember { mutableStateOf<Set<String>>(emptySet()) }
-    var multiAgentMode by rememberSaveable { mutableStateOf(false) }
+    var requestedMultiAgentMode by rememberSaveable { mutableStateOf(false) }
+    val multiAgentMode = requestedMultiAgentMode && !startsInMainConversation
     var selectedTemplateId by rememberSaveable { mutableStateOf<String?>(null) }
     var customTitle by rememberSaveable { mutableStateOf("") }
     var initialPrompt by rememberSaveable { mutableStateOf("") }
@@ -130,19 +132,25 @@ fun NewConversationRosterSheet(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(stringResource(R.string.management_new_title), style = MaterialTheme.typography.titleMedium)
                     Text(
-                        if (multiAgentMode) stringResource(R.string.management_multi_hint)
-                        else stringResource(R.string.management_single_hint),
+                        stringResource(if (startsInMainConversation) R.string.management_send_to_agent else R.string.management_new_title),
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                    Text(
+                        stringResource(when {
+                            startsInMainConversation -> R.string.management_send_to_agent_hint
+                            multiAgentMode -> R.string.management_multi_hint
+                            else -> R.string.management_single_hint
+                        }),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                FilterChip(
+                if (!startsInMainConversation) FilterChip(
                     selected = multiAgentMode,
                     onClick = {
-                        multiAgentMode = !multiAgentMode
-                        if (!multiAgentMode) extraParticipantIds = emptySet()
+                        requestedMultiAgentMode = !multiAgentMode
+                        if (!requestedMultiAgentMode) extraParticipantIds = emptySet()
                     },
                     label = { Text(stringResource(R.string.management_multi_chip)) },
                 )
@@ -294,7 +302,7 @@ fun NewConversationRosterSheet(
                                 } else {
                                     selectedTemplateId = tpl.id
                                     initialPrompt = tpl.displayPrompt(context)
-                                    if (customTitle.isBlank()) customTitle = tpl.displayTitle(context)
+                                    if (!startsInMainConversation && customTitle.isBlank()) customTitle = tpl.displayTitle(context)
                                     tpl.recommendedAgentId?.takeIf { id -> agents.any { it.id == id } }?.let {
                                         selectedPrimaryId = it
                                     }
@@ -306,7 +314,7 @@ fun NewConversationRosterSheet(
                 }
             }
 
-            OutlinedTextField(
+            if (!startsInMainConversation) OutlinedTextField(
                 value = customTitle,
                 onValueChange = { customTitle = it },
                 singleLine = true,
@@ -318,7 +326,9 @@ fun NewConversationRosterSheet(
                 value = initialPrompt,
                 onValueChange = { initialPrompt = it },
                 maxLines = 4,
-                placeholder = { Text(stringResource(R.string.management_prompt_placeholder)) },
+                placeholder = {
+                    Text(stringResource(if (startsInMainConversation) R.string.management_message_placeholder else R.string.management_prompt_placeholder))
+                },
                 modifier = Modifier.fillMaxWidth(),
             )
 
@@ -347,15 +357,21 @@ fun NewConversationRosterSheet(
                         selectedPrimaryId.trim(),
                         primaryAgent?.name,
                         allIds,
-                        customTitle.trim().takeIf { it.isNotEmpty() },
-                        selectedTemplateId,
+                        customTitle.trim().takeIf { it.isNotEmpty() && !startsInMainConversation },
+                        selectedTemplateId.takeUnless { startsInMainConversation },
                         initialPrompt.trim().takeIf { it.isNotEmpty() },
                     )
                 },
-                enabled = selectedPrimaryId.isNotBlank() && !isSubmitting,
+                enabled = selectedPrimaryId.isNotBlank() && !isSubmitting &&
+                    (!startsInMainConversation || initialPrompt.isNotBlank()),
                 modifier = Modifier.weight(1f),
             ) {
-                Text(if (isHostReachable) stringResource(R.string.management_create_now) else stringResource(R.string.management_create_offline))
+                Text(stringResource(when {
+                    startsInMainConversation && isHostReachable -> R.string.management_send_now
+                    startsInMainConversation -> R.string.management_queue_message
+                    isHostReachable -> R.string.management_create_now
+                    else -> R.string.management_create_offline
+                }))
             }
         }
     }

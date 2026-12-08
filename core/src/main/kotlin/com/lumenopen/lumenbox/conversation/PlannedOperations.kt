@@ -1,16 +1,13 @@
 package com.lumenopen.lumenbox.conversation
 
+import com.lumenopen.lumenbox.generated.models.Conversation
+import com.lumenopen.lumenbox.generated.models.MessageSent
 import kotlinx.serialization.Serializable
 
 /**
- * Operations the server has promised and not built yet (INV-2264, the v1.1 slice): starting a
- * conversation from the phone, the template and slash-skill catalogues, and routine management.
- *
- * They are **not in the vendored contract package** (`contracts/lumenbox-contract`), so nothing here
- * is generated from it: these are the shapes the server's plan describes, kept by the app so the
- * screens are ready, and every call is ready for the server to answer `404 api-not-found` until the
- * operations land. When they do, this file goes: the package will name them, and the generated models
- * replace these as they did the others.
+ * Light-management routes outside the vendored contract package (INV-2264). The released
+ * start operation sends to an agent's main conversation; the draft create capability has a
+ * different request and is only used by a server that advertises it.
  */
 object PlannedOperations {
     const val CREATE_CONVERSATION = "/api/v1/conversations"
@@ -18,6 +15,19 @@ object PlannedOperations {
     const val SKILLS = "/api/v1/skills"
     const val ROUTINES = "/api/v1/routines"
 }
+
+@Serializable
+internal data class StartConversationRequest(
+    val clientMessageId: String,
+    val agentId: String,
+    val text: String,
+)
+
+@Serializable
+internal data class StartConversationResponse(
+    val conversation: Conversation,
+    val sent: MessageSent,
+)
 
 @Serializable
 data class PlannedCreateConversationRequest(
