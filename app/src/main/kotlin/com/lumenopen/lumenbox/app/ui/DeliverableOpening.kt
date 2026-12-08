@@ -1,5 +1,6 @@
 package com.lumenopen.lumenbox.app.ui
 
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -37,6 +38,9 @@ internal fun deliverableFileName(ticket: DeliverablePreviewTicket): String {
     return ticket.id.replace(Regex("[^A-Za-z0-9_-]"), "_").take(40) + "-" + title.ifBlank { "file" }
 }
 
+internal fun deliverableViewerType(mimeType: String): String =
+    mimeType.substringBefore(';').trim().lowercase().ifBlank { "application/octet-stream" }
+
 /**
  * Opens a deliverable outside the app (`INV-2762`). A link a browser can reach opens in a private
  * tab, as before. A path on the installation is read through the installation's own transport,
@@ -60,9 +64,9 @@ internal suspend fun openDeliverableExternally(context: Context, coordinator: Co
     file.writeBytes(bytes)
     val uri = FileProvider.getUriForFile(context, context.packageName + ".files", file)
     val view = Intent(Intent.ACTION_VIEW)
-        .setDataAndType(uri, ticket.mimeType.ifBlank { "application/octet-stream" })
+        .setDataAndType(uri, deliverableViewerType(ticket.mimeType))
         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-    context.startActivity(Intent.createChooser(view, null))
+    context.startActivity(view)
 }
 
 /**
@@ -87,6 +91,8 @@ internal fun openOutsideApp(
             openDeliverableExternally(context, coordinator, ticket)
         } catch (err: kotlin.coroutines.cancellation.CancellationException) {
             throw err
+        } catch (_: ActivityNotFoundException) {
+            onFailure(context.getString(R.string.work_detail_preview_no_viewer))
         } catch (err: Throwable) {
             onFailure(err.failureText(context) ?: context.getString(R.string.work_detail_preview_unavailable))
         }
