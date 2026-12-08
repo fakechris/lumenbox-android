@@ -288,21 +288,22 @@ class MeTabOnDeviceTest {
         )
         composeRule.onNodeWithTag("me-push-card").performScrollTo().assertExists()
         assertEquals(PushNotificationLevel.NEEDS_YOU_AND_COMPLETIONS, coordinator.readPreferences("org-push").level)
-        composeRule.onNodeWithTag("me-push-level-off").performScrollTo().performClick()
-        assertEquals(PushNotificationLevel.OFF, coordinator.readPreferences("org-push").level)
         // One switch for every installation, both ways: turning it off is what remembers what each
-        // installation had, and turning it on gives that back. A chip's own choice is remembered by
-        // no one, so the switch is turned off first — that is the remembering.
+        // installation had, and turning it on gives that back.
         composeRule.onNodeWithTag("me-push-all-switch").performScrollTo().performClick()
         composeRule.waitUntil(timeoutMillis = 20_000) {
             composeRule.onAllNodesWithTag("me-push-all-outcome", useUnmergedTree = true)
                 .fetchSemanticsNodes().isNotEmpty()
         }
+        assertEquals(PushNotificationLevel.OFF, coordinator.readPreferences("org-push").level)
         composeRule.onNodeWithTag("me-push-all-switch").performScrollTo().performClick()
         composeRule.waitUntil(timeoutMillis = 20_000) {
             coordinator.readPreferences("org-push").level == PushNotificationLevel.NEEDS_YOU_AND_COMPLETIONS
         }
         composeRule.onNodeWithTag("me-push-all-outcome", useUnmergedTree = true).assertExists()
+        // And the chips of this installation's own card still write the preference.
+        composeRule.onNodeWithTag("me-push-level-off").performScrollTo().performClick()
+        assertEquals(PushNotificationLevel.OFF, coordinator.readPreferences("org-push").level)
     }
 
     @Test
