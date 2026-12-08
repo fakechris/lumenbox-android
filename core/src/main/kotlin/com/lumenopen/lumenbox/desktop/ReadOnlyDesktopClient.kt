@@ -236,6 +236,8 @@ class ReadOnlyDesktopSessionCoordinator(
         const val EXPECTED_MAX_TICKET_TTL_SECONDS = 60
         private const val AGENTS_CACHE_TABLE = "agentsDesktopSnapshot"
         private const val AGENTS_CACHE_ROW = "items"
+        /** As many pages of agents as one read follows (50 on a page): an installation with more is not told apart here. */
+        private const val MAX_AGENT_PAGES = 10
     }
 
     private class WatchStopped : CancellationException()
@@ -266,30 +268,48 @@ class ReadOnlyDesktopSessionCoordinator(
             )
         }.getOrNull().orEmpty()
 
+    /**
+     * Every agent of the installation, page by page (`INV-2760`): the roster can open the desktop
+     * of an agent beyond the first page, and that agent must be among these. A page that cannot
+     * be read fails the whole read, as the first page failing does — half a list is not taken for
+     * the whole, and nothing is kept of it.
+     */
     suspend fun refreshAgents(): List<AgentDesktopSummary> {
         val transport = transportProvider() ?: return readCachedAgents()
-        val res = transport.send(
-            TransportRequest(
-                method = "GET",
-                path = "/api/v1/agents",
-                headers = mapOf("Accept" to "application/json"),
+        val mapped = ArrayList<AgentDesktopSummary>()
+        var cursor: String? = null
+        var pages = 0
+        while (true) {
+            pages += 1
+            val query = buildList {
+                add("limit=50")
+                if (!cursor.isNullOrBlank()) add("cursor=${URLEncoder.encode(cursor, StandardCharsets.UTF_8.name())}")
+            }.joinToString("&")
+            val res = transport.send(
+                TransportRequest(
+                    method = "GET",
+                    path = "/api/v1/agents?$query",
+                    headers = mapOf("Accept" to "application/json"),
+                )
             )
-        )
-        throwIfError(res.statusCode, res.body)
+            throwIfError(res.statusCode, res.body)
 
-        val page = LumenBoxJson.default.decodeFromString(
-            AgentPage.serializer(),
-            String(res.body, StandardCharsets.UTF_8),
-        )
-        val mapped = page.items.map { wire ->
-            AgentDesktopSummary(
-                id = wire.id,
-                name = wire.name,
-                title = wire.title,
-                status = wire.status,
-                // Not said: watched for, and found out when a ticket is asked for.
-                hasDesktop = wire.hasDesktop ?: true,
+            val page = LumenBoxJson.default.decodeFromString(
+                AgentPage.serializer(),
+                String(res.body, StandardCharsets.UTF_8),
             )
+            mapped += page.items.map { wire ->
+                AgentDesktopSummary(
+                    id = wire.id,
+                    name = wire.name,
+                    title = wire.title,
+                    status = wire.status,
+                    // Not said: watched for, and found out when a ticket is asked for.
+                    hasDesktop = wire.hasDesktop ?: true,
+                )
+            }
+            cursor = page.nextCursor?.takeIf { it.isNotBlank() } ?: break
+            if (pages >= MAX_AGENT_PAGES) break
         }
         store.openOfflineStore(connectionId).putJson(
             AGENTS_CACHE_TABLE,

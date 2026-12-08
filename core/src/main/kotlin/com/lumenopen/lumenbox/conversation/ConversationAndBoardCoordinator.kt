@@ -489,13 +489,34 @@ class ConversationAndBoardCoordinator(
         }.joinToString("&")
         val page = fetch(transport, "/api/v1/conversations?$query", ConversationPage.serializer())
             ?: return ConversationListRead(readCachedConversations(), complete = false)
+        // The pages of one pass — the first, then each one its cursor names — are remembered
+        // while they are read. The pass's last page then knows the whole of what the pass read,
+        // and the list becomes exactly that: a conversation the pass did not see is gone, even
+        // one kept from a read before it.
+        val whole = page.nextCursor.isNullOrBlank()
+        val ids = page.items.map { it.id }
+        val pagesRead = if (cursor.isNullOrBlank()) {
+            PagesRead().also { it.ids += ids }
+        } else {
+            pagesReadThisPass[connectionId]?.takeIf { it.nextCursor == cursor }?.also { it.ids += ids }
+        }
+        if (pagesRead != null) {
+            pagesRead.nextCursor = page.nextCursor
+            pagesReadThisPass[connectionId] = pagesRead
+        }
         // The newest page is the list as the installation holds it; what was kept of a page read
         // before it is dropped, except a legacy conversation, which the list does not carry —
         // unless more pages follow it: a list not read to its end cannot say a conversation it
         // does not show is gone, so what was kept stays (a conversation read on a later page, one
-        // the roster asked for by name).
-        val whole = page.nextCursor.isNullOrBlank()
-        val kept = keepConversations(page.items.map { it.toDomain() }, keepWhatWasKept = cursor != null || !whole)
+        // the roster asked for by name). A later page whose pass is no longer remembered (the
+        // process started again in between) says only what it shows, and what was kept stays.
+        val wholePass = whole && pagesRead != null
+        val kept = keepConversations(
+            page.items.map { it.toDomain() },
+            keepWhatWasKept = !wholePass && (cursor != null || !whole),
+            alsoKeeping = pagesRead?.ids ?: emptySet(),
+        )
+        if (whole) pagesReadThisPass.remove(connectionId)
         return ConversationListRead(kept, complete = whole)
     }
 
@@ -506,7 +527,8 @@ class ConversationAndBoardCoordinator(
      * conversation the agent already has. So each such agent's conversations are read, newest
      * first, until its `main` one is there or its list ends; what is read is kept with the rest.
      * An agent whose list was read to its end without one has none. An agent the lookup could
-     * not finish for — the installation did not answer, or its pages ran out — is [MainConversations.unresolved]:
+     * not finish for — the installation did not answer, has no such API, or its pages ran
+     * out — is [MainConversations.unresolved]:
      * it is neither, and the roster asks again before offering to start one.
      */
     suspend fun findMainConversations(agentIds: Collection<String>, limit: Int = 50, maxPages: Int = 5): MainConversations {
@@ -533,8 +555,12 @@ class ConversationAndBoardCoordinator(
                     unresolved += agentId
                     break
                 }
-                // The installation has no such API: nothing is known here either.
-                if (page == null) break
+                // The installation has no such API: nothing is known here either — not that
+                // the agent has no conversation.
+                if (page == null) {
+                    unresolved += agentId
+                    break
+                }
                 val items = page.items.map { it.toDomain() }
                 keepConversations(items, keepWhatWasKept = true)
                 val main = items.firstOrNull { it.kind == "main" }
@@ -579,11 +605,28 @@ class ConversationAndBoardCoordinator(
         }
     }
 
-    /** Keeps what was read of the list with what was kept before it, newest first (`INV-2760`). */
-    private suspend fun keepConversations(incoming: List<ConversationSummary>, keepWhatWasKept: Boolean): List<ConversationSummary> {
+    /** The pages of one pass over the conversation list, while they are being read (`INV-2760`). */
+    private class PagesRead {
+        val ids: MutableSet<String> = LinkedHashSet()
+        /** The cursor the pass's next page is read by; null once the pass's last page was read. */
+        var nextCursor: String? = null
+    }
+
+    private val pagesReadThisPass = java.util.concurrent.ConcurrentHashMap<String, PagesRead>()
+
+    /**
+     * Keeps what was read of the list with what was kept before it, newest first (`INV-2760`);
+     * what was kept is dropped, except a legacy conversation and one whose id is in
+     * [alsoKeeping].
+     */
+    private suspend fun keepConversations(
+        incoming: List<ConversationSummary>,
+        keepWhatWasKept: Boolean,
+        alsoKeeping: Set<String> = emptySet(),
+    ): List<ConversationSummary> {
         val offline = store.openOfflineStore(connectionId)
         val mergedMap = readCachedConversations()
-            .filter { keepWhatWasKept || it.id.startsWith(LEGACY_CONVERSATION_PREFIX) }
+            .filter { keepWhatWasKept || it.id in alsoKeeping || it.id.startsWith(LEGACY_CONVERSATION_PREFIX) }
             .associateByTo(LinkedHashMap()) { it.id }
         for (item in incoming) mergedMap[item.id] = item
         val merged = mergedMap.values.sortedByDescending { it.updatedAt }

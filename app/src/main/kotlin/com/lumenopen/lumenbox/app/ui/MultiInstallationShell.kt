@@ -109,6 +109,7 @@ import com.lumenopen.lumenbox.storage.InstallationStore
 import com.lumenopen.lumenbox.storage.NeedsYouProjection
 import com.lumenopen.lumenbox.storage.PersonalInstallationAlreadyExistsException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 
 private sealed interface ActiveModal {
@@ -330,9 +331,9 @@ fun MultiInstallationShell(
         activeId,
         othersInboxRevision,
     ) {
-        // The active installation's inbox is read by its own pane, which says whether it got
-        // through; a round here adds to that what it finds of the others.
-        var unreachable = othersUnreachable.filter { it == activeId }.toSet()
+        // What the round finds of the installations it reads; the active one's inbox is read by
+        // its own pane, which says of it itself.
+        var unreachable = emptySet<String>()
         for (projection in projections) {
             val id = projection.installationId
             val reachable = projection.presence is InstallationPresence.OnlineDirect ||
@@ -350,7 +351,11 @@ fun MultiInstallationShell(
             val notThrough = read.exceptionOrNull()?.let(OthersInboxRead::unreachableAfter) == true
             if (transport == null || notThrough) unreachable = unreachable + id
         }
-        othersUnreachable = unreachable
+        // A round that was cancelled while it read says nothing. What it publishes is what it
+        // found, and for the active installation what its own pane says now: a read of its own
+        // that did not get through while this round read the others is not overwritten.
+        coroutineContext.ensureActive()
+        othersUnreachable = OthersInboxRead.published(unreachable, othersUnreachable, activeId)
         othersCacheRevision += 1
     }
 
@@ -1136,7 +1141,15 @@ fun InstallationPane(
     var doingByAgent by remember(connectionId) { mutableStateOf<Map<String, Int>>(emptyMap()) }
     // The agents whose `main` conversation could not be looked up to the end (`INV-2760`): a tap
     // looks again before offering to start one.
-    var rosterUnresolvedAgents by remember(connectionId) { mutableStateOf<Set<String>>(emptySet()) }
+    var rosterUnresolvedAgents by remember(connectionId) {
+        // Until the list or a lookup says: an agent whose main conversation is not among those
+        // held is not known either way — not known to have none.
+        mutableStateOf(
+            lightManagementCoordinator.readCachedAgents().map { it.id }
+                .filter { Roster.mainConversationOf(conversationCoordinator.readCachedConversations(), it) == null }
+                .toSet(),
+        )
+    }
     // Said on the roster when a tap could not be answered.
     var rosterNotice by remember(connectionId) { mutableStateOf<String?>(null) }
     val rosterLookupFailed = stringResource(R.string.roster_lookup_failed)
@@ -1217,6 +1230,10 @@ fun InstallationPane(
      */
     fun openAgentFromRoster(row: RosterRow) {
         rosterNotice = null
+        // Where the person is, when a lookup begins and when it ends: a tap on another row, a box
+        // row, a tab — any of these while the lookup was made is their later choice, and it stands.
+        fun whereThePersonIs(): List<Any?> =
+            listOf(selectedConversationId, activeDest, segment, desktopViewerOpen, directoryRequested)
         fun openMain(conversationId: String) {
             selection = ConversationSelectionRules.afterAgentTapped(row.copy(mainConversationId = conversationId), selection)
             openConversation(conversationId, ConversationSelection.Origin.ROSTER)
@@ -1225,26 +1242,32 @@ fun InstallationPane(
             directoryRequested = true
             newConversationForAgentId = row.agentId
         }
-        // Offline, a tap follows what is known: there is no lookup to make.
-        when (val first = nextAgentTap(row, if (isOnline) rosterUnresolvedAgents else emptySet())) {
+        // Offline there is no lookup to make: an agent not known either way is said so, and
+        // nothing is asked; one known to have no conversation still starts one.
+        when (val first = nextAgentTap(row, rosterUnresolvedAgents, canLookUp = isOnline)) {
             is AgentTap.Open -> openMain(first.conversationId)
             AgentTap.StartNew -> startNew()
-            AgentTap.SayNotLookedUp -> Unit
-            // Not known either way: looked up now, and what that says is done — once.
-            AgentTap.LookUpAgain -> scope.launch {
-                val lookup = conversationCoordinator.findMainConversations(listOf(row.agentId))
-                rosterUnresolvedAgents = rosterUnresolvedAgents - row.agentId + lookup.unresolved
-                val conversations = conversationCoordinator.readCachedConversations()
-                rosterConversations = conversations
-                val lookedUp = row.copy(
-                    mainConversationId = Roster.mainConversationOf(conversations, row.agentId)?.id ?: row.mainConversationId,
-                )
-                when (val next = nextAgentTap(lookedUp, rosterUnresolvedAgents, lookup)) {
-                    is AgentTap.Open -> openMain(next.conversationId)
-                    AgentTap.StartNew -> startNew()
-                    // Looked up once more and still not to its end: said, and nothing offered.
-                    AgentTap.SayNotLookedUp -> rosterNotice = rosterLookupFailed
-                    AgentTap.LookUpAgain -> Unit
+            AgentTap.SayNotLookedUp -> rosterNotice = rosterLookupFailed
+            // Not known either way: looked up now, and what that says is done — once, and only
+            // if the person went nowhere else while it was looked up.
+            AgentTap.LookUpAgain -> {
+                val before = whereThePersonIs()
+                scope.launch {
+                    val lookup = conversationCoordinator.findMainConversations(listOf(row.agentId))
+                    rosterUnresolvedAgents = rosterUnresolvedAgents - row.agentId + lookup.unresolved
+                    val conversations = conversationCoordinator.readCachedConversations()
+                    rosterConversations = conversations
+                    if (!lookupStillApplies(before, whereThePersonIs())) return@launch
+                    val lookedUp = row.copy(
+                        mainConversationId = Roster.mainConversationOf(conversations, row.agentId)?.id ?: row.mainConversationId,
+                    )
+                    when (val next = nextAgentTap(lookedUp, rosterUnresolvedAgents, lookup)) {
+                        is AgentTap.Open -> openMain(next.conversationId)
+                        AgentTap.StartNew -> startNew()
+                        // Looked up once more and still not to its end: said, and nothing offered.
+                        AgentTap.SayNotLookedUp -> rosterNotice = rosterLookupFailed
+                        AgentTap.LookUpAgain -> Unit
+                    }
                 }
             }
         }
@@ -1458,6 +1481,12 @@ fun InstallationPane(
         // Every agent, page by page; when the list could not be read to its end, what was kept
         // whole before stays, rather than half a roster.
         runCatching { rosterAgents = lightManagementCoordinator.readAllAgents() ?: lightManagementCoordinator.readCachedAgents() }
+        // Before the list is read, and after a read that fails: an agent whose main conversation
+        // is not among those held is not known either way, and a tap looks before offering
+        // anything. Only a list read to its end, or a lookup, settles it.
+        rosterUnresolvedAgents = rosterAgents.map { it.id }
+            .filter { Roster.mainConversationOf(rosterConversations, it) == null }
+            .toSet()
         runCatching {
             val read = conversationCoordinator.refreshConversationsPage(requireConnection = true)
             rosterConversations = read.conversations

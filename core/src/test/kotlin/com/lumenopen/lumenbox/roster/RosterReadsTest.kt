@@ -279,16 +279,56 @@ class RosterReadsTest {
             assertTrue(ranOut.main.isEmpty())
             assertEquals(setOf("a-long"), ranOut.unresolved)
 
-            // An installation that has no such API: nothing is known, and the roster goes on as
-            // it did before this distinction — an agent it knows no conversation of is offered a new one.
+            // An installation that has no such API: nothing is known — not that the agent has
+            // no conversation — so a new one is not offered either.
             transport = ApiTransport { apiNotFound }
             val noApi = coordinator.findMainConversations(listOf("a-none"))
             assertTrue(noApi.main.isEmpty())
-            assertTrue(noApi.unresolved.isEmpty())
+            assertEquals(setOf("a-none"), noApi.unresolved)
 
             // No way to ask at all: nothing is known for any of them.
             transport = null
             assertEquals(setOf("a-none"), coordinator.findMainConversations(listOf("a-none")).unresolved)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `a pass over the list read to its end leaves out a conversation the pass did not see`() = runTest {
+        val dir = Files.createTempDirectory("lumenbox-roster-reads").toFile()
+        try {
+            val store = store(dir)
+            val first = conversationPage(listOf(conversation("c-new", "a1")), nextCursor = "p2")
+            val second = conversationPage(listOf(conversation("c-old", "a2", updatedAt = "2026-01-01T10:00:00Z")))
+            var firstPage = conversationPage(listOf(conversation("c-gone", "a9")), nextCursor = "p2")
+            val transport = ApiTransport { request ->
+                when {
+                    request.path.contains("agentId=a9") -> ok(conversationPage(listOf(conversation("c-kept", "a9"))))
+                    request.path.contains("cursor=p2") -> ok(second)
+                    else -> ok(firstPage)
+                }
+            }
+            val coordinator = ConversationAndBoardCoordinator("c1", store, { transport })
+            fun ids() = coordinator.readCachedConversations().map { it.id }
+            // Kept from a read before this pass: a conversation the list no longer has.
+            assertFalse(coordinator.refreshConversationsPage().complete)
+            assertEquals(listOf("c-gone"), ids())
+
+            firstPage = first
+            assertFalse(coordinator.refreshConversationsPage().complete)
+            // A page that is not the end of the list cannot say it is gone: what was kept stays.
+            assertEquals(setOf("c-new", "c-gone"), ids().toSet())
+            assertTrue(coordinator.refreshConversationsPage(cursor = "p2").complete)
+            // The pass's last page: the list is exactly what the pass read.
+            assertEquals(listOf("c-new", "c-old"), ids())
+
+            // A later page read by a coordinator that does not remember the pass (the process
+            // started again in between): it says only what it shows, and what was kept stays.
+            coordinator.findMainConversations(listOf("a9"))
+            assertEquals(setOf("c-new", "c-old", "c-kept"), ids().toSet())
+            assertTrue(ConversationAndBoardCoordinator("c1", store, { transport }).refreshConversationsPage(cursor = "p2").complete)
+            assertEquals(setOf("c-new", "c-old", "c-kept"), ids().toSet())
         } finally {
             dir.deleteRecursively()
         }
