@@ -16,6 +16,7 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import java.nio.charset.StandardCharsets
 import java.util.UUID
+import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -228,12 +229,20 @@ class DevicePushSyncCoordinator(
         private const val TOLD_ROW = "told"
         private const val REMEMBERED_ROW = "remembered"
         private const val MAX_RECONCILE_PASSES = 4
+
+        // Shared per InstallationStore so coordinators in MainActivity and LumenBoxMessagingService
+        // serialize syncs for the same installation across instances without leaking test stores.
+        private val storeSyncMutexes = WeakHashMap<InstallationStore, ConcurrentHashMap<String, Mutex>>()
+
+        private fun syncMutexFor(store: InstallationStore, connectionId: String): Mutex {
+            val byConnection = synchronized(storeSyncMutexes) {
+                storeSyncMutexes.getOrPut(store) { ConcurrentHashMap() }
+            }
+            return byConnection.computeIfAbsent(connectionId) { Mutex() }
+        }
     }
 
-    private val syncMutexes = ConcurrentHashMap<String, Mutex>()
-
-    private fun syncMutexFor(connectionId: String): Mutex =
-        syncMutexes.computeIfAbsent(connectionId) { Mutex() }
+    private fun syncMutexFor(connectionId: String): Mutex = syncMutexFor(store, connectionId)
 
     fun readPreferences(connectionId: String): ConnectionPushPreferences =
         runCatching {
@@ -291,7 +300,7 @@ class DevicePushSyncCoordinator(
      * be given back by [restoreAll]. An installation this phone cannot reach now keeps its new
      * level here and is told the next time it is synced.
      */
-    suspend fun turnAllOff(): PushSwitchOutcome {
+    suspend fun turnAllOff(onLocalSaved: () -> Unit = {}): PushSwitchOutcome {
         val connections = store.listConnections()
         for (connection in connections) {
             val current = readPreferences(connection.id)
@@ -305,6 +314,7 @@ class DevicePushSyncCoordinator(
             }
             savePreferencesLocal(connection.id, ConnectionPushPreferences(level = PushNotificationLevel.OFF, quietHours = current.quietHours))
         }
+        onLocalSaved()
         return tellEach(connections)
     }
 
@@ -312,7 +322,7 @@ class DevicePushSyncCoordinator(
      * Turns them on again: what each installation had before [turnAllOff] is given back — one
      * that was already off before the switch stays off — and stored first, then told.
      */
-    suspend fun restoreAll(): PushSwitchOutcome {
+    suspend fun restoreAll(onLocalSaved: () -> Unit = {}): PushSwitchOutcome {
         val connections = store.listConnections()
         for (connection in connections) {
             val offline = store.openOfflineStore(connection.id)
@@ -324,6 +334,7 @@ class DevicePushSyncCoordinator(
             savePreferencesLocal(connection.id, remembered)
             offline.deleteRow(PREFS_TABLE, REMEMBERED_ROW)
         }
+        onLocalSaved()
         return tellEach(connections)
     }
 

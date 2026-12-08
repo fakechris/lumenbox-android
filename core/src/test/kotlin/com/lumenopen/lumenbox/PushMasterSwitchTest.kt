@@ -361,4 +361,148 @@ class PushMasterSwitchTest {
             tmpDir.deleteRecursively()
         }
     }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `two coordinators sharing one store serialize concurrent ON PUT and OFF DELETE`() = runTest {
+        val tmpDir = Files.createTempDirectory("lumenbox-push-cross-instance").toFile()
+        try {
+            val store = store(tmpDir)
+            val firstStarted = CompletableDeferred<Unit>()
+            val releaseFirst = CompletableDeferred<Unit>()
+            var inFlight = 0
+            var maxInFlight = 0
+            val wireCalls = mutableListOf<String>()
+            val transport = ApiTransport { request ->
+                inFlight += 1
+                if (inFlight > maxInFlight) maxInFlight = inFlight
+                try {
+                    if (!firstStarted.isCompleted) {
+                        firstStarted.complete(Unit)
+                        releaseFirst.await()
+                    }
+                    val body = request.body?.toString(StandardCharsets.UTF_8).orEmpty()
+                    val json = runCatching { LumenBoxJson.default.parseToJsonElement(body).jsonObject }.getOrNull()
+                    val levelSent = json?.get("level")?.jsonPrimitive?.content
+                    wireCalls += if (levelSent != null) "${request.method} $levelSent" else request.method
+                    TransportResponse(
+                        200,
+                        emptyMap(),
+                        """{"deviceId":"dev_1","connId":"c_a","level":"${levelSent ?: "needs-you"}","updatedAt":"2026-12-07T10:00:00Z"}"""
+                            .toByteArray(StandardCharsets.UTF_8),
+                    )
+                } finally {
+                    inFlight -= 1
+                }
+            }
+            val serviceCoordinator = DevicePushSyncCoordinator(
+                store = store,
+                gatewayClient = PushGatewayClient(store = store),
+                transportForConnection = { id -> if (id == "org-a") transport else null },
+            )
+            val uiCoordinator = DevicePushSyncCoordinator(
+                store = store,
+                gatewayClient = PushGatewayClient(store = store),
+                transportForConnection = { id -> if (id == "org-a") transport else null },
+            )
+
+            val servicePut = async {
+                serviceCoordinator.syncConnectionPush(
+                    "org-a",
+                    ConnectionPushPreferences(level = PushNotificationLevel.NEEDS_YOU_AND_COMPLETIONS),
+                )
+            }
+            firstStarted.await()
+
+            val uiDelete = async {
+                uiCoordinator.syncConnectionPush(
+                    "org-a",
+                    ConnectionPushPreferences(level = PushNotificationLevel.OFF),
+                )
+            }
+            runCurrent()
+            assertEquals(1, inFlight)
+            assertTrue(wireCalls.isEmpty())
+
+            releaseFirst.complete(Unit)
+            assertTrue(servicePut.await())
+            assertTrue(uiDelete.await())
+
+            assertEquals(1, maxInFlight)
+            assertEquals("PUT needs-you-and-completions", wireCalls.first())
+            assertEquals("DELETE", wireCalls.last())
+            assertTrue(wireCalls.drop(1).all { it == "DELETE" })
+            assertEquals(PushNotificationLevel.OFF, uiCoordinator.readPreferences("org-a").level)
+            assertTrue(uiCoordinator.installationTold("org-a"))
+        } finally {
+            tmpDir.deleteRecursively()
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `turnAllOff and restoreAll notify callers as soon as local levels are saved before network sync completes`() = runTest {
+        val tmpDir = Files.createTempDirectory("lumenbox-push-local-callback").toFile()
+        try {
+            val store = store(tmpDir)
+            var gate = CompletableDeferred<Unit>()
+            val transport = ApiTransport { request ->
+                gate.await()
+                val body = request.body?.toString(StandardCharsets.UTF_8).orEmpty()
+                val json = runCatching { LumenBoxJson.default.parseToJsonElement(body).jsonObject }.getOrNull()
+                val levelSent = json?.get("level")?.jsonPrimitive?.content ?: "needs-you"
+                TransportResponse(
+                    200,
+                    emptyMap(),
+                    """{"deviceId":"dev_1","connId":"c_a","level":"$levelSent","updatedAt":"2026-12-07T10:00:00Z"}"""
+                        .toByteArray(StandardCharsets.UTF_8),
+                )
+            }
+            val coordinator = DevicePushSyncCoordinator(
+                store = store,
+                gatewayClient = PushGatewayClient(store = store),
+                transportForConnection = { id -> if (id == "org-a") transport else null },
+            )
+
+            var notifiedOff = false
+            var levelAtOffCallback: PushNotificationLevel? = null
+            val offJob = async {
+                coordinator.turnAllOff(
+                    onLocalSaved = {
+                        notifiedOff = true
+                        levelAtOffCallback = coordinator.readPreferences("org-a").level
+                    },
+                )
+            }
+            runCurrent()
+            // Network sync is still suspended on gate, yet local levels are saved and callback fired.
+            assertTrue(notifiedOff)
+            assertEquals(PushNotificationLevel.OFF, levelAtOffCallback)
+            assertFalse(offJob.isCompleted)
+
+            gate.complete(Unit)
+            offJob.await()
+
+            gate = CompletableDeferred()
+            var notifiedOn = false
+            var levelAtOnCallback: PushNotificationLevel? = null
+            val onJob = async {
+                coordinator.restoreAll(
+                    onLocalSaved = {
+                        notifiedOn = true
+                        levelAtOnCallback = coordinator.readPreferences("org-a").level
+                    },
+                )
+            }
+            runCurrent()
+            assertTrue(notifiedOn)
+            assertEquals(PushNotificationLevel.NEEDS_YOU_AND_COMPLETIONS, levelAtOnCallback)
+            assertFalse(onJob.isCompleted)
+
+            gate.complete(Unit)
+            onJob.await()
+        } finally {
+            tmpDir.deleteRecursively()
+        }
+    }
 }

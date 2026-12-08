@@ -298,10 +298,12 @@ fun MeScreen(
                                     onCheckedChange = { wanted ->
                                         switchOutcome = null
                                         scope.launch {
+                                            // Refresh the card and master switch immediately after local preferences
+                                            // are saved, before awaiting network sync, so chips never show a stale level.
                                             switchOutcome = if (wanted) {
-                                                pushSyncCoordinator.restoreAll()
+                                                pushSyncCoordinator.restoreAll(onLocalSaved = { pushRevision += 1 })
                                             } else {
-                                                pushSyncCoordinator.turnAllOff()
+                                                pushSyncCoordinator.turnAllOff(onLocalSaved = { pushRevision += 1 })
                                             }
                                             pushRevision += 1
                                         }
