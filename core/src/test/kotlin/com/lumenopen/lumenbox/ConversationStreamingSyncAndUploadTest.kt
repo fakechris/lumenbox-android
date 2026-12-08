@@ -927,6 +927,56 @@ class ConversationStreamingSyncAndUploadTest {
     }
 
     @Test
+    fun `a stopped sandbox holds later prompts in its conversation until the queued file is sent`() = runTest {
+        val directory = Files.createTempDirectory("lumenbox-blocked-attachment").toFile()
+        try {
+            val store = InstallationStore(InMemoryKeyStoreVault(), directory)
+            store.addConnection(connection("org", InstallationConnection.Kind.ORGANISATION, "https://example.org"))
+            val delivered = mutableListOf<String>()
+            var sandboxRunning = false
+            var time = Instant.parse("2026-12-08T20:00:00Z")
+            val transport = ApiTransport { req ->
+                if (req.path.startsWith("/api/v1/uploads?")) {
+                    if (!sandboxRunning) TransportResponse(
+                        503, body = """{"code":"box-not-running","error":"Sandbox is stopped."}""".toByteArray(),
+                    )
+                    else ok(Upload.serializer(), Upload(
+                        id = "att", conversationId = "blocked", name = "note.txt", mimeType = "text/plain",
+                        kind = "file", sizeBytes = 1, expiresAt = at(time.plusSeconds(60).epochSecond),
+                    ))
+                } else {
+                    val prompt = json.decodeFromString(SendMessage.serializer(), req.body!!.decodeToString())
+                    delivered.add(prompt.clientMessageId)
+                    TransportResponse(200)
+                }
+            }
+            val coordinator = ConversationAndBoardCoordinator("org", store, { transport }, clock = { time })
+            coordinator.sendMessageWithAttachments(
+                "blocked", "Read the file",
+                listOf(LocalUploadAttachment("local", "note.txt", "text/plain", AttachmentMediaKind.FILE, byteArrayOf(1))),
+                explicitClientMessageId = "attachment",
+            )
+            time = time.plusSeconds(1)
+            coordinator.sendMessageWithAttachments("blocked", "What is the answer?", explicitClientMessageId = "follow-up")
+            assertFalse(coordinator.hasAutomaticallyRetriablePrompts())
+            assertEquals(0, coordinator.retryUndeliveredMessage("blocked", "follow-up"))
+            assertTrue(delivered.isEmpty())
+
+            time = time.plusSeconds(1)
+            coordinator.sendMessageWithAttachments("other", "Unrelated", explicitClientMessageId = "unrelated")
+            assertEquals(listOf("unrelated"), delivered)
+
+            sandboxRunning = true
+            assertEquals(1, coordinator.retryUndeliveredMessage("blocked", "attachment"))
+            assertTrue(coordinator.hasAutomaticallyRetriablePrompts())
+            assertEquals(1, coordinator.flushPendingConversationsQueue())
+            assertEquals(listOf("unrelated", "attachment", "follow-up"), delivered)
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
     fun `deleting a prompt during background upload prevents its send and does not restore it`() = runTest {
         val directory = Files.createTempDirectory("lumenbox-delete-draft").toFile()
         try {

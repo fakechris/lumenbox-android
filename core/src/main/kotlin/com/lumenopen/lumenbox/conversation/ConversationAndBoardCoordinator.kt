@@ -323,12 +323,13 @@ class ConversationAndBoardCoordinator(
 
     fun hasAutomaticallyRetriablePrompts(): Boolean {
         val offline = openStoreOrNull() ?: return false
-        return offline.rowKeys(STAGED_BUNDLES_TABLE).any { key ->
-            offline.getJson(STAGED_BUNDLES_TABLE, key, StagedPromptBundle.serializer())?.let {
-                it.uploadProblem == null
-            } == true
-        }
+        return stagedPromptsInOrder(offline).distinctBy { it.conversationId }.any { it.uploadProblem == null }
     }
+
+    private fun stagedPromptsInOrder(offline: ConnectionOfflineStore): List<StagedPromptBundle> =
+        offline.rowKeys(STAGED_BUNDLES_TABLE)
+            .mapNotNull { key -> offline.getJson(STAGED_BUNDLES_TABLE, key, StagedPromptBundle.serializer()) }
+            .sortedBy { it.createdAt }
 
     suspend fun deleteUndeliveredMessage(conversationId: String, clientMessageId: String) = flushMutex.withLock {
         val offline = store.openOfflineStore(connectionId)
@@ -1122,18 +1123,27 @@ class ConversationAndBoardCoordinator(
         val offline = store.openOfflineStore(connectionId)
         var deliveredCount = 0
 
-        val bundles = (target?.let { listOf(it.second) } ?: offline.rowKeys(STAGED_BUNDLES_TABLE))
-            .mapNotNull { key -> offline.getJson(STAGED_BUNDLES_TABLE, key, StagedPromptBundle.serializer()) }
-            .sortedBy { it.createdAt }
+        val bundles = stagedPromptsInOrder(offline)
+        val blockedConversations = mutableSetOf<String>()
 
         bundleLoop@ for (initialBundle in bundles) {
             val key = initialBundle.clientMessageId
             var currentBundle = offline.getJson(STAGED_BUNDLES_TABLE, key, StagedPromptBundle.serializer())
                 ?: continue
             if (currentBundle.conversationId.startsWith(LEGACY_CONVERSATION_PREFIX)) continue
-            if (target != null && currentBundle.conversationId != target.first) continue
+            if (currentBundle.conversationId in blockedConversations) continue
+            if (target != null) {
+                if (currentBundle.conversationId != target.first) continue
+                if (key != target.second) {
+                    if (currentBundle.uploadProblem != null) break
+                    continue
+                }
+            }
             if (currentBundle.uploadProblem != null) {
-                if (target == null) continue
+                if (target == null) {
+                    blockedConversations.add(currentBundle.conversationId)
+                    continue
+                }
                 currentBundle = currentBundle.copy(uploadProblem = null)
                 if (!offline.putJsonIfPresent(STAGED_BUNDLES_TABLE, key, StagedPromptBundle.serializer(), currentBundle)) continue
             }
@@ -1178,6 +1188,7 @@ class ConversationAndBoardCoordinator(
                             STAGED_BUNDLES_TABLE, key, StagedPromptBundle.serializer(),
                             currentBundle.copy(uploadProblem = PendingUploadProblem.SANDBOX_NOT_RUNNING),
                         )
+                        blockedConversations.add(currentBundle.conversationId)
                         continue@bundleLoop
                     }
                     uploadFailed = true

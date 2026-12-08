@@ -567,12 +567,11 @@ fun ConversationsSection(
             onUndeliveredAction = { clientMessageId, retry ->
                 scope.launch {
                     try {
-                        if (retry) {
-                            coordinator.retryUndeliveredMessage(selectedConversationId, clientMessageId)
-                            if (coordinator.hasAutomaticallyRetriablePrompts()) {
-                                OutboundSyncWorker.enqueueForConnection(context, connectionId)
-                            }
-                        } else coordinator.deleteUndeliveredMessage(selectedConversationId, clientMessageId)
+                        if (retry) coordinator.retryUndeliveredMessage(selectedConversationId, clientMessageId)
+                        else coordinator.deleteUndeliveredMessage(selectedConversationId, clientMessageId)
+                        if (coordinator.hasAutomaticallyRetriablePrompts()) {
+                            OutboundSyncWorker.enqueueForConnection(context, connectionId)
+                        }
                     } catch (err: Exception) {
                         if (err is CancellationException) throw err
                         if (err is ApiEnvelopeException && err.envelope.isAccessRemoved) onAccessRemoved?.invoke()
