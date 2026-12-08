@@ -14,6 +14,7 @@ import com.lumenopen.lumenbox.conversation.LiveSseConnector
 import com.lumenopen.lumenbox.conversation.LocalUploadAttachment
 import com.lumenopen.lumenbox.conversation.MarkdownBlock
 import com.lumenopen.lumenbox.conversation.MarkdownBlockParser
+import com.lumenopen.lumenbox.conversation.PendingUploadProblem
 import com.lumenopen.lumenbox.conversation.SseFrame
 import com.lumenopen.lumenbox.conversation.VirtualizedChatTimelineItem
 import com.lumenopen.lumenbox.conversation.toDomain
@@ -923,6 +924,114 @@ class ConversationStreamingSyncAndUploadTest {
             assertEquals(0L, coordinator.currentDurableSeq(), "the answer names the message, not a position in the ledger")
         } finally {
             tmpDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `a reopened partial draft re-uploads expired files from the original bytes and delivers only once`() = runTest {
+        verifyAttachmentExpiry(expireAfterSubmission = false, legacyMissingFile = false)
+    }
+
+    @Test
+    fun `an expired attachment never makes a possibly accepted draft post with new ids`() = runTest {
+        verifyAttachmentExpiry(expireAfterSubmission = true, legacyMissingFile = false)
+    }
+
+    @Test
+    fun `a legacy partial draft that already lost its source asks the user to attach the original`() = runTest {
+        verifyAttachmentExpiry(expireAfterSubmission = false, legacyMissingFile = true)
+    }
+
+    private suspend fun verifyAttachmentExpiry(expireAfterSubmission: Boolean, legacyMissingFile: Boolean) {
+        val directory = Files.createTempDirectory("lumenbox-attachment-expiry").toFile()
+        try {
+            val vault = InMemoryKeyStoreVault()
+            val store = InstallationStore(vault, directory)
+            store.addConnection(connection("org", InstallationConnection.Kind.ORGANISATION, "https://example.org"))
+            val files = listOf("a", "b").mapIndexed { index, id ->
+                LocalUploadAttachment(id, "$id.txt", "text/plain", AttachmentMediaKind.FILE, byteArrayOf(index.toByte(), 42))
+            }
+            val uploadRequests = mutableListOf<TransportRequest>()
+            val uploadsByKey = mutableMapOf<String, Upload>()
+            val messageRequests = mutableListOf<Pair<String, SendMessage>>()
+            val repliesByKey = mutableMapOf<String, TransportResponse>()
+            var deliveries = 0
+            var now = Instant.parse("2026-12-08T20:00:00Z")
+            var partial = !expireAfterSubmission
+            val uploadUnknown = TransportResponse(400, body = """{"code":"upload-unknown","error":"Upload unknown"}""".toByteArray())
+            val transport = ApiTransport { request ->
+                val requestKey = checkNotNull(request.idempotencyKey)
+                if (request.path.startsWith("/api/v1/uploads?")) {
+                    uploadRequests += request
+                    if (partial && request.path.endsWith("name=b.txt")) throw IOException("Second upload interrupted")
+                    val file = files.single { request.path.endsWith("name=${it.fileName}") }
+                    assertTrue(file.bytes.contentEquals(request.body!!), "retry must use the original staged bytes")
+                    ok(Upload.serializer(), uploadsByKey.getOrPut(requestKey) {
+                        val expires = now.plusSeconds(86_400)
+                        Upload("upload-${uploadsByKey.size + 1}", "c1", file.fileName, file.mimeType, "file",
+                            file.bytes.size.toLong(), at(expires.epochSecond))
+                    })
+                } else {
+                    assertEquals("/api/v1/conversations/c1/messages", request.path)
+                    val message = json.decodeFromString(SendMessage.serializer(), request.body!!.toString(StandardCharsets.UTF_8))
+                    messageRequests += requestKey to message
+                    repliesByKey[requestKey] ?: if (message.attachmentIds!!.any { id ->
+                            uploadsByKey.values.none { it.id == id && it.expiresAt.toInstant() > now }
+                        }) {
+                        uploadUnknown.also { repliesByKey[requestKey] = it }
+                    } else {
+                        deliveries += 1
+                        repliesByKey[requestKey] =
+                            ok(MessageSent.serializer(), MessageSent("message", "draft", "c1", at(now.epochSecond)))
+                        throw IOException("Accepted, but the response was lost")
+                    }
+                }
+            }
+            fun coordinator(installation: InstallationStore) =
+                ConversationAndBoardCoordinator("org", installation, transportProvider = { transport }, clock = { now })
+            assertTrue(coordinator(store).sendMessageWithAttachments("c1", "Read both files", files, "draft").pendingSend)
+            val offline = store.openOfflineStore("org")
+            assertEquals(listOf("draft_a", "draft_b"), offline.rowKeys("stagedUploadBlobs").sorted())
+            if (legacyMissingFile) {
+                val oldBundle = json.parseToJsonElement(offline.getText("stagedPromptBundles", "draft")!!).jsonObject
+                offline.putText("stagedPromptBundles", "draft", JsonObject(oldBundle - "messagePostAttempted").toString())
+                offline.deleteRow("stagedUploadBlobs", "draft_a")
+            }
+            now = now.plusSeconds(86_401)
+            partial = false
+            if (expireAfterSubmission) repliesByKey.clear() // Outside the server's message replay window too.
+            val reopenedStore = InstallationStore(vault, directory)
+            val reopened = coordinator(reopenedStore)
+            assertEquals(0, reopened.flushPendingConversationsQueue())
+
+            if (legacyMissingFile || expireAfterSubmission) {
+                val expected = if (legacyMissingFile) PendingUploadProblem.SOURCE_MISSING else PendingUploadProblem.DELIVERY_UNCONFIRMED
+                assertEquals(expected, reopened.readCachedMessages("c1").single().pendingUploadProblem)
+                val calls = uploadRequests.size
+                assertFalse(reopened.hasAutomaticallyRetriablePrompts())
+                assertEquals(0, reopened.retryUndeliveredMessage("c1", "draft"))
+                assertEquals(calls, uploadRequests.size)
+                assertEquals(if (expireAfterSubmission) 1 else 0, deliveries)
+                return
+            }
+
+            assertEquals(1, deliveries)
+            assertEquals(5, uploadRequests.size, "the server did not identify which upload id was invalid")
+            val firstUploadKey = uploadRequests.first().idempotencyKey
+            assertTrue(uploadRequests[3].idempotencyKey != firstUploadKey)
+            val firstPost = messageRequests[0]
+            val replacementPost = messageRequests[1]
+            assertEquals(listOf("upload-1", "upload-2"), firstPost.second.attachmentIds)
+            assertEquals(listOf("upload-3", "upload-4"), replacementPost.second.attachmentIds)
+            assertTrue(firstPost.first != replacementPost.first, "the host caches the refusal under the original POST key")
+            assertEquals("draft", replacementPost.second.clientMessageId)
+            assertEquals(1, coordinator(reopenedStore).flushPendingConversationsQueue())
+            assertEquals(replacementPost, messageRequests[2], "a lost acknowledgement must replay the exact admitted request")
+            assertEquals(1, deliveries)
+            assertFalse(reopened.readCachedMessages("c1").single().pendingSend)
+            assertTrue(reopenedStore.openOfflineStore("org").rowKeys("stagedUploadBlobs").isEmpty())
+        } finally {
+            directory.deleteRecursively()
         }
     }
 

@@ -71,6 +71,7 @@ private data class StagedPromptBundle(
     val createdAt: String,
     val uploads: List<StagedUploadSpec> = emptyList(),
     val uploadProblem: PendingUploadProblem? = null,
+    val messagePostAttempted: Boolean? = null,
 ) {
     fun pendingMessage() = CommittedMessage(
         id = "pending:$clientMessageId",
@@ -1042,6 +1043,7 @@ class ConversationAndBoardCoordinator(
             text = trimmedText,
             createdAt = nowIso,
             uploads = uploadSpecs,
+            messagePostAttempted = false,
         )
         offline.putJson(STAGED_BUNDLES_TABLE, clientMessageId, StagedPromptBundle.serializer(), bundle)
 
@@ -1123,11 +1125,12 @@ class ConversationAndBoardCoordinator(
         val offline = store.openOfflineStore(connectionId)
         var deliveredCount = 0
 
-        val bundles = stagedPromptsInOrder(offline)
+        val bundles = stagedPromptsInOrder(offline).listIterator()
         val blockedConversations = mutableSetOf<String>()
+        var refreshedUploadsFor: String? = null
 
-        bundleLoop@ for (initialBundle in bundles) {
-            val key = initialBundle.clientMessageId
+        bundleLoop@ while (bundles.hasNext()) {
+            val key = bundles.next().clientMessageId
             var currentBundle = offline.getJson(STAGED_BUNDLES_TABLE, key, StagedPromptBundle.serializer())
                 ?: continue
             if (currentBundle.conversationId.startsWith(LEGACY_CONVERSATION_PREFIX)) continue
@@ -1140,13 +1143,16 @@ class ConversationAndBoardCoordinator(
                 }
             }
             if (currentBundle.uploadProblem != null) {
-                if (target == null) {
+                if (target == null || currentBundle.uploadProblem?.canRetry == false) {
                     blockedConversations.add(currentBundle.conversationId)
                     continue
                 }
                 currentBundle = currentBundle.copy(uploadProblem = null)
                 if (!offline.putJsonIfPresent(STAGED_BUNDLES_TABLE, key, StagedPromptBundle.serializer(), currentBundle)) continue
             }
+            // Old partial bundles could not have posted a message; old fully uploaded ones might have.
+            val wasPosted = currentBundle.messagePostAttempted ?: currentBundle.uploads.all { it.uploadedAttachmentId != null }
+            currentBundle = currentBundle.copy(messagePostAttempted = wasPosted)
             var uploadFailed = false
 
             // Step A: Upload any attachment that does not yet have an uploadedAttachmentId
@@ -1157,7 +1163,14 @@ class ConversationAndBoardCoordinator(
                 val blobKey = "${currentBundle.clientMessageId}_${spec.localId}"
                 val bytes = offline.get(STAGED_BLOBS_TABLE, blobKey)
                 if (!offline.containsRow(STAGED_BUNDLES_TABLE, key)) continue@bundleLoop
-                checkNotNull(bytes) { "Staged attachment bytes missing for ${spec.fileName}" }
+                if (bytes == null) {
+                    offline.putJsonIfPresent(
+                        STAGED_BUNDLES_TABLE, key, StagedPromptBundle.serializer(),
+                        currentBundle.copy(uploadProblem = PendingUploadProblem.SOURCE_MISSING),
+                    )
+                    blockedConversations.add(currentBundle.conversationId)
+                    continue@bundleLoop
+                }
 
                 // `POST /uploads?conversationId=…&name=…`: the body is the file's bytes, `Content-Type` its type.
                 val uploadRes = try {
@@ -1202,7 +1215,6 @@ class ConversationAndBoardCoordinator(
                 if (!offline.putJsonIfPresent(STAGED_BUNDLES_TABLE, key, StagedPromptBundle.serializer(), currentBundle)) {
                     continue@bundleLoop
                 }
-                offline.deleteRow(STAGED_BLOBS_TABLE, blobKey)
             }
 
             if (uploadFailed) break
@@ -1214,6 +1226,10 @@ class ConversationAndBoardCoordinator(
                 SendMessage(clientMessageId = currentBundle.clientMessageId, text = currentBundle.text, attachmentIds = attachmentIds.takeIf { it.isNotEmpty() }),
             ).toByteArray(StandardCharsets.UTF_8)
 
+            if (attachmentIds.isNotEmpty()) {
+                currentBundle = currentBundle.copy(messagePostAttempted = true)
+                if (!offline.putJsonIfPresent(STAGED_BUNDLES_TABLE, key, StagedPromptBundle.serializer(), currentBundle)) continue
+            }
             val msgRes = try {
                 if (!offline.containsRow(STAGED_BUNDLES_TABLE, key)) continue
                 transport.send(
@@ -1226,12 +1242,53 @@ class ConversationAndBoardCoordinator(
                     )
                 )
             } catch (err: Throwable) {
-                if (err is ApiEnvelopeException && err.envelope.isAccessRemoved) throw err
+                if (err is CancellationException || err is ApiEnvelopeException && err.envelope.isAccessRemoved) throw err
                 break
             }
 
             if (msgRes.statusCode == 401) {
                 throwIfError(msgRes.statusCode, msgRes.body)
+            }
+            val errorCode = if (msgRes.statusCode >= 400) ApiErrorEnvelope.inBody(msgRes.body)?.code else null
+            if (attachmentIds.isNotEmpty() && msgRes.statusCode == 400 && errorCode == "upload-unknown") {
+                val problem = when {
+                    wasPosted -> PendingUploadProblem.DELIVERY_UNCONFIRMED
+                    currentBundle.uploads.any { !offline.containsRow(STAGED_BLOBS_TABLE, "${key}_${it.localId}") } ->
+                        PendingUploadProblem.SOURCE_MISSING
+                    refreshedUploadsFor == key -> PendingUploadProblem.UPLOADS_REJECTED
+                    else -> null
+                }
+                val next = if (wasPosted || problem == PendingUploadProblem.SOURCE_MISSING) {
+                    currentBundle.copy(uploadProblem = problem)
+                } else {
+                    // The first message POST was refused before admission. Upload and POST keys
+                    // can both replay old answers; change them, but never change clientMessageId.
+                    currentBundle.copy(
+                        sendIdempotencyKey = UUID.randomUUID().toString(),
+                        uploads = currentBundle.uploads.map {
+                            it.copy(uploadIdempotencyKey = UUID.randomUUID().toString(), uploadedAttachmentId = null)
+                        },
+                        uploadProblem = problem,
+                        messagePostAttempted = false,
+                    )
+                }
+                if (offline.putJsonIfPresent(STAGED_BUNDLES_TABLE, key, StagedPromptBundle.serializer(), next)) {
+                    if (problem == null) {
+                        refreshedUploadsFor = key
+                        bundles.previous()
+                    } else {
+                        blockedConversations.add(currentBundle.conversationId)
+                    }
+                }
+                continue
+            }
+            if (attachmentIds.isNotEmpty() && msgRes.statusCode == 409) {
+                offline.putJsonIfPresent(
+                    STAGED_BUNDLES_TABLE, key, StagedPromptBundle.serializer(),
+                    currentBundle.copy(uploadProblem = PendingUploadProblem.DELIVERY_UNCONFIRMED),
+                )
+                blockedConversations.add(currentBundle.conversationId)
+                continue
             }
             if (msgRes.statusCode !in 200..299 && msgRes.statusCode != 409) {
                 break
