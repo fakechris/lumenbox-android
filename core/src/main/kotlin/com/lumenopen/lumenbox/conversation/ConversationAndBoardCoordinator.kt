@@ -337,7 +337,7 @@ class ConversationAndBoardCoordinator(
 
     suspend fun deleteUndeliveredMessage(conversationId: String, clientMessageId: String) {
         val offline = store.openOfflineStore(connectionId)
-        offline.conversationSubmissionMutex.withLock {
+        offline.discardWhenNotSubmitting(clientMessageId) {
             removeUndeliveredMessage(offline, conversationId, clientMessageId)
         }
     }
@@ -347,10 +347,9 @@ class ConversationAndBoardCoordinator(
             ?: return
         if (bundle.conversationId != conversationId) return
         offline.deleteRow(STAGED_BUNDLES_TABLE, clientMessageId)
-        offline.putJson(
-            MESSAGES_TABLE, conversationId, ListSerializer(CommittedMessage.serializer()),
-            readCachedMessages(conversationId).filterNot { it.pendingSend && it.clientMessageId == clientMessageId },
-        )
+        offline.updateJson(MESSAGES_TABLE, conversationId, ListSerializer(CommittedMessage.serializer())) { cached ->
+            cached.orEmpty().filterNot { it.pendingSend && it.clientMessageId == clientMessageId }
+        }
         bundle.uploads.forEach { offline.deleteRow(STAGED_BLOBS_TABLE, "${clientMessageId}_${it.localId}") }
     }
 
@@ -1227,8 +1226,7 @@ class ConversationAndBoardCoordinator(
 
             if (uploadFailed) break
 
-            val submission = offline.conversationSubmissionMutex
-            submission.lock()
+            offline.beginConversationSubmission(key)
             try {
                 // Step B: Send the prompt referencing the uploaded attachmentIds with stable Idempotency-Key + clientMessageId
                 val attachmentIds = currentBundle.uploads.mapNotNull { it.uploadedAttachmentId }
@@ -1330,7 +1328,7 @@ class ConversationAndBoardCoordinator(
                 }
                 deliveredCount += 1
             } finally {
-                submission.unlock()
+                offline.endConversationSubmission()
             }
         }
 
@@ -1601,7 +1599,18 @@ class ConversationAndBoardCoordinator(
         conversationId: String,
         incoming: List<CommittedMessage>,
     ): List<CommittedMessage> {
-        val current = readCachedMessages(conversationId).toMutableList()
+        val ordered = offline.updateJson(MESSAGES_TABLE, conversationId, ListSerializer(CommittedMessage.serializer())) { cached ->
+            mergeCachedMessages(cached.orEmpty(), incoming)
+        }
+        reconcileLiveTurnText(conversationId, ordered)
+        return withPendingUploadProblems(offline, ordered)
+    }
+
+    private fun mergeCachedMessages(
+        cached: List<CommittedMessage>,
+        incoming: List<CommittedMessage>,
+    ): List<CommittedMessage> {
+        val current = cached.toMutableList()
         for (msg in incoming) {
             val matches = current.filter { existing ->
                 existing.id == msg.id ||
@@ -1629,10 +1638,7 @@ class ConversationAndBoardCoordinator(
             current.removeAll(matches.toSet())
             current.add(merged)
         }
-        val ordered = current.sortedWith(compareBy<CommittedMessage> { it.createdAt }.thenBy { it.id })
-        offline.putJson(MESSAGES_TABLE, conversationId, ListSerializer(CommittedMessage.serializer()), ordered)
-        reconcileLiveTurnText(conversationId, ordered)
-        return withPendingUploadProblems(offline, ordered)
+        return current.sortedWith(compareBy<CommittedMessage> { it.createdAt }.thenBy { it.id })
     }
 
     private fun updateLiveTurn(

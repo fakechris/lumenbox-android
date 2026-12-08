@@ -1,6 +1,7 @@
 package com.lumenopen.lumenbox.storage
 
 import com.lumenopen.lumenbox.crypto.ChaCha20Poly1305
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
@@ -75,9 +76,8 @@ class ConnectionOfflineStore private constructor(
     private val dbKey: ByteArray,
 ) {
     internal val conversationOutboxMutex = Mutex()
-    // Deletion may interrupt uploads, but must not race an in-flight message submission.
-    internal val conversationSubmissionMutex = Mutex()
     private val lock = Any()
+    private var activeSubmission: Pair<String, CompletableDeferred<Unit>>? = null
     private val random = SecureRandom()
     private val keySpec = SecretKeySpec(dbKey.copyOf(), ChaCha20Poly1305.KEY_ALGORITHM)
     // Unknown keys are ignored so a row written by another version still reads; the adapters are the
@@ -109,6 +109,34 @@ class ConnectionOfflineStore private constructor(
     }
 
     // ---- generic sealed key-value rows ----
+
+    internal fun beginConversationSubmission(clientMessageId: String) = synchronized(lock) {
+        check(activeSubmission == null)
+        activeSubmission = clientMessageId to CompletableDeferred()
+    }
+
+    internal fun endConversationSubmission() {
+        val settled = synchronized(lock) {
+            checkNotNull(activeSubmission).second.also { activeSubmission = null }
+        }
+        settled.complete(Unit)
+    }
+
+    internal suspend fun discardWhenNotSubmitting(clientMessageId: String, discard: () -> Unit) {
+        while (true) {
+            val settled = synchronized(lock) {
+                activeSubmission?.takeIf { it.first == clientMessageId }?.second
+                    ?: return discard()
+            }
+            settled.await()
+        }
+    }
+
+    internal fun <T> updateJson(
+        tableName: String, primaryKey: String, serializer: KSerializer<T>, update: (T?) -> T,
+    ): T = synchronized(lock) {
+        update(getJson(tableName, primaryKey, serializer)).also { putJson(tableName, primaryKey, serializer, it) }
+    }
 
     fun put(tableName: String, primaryKey: String, value: ByteArray) = synchronized(lock) {
         ensureLoaded(tableName)

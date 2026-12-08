@@ -1136,25 +1136,42 @@ class ConversationStreamingSyncAndUploadTest {
     }
 
     @Test
-    fun `deleting a draft waits for the started message submission to settle`() = runTest {
+    fun `discard survives navigation while another draft is posting`() = runTest {
         val directory = Files.createTempDirectory("lumenbox-delete-during-post").toFile()
         try {
             val store = InstallationStore(InMemoryKeyStoreVault(), directory)
             store.addConnection(connection("org", InstallationConnection.Kind.ORGANISATION, "https://example.org"))
-            val foreground = ConversationAndBoardCoordinator("org", store, { null })
+            var now = Instant.parse("2026-01-01T00:00:00Z")
+            val foreground = ConversationAndBoardCoordinator("org", store, { null }, clock = { now })
             foreground.sendMessageWithAttachments("conv", "Send me", explicitClientMessageId = "draft")
+            now = now.plusSeconds(1)
+            foreground.sendMessageWithAttachments(
+                "conv", "Discard me",
+                attachments = listOf(LocalUploadAttachment("local", "image.png", "image/png", AttachmentMediaKind.IMAGE, byteArrayOf(1))),
+                explicitClientMessageId = "discard",
+            )
             val postStarted = CompletableDeferred<Unit>()
             val allowPostToReturn = CompletableDeferred<Unit>()
+            val requests = mutableListOf<String>()
             val background = ConversationAndBoardCoordinator("org", store, {
                 ApiTransport { request ->
-                    assertEquals("/api/v1/conversations/conv/messages", request.path)
-                    postStarted.complete(Unit)
-                    allowPostToReturn.await()
-                    ok(MessageSent.serializer(), MessageSent("message", "draft", "conv", at(1)))
+                    requests += request.path
+                    if (requests.size == 1) {
+                        postStarted.complete(Unit)
+                        allowPostToReturn.await()
+                        ok(MessageSent.serializer(), MessageSent("message", "draft", "conv", at(1)))
+                    } else {
+                        TransportResponse(503)
+                    }
                 }
             })
             val send = async { background.flushPendingConversationsQueue() }
             postStarted.await()
+            val discard = launch(start = CoroutineStart.UNDISPATCHED) {
+                foreground.deleteUndeliveredMessage("conv", "discard")
+            }
+            discard.cancelAndJoin()
+            assertEquals(listOf("draft"), foreground.readCachedMessages("conv").map { it.clientMessageId })
             val delete = async(start = CoroutineStart.UNDISPATCHED) {
                 foreground.deleteUndeliveredMessage("conv", "draft")
             }
@@ -1163,6 +1180,7 @@ class ConversationStreamingSyncAndUploadTest {
             assertFalse(removalCompletedInFlight, "deletion cannot cancel a message after submission starts")
             assertEquals(1, send.await())
             delete.await()
+            assertEquals(listOf("/api/v1/conversations/conv/messages"), requests)
             assertEquals("message", foreground.readCachedMessages("conv").single().id)
             assertEquals(0, foreground.pendingPromptCount())
         } finally {
