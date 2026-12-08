@@ -12,6 +12,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.lumenopen.lumenbox.app.R
 import com.lumenopen.lumenbox.app.ui.InstallationContext
 import com.lumenopen.lumenbox.app.ui.InstallationPane
 import com.lumenopen.lumenbox.contract.LumenBoxJson
@@ -376,5 +377,141 @@ class RosterOnDeviceTest {
         // The card is up: the dock stands, and its way out — the collapse button only an open card has — is on screen.
         composeRule.onNodeWithTag("need-dock").assertIsDisplayed()
         composeRule.onNodeWithTag("need-dock-collapse").assertIsDisplayed()
+    }
+
+    @Test
+    fun anAgentWhoseConversationsCannotBeLookedUpIsSaidSoAndIsNotOfferedANewConversation() {
+        val tmpDir = Files.createTempDirectory("lumenbox-roster-lookup").toFile()
+        val store = InstallationStore(InMemoryKeyStoreVault(), File(tmpDir, "store"))
+        store.addConnection(
+            InstallationConnection(
+                id = "org-a",
+                connId = "c_a",
+                kind = InstallationConnection.Kind.ORGANISATION,
+                displayName = "Roster Corp",
+                serverOriginOrRelayUrl = "https://a.lumenbox.example",
+            ),
+        )
+        store.updatePresence("org-a", InstallationPresence.OnlineDirect)
+        val now = OffsetDateTime.now()
+        val agents = listOf(
+            Agent(id = "agent-1", name = "Nova", boxId = "box-1", boxName = "Box 1", teams = emptyList(), status = "idle", isHome = false, hasDesktop = true),
+            Agent(id = "agent-2", name = "Ora", boxId = "box-1", boxName = "Box 1", teams = emptyList(), status = "idle", isHome = false, hasDesktop = true),
+        )
+        val notGiven = TransportResponse(
+            statusCode = 500,
+            headers = emptyMap(),
+            body = """{"code":"internal","error":"later"}""".toByteArray(StandardCharsets.UTF_8),
+        )
+        // The list's newest page is not its whole — Ora's conversations are beyond it — and
+        // asked for by name, Ora's are not given: whether Ora has one is not known either way.
+        val transport = ApiTransport { request ->
+            when {
+                request.path.startsWith("/api/v1/conversations?agentId=") -> notGiven
+                else -> {
+                    val body = when {
+                        request.path.startsWith("/api/v1/inbox") ->
+                            LumenBoxJson.default.encodeToString(InboxPage.serializer(), InboxPage(items = emptyList()))
+                        request.path.startsWith("/api/v1/agents") ->
+                            LumenBoxJson.default.encodeToString(AgentPage.serializer(), AgentPage(items = agents))
+                        request.path.startsWith("/api/v1/conversations") ->
+                            LumenBoxJson.default.encodeToString(
+                                ConversationPage.serializer(),
+                                ConversationPage(
+                                    items = listOf(
+                                        Conversation(
+                                            id = "conv-a",
+                                            agentId = "agent-1",
+                                            agentName = "Nova",
+                                            kind = "main",
+                                            title = "Nova's chat",
+                                            running = false,
+                                            canWrite = true,
+                                            updatedAt = now.minusMinutes(5),
+                                        ),
+                                    ),
+                                    nextCursor = "p2",
+                                ),
+                            )
+                        request.path.startsWith("/api/v1/work") ->
+                            LumenBoxJson.default.encodeToString(WorkPage.serializer(), WorkPage(items = emptyList()))
+                        else -> "{}"
+                    }
+                    TransportResponse(200, mapOf("etag" to "\"etag-roster\""), body.toByteArray(StandardCharsets.UTF_8))
+                }
+            }
+        }
+        showRoster(store, transport)
+
+        // One row per agent. A tap on Ora looks Ora's conversations up again…
+        composeRule.waitUntil(timeoutMillis = 20_000) {
+            composeRule.onAllNodesWithTag("roster-row-agent-2", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("roster-row-agent-2", useUnmergedTree = true).performScrollTo().performClick()
+
+        // …and still they are not given: said on the roster, in the roster's words.
+        composeRule.waitUntil(timeoutMillis = 20_000) {
+            composeRule.onAllNodesWithTag("roster-notice", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText(composeRule.activity.getString(R.string.roster_lookup_failed), useUnmergedTree = true)
+            .performScrollTo()
+            .assertIsDisplayed()
+        // The roster is still the screen: the new-conversation flow was not opened over it, as
+        // it is for an agent known to have no conversation.
+        composeRule.onNodeWithTag("roster-row-agent-1", useUnmergedTree = true).assertExists()
+    }
+
+    /** The roster of one installation, on screen, reading everything from [transport]. */
+    private fun showRoster(store: InstallationStore, transport: ApiTransport) {
+        val inboxCoordinator = NeedsYouInboxCoordinator(connectionId = "org-a", store = store, transportProvider = { transport })
+        val conversationCoordinator = ConversationAndBoardCoordinator(connectionId = "org-a", store = store, transportProvider = { transport })
+        val lightManagementCoordinator = LightManagementCoordinator(connectionId = "org-a", store = store, transportProvider = { transport })
+        val desktopCoordinator = ReadOnlyDesktopSessionCoordinator(
+            connectionId = "org-a",
+            store = store,
+            transportProvider = { transport },
+            streamOpenerProvider = { null },
+        )
+        runBlocking { inboxCoordinator.refreshInbox() }
+
+        composeRule.runOnUiThread {
+            composeRule.activity.setContent {
+                MaterialTheme {
+                    val projections by store.projections.collectAsState()
+                    InstallationPane(
+                        installationId = "org-a",
+                        installationName = "Roster Corp",
+                        store = store,
+                        projections = projections,
+                        installation = InstallationContext.PersonalMac(
+                            state = PersonalMacSessionState.Online(
+                                installationId = "org-a",
+                                displayName = "Roster Corp",
+                                deviceId = "dev-test",
+                                mode = TransportPathMode.DIRECT,
+                                selectedUrl = "https://a.lumenbox.example",
+                                scopes = emptyList(),
+                                connectedAt = OffsetDateTime.now().toString(),
+                            ),
+                            pendingOfflineActions = 0,
+                            pairedDevices = emptyList(),
+                            onReconnect = {},
+                            onRefreshDevices = {},
+                            onRevokeDevice = {},
+                            onUnpairMac = {},
+                        ),
+                        inboxCoordinator = inboxCoordinator,
+                        conversationCoordinator = conversationCoordinator,
+                        lightManagementCoordinator = lightManagementCoordinator,
+                        desktopCoordinator = desktopCoordinator,
+                        pushSyncCoordinator = null,
+                        routedOpenTarget = null,
+                        onConsumeRoutedOpenTarget = {},
+                        onImmersiveConversationChanged = {},
+                        onOpenNeedsYouEntry = {},
+                    )
+                }
+            }
+        }
     }
 }
