@@ -16,6 +16,7 @@
     <string name="conversation_no_history">No conversations yet.</string>
     <string name="conversation_running_chip">Working</string>
     <string name="conversation_disconnected_paused_chip">Paused (disconnected)</string>
+    <string name="conversation_kind_main">Main chat</string>
     <string name="conversation_kind_chat">External conversation</string>
     <string name="conversation_kind_other">Other conversation</string>
     <string name="conversation_new_conversation">+ New conversation</string>

@@ -86,6 +86,8 @@ fun NewConversationRosterSheet(
     isHostReachable: Boolean,
     isSubmitting: Boolean,
     errorMessage: String?,
+    // INV-2760: an agent chosen before the sheet opened (from the roster's row without a chat yet).
+    preselectedAgentId: String? = null,
     onDismiss: () -> Unit,
     onCreateRequested: (
         primaryAgentId: String,
@@ -96,8 +98,11 @@ fun NewConversationRosterSheet(
         initialText: String?,
     ) -> Unit,
 ) {
-    var selectedPrimaryId by rememberSaveable(agents.size) {
-        mutableStateOf(agents.firstOrNull()?.id.orEmpty())
+    var selectedPrimaryId by rememberSaveable(agents.size, preselectedAgentId) {
+        mutableStateOf(
+            preselectedAgentId?.takeIf { wanted -> agents.any { it.id == wanted } }
+                ?: agents.firstOrNull()?.id.orEmpty(),
+        )
     }
     var extraParticipantIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var multiAgentMode by rememberSaveable { mutableStateOf(false) }

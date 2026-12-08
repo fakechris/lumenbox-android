@@ -55,11 +55,14 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -86,12 +89,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
@@ -216,6 +221,9 @@ fun ConversationsSection(
     composerAttachmentDrafts: ConversationComposerAttachmentDrafts,
     onOpenQuestionInbox: (String?) -> Unit,
     onOpenDeliverableId: (String) -> Unit,
+    // INV-2760: the live desktop watches over this tab; the open conversation offers the icon and
+    // names its own agent, so the viewer watches that agent's desktop and not another's.
+    onOpenDesktop: (agentId: String?) -> Unit = {},
     // INV-2761: the whole inbox, so a conversation's dock can answer what waits in it.
     inboxItems: List<InboxDecisionItem> = emptyList(),
     inboxCoordinator: NeedsYouInboxCoordinator? = null,
@@ -225,6 +233,14 @@ fun ConversationsSection(
     modifier: Modifier = Modifier,
     enableOrganisationStreamRecovery: Boolean = false,
     directoryRefreshRevision: Int? = null,
+    // INV-2760: the roster opens the same new-conversation flow with an agent already chosen.
+    newConversationForAgentId: String? = null,
+    onConsumeNewConversationRequest: () -> Unit = {},
+    // INV-2760: a row of the needs-you box opened the conversation; its dock's card is raised once,
+    // for the thing whose row it was.
+    dockCardUpRequestId: Int = 0,
+    onConsumeDockCardUpRequest: () -> Unit = {},
+    dockCardUpInboxId: String? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -387,6 +403,14 @@ fun ConversationsSection(
         }
     }
 
+    // INV-2760: asked for from the roster, the sheet opens with that agent chosen. The request is
+    // consumed when the sheet goes away, so the chosen agent is still known while it stands.
+    LaunchedEffect(newConversationForAgentId) {
+        if (newConversationForAgentId != null && lightManagementCoordinator != null && selectedConversationId == null) {
+            showNewConversationSheet = true
+        }
+    }
+
     if (selectedConversationId == null) {
         ConversationDirectoryScreen(
             conversations = conversations,
@@ -438,7 +462,11 @@ fun ConversationsSection(
                 isHostReachable = isOnline,
                 isSubmitting = creatingConversation,
                 errorMessage = createConversationError,
-                onDismiss = { showNewConversationSheet = false },
+                preselectedAgentId = newConversationForAgentId,
+                onDismiss = {
+                    showNewConversationSheet = false
+                    onConsumeNewConversationRequest()
+                },
                 onCreateRequested = { primaryId, primaryName, participantIds, title, templateId, initialText ->
                     creatingConversation = true
                     createConversationError = null
@@ -454,18 +482,25 @@ fun ConversationsSection(
                             )
                             conversations = coordinator.readCachedConversations()
                             showNewConversationSheet = false
+                            onConsumeNewConversationRequest()
                             onSelectConversationId(created.id)
                         } catch (err: ApiEnvelopeException) {
                             if (err.envelope.isAccessRemoved) {
                                 showNewConversationSheet = false
+                                onConsumeNewConversationRequest()
                                 onAccessRemoved?.invoke()
                             } else {
+                                // The request is spent with the sheet it opened, whatever came of
+                                // the creation (INV-2760). Kept, it would open the sheet again on
+                                // its own the next time the directory is shown; the draft stays.
                                 showNewConversationSheet = false
+                                onConsumeNewConversationRequest()
                                 feedback = createFailedDraftMessage
                             }
                         } catch (err: Exception) {
                             if (err is CancellationException) throw err
                             showNewConversationSheet = false
+                            onConsumeNewConversationRequest()
                             feedback = when (err) {
                                 is LightManagementException -> err.reason.text(context, err.argument)
                                 is OrganisationAuthException -> err.failureText(context)
@@ -584,7 +619,12 @@ fun ConversationsSection(
             },
             onOpenDeliverableId = onOpenDeliverableId,
             onOpenQuestionInbox = onOpenQuestionInbox,
+            canWatchDesktop = agents.firstOrNull { it.id == summary?.agentId }?.hasDesktop == true,
+            onOpenDesktop = onOpenDesktop,
             needItems = inboxItems,
+            dockCardUpRequestId = dockCardUpRequestId,
+            onConsumeDockCardUpRequest = onConsumeDockCardUpRequest,
+            dockCardUpInboxId = dockCardUpInboxId,
             inboxCoordinator = inboxCoordinator,
             onInboxItemsChanged = onInboxItemsChanged,
             agentWork = agentWork,
@@ -816,9 +856,18 @@ internal fun ImmersiveStreamingConversationScreen(
     onSendPrompt: (text: String, attachments: List<LocalUploadAttachment>) -> Unit,
     onOpenDeliverableId: (String) -> Unit,
     onOpenQuestionInbox: (String?) -> Unit,
+    // INV-2760: this agent has a desktop this phone can watch, and the icon opens it over this tab
+    // with this agent named.
+    canWatchDesktop: Boolean = false,
+    onOpenDesktop: (agentId: String?) -> Unit = {},
     // INV-2761: what this conversation stands on — the items that wait in it, this agent's work,
     // its other conversations, and the two reads a card or a task opens.
     needItems: List<InboxDecisionItem> = emptyList(),
+    // INV-2760: raised once when a row of the needs-you box opened this conversation, and for
+    // that row's own thing when it still stands here.
+    dockCardUpRequestId: Int = 0,
+    onConsumeDockCardUpRequest: () -> Unit = {},
+    dockCardUpInboxId: String? = null,
     inboxCoordinator: NeedsYouInboxCoordinator? = null,
     onInboxItemsChanged: (List<InboxDecisionItem>) -> Unit = {},
     agentWork: List<WorkItemSummary> = emptyList(),
@@ -876,7 +925,16 @@ internal fun ImmersiveStreamingConversationScreen(
     val dockEntries = remember(needItems, conversationId, agentId) {
         NeedDock.entries(conversationId = conversationId, agentId = agentId, items = needItems)
     }
-    val dockItem = dockEntries.firstOrNull()
+    // The thing a row asked for by name, while it still stands here; otherwise the first by rank.
+    val dockItem = NeedDock.cardOf(conversationId, agentId, needItems, dockCardUpInboxId)
+    // A row of the needs-you box opens this conversation with the card up (INV-2760), once:
+    // the request is put back to nothing as soon as it has been read.
+    LaunchedEffect(dockCardUpRequestId) {
+        if (dockCardUpRequestId > 0) {
+            if (dockItem != null) dockOpened = true
+            onConsumeDockCardUpRequest()
+        }
+    }
     // An answer belongs to the item it was typed for: another item starts with an empty one.
     LaunchedEffect(dockItem?.id) {
         if (dockAnswerItemId != dockItem?.id) {
@@ -1156,11 +1214,64 @@ internal fun ImmersiveStreamingConversationScreen(
                             Text(stringResource(R.string.conversation_back))
                         }
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = summary?.title ?: stringResource(R.string.conversation_untitled, conversationId),
-                                style = MaterialTheme.typography.titleMedium,
-                                maxLines = 1,
-                            )
+                            Box {
+                                // The title is the switch (INV-2760): this agent's conversations, each
+                                // by its kind, the open one ticked. A tap moves within the same agent.
+                                TextButton(
+                                    onClick = { otherConversationsOpen = true },
+                                    contentPadding = PaddingValues(horizontal = 4.dp),
+                                ) {
+                                    Text(
+                                        text = summary?.title ?: stringResource(R.string.conversation_untitled, conversationId),
+                                        style = MaterialTheme.typography.titleMedium,
+                                        maxLines = 1,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                }
+                                DropdownMenu(
+                                    expanded = otherConversationsOpen,
+                                    onDismissRequest = { otherConversationsOpen = false },
+                                ) {
+                                    val agentConversations = listOfNotNull(summary) + otherConversations
+                                    if (agentConversations.size <= 1) {
+                                        DropdownMenuItem(
+                                            text = { Text(stringResource(R.string.conversation_other_conversations_empty)) },
+                                            onClick = { otherConversationsOpen = false },
+                                        )
+                                    }
+                                    for (conv in agentConversations) {
+                                        DropdownMenuItem(
+                                            text = {
+                                                Row(
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                ) {
+                                                    Text(conv.title, maxLines = 1, modifier = Modifier.weight(1f, fill = false))
+                                                    val kindTag = when (conv.kind) {
+                                                        "chat" -> stringResource(R.string.conversation_kind_chat)
+                                                        "other" -> stringResource(R.string.conversation_kind_other)
+                                                        else -> stringResource(R.string.conversation_kind_main)
+                                                    }
+                                                    Text(
+                                                        kindTag,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    )
+                                                }
+                                            },
+                                            trailingIcon = if (conv.id == conversationId) {
+                                                { Text(text = "✓", style = MaterialTheme.typography.titleSmall) }
+                                            } else {
+                                                null
+                                            },
+                                            onClick = {
+                                                otherConversationsOpen = false
+                                                onSelectConversation(conv.id)
+                                            },
+                                        )
+                                    }
+                                }
+                            }
                             HonestWorkingSubtitleRow(
                                 agentLabel = summary?.agentName ?: summary?.agentId ?: stringResource(R.string.conversation_role_agent),
                                 indicatorState = workingState,
@@ -1172,6 +1283,18 @@ internal fun ImmersiveStreamingConversationScreen(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
+                        if (canWatchDesktop) {
+                            // INV-2760: the live desktop, watched over the conversations tab.
+                            val desktopLabel = stringResource(R.string.roster_desktop_watchable)
+                            IconButton(
+                                onClick = { onOpenDesktop(agentId) },
+                                modifier = Modifier
+                                    .semantics { contentDescription = desktopLabel }
+                                    .testTag("conversation-open-desktop"),
+                            ) {
+                                Text(text = "🖥", style = MaterialTheme.typography.bodyLarge)
+                            }
+                        }
                         TextButton(
                             onClick = {
                                 isSearchOpen = !isSearchOpen
@@ -1206,47 +1329,6 @@ internal fun ImmersiveStreamingConversationScreen(
                             color = MaterialTheme.colorScheme.onTertiaryContainer,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                         )
-                    }
-                }
-
-                // INV-2761: this agent's other conversations, from the title.
-                if (otherConversations.isNotEmpty()) {
-                    TextButton(onClick = { otherConversationsOpen = !otherConversationsOpen }) {
-                        Text(stringResource(R.string.conversation_other_conversations))
-                    }
-                    AnimatedVisibility(visible = otherConversationsOpen) {
-                        // Every conversation stays reachable: the list scrolls inside its own
-                        // share of the header instead of growing past the screen.
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(max = 220.dp)
-                                .verticalScroll(rememberScrollState()),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            for (other in otherConversations) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Text(
-                                        text = other.title,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        maxLines = 1,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    TextButton(
-                                        onClick = {
-                                            otherConversationsOpen = false
-                                            onSelectConversation(other.id)
-                                        },
-                                    ) {
-                                        Text(stringResource(R.string.conversation_other_conversations_switch))
-                                    }
-                                }
-                            }
-                        }
                     }
                 }
 

@@ -10,11 +10,15 @@ import androidx.compose.runtime.saveable.Saver
 internal fun destinationNamed(name: String?): WorkspacePrimaryDestination =
     WorkspacePrimaryDestination.entries.firstOrNull { it.name == name } ?: WorkspacePrimaryDestination.CONVERSATIONS
 
-/** The same for a segment of 事: a name this version no longer has comes back as the first segment. */
-internal fun runtimeSubModeNamed(name: String?): RuntimeSubMode = RuntimeSubMode.entries.firstOrNull { it.name == name } ?: RuntimeSubMode.entries.first()
+/**
+ * The same for a segment of 事: a name this version no longer has — `DESKTOP` was one before the
+ * segment became 需要你 (`INV-2760`) — comes back as the segment the tab lands on when nothing waits.
+ */
+internal fun mattersSegmentNamed(name: String?): MattersSegment =
+    MattersSegment.entries.firstOrNull { it.name == name } ?: MattersSegment.BOARD_DELIVERABLES
 
 internal val destinationSaver: Saver<WorkspacePrimaryDestination, String> =
     Saver(save = { it.name }, restore = { destinationNamed(it) })
 
-internal val runtimeSubModeSaver: Saver<RuntimeSubMode, String> =
-    Saver(save = { it.name }, restore = { runtimeSubModeNamed(it) })
+internal val mattersSegmentSaver: Saver<MattersSegment, String> =
+    Saver(save = { it.name }, restore = { mattersSegmentNamed(it) })

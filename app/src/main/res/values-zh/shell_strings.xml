@@ -1,14 +1,16 @@
 <resources>
-    <!-- 底部导航的四个标签（过渡用；后续里程碑会改名为 对话 / 事 / 我）。 -->
+    <!-- 底部导航的三个标签（INV-2760）：对话 / 事 / 我。 -->
     <string name="shell_tab_conversations">对话</string>
-    <string name="shell_tab_needs_you">需要你</string>
     <string name="shell_tab_matters">事</string>
     <string name="shell_tab_me">我</string>
 
-    <!-- 「运行」标签下的三个子模式。 -->
-    <string name="shell_runtime_live_desktop">实时桌面</string>
-    <string name="shell_runtime_board_deliverables">看板与交付物</string>
-    <string name="shell_runtime_automations">自动化</string>
+    <!-- 「事」标签的三个分段（INV-2760）。 -->
+    <string name="shell_segment_needs_you">需要你</string>
+    <string name="shell_segment_tasks">任务</string>
+    <string name="shell_segment_automations">自动化</string>
+
+    <!-- 在对话标签之上观看的实时桌面（INV-2760）。 -->
+    <string name="shell_desktop_live_title">实时桌面</string>
 
     <!-- 安装切换条上组织安装的标签。 -->
     <string name="shell_installation_kind_organisation">组织</string>

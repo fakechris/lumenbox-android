@@ -24,9 +24,7 @@
     <string name="conversation_deliverable_card_title">Deliverable</string>
     <string name="conversation_deliverable_card_preview">Preview</string>
     <string name="conversation_task_reference">Task · %1$s</string>
-    <string name="conversation_other_conversations">Other conversations with this agent</string>
     <string name="conversation_other_conversations_empty">No other conversations.</string>
-    <string name="conversation_other_conversations_switch">Switch</string>
     <string name="work_detail_title">Task</string>
     <string name="work_detail_loading">Reading the task…</string>
     <string name="work_detail_error">The task could not be read.</string>
