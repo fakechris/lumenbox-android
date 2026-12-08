@@ -1755,15 +1755,9 @@ internal fun ImmersiveStreamingConversationScreen(
             DeliverablePreviewDialog(
                 ticket = ticket,
                 onRefreshTicket = { openDeliverablePreview(ticket.id, forceRefresh = true) },
-                onOpenExternalUrl = { url ->
-                    runCatching {
-                        CustomTabsIntent.Builder()
-                            .setShareState(CustomTabsIntent.SHARE_STATE_OFF)
-                            .build()
-                            .launchUrl(context, Uri.parse(url))
-                    }.onFailure { err -> previewError = err.failureText(context) }
-                },
+                onOpenExternalUrl = { openOutsideApp(conversationCoordinator, ticket, context) { previewError = it } },
                 onDismiss = { activePreview = null },
+                error = previewError,
             )
         }
     }
@@ -2606,10 +2600,17 @@ fun WorkBoardAndDeliverablesSection(
     var activePreview by remember { mutableStateOf<DeliverablePreviewTicket?>(null) }
     var busyDeliverableId by remember { mutableStateOf<String?>(null) }
     var errorMessage by remember(connectionId) { mutableStateOf<String?>(null) }
+    // What went wrong with the preview open now (INV-2762): said in the preview, not behind it.
+    var previewErrorOfBoard by remember { mutableStateOf<String?>(null) }
+    // Whether the task list was read whole (`INV-2762`): a read that failed, or stopped short,
+    // leaves what was kept before it on screen and says so above it.
+    var taskListNotWhole by remember(connectionId) { mutableStateOf(false) }
 
     fun openDeliverablePreview(deliverableId: String, forceRefresh: Boolean = false) {
         busyDeliverableId = deliverableId
         errorMessage = null
+        // A renewal starts with nothing said against it.
+        previewErrorOfBoard = null
         scope.launch {
             try {
                 activePreview = coordinator.resolveDeliverablePreview(deliverableId, forceRefresh = forceRefresh)
@@ -2631,17 +2632,36 @@ fun WorkBoardAndDeliverablesSection(
         }
     }
 
+    // The board and the task list are read each on its own (`INV-2762`): an installation may
+    // answer the work list and not the board, and the tasks are not the board's to hold back.
+    // A task read that fails, or stops short, leaves what was kept before it, and says so.
+    suspend fun refreshBoardAndTasks(onBoardFailed: ((Throwable) -> Unit)? = null) {
+        runCatching { board = coordinator.refreshBoard() }.onFailure { err ->
+            if (err is ApiEnvelopeException && err.envelope.isAccessRemoved) {
+                onAccessRemoved?.invoke()
+            } else {
+                onBoardFailed?.invoke(err)
+            }
+        }
+        runCatching {
+            // Every page, always: the board's filter is applied where the board is drawn, and the
+            // task list above it reads this same list under a filter of its own.
+            val read = coordinator.readAllWorkItems()
+            if (read.items.isNotEmpty() || read.complete) workItems = read.items
+            taskListNotWhole = !read.complete
+            deliverables = coordinator.readCachedDeliverables()
+        }.onFailure { err ->
+            if (err is ApiEnvelopeException && err.envelope.isAccessRemoved) {
+                onAccessRemoved?.invoke()
+            } else {
+                taskListNotWhole = true
+            }
+        }
+    }
+
     LaunchedEffect(connectionId, isOnline, taskListRevision) {
         if (isOnline) {
-            runCatching {
-                board = coordinator.refreshBoard()
-                workItems = coordinator.refreshWorkItems()
-                deliverables = coordinator.readCachedDeliverables()
-            }.onFailure { err ->
-                if (err is ApiEnvelopeException && err.envelope.isAccessRemoved) {
-                    onAccessRemoved?.invoke()
-                }
-            }
+            refreshBoardAndTasks()
         }
     }
 
@@ -2663,6 +2683,14 @@ fun WorkBoardAndDeliverablesSection(
             ) {
                 val taskRows = WorkList.rows(workItems, taskFilter, taskAgentFilter)
                 Text(stringResource(R.string.task_list_title, taskRows.size), style = MaterialTheme.typography.titleMedium)
+                if (taskListNotWhole) {
+                    Text(
+                        stringResource(R.string.task_list_not_whole),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.testTag("task-list-not-whole"),
+                    )
+                }
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -2723,21 +2751,8 @@ fun WorkBoardAndDeliverablesSection(
                                 onClick = {
                                     scope.launch {
                                         errorMessage = null
-                                        runCatching {
-                                            coordinator.syncDurableChanges()
-                                            board = coordinator.refreshBoard()
-                                            // The whole list, always: the board's filter is applied
-                                            // where the board is drawn, and the task list above it
-                                            // reads this same list under a filter of its own.
-                                            workItems = coordinator.refreshWorkItems()
-                                            deliverables = coordinator.readCachedDeliverables()
-                                        }.onFailure { err ->
-                                            if (err is ApiEnvelopeException && err.envelope.isAccessRemoved) {
-                                                onAccessRemoved?.invoke()
-                                            } else {
-                                                errorMessage = err.failureText(context)
-                                            }
-                                        }
+                                        runCatching { coordinator.syncDurableChanges() }
+                                        refreshBoardAndTasks { err -> errorMessage = err.failureText(context) }
                                     }
                                 },
                             ) {
@@ -2813,17 +2828,12 @@ fun WorkBoardAndDeliverablesSection(
         DeliverablePreviewDialog(
             ticket = ticket,
             onRefreshTicket = { openDeliverablePreview(ticket.id, forceRefresh = true) },
-            onOpenExternalUrl = { url ->
-                runCatching {
-                    CustomTabsIntent.Builder()
-                        .setShareState(CustomTabsIntent.SHARE_STATE_OFF)
-                        .build()
-                        .launchUrl(context, Uri.parse(url))
-                }.onFailure { err ->
-                    errorMessage = context.getString(R.string.board_open_preview_link_failed, err.message)
-                }
+            onOpenExternalUrl = { openOutsideApp(coordinator, ticket, context) { previewErrorOfBoard = it } },
+            onDismiss = {
+                activePreview = null
+                previewErrorOfBoard = null
             },
-            onDismiss = { activePreview = null },
+            error = previewErrorOfBoard,
         )
     }
 }
@@ -2985,6 +2995,9 @@ internal fun DeliverablePreviewDialog(
     onRefreshTicket: () -> Unit,
     onOpenExternalUrl: (String) -> Unit,
     onDismiss: () -> Unit,
+    // What went wrong with this preview — a link that could not be renewed, a file that could not be
+    // opened — said here, where the person is looking (`INV-2762`).
+    error: String? = null,
 ) {
     Dialog(onDismissRequest = onDismiss) {
         Card(modifier = Modifier.fillMaxWidth()) {
@@ -2997,6 +3010,14 @@ internal fun DeliverablePreviewDialog(
                     stringResource(R.string.board_preview_type_and_expiry, ticket.mimeType, ticket.expiresAt),
                     style = MaterialTheme.typography.bodySmall,
                 )
+                error?.takeIf { it.isNotBlank() }?.let { said ->
+                    Text(
+                        said,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.testTag("preview-error"),
+                    )
+                }
                 ticket.inlinePreviewText?.takeIf { it.isNotBlank() }?.let { preview ->
                     HorizontalDivider()
                     MarkdownRichContent(markdown = preview)

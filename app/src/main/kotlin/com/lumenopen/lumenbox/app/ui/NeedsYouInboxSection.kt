@@ -1,5 +1,6 @@
 package com.lumenopen.lumenbox.app.ui
 
+import androidx.annotation.StringRes
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
@@ -29,6 +30,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -272,6 +274,7 @@ fun NeedsYouInboxSection(
                     }
                 }
                 for ((index, grouped) in groups.withIndex()) {
+                    key(grouped.group) {
                     if (index > 0) HorizontalDivider()
                     Text(
                         text = groupedTitle(grouped),
@@ -282,6 +285,7 @@ fun NeedsYouInboxSection(
                             .testTag("inbox-group-${groupTagSuffix(grouped.group)}"),
                     )
                     for (item in grouped.items) {
+                        key(item.id) {
                         InboxGroupRow(
                             item = item,
                             busy = busyItemId == item.id,
@@ -331,6 +335,8 @@ fun NeedsYouInboxSection(
                             onAskPutOff = { putOffRequest = item },
                             onAskStop = { stopRequest = item },
                         )
+                        }
+                    }
                     }
                 }
             }
@@ -519,11 +525,23 @@ private fun rowTitle(item: InboxDecisionItem): String =
         stringResource(R.string.inbox_row_title, verb, item.summary)
     } ?: item.summary
 
-/** What the row says under the title: for an approval, the action exactly as it will run. */
-private fun rowDetail(item: InboxDecisionItem): String = when (item) {
+/**
+ * What the row says under the title: for an approval, the action exactly as it will run; for a
+ * secret, what it is for — said on the row, before anything is typed into it, not only in the sheet.
+ */
+internal fun rowDetail(item: InboxDecisionItem): String = when (item) {
     is InboxDecisionItem.ToolApproval -> item.description
+    is InboxDecisionItem.SecretPrompt -> item.detail.ifBlank { item.hint.orEmpty() }
     else -> item.detail
 }
+
+/**
+ * The word on a row's stop button (`INV-2762`): a proposal to end the work says it stops the
+ * task; a run that stopped and wants a person says only "stop".
+ */
+@StringRes
+internal fun stopLabel(kind: String): Int =
+    if (kind == "close-proposal") R.string.inbox_stop_task else R.string.inbox_stop
 
 /**
  * The deadline as this phone writes a moment; the text as it came when it is not a moment. The
@@ -639,7 +657,7 @@ private fun InboxRowActions(
 
                 InboxAction.STOP -> if (workId != null) {
                     OutlinedButton(onClick = onAskStop, enabled = !busy) {
-                        Text(stringResource(R.string.inbox_stop))
+                        Text(stringResource(stopLabel(item.wire.kind)))
                     }
                 }
             }

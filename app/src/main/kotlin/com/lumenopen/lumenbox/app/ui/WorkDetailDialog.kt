@@ -28,6 +28,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -54,6 +55,7 @@ import com.lumenopen.lumenbox.conversation.WorkTree
 import com.lumenopen.lumenbox.generated.models.WorkChange
 import com.lumenopen.lumenbox.inbox.NeedsYouInboxCoordinator
 import com.lumenopen.lumenbox.inbox.WorkResolutionKind
+import com.lumenopen.lumenbox.roster.OthersInboxRead
 import kotlinx.coroutines.launch
 
 /**
@@ -111,6 +113,9 @@ internal fun WorkDetailDialog(
     var activePreview by remember { mutableStateOf<DeliverablePreviewTicket?>(null) }
     var busyDeliverableId by remember { mutableStateOf<String?>(null) }
     var previewError by remember { mutableStateOf<String?>(null) }
+    // The task the dialog is on now, read when an answer comes rather than when it was asked
+    // (`INV-2762`): the dialog stays alive when it moves on to a sub-task.
+    val currentWorkId by rememberUpdatedState(workId)
     // A preview belongs to the task it was asked for. The dialog stays alive when it moves on to
     // another task (a sub-task tapped in the breakdown), so what was asked for the one before is
     // put away, and an answer that comes late is not this task's to show.
@@ -128,19 +133,30 @@ internal fun WorkDetailDialog(
      * read, cut at the root, is the breakdown.
      */
     suspend fun readAll(currentRequest: Int) {
-        val read = coordinator.getWork(workId)
+        // Offline, the task as the caller knows it stands in for the read the installation cannot
+        // give; asked and answered "not found" is another matter — then there is nothing to show.
+        val read = coordinator.getWork(workId) ?: initialWork?.takeIf { !isOnline }
         if (request != currentRequest) return
         work = read
         if (read == null) return
         val topLevelId = read.topLevelId?.takeIf { it.isNotBlank() } ?: workId
         val underTop = readPart { coordinator.readWorkUnder(topLevelId) }
-        breakdownUnavailable = underTop.isFailure
+        val changes = readPart { coordinator.readAllWorkHistory(workId) }
+        // Both reads are in before anything of them is shown: a read that a later one superseded
+        // sets no flag here, and so cannot hide what the later one showed.
         if (request != currentRequest) return
-        children = WorkTree.of(read, underTop.getOrDefault(emptyList())).children
-        val changes = readPart { coordinator.getWorkHistory(workId) }
-        historyUnavailable = changes.isFailure
-        if (request != currentRequest) return
-        history = changes.getOrDefault(emptyList())
+        val under = underTop.getOrNull()
+        val story = changes.getOrNull()
+        // A part that did not come back, or came back only in part, is said to be that — not a
+        // task without sub-tasks or without a history; what was read before it stays on screen.
+        breakdownUnavailable = under == null || !under.complete
+        historyUnavailable = story == null || !story.complete
+        if (under != null && (under.complete || under.items.isNotEmpty())) {
+            children = WorkTree.of(read, under.items).children
+        }
+        if (story != null && (story.complete || story.changes.isNotEmpty())) {
+            history = story.changes
+        }
     }
 
     LaunchedEffect(workId, isOnline) {
@@ -182,7 +198,11 @@ internal fun WorkDetailDialog(
                 request += 1
                 val currentRequest = request
                 readAll(currentRequest)
-                onInboxItemsChanged(inbox.refreshInbox())
+            }
+            // The inbox is read again whatever became of the read above: the decision may well have
+            // taken a thing out of it, and that is not the task's read to hide.
+            if (result !is DecisionResult.Failed) {
+                OthersInboxRead.read { inbox.refreshInbox() }.onSuccess { onInboxItemsChanged(it) }
             }
             busyDecision = false
         }
@@ -190,16 +210,21 @@ internal fun WorkDetailDialog(
 
     fun openDeliverablePreview(deliverableId: String, forceRefresh: Boolean = false) {
         busyDeliverableId = deliverableId
-        val askedFor = workId
+        val askedFor = currentWorkId
         scope.launch {
             try {
                 val ticket = readPart { resolveDeliverablePreview(deliverableId, forceRefresh) }.getOrNull()
-                if (askedFor != workId) return@launch
+                if (askedFor != currentWorkId) return@launch
                 // A link that could not be had (the deliverable is gone, the installation did not
                 // answer) is said, not swallowed: the button went quiet for a reason.
-                if (ticket != null) activePreview = ticket else previewError = context.getString(R.string.work_detail_preview_unavailable)
+                if (ticket != null) {
+                    activePreview = ticket
+                    previewError = null
+                } else {
+                    previewError = context.getString(R.string.work_detail_preview_unavailable)
+                }
             } finally {
-                if (askedFor == workId) busyDeliverableId = null
+                if (askedFor == currentWorkId) busyDeliverableId = null
             }
         }
     }
@@ -309,7 +334,7 @@ internal fun WorkDetailDialog(
                         // The breakdown: what was made for this hangs under it, each opening its
                         // own detail (INV-2762). A read that did not come back is said to be that,
                         // not a task without sub-tasks.
-                        if (breakdownUnavailable) {
+                        if (breakdownUnavailable && children.isEmpty()) {
                             HorizontalDivider()
                             Text(stringResource(R.string.work_detail_breakdown), style = MaterialTheme.typography.labelLarge)
                             Text(
@@ -325,6 +350,15 @@ internal fun WorkDetailDialog(
                                 style = MaterialTheme.typography.labelLarge,
                                 modifier = Modifier.testTag("task-breakdown"),
                             )
+                            // Read before, and not read again whole now: both are said.
+                            if (breakdownUnavailable) {
+                                Text(
+                                    stringResource(R.string.work_detail_breakdown_unavailable),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.testTag("task-breakdown-unavailable"),
+                                )
+                            }
                             for (child in children) {
                                 WorkNodeRow(node = child, depth = 0, onOpenWork = onOpenWork)
                             }
@@ -368,7 +402,7 @@ internal fun WorkDetailDialog(
                             style = MaterialTheme.typography.labelLarge,
                             modifier = Modifier.testTag("task-history"),
                         )
-                        if (historyUnavailable) {
+                        if (historyUnavailable && history.isEmpty()) {
                             // Not "nothing has happened": it did, and this phone could not read it.
                             Text(
                                 stringResource(R.string.work_detail_history_unavailable),
@@ -383,6 +417,15 @@ internal fun WorkDetailDialog(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         } else {
+                            // Read before, and not read again whole now: both are said.
+                            if (historyUnavailable) {
+                                Text(
+                                    stringResource(R.string.work_detail_history_unavailable),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.testTag("task-history-unavailable"),
+                                )
+                            }
                             for (change in history) {
                                 HistoryRow(change = change)
                             }
@@ -429,21 +472,14 @@ internal fun WorkDetailDialog(
         DeliverablePreviewDialog(
             ticket = ticket,
             onRefreshTicket = { openDeliverablePreview(ticket.id, forceRefresh = true) },
-            // Exactly as the board opens one: a custom tab, and what went wrong said so.
-            onOpenExternalUrl = { url ->
-                runCatching {
-                    CustomTabsIntent.Builder()
-                        .setShareState(CustomTabsIntent.SHARE_STATE_OFF)
-                        .build()
-                        .launchUrl(context, Uri.parse(url))
-                }.onFailure { err ->
-                    previewError = context.getString(R.string.board_open_preview_link_failed, err.message)
-                }
-            },
+            // Exactly as the board opens one: a link a browser can reach in a tab, a path on the
+            // installation through it; what went wrong is said in the preview itself.
+            onOpenExternalUrl = { openOutsideApp(coordinator, ticket, context) { previewError = it } },
             onDismiss = {
                 activePreview = null
                 previewError = null
             },
+            error = previewError,
         )
     }
 }

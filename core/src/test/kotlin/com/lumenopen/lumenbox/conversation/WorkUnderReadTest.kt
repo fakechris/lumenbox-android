@@ -10,6 +10,7 @@ import com.lumenopen.lumenbox.transport.ApiTransport
 import com.lumenopen.lumenbox.transport.TransportResponse
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.io.File
@@ -59,7 +60,10 @@ class WorkUnderReadTest {
                 },
             )
 
-            assertEquals(listOf("w1", "w2", "w3"), coordinator.readWorkUnder("top").map { it.id })
+            val read = coordinator.readWorkUnder("top")
+
+            assertEquals(listOf("w1", "w2", "w3"), read.items.map { it.id })
+            assertTrue(read.complete)
             assertEquals(listOf("topLevelId=top&limit=50", "topLevelId=top&limit=50&cursor=p2"), asked)
             // One task's tree is not the list of work: nothing of it was kept there.
             assertTrue(coordinator.readCachedWorkItems().isEmpty())
@@ -87,7 +91,9 @@ class WorkUnderReadTest {
                 },
             )
 
-            assertEquals(listOf("w1"), coordinator.readWorkUnder("top").map { it.id })
+            assertEquals(listOf("w1"), coordinator.readWorkUnder("top").items.map { it.id })
+            // Half a tree is not said to be the tree.
+            assertFalse(coordinator.readWorkUnder("top").complete)
         } finally {
             dir.deleteRecursively()
         }
