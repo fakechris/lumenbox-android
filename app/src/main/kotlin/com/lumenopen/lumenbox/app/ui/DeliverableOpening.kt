@@ -1,6 +1,5 @@
 package com.lumenopen.lumenbox.app.ui
 
-import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -66,7 +65,7 @@ internal suspend fun openDeliverableExternally(context: Context, coordinator: Co
     val view = Intent(Intent.ACTION_VIEW)
         .setDataAndType(uri, deliverableViewerType(ticket.mimeType))
         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-    context.startActivity(view)
+    context.startActivity(Intent.createChooser(view, null))
 }
 
 /**
@@ -91,8 +90,6 @@ internal fun openOutsideApp(
             openDeliverableExternally(context, coordinator, ticket)
         } catch (err: kotlin.coroutines.cancellation.CancellationException) {
             throw err
-        } catch (_: ActivityNotFoundException) {
-            onFailure(context.getString(R.string.work_detail_preview_no_viewer))
         } catch (err: Throwable) {
             onFailure(err.failureText(context) ?: context.getString(R.string.work_detail_preview_unavailable))
         }

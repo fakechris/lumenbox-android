@@ -33,6 +33,5 @@
     <string name="work_detail_history_unavailable">The history cannot be read right now; look again later.</string>
     <string name="work_detail_breakdown_unavailable">The breakdown cannot be read right now; look again later.</string>
     <string name="work_detail_preview_unavailable">This deliverable cannot be previewed right now.</string>
-    <string name="work_detail_preview_no_viewer">No installed app can open this deliverable.</string>
     <string name="task_list_not_whole">Not every task could be read; these are the ones that were. Refresh later.</string>
 </resources>
