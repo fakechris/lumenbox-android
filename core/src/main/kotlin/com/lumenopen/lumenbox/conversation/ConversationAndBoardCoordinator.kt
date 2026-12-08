@@ -1099,6 +1099,31 @@ class ConversationAndBoardCoordinator(
         return items
     }
 
+    /**
+     * What was made for one top-level piece of work — the breakdown of a task (`INV-2762`) — with
+     * every page followed, so a task with more than a page of sub-tasks is shown whole. A page
+     * that cannot be read ends the reading with what was read before it. Nothing here touches the
+     * kept list of work: this is one task's tree, not the list.
+     */
+    suspend fun readWorkUnder(topLevelId: String, limit: Int = 50, maxPages: Int = 10): List<WorkItemSummary> {
+        val transport = transportProvider() ?: return emptyList()
+        val items = ArrayList<WorkItemSummary>()
+        var cursor: String? = null
+        var pages = 0
+        while (pages < maxPages) {
+            pages += 1
+            val query = buildList {
+                add("topLevelId=${urlEncode(topLevelId)}")
+                add("limit=${limit.coerceIn(1, 100)}")
+                if (!cursor.isNullOrBlank()) add("cursor=${urlEncode(cursor)}")
+            }.joinToString("&")
+            val page = fetch(transport, "/api/v1/work?$query", WorkPage.serializer()) ?: break
+            items += page.items.map { it.toDomain() }
+            cursor = page.nextCursor?.takeIf { it.isNotBlank() } ?: break
+        }
+        return items
+    }
+
     /** `GET /api/v1/work/{id}`: one piece of work, as a change record is followed to it. */
     suspend fun getWork(workId: String): WorkItemSummary? {
         val transport = transportProvider() ?: return readCachedWorkItems().firstOrNull { it.id == workId }
