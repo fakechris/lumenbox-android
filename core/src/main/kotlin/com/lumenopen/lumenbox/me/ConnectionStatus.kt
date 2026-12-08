@@ -72,17 +72,26 @@ object ConnectionStatuses {
      * An installation known by its presence, by that presence and by how its last request ended
      * ([lastFailure]; `null` when none ended badly that this phone remembers).
      */
-    fun of(presence: InstallationPresence, lastFailure: ConnectionFailure? = null): ConnectionStatus = when (presence) {
-        InstallationPresence.OnlineDirect -> ConnectionStatus.Direct
-        InstallationPresence.OnlineRelay -> ConnectionStatus.Relay
-        is InstallationPresence.HostSleeping -> ConnectionStatus.MacAsleep(presence.lastSeenAt)
-        is InstallationPresence.Disconnected -> when (lastFailure) {
-            null -> ConnectionStatus.Away(presence.lastSeenAt)
-            ConnectionFailure.SIGN_IN_EXPIRED -> ConnectionStatus.SignInExpired
-            ConnectionFailure.SERVER_UNREACHABLE -> ConnectionStatus.ServerUnreachable
-            ConnectionFailure.UNTRUSTED_CERTIFICATE -> ConnectionStatus.UntrustedCertificate
+    fun of(presence: InstallationPresence, lastFailure: ConnectionFailure? = null): ConnectionStatus =
+        // A Mac that is asleep is said to be asleep, whatever an earlier request did.
+        if (presence is InstallationPresence.HostSleeping) {
+            ConnectionStatus.MacAsleep(presence.lastSeenAt)
+        } else if (lastFailure != null) {
+            // How the last request ended stands over a presence stored before it: an installation
+            // whose sign-in ran out, or that did not answer, is not connected — whatever was kept.
+            when (lastFailure) {
+                ConnectionFailure.SIGN_IN_EXPIRED -> ConnectionStatus.SignInExpired
+                ConnectionFailure.SERVER_UNREACHABLE -> ConnectionStatus.ServerUnreachable
+                ConnectionFailure.UNTRUSTED_CERTIFICATE -> ConnectionStatus.UntrustedCertificate
+            }
+        } else {
+            when (presence) {
+                InstallationPresence.OnlineDirect -> ConnectionStatus.Direct
+                InstallationPresence.OnlineRelay -> ConnectionStatus.Relay
+                is InstallationPresence.Disconnected -> ConnectionStatus.Away(presence.lastSeenAt)
+                is InstallationPresence.HostSleeping -> ConnectionStatus.MacAsleep(presence.lastSeenAt)
+            }
         }
-    }
 
     /**
      * What a request's ending means for the connection, when it means something a sentence depends
@@ -94,12 +103,16 @@ object ConnectionStatuses {
             AuthProblem.CONNECTION_MISSING,
             AuthProblem.MISSING_REFRESH_TOKEN,
             AuthProblem.REFRESH_DENIED_HTTP,
-            AuthProblem.REFRESH_FAILED_HTTP,
             AuthProblem.REFRESH_RESPONSE_MISSING_ACCESS_TOKEN,
             AuthProblem.REFRESH_RESPONSE_MISSING_REFRESH_TOKEN,
             AuthProblem.PKCE_EXPIRED,
             AuthProblem.NO_PENDING_SIGN_IN,
             -> ConnectionFailure.SIGN_IN_EXPIRED
+
+            // The refresh got no envelope to read. Denied by its status, the sign-in ran out; any
+            // other status — a 503, a gateway's answer — is the server not answering, credential kept.
+            AuthProblem.REFRESH_FAILED_HTTP ->
+                if (error.httpStatus == 401 || error.httpStatus == 403) ConnectionFailure.SIGN_IN_EXPIRED else ConnectionFailure.SERVER_UNREACHABLE
 
             else -> null
         }
@@ -107,7 +120,12 @@ object ConnectionStatuses {
         is SSLException -> ConnectionFailure.UNTRUSTED_CERTIFICATE
         is IOException -> ConnectionFailure.SERVER_UNREACHABLE
         is ApiEnvelopeException ->
-            if (error.statusCode == 408 || error.statusCode in 500..599) ConnectionFailure.SERVER_UNREACHABLE else null
+            when {
+                // An authentication refusal that arrived in an error envelope means sign-in ran out too.
+                error.statusCode == 401 -> ConnectionFailure.SIGN_IN_EXPIRED
+                error.statusCode == 408 || error.statusCode in 500..599 -> ConnectionFailure.SERVER_UNREACHABLE
+                else -> null
+            }
 
         else -> null
     }

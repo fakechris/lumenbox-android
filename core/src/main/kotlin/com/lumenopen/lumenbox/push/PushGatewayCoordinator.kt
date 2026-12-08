@@ -251,12 +251,25 @@ class DevicePushSyncCoordinator(
      * Whether this installation has been told what is stored for it (`INV-2763`): the last sync of
      * it went through, and nothing was changed here since.
      */
-    fun installationTold(connectionId: String): Boolean =
-        runCatching { store.openOfflineStore(connectionId).getText(PREFS_TABLE, TOLD_ROW) != null }.getOrDefault(false)
-
-    private fun markTold(connectionId: String) {
-        store.openOfflineStore(connectionId).putText(PREFS_TABLE, TOLD_ROW, "1")
+    /**
+     * Whether the installation was told of the preferences this phone holds now. The marker
+     * carries what was sent, and is checked against what is held: a response that arrives after
+     * preferences changed does not mark the newer preference as acknowledged.
+     */
+    fun installationTold(connectionId: String): Boolean {
+        val told = runCatching { store.openOfflineStore(connectionId).getText(PREFS_TABLE, TOLD_ROW) }.getOrNull() ?: return false
+        return told == fingerprintOf(readPreferences(connectionId))
     }
+
+    private fun markTold(connectionId: String, preferences: ConnectionPushPreferences) {
+        val fingerprint = fingerprintOf(preferences)
+        if (fingerprintOf(readPreferences(connectionId)) != fingerprint) return
+        store.openOfflineStore(connectionId).putText(PREFS_TABLE, TOLD_ROW, fingerprint)
+    }
+
+    /** The preferences as they went over the wire, to know an acknowledgement by. */
+    private fun fingerprintOf(preferences: ConnectionPushPreferences): String =
+        LumenBoxJson.default.encodeToString(ConnectionPushPreferences.serializer(), preferences)
 
     /**
      * Turns notifications from every installation off at once (`INV-2763`). The contract has no
@@ -293,8 +306,10 @@ class DevicePushSyncCoordinator(
             val remembered = runCatching {
                 offline.getJson(PREFS_TABLE, REMEMBERED_ROW, ConnectionPushPreferences.serializer())
             }.getOrNull() ?: continue
-            offline.deleteRow(PREFS_TABLE, REMEMBERED_ROW)
+            // Save the restored preference before deleting what was remembered of it:
+            // interrupted in between, the next try still finds the remembered preference.
             savePreferencesLocal(connection.id, remembered)
+            offline.deleteRow(PREFS_TABLE, REMEMBERED_ROW)
         }
         return tellEach(connections)
     }
@@ -338,7 +353,7 @@ class DevicePushSyncCoordinator(
             ?: readPreferences(connectionId)
 
         if (prefs.level == PushNotificationLevel.OFF) {
-            return disableConnectionPush(connectionId)
+            return disableConnectionPush(connectionId, prefs)
         }
 
         val (capabilityToken, channel) = ensureCapabilityToken() ?: return false
@@ -382,12 +397,18 @@ class DevicePushSyncCoordinator(
             String(res.body, StandardCharsets.UTF_8),
         )
         val told = push.deviceId.isNotBlank() && push.connId == connection.connId
-        if (told) markTold(connectionId)
+        if (told) markTold(connectionId, prefs)
         return told
     }
 
     /** Calls `DELETE /api/v1/devices/self/push` on the target installation. */
-    suspend fun disableConnectionPush(connectionId: String): Boolean {
+    suspend fun disableConnectionPush(connectionId: String): Boolean =
+        disableConnectionPush(connectionId, readPreferences(connectionId).copy(level = PushNotificationLevel.OFF))
+
+    private suspend fun disableConnectionPush(
+        connectionId: String,
+        sentPreferences: ConnectionPushPreferences,
+    ): Boolean {
         val transport = transportForConnection(connectionId) ?: return false
         val res = transport.send(
             TransportRequest(
@@ -398,7 +419,7 @@ class DevicePushSyncCoordinator(
             )
         )
         throwIfError(res.statusCode, res.body)
-        markTold(connectionId)
+        markTold(connectionId, sentPreferences)
         return true
     }
 

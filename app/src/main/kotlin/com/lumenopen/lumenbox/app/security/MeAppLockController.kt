@@ -38,6 +38,11 @@ class MeAppLockController(context: Context) {
 
     /** Whether this cover has had its one asking already. */
     private var askedForThisCover = false
+    /**
+     * The asking the activity owns — BiometricPrompt on API 29+, KeyguardManager confirm-credential
+     * on API 28 — used by the 「我」 tab's switch before turning the lock on.
+     */
+    var askCredential: (suspend () -> Boolean)? = null
 
     /** Turns the lock on, after the caller has asked the lock credential once and it succeeded. */
     fun enable() {
@@ -68,6 +73,11 @@ class MeAppLockController(context: Context) {
 
     fun markAsked() {
         askedForThisCover = true
+    }
+
+    /** Clears the asked mark after a late verification landed in the background, so returning asks again. */
+    fun askAgain() {
+        askedForThisCover = false
     }
 
     fun unlock() {

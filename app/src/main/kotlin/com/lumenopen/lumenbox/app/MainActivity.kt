@@ -63,6 +63,8 @@ class MainActivity : ComponentActivity() {
     /** The 「我」 tab's app lock (INV-2763); the cover stands over everything while it is covered. */
     internal lateinit var appLock: MeAppLockController
     private var appLockHasStartedOnce = false
+    // Whether the activity is started: a late credential success after onStop uncovers nothing.
+    private var activityStarted = false
     private var pendingPairUri by mutableStateOf<String?>(null)
     private var pendingOrganisationUri by mutableStateOf<String?>(null)
     private var pendingOAuthCallbackUri by mutableStateOf<String?>(null)
@@ -140,6 +142,8 @@ class MainActivity : ComponentActivity() {
         appearanceState = MeAppearanceState(applicationContext)
         // And its app lock, driven by this activity's own going and coming (INV-2763).
         appLock = MeAppLockController(applicationContext)
+        // The 「我」 tab's switch asks through the activity — including API 28's KeyguardManager fallback.
+        appLock.askCredential = { askLockCredential() }
 
         setContent {
             MeTheme(appearanceState) {
@@ -170,6 +174,9 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStart() {
+        // Set before super.onStart() so an API 28 confirm-credential result delivered during
+        // ON_START sees the activity as started.
+        activityStarted = true
         super.onStart()
         // The first start covers the app at once (the person has not seen anything yet); a start
         // after the background is a coming back, and it asks once.
@@ -184,6 +191,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
+        activityStarted = false
         appLock.onEvent(AppLockEvent.WENT_TO_BACKGROUND)
         super.onStop()
     }
@@ -197,36 +205,43 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** Asks the lock credential once; only a success uncovers the app. */
+    /** Asks the lock credential once; only a success while started uncovers the app. */
     private fun askAppLockCredential() {
         lifecycleScope.launch {
-            val unlocked = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                promptAppLockUnlock(this@MainActivity)
-            } else {
-                // Android 9: the system's own confirm-credential screen, answered through the launcher.
-                askThroughKeyguardManager()
-            }
-            if (unlocked) {
-                appLock.unlock()
-            }
+            if (!askLockCredential()) return@launch
+            // A success that lands after onStop uncovers nothing: keep the cover and ask again on return.
+            if (activityStarted) appLock.unlock() else appLock.askAgain()
         }
     }
+
+    /** Single credential prompt path for both unlock and enabling app lock (API 28 included). */
+    private suspend fun askLockCredential(): Boolean =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            promptAppLockUnlock(this@MainActivity)
+        } else {
+            // Android 9: the system's own confirm-credential screen, answered through the launcher.
+            askThroughKeyguardManager()
+        }
 
     /** Android 9's asking: the KeyguardManager's confirm-credential screen, launched for a result. */
     private suspend fun askThroughKeyguardManager(): Boolean = suspendCancellableCoroutine { continuation ->
         val keyguard = getSystemService(KeyguardManager::class.java)
-        if (keyguard == null) {
+        val intent = if (keyguard?.isDeviceSecure == true) {
+            @Suppress("DEPRECATION")
+            keyguard.createConfirmDeviceCredentialIntent(
+                getString(R.string.me_app_lock_prompt_title),
+                getString(R.string.me_app_lock_prompt_subtitle),
+            )
+        } else {
+            null
+        }
+        if (intent == null) {
             continuation.resume(false)
             return@suspendCancellableCoroutine
         }
         pendingCredentialConfirmation = continuation
         continuation.invokeOnCancellation { pendingCredentialConfirmation = null }
-        confirmCredentialLauncher.launch(
-            keyguard.createConfirmDeviceCredentialIntent(
-                getString(R.string.me_app_lock_prompt_title),
-                getString(R.string.me_app_lock_prompt_subtitle),
-            ),
-        )
+        confirmCredentialLauncher.launch(intent)
     }
 
     override fun onNewIntent(intent: Intent) {

@@ -206,6 +206,63 @@ class PushMasterSwitchTest {
             // One this phone cannot reach is not told, and does not pretend to be.
             assertFalse(coordinator.syncConnectionPush("org-offline"))
             assertFalse(coordinator.installationTold("org-offline"))
+            // A stale marker written for an earlier preference does not acknowledge a newer one.
+            val sent = coordinator.readPreferences("org-a")
+            coordinator.savePreferencesLocal("org-a", sent.copy(level = PushNotificationLevel.NEEDS_YOU_AND_COMPLETIONS))
+            host.store.openOfflineStore("org-a").putText(
+                "pushPreferences",
+                "told",
+                LumenBoxJson.default.encodeToString(ConnectionPushPreferences.serializer(), sent),
+            )
+            assertFalse(coordinator.installationTold("org-a"))
+            assertTrue(coordinator.syncConnectionPush("org-a"))
+            assertTrue(coordinator.installationTold("org-a"))
+        } finally {
+            tmpDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `a response that finishes after preferences changed does not mark the newer level as told`() = runTest {
+        val tmpDir = Files.createTempDirectory("lumenbox-push-told-race").toFile()
+        try {
+            val store = store(tmpDir)
+            lateinit var coordinator: DevicePushSyncCoordinator
+            var mutateInFlight: (() -> Unit)? = null
+            val transport = ApiTransport { request ->
+                mutateInFlight?.invoke()
+                mutateInFlight = null
+                val body = request.body?.toString(StandardCharsets.UTF_8).orEmpty()
+                val json = runCatching { LumenBoxJson.default.parseToJsonElement(body).jsonObject }.getOrNull()
+                val levelSent = json?.get("level")?.jsonPrimitive?.content ?: "needs-you"
+                TransportResponse(
+                    200,
+                    emptyMap(),
+                    """{"deviceId":"dev_1","connId":"c_a","level":"$levelSent","updatedAt":"2026-12-07T10:00:00Z"}"""
+                        .toByteArray(StandardCharsets.UTF_8),
+                )
+            }
+            coordinator = DevicePushSyncCoordinator(
+                store = store,
+                gatewayClient = PushGatewayClient(store = store),
+                transportForConnection = { id -> if (id == "org-a") transport else null },
+            )
+
+            // Mid-flight change during PUT: PUT completes for NEEDS_YOU_AND_COMPLETIONS after local changed to NEEDS_YOU_ONLY.
+            coordinator.savePreferencesLocal("org-a", ConnectionPushPreferences(level = PushNotificationLevel.NEEDS_YOU_AND_COMPLETIONS))
+            mutateInFlight = {
+                coordinator.savePreferencesLocal("org-a", ConnectionPushPreferences(level = PushNotificationLevel.NEEDS_YOU_ONLY))
+            }
+            assertTrue(coordinator.syncConnectionPush("org-a"))
+            assertFalse(coordinator.installationTold("org-a"))
+
+            // Mid-flight change during DELETE: DELETE completes after local changed back to NEEDS_YOU_ONLY.
+            coordinator.savePreferencesLocal("org-a", ConnectionPushPreferences(level = PushNotificationLevel.OFF))
+            mutateInFlight = {
+                coordinator.savePreferencesLocal("org-a", ConnectionPushPreferences(level = PushNotificationLevel.NEEDS_YOU_ONLY))
+            }
+            assertTrue(coordinator.syncConnectionPush("org-a"))
+            assertFalse(coordinator.installationTold("org-a"))
         } finally {
             tmpDir.deleteRecursively()
         }

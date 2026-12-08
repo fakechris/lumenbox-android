@@ -257,6 +257,9 @@ fun MultiInstallationShell(
     var routedOpenTarget by remember { mutableStateOf<OpenDeepLinkTarget?>(null) }
     // A row of the needs-you box the person tapped (INV-2760), carried to the pane of the installation it waits on.
     var boxRowOpen by remember { mutableStateOf<BoxRowOpen?>(null) }
+    // A personal Mac chosen for removal in the 「我」 tab's installations list (`INV-2763`):
+    // switches to that Mac's pane and opens its own unpair confirmation there.
+    var meUnpairRequest by remember { mutableStateOf<String?>(null) }
 
     // Track whether an immersive secondary conversation detail page is open so TopBar & BottomBar step aside cleanly
     var isImmersiveConversationOpen by remember { mutableStateOf(false) }
@@ -806,6 +809,12 @@ fun MultiInstallationShell(
                                 onMeRemoveOrganisation = { id ->
                                     scope.launch { runCatching { organisationCoordinator.signOut(id) } }
                                 },
+                                onMeRemovePersonalMac = { personalId ->
+                                    store.selectActiveInstallation(personalId)
+                                    meUnpairRequest = personalId
+                                },
+                                unpairRequestInstallationId = meUnpairRequest,
+                                onConsumeUnpairRequest = { meUnpairRequest = null },
                             )
                         }
                     }
@@ -1129,6 +1138,9 @@ fun InstallationPane(
     onMeRemoveOrganisation: (connectionId: String) -> Unit = {},
     /** Called when this pane's read of its own inbox failed (`INV-2760`): the shell keeps whether the installation is reached. */
     onInboxReadFailed: (Throwable) -> Unit = {},
+    onMeRemovePersonalMac: (installationId: String) -> Unit = {},
+    unpairRequestInstallationId: String? = null,
+    onConsumeUnpairRequest: () -> Unit = {},
 ) {
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
@@ -1229,6 +1241,14 @@ fun InstallationPane(
                 OutlinedButton(onClick = { confirmUnpair = false }) { Text(stringResource(R.string.pairing_cancel)) }
             },
         )
+    }
+
+    // Opens this pane's own unpair confirmation when the 「我」 installations list chose this Mac.
+    LaunchedEffect(unpairRequestInstallationId, connectionId) {
+        if (unpairRequestInstallationId == connectionId) {
+            onConsumeUnpairRequest()
+            if (installation is InstallationContext.PersonalMac) confirmUnpair = true
+        }
     }
 
     fun accessRemoved() {
@@ -2042,8 +2062,16 @@ fun InstallationPane(
                         onAddOrganisation = onMeAddOrganisation,
                         onOrganisationSignInAgain = onMeOrganisationSignInAgain,
                         onRemoveOrganisation = onMeRemoveOrganisation,
+                        onRemovePersonalMac = { personalId ->
+                            if (personalId == connectionId) {
+                                confirmUnpair = true
+                            } else {
+                                onMeRemovePersonalMac(personalId)
+                            }
+                        },
                         onUnpairPersonalMac = { confirmUnpair = true },
                         onReconnect = onPaneReconnect,
+                        onSyncOrganisation = { scope.launch { refreshOrganisation() } },
                         organisationDevices = devices,
                         onRevokeOrganisationDevice = onMeRevokeOrganisationDevice,
                     )

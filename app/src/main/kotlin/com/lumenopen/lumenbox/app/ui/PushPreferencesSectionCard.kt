@@ -44,11 +44,15 @@ fun PushPreferencesSectionCard(
     // marked until one is chosen.
     levelsHighlighted: Boolean = false,
     onLevelsChosen: () -> Unit = {},
+    // Bumped when preferences change outside this card (e.g. the master switch) so selected chip
+    // and Sync now never act on a stale preference (`INV-2763`).
+    revision: Int = 0,
+    onLevelSaved: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     if (pushSyncCoordinator == null) return
     val scope = rememberCoroutineScope()
-    var prefs by remember(connectionId) {
+    var prefs by remember(connectionId, revision) {
         mutableStateOf(pushSyncCoordinator.readPreferences(connectionId))
     }
     var redactLockScreen by remember(connectionId) {
@@ -101,6 +105,7 @@ fun PushPreferencesSectionCard(
                             prefs = updated
                             onLevelsChosen()
                             pushSyncCoordinator.savePreferencesLocal(connectionId, updated)
+                            onLevelSaved()
                             if (isOnline) {
                                 scope.launch {
                                     val synced = runCatching {

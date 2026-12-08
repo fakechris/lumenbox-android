@@ -70,17 +70,29 @@ class ConnectionStatusTest {
             ConnectionStatus.MacAsleep(seen),
             ConnectionStatuses.of(InstallationPresence.HostSleeping(seen), ConnectionFailure.SIGN_IN_EXPIRED),
         )
+        // A stale online presence does not hide how the last request failed.
+        assertEquals(ConnectionStatus.SignInExpired, ConnectionStatuses.of(InstallationPresence.OnlineDirect, ConnectionFailure.SIGN_IN_EXPIRED))
+        assertEquals(ConnectionStatus.ServerUnreachable, ConnectionStatuses.of(InstallationPresence.OnlineRelay, ConnectionFailure.SERVER_UNREACHABLE))
+        assertEquals(
+            ConnectionStatus.UntrustedCertificate,
+            ConnectionStatuses.of(InstallationPresence.OnlineDirect, ConnectionFailure.UNTRUSTED_CERTIFICATE),
+        )
     }
 
     @Test
     fun `how a request's ending is read`() {
         assertEquals(ConnectionFailure.SIGN_IN_EXPIRED, ConnectionStatuses.failureOf(OrganisationAuthException(AuthProblem.REFRESH_DENIED_HTTP, httpStatus = 401)))
+        assertEquals(ConnectionFailure.SIGN_IN_EXPIRED, ConnectionStatuses.failureOf(OrganisationAuthException(AuthProblem.REFRESH_FAILED_HTTP, httpStatus = 401)))
+        assertEquals(ConnectionFailure.SIGN_IN_EXPIRED, ConnectionStatuses.failureOf(OrganisationAuthException(AuthProblem.REFRESH_FAILED_HTTP, httpStatus = 403)))
+        assertEquals(ConnectionFailure.SERVER_UNREACHABLE, ConnectionStatuses.failureOf(OrganisationAuthException(AuthProblem.REFRESH_FAILED_HTTP, httpStatus = 503)))
+        assertEquals(ConnectionFailure.SERVER_UNREACHABLE, ConnectionStatuses.failureOf(OrganisationAuthException(AuthProblem.REFRESH_FAILED_HTTP)))
         assertEquals(ConnectionFailure.SIGN_IN_EXPIRED, ConnectionStatuses.failureOf(OrganisationAuthException(AuthProblem.MISSING_REFRESH_TOKEN)))
         assertEquals(ConnectionFailure.SIGN_IN_EXPIRED, ConnectionStatuses.failureOf(OrganisationAuthException(AuthProblem.CONNECTION_MISSING)))
         // A wrong address is its own problem, not the connection's.
         assertNull(ConnectionStatuses.failureOf(OrganisationAuthException(AuthProblem.NOT_ORGANISATION_SERVER)))
         assertEquals(ConnectionFailure.SERVER_UNREACHABLE, ConnectionStatuses.failureOf(IOException("Connection refused")))
         assertEquals(ConnectionFailure.UNTRUSTED_CERTIFICATE, ConnectionStatuses.failureOf(SSLHandshakeException("Chain not trusted")))
+        assertEquals(ConnectionFailure.SIGN_IN_EXPIRED, ConnectionStatuses.failureOf(ApiEnvelopeException(401, ApiErrorEnvelope("unauthenticated", "expired"))))
         assertEquals(ConnectionFailure.SERVER_UNREACHABLE, ConnectionStatuses.failureOf(ApiEnvelopeException(503, ApiErrorEnvelope("internal", "later"))))
         assertEquals(ConnectionFailure.SERVER_UNREACHABLE, ConnectionStatuses.failureOf(ApiEnvelopeException(408, ApiErrorEnvelope("timeout", "later"))))
         // A refusal of one request is not the connection's doing.

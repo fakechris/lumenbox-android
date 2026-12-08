@@ -169,6 +169,37 @@ class DiagnosticsBundleTest {
         }
     }
 
+    @Test
+    fun `invalid lastSeenAt from a peer is omitted and valid offset timestamps are normalized`() {
+        val tmpDir = Files.createTempDirectory("lumenbox-diagnostics-bundle-time").toFile()
+        try {
+            val store = InstallationStore(InMemoryKeyStoreVault(), File(tmpDir, "store"))
+            val id = seeded(store)
+            store.updatePresence(id, InstallationPresence.HostSleeping(lastSeenAt = "CANARY-HOST.example"))
+            store.updatePresence("personal", InstallationPresence.Disconnected(lastSeenAt = "2026-12-07T18:00:00+08:00"))
+
+            val text = DiagnosticsBundle.text(
+                builtAt = java.time.Instant.parse("2026-12-07T12:00:00Z"),
+                appVersion = "1.2.3",
+                appBuild = 7,
+                installations = DiagnosticsBundle.collect(
+                    store,
+                    statusOf = { ConnectionStatuses.of(it.presence) },
+                    pushLevelOf = { PushNotificationLevel.NEEDS_YOU_ONLY },
+                ),
+            )
+
+            assertFalse(text.contains("CANARY"), "invalid lastSeenAt must not leak into the bundle")
+            val objects = text.lines().filter { it.isNotBlank() }.map { Json.parseToJsonElement(it).jsonObject }
+            val org = objects.drop(1).single { it.string("kind") == "organisation" }
+            val personal = objects.drop(1).single { it.string("kind") == "personal-mac" }
+            assertEquals("null", org.getValue("lastSeenAt").toString())
+            assertEquals("2026-12-07T10:00:00Z", personal.string("lastSeenAt"))
+        } finally {
+            tmpDir.deleteRecursively()
+        }
+    }
+
     private fun JsonObject.string(key: String): String = getValue(key).jsonPrimitive.content
 
     private fun JsonObject.number(key: String): Long = getValue(key).jsonPrimitive.doubleOrNull?.toLong()

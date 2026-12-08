@@ -1,5 +1,7 @@
 package com.lumenopen.lumenbox.me
 
+import java.time.OffsetDateTime
+
 import com.lumenopen.lumenbox.inbox.NeedsYouInboxCoordinator
 import com.lumenopen.lumenbox.push.PushNotificationLevel
 import com.lumenopen.lumenbox.storage.InstallationConnection
@@ -99,10 +101,18 @@ object DiagnosticsBundle {
     }
 
     private fun lastSeenOf(presence: InstallationPresence): String? = when (presence) {
-        is InstallationPresence.HostSleeping -> presence.lastSeenAt
-        is InstallationPresence.Disconnected -> presence.lastSeenAt
+        is InstallationPresence.HostSleeping -> moment(presence.lastSeenAt)
+        is InstallationPresence.Disconnected -> moment(presence.lastSeenAt)
         else -> null
     }
+
+    /**
+     * A moment as this bundle writes moments, or nothing: what a host sends as "when it was last
+     * seen" is its own to send, and only a valid timestamp belongs in a bundle whose every word is
+     * a number, a state's name or a time.
+     */
+    private fun moment(raw: String?): String? =
+        raw?.let { runCatching { OffsetDateTime.parse(it).toInstant().toString() }.getOrNull() }
 
     private fun nameOf(status: ConnectionStatus): String = when (status) {
         ConnectionStatus.Direct -> "direct"

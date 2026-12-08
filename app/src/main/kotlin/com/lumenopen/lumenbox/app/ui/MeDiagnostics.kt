@@ -76,7 +76,7 @@ object MeDiagnostics {
         val directory = File(context.cacheDir, "diagnostics")
         return runCatching {
             directory.mkdirs()
-            val file = File(directory, "lumenbox-diagnostics-${System.currentTimeMillis()}.json")
+            val file = File(directory, "lumenbox-diagnostics-${System.currentTimeMillis()}.ndjson")
             file.writeText(text, Charsets.UTF_8)
             file
         }.getOrNull()
@@ -90,7 +90,7 @@ object MeDiagnostics {
         val authority = "${context.packageName}.diagnostics"
         val uri = runCatching { FileProvider.getUriForFile(context, authority, file) }.getOrNull() ?: return false
         val intent = Intent(Intent.ACTION_SEND).apply {
-            type = "application/json"
+            type = "application/x-ndjson"
             putExtra(Intent.EXTRA_STREAM, uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }

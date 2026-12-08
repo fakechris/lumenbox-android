@@ -1,5 +1,10 @@
 package com.lumenopen.lumenbox.app.ui
 
+import androidx.compose.runtime.DisposableEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+
 import android.content.Context
 import android.content.Intent
 import android.provider.Settings
@@ -46,7 +51,6 @@ import androidx.compose.ui.unit.dp
 import com.lumenopen.lumenbox.app.R
 import com.lumenopen.lumenbox.app.security.DeviceAuthCapabilityProbe
 import com.lumenopen.lumenbox.app.security.MeAppLockController
-import com.lumenopen.lumenbox.app.security.promptAppLockUnlock
 import com.lumenopen.lumenbox.app.words.buttonRes
 import com.lumenopen.lumenbox.app.words.labelRes
 import com.lumenopen.lumenbox.app.words.nameRes
@@ -94,8 +98,12 @@ fun MeScreen(
     onAddOrganisation: () -> Unit = {},
     onOrganisationSignInAgain: (serverOrigin: String) -> Unit = {},
     onRemoveOrganisation: (connectionId: String) -> Unit = {},
+    // Installations list asks to forget a specific personal Mac — even while another pane is active (`INV-2763`).
+    onRemovePersonalMac: (installationId: String) -> Unit = {},
     onUnpairPersonalMac: () -> Unit = {},
     onReconnect: () -> Unit = {},
+    // Re-syncs the active organisation and refreshes its device list.
+    onSyncOrganisation: (() -> Unit)? = null,
     organisationDevices: List<PairedDeviceSummary> = emptyList(),
     onRevokeOrganisationDevice: (deviceId: String) -> Unit = {},
 ) {
@@ -113,6 +121,8 @@ fun MeScreen(
     // The facts 「为什么没收到通知」 reads when it opens, and again after 再告诉一次安装.
     var facts by remember(installationId) { mutableStateOf<NotificationFacts?>(null) }
     var factsRevision by remember(installationId) { mutableIntStateOf(0) }
+    // Bumped whenever any push level is saved (master switch or card chip) so both stay in sync (`INV-2763`).
+    var pushRevision by remember(installationId) { mutableIntStateOf(0) }
 
     // The watermark of each installation's offline cache, read once per roster.
     var watermarks by remember(projections) { mutableStateOf<Map<String, Long>>(emptyMap()) }
@@ -146,6 +156,15 @@ fun MeScreen(
     LaunchedEffect(showDiagnosis, installationId, factsRevision) {
         if (!showDiagnosis) return@LaunchedEffect
         facts = readNotificationFacts(context, installation, installationId, pushSyncCoordinator)
+    }
+    // Returning from system settings (notification permission, language) re-reads diagnosis facts.
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, showDiagnosis, installationId) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME && showDiagnosis) factsRevision += 1
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     fun turnLevelOn() {
@@ -237,7 +256,7 @@ fun MeScreen(
                         if (projection.kind == InstallationConnection.Kind.ORGANISATION) {
                             pendingOrganisationRemoval = projection
                         } else {
-                            onUnpairPersonalMac()
+                            onRemovePersonalMac(projection.installationId)
                         }
                     },
                 )
@@ -259,8 +278,10 @@ fun MeScreen(
                 ) {
                     Text(stringResource(R.string.me_section_notifications_title), style = MaterialTheme.typography.titleMedium)
                     if (pushSyncCoordinator != null) {
-                        val anyOn = projections.any {
-                            pushSyncCoordinator.readPreferences(it.installationId).level != PushNotificationLevel.OFF
+                        val anyOn = remember(projections, pushRevision) {
+                            projections.any {
+                                pushSyncCoordinator.readPreferences(it.installationId).level != PushNotificationLevel.OFF
+                            }
                         }
                         Row(
                             modifier = Modifier.fillMaxWidth().testTag("me-push-all-row"),
@@ -282,6 +303,7 @@ fun MeScreen(
                                             } else {
                                                 pushSyncCoordinator.turnAllOff()
                                             }
+                                            pushRevision += 1
                                         }
                                     },
                                     modifier = Modifier.testTag("me-push-all-switch"),
@@ -309,6 +331,8 @@ fun MeScreen(
                 pushSyncCoordinator = pushSyncCoordinator,
                 levelsHighlighted = highlightLevels,
                 onLevelsChosen = { highlightLevels = false },
+                revision = pushRevision,
+                onLevelSaved = { pushRevision += 1 },
                 modifier = Modifier.testTag("me-push-card"),
             )
             Row(
@@ -403,7 +427,7 @@ fun MeScreen(
                                 refusedNoLock = true
                             } else {
                                 scope.launch {
-                                    if (promptAppLockUnlock(context)) appLock.enable()
+                                    if (appLock.askCredential?.invoke() == true) appLock.enable()
                                 }
                             }
                         },
@@ -428,6 +452,7 @@ fun MeScreen(
                 is InstallationContext.Organisation -> MeOrganisationDevices(
                     devices = organisationDevices,
                     onRevoke = onRevokeOrganisationDevice,
+                    onRefresh = onSyncOrganisation,
                 )
                 is InstallationContext.PersonalMac -> MePersonalDevices(installation = installation)
             }
@@ -568,7 +593,19 @@ private fun lastSeenOf(status: ConnectionStatus): String? = when (status) {
 private fun MeOrganisationDevices(
     devices: List<PairedDeviceSummary>,
     onRevoke: (deviceId: String) -> Unit,
+    onRefresh: (() -> Unit)? = null,
 ) {
+    if (onRefresh != null) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.End,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            OutlinedButton(onClick = onRefresh, modifier = Modifier.testTag("me-devices-refresh")) {
+                Text(stringResource(R.string.shell_refresh))
+            }
+        }
+    }
     if (devices.isEmpty()) {
         Text(stringResource(R.string.shell_no_registered_devices), style = MaterialTheme.typography.bodySmall)
     } else {
