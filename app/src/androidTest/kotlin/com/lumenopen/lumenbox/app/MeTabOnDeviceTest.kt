@@ -290,8 +290,14 @@ class MeTabOnDeviceTest {
         assertEquals(PushNotificationLevel.NEEDS_YOU_AND_COMPLETIONS, coordinator.readPreferences("org-push").level)
         composeRule.onNodeWithTag("me-push-level-off").performScrollTo().performClick()
         assertEquals(PushNotificationLevel.OFF, coordinator.readPreferences("org-push").level)
-        // One switch for every installation: everything was off, so turning it on gives back what
-        // each installation had.
+        // One switch for every installation, both ways: turning it off is what remembers what each
+        // installation had, and turning it on gives that back. A chip's own choice is remembered by
+        // no one, so the switch is turned off first — that is the remembering.
+        composeRule.onNodeWithTag("me-push-all-switch").performScrollTo().performClick()
+        composeRule.waitUntil(timeoutMillis = 20_000) {
+            composeRule.onAllNodesWithTag("me-push-all-outcome", useUnmergedTree = true)
+                .fetchSemanticsNodes().isNotEmpty()
+        }
         composeRule.onNodeWithTag("me-push-all-switch").performScrollTo().performClick()
         composeRule.waitUntil(timeoutMillis = 20_000) {
             coordinator.readPreferences("org-push").level == PushNotificationLevel.NEEDS_YOU_AND_COMPLETIONS
