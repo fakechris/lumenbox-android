@@ -353,13 +353,15 @@ fun NewConversationRosterSheet(
                         add(selectedPrimaryId.trim())
                         if (multiAgentMode) addAll(extraParticipantIds)
                     }.distinct()
+                    val submittedText = initialPrompt.trim().takeIf { it.isNotEmpty() }
+                    if (startsInMainConversation) initialPrompt = ""
                     onCreateRequested(
                         selectedPrimaryId.trim(),
                         primaryAgent?.name,
                         allIds,
                         customTitle.trim().takeIf { it.isNotEmpty() && !startsInMainConversation },
                         selectedTemplateId.takeUnless { startsInMainConversation },
-                        initialPrompt.trim().takeIf { it.isNotEmpty() },
+                        submittedText,
                     )
                 },
                 enabled = selectedPrimaryId.isNotBlank() && !isSubmitting &&
