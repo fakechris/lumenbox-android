@@ -29,4 +29,8 @@
     <string name="work_detail_put_off_tomorrow">明天</string>
     <string name="work_detail_put_off_in_a_week">一周后</string>
     <string name="work_detail_put_off_confirm">到时提醒我</string>
+<!-- 读不到的时候照实说读不到，不说成「还没有」；预览拿不到时也一样。 -->
+    <string name="work_detail_history_unavailable">历史这会儿读不到，稍后再看。</string>
+    <string name="work_detail_breakdown_unavailable">任务拆解这会儿读不到，稍后再看。</string>
+    <string name="work_detail_preview_unavailable">这份交付物这会儿预览不了。</string>
 </resources>

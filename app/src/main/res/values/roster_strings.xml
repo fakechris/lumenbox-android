@@ -23,6 +23,8 @@
     <!-- A row of the box: verb · title · agent; the installation follows when there is more than one. -->
     <string name="inbox_box_row_plain">%1$s · %2$s</string>
     <string name="inbox_box_row">%1$s · %2$s · %3$s</string>
+    <!-- A line with no agent in it, naming the installation it came from (INV-2760). -->
+    <string name="inbox_box_row_plain_elsewhere">%1$s · %2$s · %3$s</string>
     <string name="inbox_box_row_elsewhere">%1$s · %2$s · %3$s · %4$s</string>
     <plurals name="inbox_box_more">
         <item quantity="one">And %1$d more ›</item>
@@ -32,4 +34,5 @@
         <item quantity="one">%1$d installation cannot be reached; what waits there is not counted in.</item>
         <item quantity="other">%1$d installations cannot be reached; what waits there is not counted in.</item>
     </plurals>
+    <string name="roster_lookup_failed">Could not look up the conversations of this agent. Tap it again in a moment.</string>
 </resources>

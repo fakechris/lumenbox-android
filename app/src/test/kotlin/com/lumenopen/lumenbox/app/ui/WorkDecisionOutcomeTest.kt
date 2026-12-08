@@ -83,6 +83,18 @@ class WorkDecisionOutcomeTest {
             runBlocking<Unit> { afterWorkDecision(DecisionResult.Sent) { throw CancellationException("the dialog was closed") } }
         }
     }
+
+    @Test
+    fun `a part that cannot be read is a value, not the end of everything after it`() = runBlocking {
+        val cause = IllegalStateException("offline")
+
+        // Cancellation is the coroutine's own business, not a part that failed.
+        assertThrows(CancellationException::class.java) {
+            runBlocking<Unit> { readPart<String> { throw CancellationException("the dialog was closed") } }
+        }
+        assertEquals(cause, readPart<String> { throw cause }.exceptionOrNull())
+        assertEquals("read", readPart { "read" }.getOrThrow())
+    }
 }
 
 /** Whoever made a change without leaving a name or an id is named in this app's words (`INV-2762`). */

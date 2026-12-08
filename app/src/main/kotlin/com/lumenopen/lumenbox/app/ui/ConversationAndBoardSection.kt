@@ -224,8 +224,9 @@ fun ConversationsSection(
     composerAttachmentDrafts: ConversationComposerAttachmentDrafts,
     onOpenQuestionInbox: (String?) -> Unit,
     onOpenDeliverableId: (String) -> Unit,
-    // INV-2760: the live desktop watches over this tab; the open conversation offers the icon.
-    onOpenDesktop: () -> Unit = {},
+    // INV-2760: the live desktop watches over this tab; the open conversation offers the icon and
+    // names its own agent, so the viewer watches that agent's desktop and not another's.
+    onOpenDesktop: (agentId: String?) -> Unit = {},
     // INV-2761: the whole inbox, so a conversation's dock can answer what waits in it.
     inboxItems: List<InboxDecisionItem> = emptyList(),
     inboxCoordinator: NeedsYouInboxCoordinator? = null,
@@ -238,9 +239,11 @@ fun ConversationsSection(
     // INV-2760: the roster opens the same new-conversation flow with an agent already chosen.
     newConversationForAgentId: String? = null,
     onConsumeNewConversationRequest: () -> Unit = {},
-    // INV-2760: a row of the needs-you box opened the conversation; its dock's card is raised once.
+    // INV-2760: a row of the needs-you box opened the conversation; its dock's card is raised once,
+    // for the thing whose row it was.
     dockCardUpRequestId: Int = 0,
     onConsumeDockCardUpRequest: () -> Unit = {},
+    dockCardUpInboxId: String? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -490,7 +493,11 @@ fun ConversationsSection(
                                 onConsumeNewConversationRequest()
                                 onAccessRemoved?.invoke()
                             } else {
+                                // The request is spent with the sheet it opened, whatever came of
+                                // the creation (INV-2760). Kept, it would open the sheet again on
+                                // its own the next time the directory is shown; the draft stays.
                                 showNewConversationSheet = false
+                                onConsumeNewConversationRequest()
                                 feedback = createFailedDraftMessage
                             }
                         } catch (err: Exception) {
@@ -620,6 +627,7 @@ fun ConversationsSection(
             needItems = inboxItems,
             dockCardUpRequestId = dockCardUpRequestId,
             onConsumeDockCardUpRequest = onConsumeDockCardUpRequest,
+            dockCardUpInboxId = dockCardUpInboxId,
             inboxCoordinator = inboxCoordinator,
             onInboxItemsChanged = onInboxItemsChanged,
             agentWork = agentWork,
@@ -851,15 +859,18 @@ internal fun ImmersiveStreamingConversationScreen(
     onSendPrompt: (text: String, attachments: List<LocalUploadAttachment>) -> Unit,
     onOpenDeliverableId: (String) -> Unit,
     onOpenQuestionInbox: (String?) -> Unit,
-    // INV-2760: this agent has a desktop this phone can watch, and the icon opens it over this tab.
+    // INV-2760: this agent has a desktop this phone can watch, and the icon opens it over this tab
+    // with this agent named.
     canWatchDesktop: Boolean = false,
-    onOpenDesktop: () -> Unit = {},
+    onOpenDesktop: (agentId: String?) -> Unit = {},
     // INV-2761: what this conversation stands on — the items that wait in it, this agent's work,
     // its other conversations, and the two reads a card or a task opens.
     needItems: List<InboxDecisionItem> = emptyList(),
-    // INV-2760: raised once when a row of the needs-you box opened this conversation.
+    // INV-2760: raised once when a row of the needs-you box opened this conversation, and for
+    // that row's own thing when it still stands here.
     dockCardUpRequestId: Int = 0,
     onConsumeDockCardUpRequest: () -> Unit = {},
+    dockCardUpInboxId: String? = null,
     inboxCoordinator: NeedsYouInboxCoordinator? = null,
     onInboxItemsChanged: (List<InboxDecisionItem>) -> Unit = {},
     agentWork: List<WorkItemSummary> = emptyList(),
@@ -914,7 +925,8 @@ internal fun ImmersiveStreamingConversationScreen(
     val dockEntries = remember(needItems, conversationId, agentId) {
         NeedDock.entries(conversationId = conversationId, agentId = agentId, items = needItems)
     }
-    val dockItem = dockEntries.firstOrNull()
+    // The thing a row asked for by name, while it still stands here; otherwise the first by rank.
+    val dockItem = NeedDock.cardOf(conversationId, agentId, needItems, dockCardUpInboxId)
     // A row of the needs-you box opens this conversation with the card up (INV-2760), once:
     // the request is put back to nothing as soon as it has been read.
     LaunchedEffect(dockCardUpRequestId) {
@@ -1255,7 +1267,7 @@ internal fun ImmersiveStreamingConversationScreen(
                             // INV-2760: the live desktop, watched over the conversations tab.
                             val desktopLabel = stringResource(R.string.roster_desktop_watchable)
                             IconButton(
-                                onClick = onOpenDesktop,
+                                onClick = { onOpenDesktop(agentId) },
                                 modifier = Modifier
                                     .semantics { contentDescription = desktopLabel }
                                     .testTag("conversation-open-desktop"),
@@ -1726,6 +1738,9 @@ internal fun ImmersiveStreamingConversationScreen(
                 inboxCoordinator = inboxCoordinator,
                 isOnline = isHostReachable,
                 resolveDeliverablePreview = resolveDeliverablePreview,
+                // What the bar already holds of this task stands first; the read replaces it, and
+                // when the read fails it is still there to be read.
+                initialWork = agentWork.firstOrNull { it.id == openDetailWorkId },
                 onOpenConversation = { convId ->
                     closeWorkDetail()
                     onSelectConversation(convId)
@@ -2711,9 +2726,10 @@ fun WorkBoardAndDeliverablesSection(
                                         runCatching {
                                             coordinator.syncDurableChanges()
                                             board = coordinator.refreshBoard()
-                                            workItems = coordinator.refreshWorkItems(
-                                                waitsOnMe = if (waitsOnMeOnly) true else null
-                                            )
+                                            // The whole list, always: the board's filter is applied
+                                            // where the board is drawn, and the task list above it
+                                            // reads this same list under a filter of its own.
+                                            workItems = coordinator.refreshWorkItems()
                                             deliverables = coordinator.readCachedDeliverables()
                                         }.onFailure { err ->
                                             if (err is ApiEnvelopeException && err.envelope.isAccessRemoved) {

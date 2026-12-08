@@ -6,6 +6,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -24,6 +25,8 @@ import com.lumenopen.lumenbox.conversation.LightManagementCoordinator
 import com.lumenopen.lumenbox.desktop.ReadOnlyDesktopSessionCoordinator
 import com.lumenopen.lumenbox.generated.models.AgentPage
 import com.lumenopen.lumenbox.generated.models.ConversationPage
+import com.lumenopen.lumenbox.generated.models.InboxApproval
+import com.lumenopen.lumenbox.generated.models.InboxDraft
 import com.lumenopen.lumenbox.generated.models.InboxItem
 import com.lumenopen.lumenbox.generated.models.InboxPage
 import com.lumenopen.lumenbox.generated.models.Work
@@ -239,16 +242,35 @@ class MattersOnDeviceTest {
                 stepUpRequired = false,
                 deadline = now.plusHours(2),
             ),
-            // 等你批准: a thing that waits in a conversation.
+            // 等你批准: a thing that waits in a conversation. Its `detail` is blank: what it asks
+            // consent for is the action as it will run, and the row must still say it.
             InboxItem(
                 id = "approval:ap_1",
                 kind = "approval",
                 title = "Run shell command",
-                detail = "A tool call waits for consent.",
+                detail = "",
                 decision = true,
                 actions = listOf("allow", "deny"),
                 stepUpRequired = false,
                 conversationId = "conv-a",
+                approval = InboxApproval(
+                    id = "ap_1",
+                    description = "Run: rm -rf build",
+                    scopes = listOf("once", "session"),
+                    requestedAt = now,
+                ),
+            ),
+            // The same group: a draft to be sent, which says where, to whom and what before it asks.
+            InboxItem(
+                id = "outbox:ob_1",
+                kind = "outbox",
+                title = "Send a message",
+                detail = "A message waits to be sent.",
+                decision = true,
+                actions = listOf("approve", "reject"),
+                stepUpRequired = false,
+                conversationId = "conv-a",
+                draft = InboxDraft(kind = "feishu", target = "ops-team", body = "Deploy at 3?", why = "The release is ready."),
             ),
             // 待验收: only about work, so its landing is the task's detail.
             InboxItem(
@@ -303,16 +325,23 @@ class MattersOnDeviceTest {
         composeRule.onNodeWithTag("inbox-group-stuck").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("inbox-group-other").performScrollTo().assertIsDisplayed()
 
+        // An approval whose `detail` is blank still says what it asks consent for.
+        composeRule.onNodeWithTag("inbox-row-detail-approval:ap_1", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Run: rm -rf build", useUnmergedTree = true).assertIsDisplayed()
+        // A draft to be confirmed says where, to whom and what before it asks.
+        composeRule.onNodeWithTag("inbox-row-outbox-body-outbox:ob_1", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Deploy at 3?", useUnmergedTree = true).assertIsDisplayed()
+
         // A notice and a kind the phone does not know stand read-only: their detail is there, and
         // nothing to press is offered.
         composeRule.onNodeWithTag("inbox-row-flagged:fl_1", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("inbox-row-detail-flagged:fl_1", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onAllNodesWithTag("inbox-row-actions-flagged:fl_1", useUnmergedTree = true)
-            .fetchSemanticsNodes().isEmpty()
+            .assertCountEquals(0)
         composeRule.onNodeWithTag("inbox-row-solar-flare:sf_1", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("inbox-row-detail-solar-flare:sf_1", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onAllNodesWithTag("inbox-row-actions-solar-flare:sf_1", useUnmergedTree = true)
-            .fetchSemanticsNodes().isEmpty()
+            .assertCountEquals(0)
 
         // A question with nowhere else to go is answered in the row itself, at
         // `POST /api/v1/inbox/{id}/answer`. The words go into the field as a real input; the

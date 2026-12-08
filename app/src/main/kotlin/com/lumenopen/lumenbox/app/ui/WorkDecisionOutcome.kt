@@ -36,6 +36,19 @@ internal suspend fun runWorkDecision(send: suspend () -> Boolean): DecisionResul
  * phone cannot read, and the decision is still where it was put. So that failure is not passed on
  * and nothing is shown for it; the next read, when the phone is back online, shows what changed.
  */
+/**
+ * One part of a read, kept apart from the others: its failure is that part's own to show, and is
+ * passed on as a value instead of ending everything that was to be read after it. The coroutine's
+ * own cancellation is not a failure and is passed on.
+ */
+internal suspend fun <T> readPart(read: suspend () -> T): Result<T> = try {
+    Result.success(read())
+} catch (err: CancellationException) {
+    throw err
+} catch (err: Exception) {
+    Result.failure(err)
+}
+
 internal suspend fun afterWorkDecision(result: DecisionResult, reread: suspend () -> Unit) {
     if (result is DecisionResult.Failed) return
     try {

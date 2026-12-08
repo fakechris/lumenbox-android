@@ -76,6 +76,9 @@ internal fun WorkDetailDialog(
     inboxCoordinator: NeedsYouInboxCoordinator?,
     isOnline: Boolean,
     resolveDeliverablePreview: suspend (String, Boolean) -> DeliverablePreviewTicket?,
+    // What the caller already holds of this task (INV-2762): shown at once, in place of the wait,
+    // and replaced by what is read. When the read fails, what was held stays readable.
+    initialWork: WorkItemSummary? = null,
     onOpenConversation: (String) -> Unit,
     onOpenWork: (String) -> Unit,
     onInboxItemsChanged: (List<InboxDecisionItem>) -> Unit,
@@ -86,8 +89,8 @@ internal fun WorkDetailDialog(
     val scope = rememberCoroutineScope()
     val decisionFailedFeedback = stringResource(R.string.inbox_action_failed)
 
-    var work by remember(workId) { mutableStateOf<WorkItemSummary?>(null) }
-    var loading by remember(workId) { mutableStateOf(true) }
+    var work by remember(workId) { mutableStateOf(initialWork) }
+    var loading by remember(workId) { mutableStateOf(initialWork == null) }
     var errorMessage by remember(workId) { mutableStateOf<String?>(null) }
     var children by remember(workId) { mutableStateOf<List<WorkNode>>(emptyList()) }
     var history by remember(workId) { mutableStateOf<List<WorkChange>>(emptyList()) }
@@ -101,23 +104,43 @@ internal fun WorkDetailDialog(
     var decisionError by remember(workId) { mutableStateOf<String?>(null) }
     var putOffOpen by remember(workId) { mutableStateOf(false) }
     var stopOpen by remember(workId) { mutableStateOf(false) }
+    // A part that could not be read says so where it stands, instead of standing there empty.
+    var historyUnavailable by remember(workId) { mutableStateOf(false) }
+    var breakdownUnavailable by remember(workId) { mutableStateOf(false) }
 
     var activePreview by remember { mutableStateOf<DeliverablePreviewTicket?>(null) }
     var busyDeliverableId by remember { mutableStateOf<String?>(null) }
     var previewError by remember { mutableStateOf<String?>(null) }
+    // A preview belongs to the task it was asked for. The dialog stays alive when it moves on to
+    // another task (a sub-task tapped in the breakdown), so what was asked for the one before is
+    // put away, and an answer that comes late is not this task's to show.
+    LaunchedEffect(workId) {
+        activePreview = null
+        previewError = null
+        busyDeliverableId = null
+    }
 
-    // One read of everything the dialog shows: the work, what was made for it, and its history.
-    // `topLevelId` is the work's own top; the tree of that read, cut at the root, is the breakdown.
+    /**
+     * One read of everything the dialog shows: the work, what was made for it, and its history.
+     * The two parts under the work are each read on their own ([readPart]): one that cannot be
+     * read says so where it stands, and neither keeps the other from being read — nor the inbox
+     * from being read again after a decision. `topLevelId` is the work's own top; the tree of that
+     * read, cut at the root, is the breakdown.
+     */
     suspend fun readAll(currentRequest: Int) {
         val read = coordinator.getWork(workId)
         if (request != currentRequest) return
         work = read
-        history = coordinator.getWorkHistory(workId)
+        if (read == null) return
+        val topLevelId = read.topLevelId?.takeIf { it.isNotBlank() } ?: workId
+        val underTop = readPart { coordinator.readWorkUnder(topLevelId) }
+        breakdownUnavailable = underTop.isFailure
         if (request != currentRequest) return
-        val topLevelId = read?.topLevelId?.takeIf { it.isNotBlank() } ?: workId
-        val underTop = runCatching { coordinator.refreshWorkItems(topLevelId = topLevelId) }.getOrDefault(emptyList())
-        if (request != currentRequest || read == null) return
-        children = WorkTree.of(read, underTop).children
+        children = WorkTree.of(read, underTop.getOrDefault(emptyList())).children
+        val changes = readPart { coordinator.getWorkHistory(workId) }
+        historyUnavailable = changes.isFailure
+        if (request != currentRequest) return
+        history = changes.getOrDefault(emptyList())
     }
 
     LaunchedEffect(workId, isOnline) {
@@ -167,12 +190,16 @@ internal fun WorkDetailDialog(
 
     fun openDeliverablePreview(deliverableId: String, forceRefresh: Boolean = false) {
         busyDeliverableId = deliverableId
+        val askedFor = workId
         scope.launch {
             try {
-                val ticket = runCatching { resolveDeliverablePreview(deliverableId, forceRefresh) }.getOrNull()
-                if (ticket != null) activePreview = ticket
+                val ticket = readPart { resolveDeliverablePreview(deliverableId, forceRefresh) }.getOrNull()
+                if (askedFor != workId) return@launch
+                // A link that could not be had (the deliverable is gone, the installation did not
+                // answer) is said, not swallowed: the button went quiet for a reason.
+                if (ticket != null) activePreview = ticket else previewError = context.getString(R.string.work_detail_preview_unavailable)
             } finally {
-                busyDeliverableId = null
+                if (askedFor == workId) busyDeliverableId = null
             }
         }
     }
@@ -258,7 +285,6 @@ internal fun WorkDetailDialog(
                             HorizontalDivider()
                             DecisionArea(
                                 busy = busyDecision,
-                                refusedReason = refusedReason,
                                 queuedOffline = queuedOffline,
                                 decisionError = decisionError,
                                 onDecide = ::decide,
@@ -267,9 +293,32 @@ internal fun WorkDetailDialog(
                             )
                         }
 
+                        // The server's own refusal, word for word (INV-2762), said whether or not
+                        // the task still waits. When it no longer does — someone else decided it
+                        // while the buttons were pressed — the buttons are gone, and this sentence
+                        // is what says why they went.
+                        refusedReason?.let { reason ->
+                            Text(
+                                text = reason,
+                                color = MaterialTheme.colorScheme.error,
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.testTag("task-refused-reason"),
+                            )
+                        }
+
                         // The breakdown: what was made for this hangs under it, each opening its
-                        // own detail (INV-2762).
-                        if (children.isNotEmpty()) {
+                        // own detail (INV-2762). A read that did not come back is said to be that,
+                        // not a task without sub-tasks.
+                        if (breakdownUnavailable) {
+                            HorizontalDivider()
+                            Text(stringResource(R.string.work_detail_breakdown), style = MaterialTheme.typography.labelLarge)
+                            Text(
+                                stringResource(R.string.work_detail_breakdown_unavailable),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.testTag("task-breakdown-unavailable"),
+                            )
+                        } else if (children.isNotEmpty()) {
                             HorizontalDivider()
                             Text(
                                 stringResource(R.string.work_detail_breakdown),
@@ -319,7 +368,15 @@ internal fun WorkDetailDialog(
                             style = MaterialTheme.typography.labelLarge,
                             modifier = Modifier.testTag("task-history"),
                         )
-                        if (history.isEmpty()) {
+                        if (historyUnavailable) {
+                            // Not "nothing has happened": it did, and this phone could not read it.
+                            Text(
+                                stringResource(R.string.work_detail_history_unavailable),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.testTag("task-history-unavailable"),
+                            )
+                        } else if (history.isEmpty()) {
                             Text(
                                 stringResource(R.string.work_detail_history_empty),
                                 style = MaterialTheme.typography.bodySmall,
@@ -396,7 +453,6 @@ internal fun WorkDetailDialog(
 @Composable
 private fun DecisionArea(
     busy: Boolean,
-    refusedReason: String?,
     queuedOffline: Boolean,
     decisionError: String?,
     onDecide: (WorkResolutionKind, String?) -> Unit,
@@ -421,16 +477,6 @@ private fun DecisionArea(
             OutlinedButton(onClick = onAskStop, enabled = !busy, modifier = Modifier.testTag("task-decide-stop-ask")) {
                 Text(WorkResolutionKind.STOP.decideText())
             }
-        }
-        // The server's own refusal, word for word (INV-2762): shown where the decision was made,
-        // and nothing else on the page moves.
-        refusedReason?.let { reason ->
-            Text(
-                text = reason,
-                color = MaterialTheme.colorScheme.error,
-                style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.testTag("task-refused-reason"),
-            )
         }
         // Offline: the decision waits in the queue with the answers that went before it.
         if (queuedOffline) {

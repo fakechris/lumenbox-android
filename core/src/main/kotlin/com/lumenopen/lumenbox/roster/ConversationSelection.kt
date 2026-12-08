@@ -36,12 +36,30 @@ object ConversationSelectionRules {
         selection?.takeIf { it.conversationId in conversationIds }
 
     /**
+     * The list of conversations was read, as far as it was read: the open one stays open, unless
+     * it is gone from a list read to its end ([complete]) — then nothing is open, and the first
+     * screen is the roster again. A list that stopped before its end — the newest page of a long
+     * one, or what is cached — says nothing: the open conversation may simply be beyond it.
+     */
+    fun afterConversationsRead(
+        selection: ConversationSelection?,
+        conversationIds: Set<String>,
+        complete: Boolean,
+    ): ConversationSelection? = if (complete) afterConversationsChanged(selection, conversationIds) else selection
+
+    /**
      * Something changed in a conversation. The open one is not moved: the person is not pulled
      * out of what they are reading because something else changed (INV-2281).
      */
     fun afterSomethingChanged(selection: ConversationSelection?): ConversationSelection? = selection
 
-    /** The person opened an agent from the roster: its main conversation, when it has one; null when it has none yet. */
+    /**
+     * The person opened an agent from the roster: its main conversation, when it has one; null
+     * when it has none yet. Null is an answer, not "leave things as they are": what is open stays
+     * open where it is, and the caller starts the new-conversation flow with this agent chosen.
+     * Reopening the conversation that happens to be open would answer a tap on one agent with
+     * another's conversation.
+     */
     fun afterAgentTapped(row: RosterRow, selection: ConversationSelection?): ConversationSelection? =
-        row.mainConversationId?.let { opened(it, row.agentId, ConversationSelection.Origin.ROSTER) } ?: selection
+        row.mainConversationId?.let { opened(it, row.agentId, ConversationSelection.Origin.ROSTER) }
 }

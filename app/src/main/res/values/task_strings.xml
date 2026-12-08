@@ -29,4 +29,8 @@
     <string name="work_detail_put_off_tomorrow">Tomorrow</string>
     <string name="work_detail_put_off_in_a_week">In a week</string>
     <string name="work_detail_put_off_confirm">Remind me then</string>
+<!-- 读不到的时候照实说读不到，不说成「还没有」；预览拿不到时也一样。 -->
+    <string name="work_detail_history_unavailable">The history cannot be read right now; look again later.</string>
+    <string name="work_detail_breakdown_unavailable">The breakdown cannot be read right now; look again later.</string>
+    <string name="work_detail_preview_unavailable">This deliverable cannot be previewed right now.</string>
 </resources>

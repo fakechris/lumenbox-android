@@ -25,6 +25,21 @@ object NeedDock {
         return NeedsYouOrdering.sorted(here)
     }
 
+    /**
+     * The item the dock shows its card for (`INV-2760`): the one a row of the needs-you box asked
+     * for by name, while it still stands in this conversation; otherwise the one that waits
+     * tightest — the card the dock shows when the conversation was opened without asking for one.
+     */
+    fun cardOf(
+        conversationId: String,
+        agentId: String?,
+        items: List<InboxDecisionItem>,
+        askedForItemId: String? = null,
+    ): InboxDecisionItem? {
+        val ranked = entries(conversationId, agentId, items)
+        return ranked.firstOrNull { it.id == askedForItemId } ?: ranked.firstOrNull()
+    }
+
     /** The item that waits tightest in this conversation, or nothing when nothing waits. */
     fun tightest(
         conversationId: String,
