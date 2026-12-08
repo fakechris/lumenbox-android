@@ -59,6 +59,13 @@ class LiveTurnTextReconciliationTest {
             saved += message
             return message
         }
+
+        /** The same record on the server comes to hold more than it did. */
+        fun grow(id: String, text: String) {
+            val index = saved.indexOfFirst { it.id == id }
+            check(index >= 0) { "no saved record $id" }
+            saved[index] = saved[index].copy(text = text)
+        }
     }
 
     private fun coordinator(host: Host): ConversationAndBoardCoordinator {
@@ -98,7 +105,7 @@ class LiveTurnTextReconciliationTest {
         // and then nothing once the record has it — the bubble never shows saved words again.
         coordinator.applyConversationStreamFrame("c1", textFrame("C"))
         assertEquals("C", liveText(coordinator), "only the word not yet saved")
-        host.saved[host.saved.indexOf(checkpoint)] = checkpoint.copy(text = "ABC")
+        host.grow("m1", "ABC")
         coordinator.refreshConversationMessages("c1", requireConnection = true)
         assertEquals("", liveText(coordinator), "ABC is saved; the record and the bubble do not both show C")
     }
@@ -237,14 +244,27 @@ class LiveTurnTextReconciliationTest {
         coordinator.applyConversationStreamFrame("c1", textFrame("A"))
 
         // The catch-up finds more than this phone heard, and makes its words whole from the record.
-        host.save("m1", 10, "AB")
+        val checkpoint = host.save("m1", 10, "AB")
         coordinator.refreshConversationMessages("c1", requireConnection = true)
         assertEquals("", liveText(coordinator), "AB is saved")
 
-        // Then the same record grows, as the turn goes on.
+        // Read again before anything new arrives, and this time nothing is unsaved: the record is
+        // all there is. It is still only saved up to here, and may grow.
+        coordinator.refreshConversationMessages("c1", requireConnection = true)
+        assertEquals("", liveText(coordinator))
+        assertEquals("AB", checkpoint.text)
+
+        // It grows while this phone is away again — "C" is saved before it reaches this phone.
+        // A record taken as finished when it was read twice would be skipped for good.
+        host.grow("m1", "ABC")
         coordinator.applyConversationStreamFrame("c1", textFrame("C"))
-        assertEquals("C", liveText(coordinator))
-        host.saved[0] = host.saved[0].copy(text = "ABC")
+        coordinator.refreshConversationMessages("c1", requireConnection = true)
+        assertEquals("", liveText(coordinator), "a record that grew after it was read unchanged still trims what it holds")
+
+        // And the other way round: the word arrives live first, and is saved under it afterwards.
+        coordinator.applyConversationStreamFrame("c1", textFrame("D"))
+        assertEquals("D", liveText(coordinator))
+        host.grow("m1", "ABCD")
         coordinator.refreshConversationMessages("c1", requireConnection = true)
         assertEquals("", liveText(coordinator), "the grown record still trims what it now holds")
     }
