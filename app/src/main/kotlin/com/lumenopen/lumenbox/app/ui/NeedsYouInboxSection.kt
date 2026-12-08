@@ -79,6 +79,9 @@ fun NeedsYouInboxSection(
     onClearHighlightedInboxId: (() -> Unit)? = null,
     onItemsChanged: (List<InboxDecisionItem>) -> Unit,
     onAccessRemoved: (() -> Unit)? = null,
+    // INV-2760: this inbox was read again from the installation — the box over every installation
+    // reads the others with it. Only a read calls it; answering a card does not.
+    onRefreshed: () -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -145,6 +148,7 @@ fun NeedsYouInboxSection(
                                 runCatching {
                                     coordinator.flushPendingDecisions()
                                     onItemsChanged(coordinator.refreshInbox())
+                                    onRefreshed()
                                 }.onFailure { err ->
                                     if (err is ApiEnvelopeException && err.envelope.isAccessRemoved) {
                                         onAccessRemoved?.invoke()

@@ -79,6 +79,10 @@ fun ReadOnlyDesktopVncSection(
     isOnline: Boolean,
     coordinator: ReadOnlyDesktopSessionCoordinator,
     onAccessRemoved: () -> Unit = {},
+    // The agent whose desktop was asked for (`INV-2760`): a roster row's icon names its own
+    // agent, a conversation's icon the agent of that conversation. Without one, the first agent
+    // that has a desktop is watched.
+    preferredAgentId: String? = null,
 ) {
     val scope = rememberCoroutineScope()
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -86,8 +90,15 @@ fun ReadOnlyDesktopVncSection(
     val sessionState by coordinator.state.collectAsState()
 
     var agents by remember(connectionId) { mutableStateOf(coordinator.readCachedAgents()) }
+    // The agent asked for is selected as soon as it is known here — from the cache, or from the
+    // refresh when the cache held nothing — and that once: what the person picks afterwards stands.
+    var askedForAgentId by remember(connectionId) { mutableStateOf(preferredAgentId) }
     var selectedAgentId by rememberSaveable(connectionId) {
-        mutableStateOf(agents.firstOrNull { it.hasDesktop }?.id ?: agents.firstOrNull()?.id)
+        mutableStateOf(
+            askedForAgentId?.takeIf { wanted -> agents.any { it.id == wanted } }
+                ?: agents.firstOrNull { it.hasDesktop }?.id
+                ?: agents.firstOrNull()?.id,
+        )
     }
     var actionError by remember(connectionId) { mutableStateOf<String?>(null) }
 
@@ -101,6 +112,10 @@ fun ReadOnlyDesktopVncSection(
             try {
                 val refreshed = coordinator.refreshAgents()
                 agents = refreshed
+                askedForAgentId?.let { wanted ->
+                    if (refreshed.any { it.id == wanted }) selectedAgentId = wanted
+                    askedForAgentId = null
+                }
                 if (selectedAgentId == null || refreshed.none { it.id == selectedAgentId }) {
                     selectedAgentId = refreshed.firstOrNull { it.hasDesktop }?.id ?: refreshed.firstOrNull()?.id
                 }

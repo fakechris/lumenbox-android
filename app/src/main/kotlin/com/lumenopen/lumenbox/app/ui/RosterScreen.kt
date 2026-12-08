@@ -19,6 +19,11 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -28,6 +33,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
 import com.lumenopen.lumenbox.app.R
 import com.lumenopen.lumenbox.inbox.NeedsYouOrdering
 import com.lumenopen.lumenbox.roster.AgentAttention
@@ -62,6 +68,16 @@ fun RosterScreen(
     onWatchDesktop: (RosterRow) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    // The moments on the rows are said again as time passes (`INV-2760`): one clock for the whole
+    // roster, advancing once a minute while the roster is composed — not one timer per row.
+    var minuteTick by remember { mutableIntStateOf(0) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(60_000 - System.currentTimeMillis() % 60_000)
+            minuteTick += 1
+        }
+    }
+
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -111,6 +127,7 @@ fun RosterScreen(
                 AgentRosterRow(
                     row = row,
                     waitingLevel = waitingLevelByAgent[row.agentId],
+                    minuteTick = minuteTick,
                     onOpen = { onOpenAgent(row) },
                     onWatchDesktop = { onWatchDesktop(row) },
                 )
@@ -165,7 +182,11 @@ private fun NeedsYouBox(
                         val title = entry.item.summary
                         Text(
                             text = when {
-                                // With no agent to name (an organisation's own confirmation, say), the line is two parts.
+                                // With no agent to name (an organisation's own confirmation, say), the
+                                // line has no agent in it — but still the installation it came from,
+                                // when there is more than one.
+                                agent == null && showInstallationNames ->
+                                    stringResource(R.string.inbox_box_row_plain_elsewhere, verb, title, entry.installationName)
                                 agent == null -> stringResource(R.string.inbox_box_row_plain, verb, title)
                                 showInstallationNames -> stringResource(R.string.inbox_box_row_elsewhere, verb, title, agent, entry.installationName)
                                 else -> stringResource(R.string.inbox_box_row, verb, title, agent)
@@ -216,7 +237,9 @@ private fun TeamFilterRow(
     selectedTeam: String?,
     onSelectTeam: (String?) -> Unit,
 ) {
-    if (teams.isEmpty()) return
+    // With no team to offer and none chosen there is nothing to filter by. A team that was
+    // chosen and then emptied is still chosen: its way out — 全部团队 — stays on offer.
+    if (teams.isEmpty() && selectedTeam == null) return
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -246,6 +269,7 @@ private fun TeamFilterRow(
 private fun AgentRosterRow(
     row: RosterRow,
     waitingLevel: NeedsYouOrdering.Level?,
+    minuteTick: Int,
     onOpen: () -> Unit,
     onWatchDesktop: () -> Unit,
 ) {
@@ -294,7 +318,9 @@ private fun AgentRosterRow(
                 RosterStatusLine(row = row, waitingLevel = waitingLevel)
             }
             row.updatedAt?.let { at ->
-                LocalFormats.relative(context, at)?.let { relative ->
+                // Read again whenever the roster's clock advances, so «3 minutes ago» does not
+                // stay said for an hour on a roster where nothing else changed.
+                remember(at, minuteTick) { LocalFormats.relative(context, at) }?.let { relative ->
                     Text(
                         text = relative,
                         style = MaterialTheme.typography.labelSmall,
