@@ -75,6 +75,8 @@ class ConnectionOfflineStore private constructor(
     private val dbKey: ByteArray,
 ) {
     internal val conversationOutboxMutex = Mutex()
+    // Deletion may interrupt uploads, but must not race an in-flight message submission.
+    internal val conversationSubmissionMutex = Mutex()
     private val lock = Any()
     private val random = SecureRandom()
     private val keySpec = SecretKeySpec(dbKey.copyOf(), ChaCha20Poly1305.KEY_ALGORITHM)

@@ -1136,6 +1136,41 @@ class ConversationStreamingSyncAndUploadTest {
     }
 
     @Test
+    fun `deleting a draft waits for the started message submission to settle`() = runTest {
+        val directory = Files.createTempDirectory("lumenbox-delete-during-post").toFile()
+        try {
+            val store = InstallationStore(InMemoryKeyStoreVault(), directory)
+            store.addConnection(connection("org", InstallationConnection.Kind.ORGANISATION, "https://example.org"))
+            val foreground = ConversationAndBoardCoordinator("org", store, { null })
+            foreground.sendMessageWithAttachments("conv", "Send me", explicitClientMessageId = "draft")
+            val postStarted = CompletableDeferred<Unit>()
+            val allowPostToReturn = CompletableDeferred<Unit>()
+            val background = ConversationAndBoardCoordinator("org", store, {
+                ApiTransport { request ->
+                    assertEquals("/api/v1/conversations/conv/messages", request.path)
+                    postStarted.complete(Unit)
+                    allowPostToReturn.await()
+                    ok(MessageSent.serializer(), MessageSent("message", "draft", "conv", at(1)))
+                }
+            })
+            val send = async { background.flushPendingConversationsQueue() }
+            postStarted.await()
+            val delete = async(start = CoroutineStart.UNDISPATCHED) {
+                foreground.deleteUndeliveredMessage("conv", "draft")
+            }
+            val removalCompletedInFlight = delete.isCompleted
+            allowPostToReturn.complete(Unit)
+            assertFalse(removalCompletedInFlight, "deletion cannot cancel a message after submission starts")
+            assertEquals(1, send.await())
+            delete.await()
+            assertEquals("message", foreground.readCachedMessages("conv").single().id)
+            assertEquals(0, foreground.pendingPromptCount())
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
     fun `retrying a message skips other drafts and cannot send it from another conversation`() = runTest {
         val directory = Files.createTempDirectory("lumenbox-retry-one").toFile()
         try {
