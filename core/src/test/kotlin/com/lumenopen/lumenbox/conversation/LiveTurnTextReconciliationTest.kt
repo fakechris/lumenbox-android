@@ -10,6 +10,7 @@ import com.lumenopen.lumenbox.transport.ApiTransport
 import com.lumenopen.lumenbox.transport.TransportResponse
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.KSerializer
+import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.serializer
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
@@ -145,5 +146,57 @@ class LiveTurnTextReconciliationTest {
         // And once the odd one is passed, what is saved after it is trimmed too.
         coordinator.applyConversationStreamFrame("c1", textFrame("C"))
         assertEquals("C", liveText(coordinator))
+    }
+
+    @Test
+    fun `a checkpoint half a second after the baseline is still of this turn`() = runTest {
+        val host = Host()
+        val coordinator = coordinator(host)
+        // The baseline lands on a whole second; the checkpoint half a second after it. Their times
+        // are written with different fractional widths, and must still be told apart by the moment.
+        host.save("m_base", 10, "earlier")
+        coordinator.refreshConversationMessages("c1", requireConnection = true)
+
+        coordinator.applyConversationStreamFrame("c1", textFrame("A"))
+        host.save("m1", 10, "AB").let { m ->
+            host.saved[host.saved.indexOf(m)] = m.copy(at = m.at!!.plusNanos(500_000_000L))
+        }
+        coordinator.applyConversationStreamFrame("c1", textFrame("B"))
+        coordinator.refreshConversationMessages("c1", requireConnection = true)
+        assertEquals("", liveText(coordinator), "half a second after the baseline is after the baseline")
+    }
+
+    @Test
+    fun `an optimistic message still waiting for its ack does not set the baseline`() = runTest {
+        val host = Host()
+        val coordinator = coordinator(host)
+        host.save("m_base", 10, "earlier")
+        coordinator.refreshConversationMessages("c1", requireConnection = true)
+
+        // A person's message goes out and is cached at once, stamped by the phone's own clock —
+        // which here runs ahead of the server's.
+        val pending = CommittedMessage(
+            id = "cmsg_pending",
+            conversationId = "c1",
+            clientMessageId = "cmsg_pending",
+            role = com.lumenopen.lumenbox.contract.OpenEnum.Known(MessageRole.USER, MessageRole.USER.wireName),
+            text = "go on",
+            createdAt = OffsetDateTime.ofInstant(Instant.ofEpochSecond(1_764_279_000L + 9_000), ZoneOffset.UTC).toInstant().toString(),
+            pendingSend = true,
+            kind = "person",
+        )
+        host.store.openOfflineStore("live-turn").putJson(
+            "conversationMessages",
+            "c1",
+            ListSerializer(CommittedMessage.serializer()),
+            (coordinator.readCachedMessages("c1") + pending).sortedBy { it.createdAt },
+        )
+
+        coordinator.applyConversationStreamFrame("c1", textFrame("A"))
+        // This turn's checkpoint, by the server's clock: far "before" the phone's stamp.
+        host.save("m1", 20, "AB")
+        coordinator.applyConversationStreamFrame("c1", textFrame("B"))
+        coordinator.refreshConversationMessages("c1", requireConnection = true)
+        assertEquals("", liveText(coordinator), "the phone's own stamp is not where the server's order begins")
     }
 }

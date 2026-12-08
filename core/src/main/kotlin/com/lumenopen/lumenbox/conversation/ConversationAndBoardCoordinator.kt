@@ -48,6 +48,7 @@ import kotlinx.serialization.json.put
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import java.time.Instant
+import java.time.OffsetDateTime
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
@@ -279,10 +280,10 @@ class ConversationAndBoardCoordinator(
         val baselineEdge: MessageOrder?,
     )
 
-    /** A record's place in the server's order, as the cache sorts them: by time, then by id. */
-    private data class MessageOrder(val createdAt: String, val id: String) : Comparable<MessageOrder> {
+    /** A record's place in the server's order: parsed instant first (ISO strings vary in fractional width), then id. */
+    private data class MessageOrder(val instant: Instant, val id: String) : Comparable<MessageOrder> {
         override fun compareTo(other: MessageOrder): Int =
-            compareBy<MessageOrder>({ it.createdAt }, { it.id }).compare(this, other)
+            compareBy<MessageOrder>({ it.instant }, { it.id }).compare(this, other)
     }
     private val liveTurnTextReconciliations = mutableMapOf<String, LiveTurnTextReconciliation>()
     private sealed interface TurnEventState {
@@ -1545,7 +1546,12 @@ class ConversationAndBoardCoordinator(
             liveTurnTextReconciliations[conversationId] = LiveTurnTextReconciliation(
                 turnId = turnId ?: "turn_live",
                 baselineAgentMessageIds = baseline.asSequence().filter { it.kind == "agent" }.map { it.id }.toSet(),
-                baselineEdge = baseline.maxOfOrNull { MessageOrder(it.createdAt, it.id) },
+                // Exclude optimistic pendingSend drafts: they carry the phone's clock before POST ack.
+                baselineEdge = baseline
+                    .asSequence()
+                    .filterNot { it.pendingSend }
+                    .mapNotNull(::messageOrderOf)
+                    .maxOrNull(),
             )
             LiveTurnDraft(conversationId = conversationId, turnId = turnId ?: "turn_live")
         }
@@ -1645,13 +1651,25 @@ class ConversationAndBoardCoordinator(
 
     /**
      * Whether a record stood before a draft began: an earlier turn's, by the server's own order.
-     * A record without a time sorts before everything, so it cannot be placed this way, and is
-     * not said to be either's.
+     * A record without a parseable server timestamp cannot be placed this way, and is not said to
+     * be either's.
      */
     private fun savedBeforeDraft(message: CommittedMessage, baselineEdge: MessageOrder?): Boolean {
-        if (message.createdAt == EARLIEST_INSTANT) return false
         val edge = baselineEdge ?: return false
-        return MessageOrder(message.createdAt, message.id) <= edge
+        val order = messageOrderOf(message) ?: return false
+        return order <= edge
+    }
+
+    private fun messageOrderOf(message: CommittedMessage): MessageOrder? {
+        val instant = parseMessageInstant(message.createdAt) ?: return null
+        return MessageOrder(instant, message.id)
+    }
+
+    private fun parseMessageInstant(raw: String): Instant? {
+        if (raw == EARLIEST_INSTANT) return null
+        return runCatching { Instant.parse(raw) }.getOrElse {
+            runCatching { OffsetDateTime.parse(raw).toInstant() }.getOrNull()
+        }
     }
 
     private fun isCurrentTurnEvent(conversationId: String, turnId: String?): Boolean {
