@@ -6,7 +6,9 @@ import com.lumenopen.lumenbox.desktop.AgentDesktopSummary
 import com.lumenopen.lumenbox.roster.AgentAttention
 import com.lumenopen.lumenbox.roster.RosterRow
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 /** A tap on an agent of the roster: its conversation, a new one, a lookup first, or a notice (INV-2760). */
@@ -43,6 +45,26 @@ class AgentTapTest {
     @Test
     fun `still not finished after looking again, so it is said and nothing is offered`() {
         assertEquals(AgentTap.SayNotLookedUp, nextAgentTap(row, unresolved = setOf("a1"), lookup = MainConversations(emptyMap(), setOf("a1"))))
+    }
+
+    @Test
+    fun `offline, an agent not known either way is said so, and nothing is asked`() {
+        // Going offline does not establish that the agent has no conversation.
+        assertEquals(AgentTap.SayNotLookedUp, nextAgentTap(row, unresolved = setOf("a1"), canLookUp = false))
+    }
+
+    @Test
+    fun `offline, one known to have none still starts a new conversation`() {
+        assertEquals(AgentTap.StartNew, nextAgentTap(row, unresolved = emptySet(), canLookUp = false))
+    }
+
+    @Test
+    fun `a lookup's result applies only if the person went nowhere else meanwhile`() {
+        val before = listOf(null, "CONVERSATIONS")
+        assertTrue(lookupStillApplies(before, listOf(null, "CONVERSATIONS")))
+        // Another conversation opened, another tab: the later choice stands.
+        assertFalse(lookupStillApplies(before, listOf("c-b", "CONVERSATIONS")))
+        assertFalse(lookupStillApplies(before, listOf(null, "MATTERS")))
     }
 
     @Test
