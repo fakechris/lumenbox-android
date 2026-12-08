@@ -34,7 +34,12 @@ data class SlashSkillSummary(
     val name: String,
     val summary: String? = null,
     val argumentHint: String? = null,
+    val slug: String? = null,
+    val useText: String? = null,
 )
+
+@Serializable
+private data class AgentSkillSnapshot(val languageTag: String, val skills: List<SlashSkillSummary>)
 
 @Serializable
 data class RoutineItemSummary(
@@ -140,7 +145,7 @@ object ComposerLexicalTriggerParser {
     }
 
     /**
-     * Replaces [trigger] inside [originalText] with `/<skillName> ` (plus optional argument placeholder).
+     * Replaces [trigger] with the host's skill text, or the legacy slash command.
      */
     fun applySlashSkill(
         originalText: String,
@@ -149,7 +154,7 @@ object ComposerLexicalTriggerParser {
     ): Pair<String, Int> {
         val cleanSkill = skill.name.trim().removePrefix("/")
         val hintSuffix = skill.argumentHint?.trim()?.takeIf { it.isNotEmpty() }?.let { "$it " } ?: ""
-        val insertion = "/$cleanSkill $hintSuffix"
+        val insertion = skill.useText?.takeIf { it.isNotBlank() } ?: "/$cleanSkill $hintSuffix"
         val updated = buildString {
             append(originalText.substring(0, trigger.replaceStartIndex))
             append(insertion)
@@ -173,6 +178,7 @@ object ComposerLexicalTriggerParser {
         if (needle.isEmpty()) return skills
         return skills.filter {
             it.name.contains(needle, ignoreCase = true) ||
+                (it.slug?.contains(needle, ignoreCase = true) == true) ||
                 (it.summary?.contains(needle, ignoreCase = true) == true)
         }
     }
@@ -281,8 +287,7 @@ class LightManagementCoordinator(
         private const val AGENTS_ROW = "items"
         private const val TEMPLATES_TABLE = "starterTemplatesSnapshot"
         private const val TEMPLATES_ROW = "items"
-        private const val SKILLS_TABLE = "slashSkillsSnapshot"
-        private const val SKILLS_ROW = "items"
+        private const val SKILLS_TABLE = "agentSlashSkillsSnapshot"
         private const val ROUTINES_TABLE = "routinesSnapshot"
         private const val ROUTINES_ROW = "items"
         private const val CONVERSATIONS_TABLE = "conversationsSnapshot"
@@ -313,12 +318,12 @@ class LightManagementCoordinator(
         return cached.ifEmpty { DefaultStarterTemplates.items }
     }
 
-    fun readCachedSkills(): List<SlashSkillSummary> =
+    fun readCachedSkills(agentId: String, languageTag: String): List<SlashSkillSummary> =
         openStoreOrNull()?.getJson(
             SKILLS_TABLE,
-            SKILLS_ROW,
-            ListSerializer(SlashSkillSummary.serializer()),
-        ).orEmpty()
+            agentId,
+            AgentSkillSnapshot.serializer(),
+        )?.takeIf { it.languageTag == languageTag }?.skills.orEmpty()
 
     fun readCachedRoutines(): List<RoutineItemSummary> =
         openStoreOrNull()?.getJson(
@@ -461,17 +466,17 @@ class LightManagementCoordinator(
         return templates.ifEmpty { DefaultStarterTemplates.items }
     }
 
-    suspend fun refreshSkills(): List<SlashSkillSummary> {
-        val transport = transportProvider() ?: return readCachedSkills()
+    suspend fun refreshSkills(agentId: String, languageTag: String): List<SlashSkillSummary> {
+        val transport = transportProvider() ?: return readCachedSkills(agentId, languageTag)
         val res = transport.send(
             TransportRequest(
                 method = "GET",
-                path = "/api/v1/skills",
-                headers = mapOf("Accept" to "application/json"),
+                path = "/api/v1/skills?agentId=${urlEncode(agentId)}",
+                headers = mapOf("Accept" to "application/json", "Accept-Language" to languageTag),
             )
         )
-        if (res.statusCode == 404 || res.statusCode == 501) {
-            return readCachedSkills()
+        if (res.statusCode == 403 || res.statusCode == 404 || res.statusCode == 501) {
+            store.openOfflineStore(connectionId).deleteRow(SKILLS_TABLE, agentId)
         }
         throwIfError(res.statusCode, res.body)
 
@@ -482,9 +487,9 @@ class LightManagementCoordinator(
         val skills = page.items.map { it.toDomain() }
         store.openOfflineStore(connectionId).putJson(
             SKILLS_TABLE,
-            SKILLS_ROW,
-            ListSerializer(SlashSkillSummary.serializer()),
-            skills,
+            agentId,
+            AgentSkillSnapshot.serializer(),
+            AgentSkillSnapshot(languageTag, skills),
         )
         return skills
     }
@@ -861,8 +866,10 @@ class LightManagementCoordinator(
 
     private fun PlannedSlashSkillSummary.toDomain(): SlashSkillSummary = SlashSkillSummary(
         name = name,
-        summary = summary,
+        summary = description ?: summary,
         argumentHint = argumentHint,
+        slug = slug,
+        useText = useText,
     )
 
     private fun PlannedRoutineSummary.toDomain(): RoutineItemSummary = RoutineItemSummary(

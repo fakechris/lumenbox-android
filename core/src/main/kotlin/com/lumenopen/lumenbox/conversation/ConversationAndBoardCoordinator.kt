@@ -70,6 +70,7 @@ private data class StagedPromptBundle(
     val text: String,
     val createdAt: String,
     val uploads: List<StagedUploadSpec> = emptyList(),
+    val uploadProblem: PendingUploadProblem? = null,
 ) {
     fun pendingMessage() = CommittedMessage(
         id = "pending:$clientMessageId",
@@ -285,8 +286,21 @@ class ConversationAndBoardCoordinator(
     fun readCachedConversations(): List<ConversationSummary> =
         openStoreOrNull()?.getJson(CONVERSATIONS_TABLE, CONVERSATIONS_ROW, ListSerializer(ConversationSummary.serializer())).orEmpty()
 
-    fun readCachedMessages(conversationId: String): List<CommittedMessage> =
-        openStoreOrNull()?.getJson(MESSAGES_TABLE, conversationId, ListSerializer(CommittedMessage.serializer())).orEmpty()
+    fun readCachedMessages(conversationId: String): List<CommittedMessage> {
+        val offline = openStoreOrNull() ?: return emptyList()
+        val cached = offline.getJson(MESSAGES_TABLE, conversationId, ListSerializer(CommittedMessage.serializer())).orEmpty()
+        return withPendingUploadProblems(offline, cached)
+    }
+
+    private fun withPendingUploadProblems(
+        offline: ConnectionOfflineStore,
+        messages: List<CommittedMessage>,
+    ): List<CommittedMessage> = messages.map { message ->
+        val key = message.clientMessageId
+        if (!message.pendingSend || key == null) message else message.copy(
+            pendingUploadProblem = offline.getJson(STAGED_BUNDLES_TABLE, key, StagedPromptBundle.serializer())?.uploadProblem,
+        )
+    }
 
     fun isLegacyConversationPending(conversationId: String): Boolean =
         conversationId.startsWith(LEGACY_CONVERSATION_PREFIX) && readCachedConversations().any { it.id == conversationId }
@@ -306,6 +320,16 @@ class ConversationAndBoardCoordinator(
     fun currentDurableSeq(): Long = openStoreOrNull()?.durableSeq() ?: 0L
 
     fun pendingPromptCount(): Int = openStoreOrNull()?.rowKeys(STAGED_BUNDLES_TABLE)?.size ?: 0
+
+    fun hasAutomaticallyRetriablePrompts(): Boolean {
+        val offline = openStoreOrNull() ?: return false
+        return stagedPromptsInOrder(offline).distinctBy { it.conversationId }.any { it.uploadProblem == null }
+    }
+
+    private fun stagedPromptsInOrder(offline: ConnectionOfflineStore): List<StagedPromptBundle> =
+        offline.rowKeys(STAGED_BUNDLES_TABLE)
+            .mapNotNull { key -> offline.getJson(STAGED_BUNDLES_TABLE, key, StagedPromptBundle.serializer()) }
+            .sortedBy { Instant.parse(it.createdAt) }
 
     suspend fun deleteUndeliveredMessage(conversationId: String, clientMessageId: String) = flushMutex.withLock {
         val offline = store.openOfflineStore(connectionId)
@@ -1099,16 +1123,30 @@ class ConversationAndBoardCoordinator(
         val offline = store.openOfflineStore(connectionId)
         var deliveredCount = 0
 
-        val bundles = (target?.let { listOf(it.second) } ?: offline.rowKeys(STAGED_BUNDLES_TABLE))
-            .mapNotNull { key -> offline.getJson(STAGED_BUNDLES_TABLE, key, StagedPromptBundle.serializer()) }
-            .sortedBy { it.createdAt }
+        val bundles = stagedPromptsInOrder(offline)
+        val blockedConversations = mutableSetOf<String>()
 
         bundleLoop@ for (initialBundle in bundles) {
             val key = initialBundle.clientMessageId
             var currentBundle = offline.getJson(STAGED_BUNDLES_TABLE, key, StagedPromptBundle.serializer())
                 ?: continue
             if (currentBundle.conversationId.startsWith(LEGACY_CONVERSATION_PREFIX)) continue
-            if (target != null && currentBundle.conversationId != target.first) continue
+            if (currentBundle.conversationId in blockedConversations) continue
+            if (target != null) {
+                if (currentBundle.conversationId != target.first) continue
+                if (key != target.second) {
+                    if (currentBundle.uploadProblem != null) break
+                    continue
+                }
+            }
+            if (currentBundle.uploadProblem != null) {
+                if (target == null) {
+                    blockedConversations.add(currentBundle.conversationId)
+                    continue
+                }
+                currentBundle = currentBundle.copy(uploadProblem = null)
+                if (!offline.putJsonIfPresent(STAGED_BUNDLES_TABLE, key, StagedPromptBundle.serializer(), currentBundle)) continue
+            }
             var uploadFailed = false
 
             // Step A: Upload any attachment that does not yet have an uploadedAttachmentId
@@ -1136,7 +1174,7 @@ class ConversationAndBoardCoordinator(
                         )
                     )
                 } catch (err: Throwable) {
-                    if (err is ApiEnvelopeException && err.envelope.isAccessRemoved) throw err
+                    if (err is CancellationException || err is ApiEnvelopeException && err.envelope.isAccessRemoved) throw err
                     uploadFailed = true
                     break
                 }
@@ -1145,6 +1183,14 @@ class ConversationAndBoardCoordinator(
                     throwIfError(uploadRes.statusCode, uploadRes.body)
                 }
                 if (uploadRes.statusCode !in 200..299) {
+                    if (uploadRes.statusCode == 503 && ApiErrorEnvelope.inBody(uploadRes.body)?.code == "box-not-running") {
+                        offline.putJsonIfPresent(
+                            STAGED_BUNDLES_TABLE, key, StagedPromptBundle.serializer(),
+                            currentBundle.copy(uploadProblem = PendingUploadProblem.SANDBOX_NOT_RUNNING),
+                        )
+                        blockedConversations.add(currentBundle.conversationId)
+                        continue@bundleLoop
+                    }
                     uploadFailed = true
                     break
                 }
@@ -1516,7 +1562,7 @@ class ConversationAndBoardCoordinator(
         val ordered = current.sortedWith(compareBy<CommittedMessage> { it.createdAt }.thenBy { it.id })
         offline.putJson(MESSAGES_TABLE, conversationId, ListSerializer(CommittedMessage.serializer()), ordered)
         reconcileLiveTurnText(conversationId, ordered)
-        return ordered
+        return withPendingUploadProblems(offline, ordered)
     }
 
     private fun updateLiveTurn(

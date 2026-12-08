@@ -812,7 +812,10 @@ class ConversationStreamingSyncAndUploadTest {
                                 Upload(id = "att_srv_img_1", conversationId = "conv_media", name = "screen.png", mimeType = "image/png", kind = "image", sizeBytes = 4, expiresAt = at(1_764_280_000L)),
                             )
                         } else if (attemptPhase == 1) {
-                            TransportResponse(statusCode = 503)
+                            TransportResponse(
+                                statusCode = 503,
+                                body = """{"code":"box-not-running","error":"The agent's sandbox is not running."}""".toByteArray(),
+                            )
                         } else {
                             ok(
                                 Upload.serializer(),
@@ -868,7 +871,9 @@ class ConversationStreamingSyncAndUploadTest {
             )
             assertTrue(firstMsg.pendingSend)
             assertEquals("person", firstMsg.kind)
+            assertEquals(com.lumenopen.lumenbox.conversation.PendingUploadProblem.SANDBOX_NOT_RUNNING, firstMsg.pendingUploadProblem)
             assertEquals(1, coordinator.pendingPromptCount())
+            assertFalse(coordinator.hasAutomaticallyRetriablePrompts())
             assertEquals(2, uploadCalls.size) // image (200) + voice (503)
             assertEquals(0, sendMessageCalls.size)
             val voiceFirstIdemKey = uploadCalls[1].idempotencyKey
@@ -878,10 +883,17 @@ class ConversationStreamingSyncAndUploadTest {
             assertEquals("image/png", uploadCalls[0].headers["Content-Type"])
             assertTrue(uploadCalls[0].body!!.contentEquals(byteArrayOf(1, 2, 3, 4)))
 
-            // Phase 2: retry uploads ONLY the remaining voice attachment (with same Idempotency-Key!), then drops on message POST
+            // Phase 2: automatic sync leaves the draft alone; explicit retry after sandbox startup
+            // uploads only the remaining voice attachment, then the message POST drops.
             attemptPhase = 2
-            val deliveredInPhase2 = coordinator.flushPendingConversationsQueue()
+            val reopened = ConversationAndBoardCoordinator("org-upload", store, transportProvider = { transport })
+            assertEquals(firstMsg.pendingUploadProblem, reopened.readCachedMessages("conv_media").single().pendingUploadProblem)
+            assertEquals(0, reopened.flushPendingConversationsQueue())
+            assertEquals(2, uploadCalls.size)
+            val deliveredInPhase2 = coordinator.retryUndeliveredMessage("conv_media", "cmsg_fixed_1")
             assertEquals(0, deliveredInPhase2)
+            assertNull(coordinator.readCachedMessages("conv_media").single().pendingUploadProblem)
+            assertTrue(coordinator.hasAutomaticallyRetriablePrompts())
             assertEquals(3, uploadCalls.size) // only voice retried!
             assertEquals("/api/v1/uploads?conversationId=conv_media&name=note.m4a", uploadCalls[2].path)
             assertEquals(voiceFirstIdemKey, uploadCalls[2].idempotencyKey)
@@ -906,10 +918,61 @@ class ConversationStreamingSyncAndUploadTest {
             val timeline = coordinator.readCachedMessages("conv_media")
             assertEquals(1, timeline.size)
             assertFalse(timeline.single().pendingSend)
+            assertNull(timeline.single().pendingUploadProblem)
             assertEquals("srv_msg_99", timeline.single().id)
             assertEquals(0L, coordinator.currentDurableSeq(), "the answer names the message, not a position in the ledger")
         } finally {
             tmpDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `a stopped sandbox holds later prompts in its conversation until the queued file is sent`() = runTest {
+        val directory = Files.createTempDirectory("lumenbox-blocked-attachment").toFile()
+        try {
+            val store = InstallationStore(InMemoryKeyStoreVault(), directory)
+            store.addConnection(connection("org", InstallationConnection.Kind.ORGANISATION, "https://example.org"))
+            val delivered = mutableListOf<String>()
+            var sandboxRunning = false
+            var time = Instant.parse("2026-12-08T20:00:00Z")
+            val transport = ApiTransport { req ->
+                if (req.path.startsWith("/api/v1/uploads?")) {
+                    if (!sandboxRunning) TransportResponse(
+                        503, body = """{"code":"box-not-running","error":"Sandbox is stopped."}""".toByteArray(),
+                    )
+                    else ok(Upload.serializer(), Upload(
+                        id = "att", conversationId = "blocked", name = "note.txt", mimeType = "text/plain",
+                        kind = "file", sizeBytes = 1, expiresAt = at(time.plusSeconds(60).epochSecond),
+                    ))
+                } else {
+                    val prompt = json.decodeFromString(SendMessage.serializer(), req.body!!.decodeToString())
+                    delivered.add(prompt.clientMessageId)
+                    TransportResponse(200)
+                }
+            }
+            val coordinator = ConversationAndBoardCoordinator("org", store, { transport }, clock = { time })
+            coordinator.sendMessageWithAttachments(
+                "blocked", "Read the file",
+                listOf(LocalUploadAttachment("local", "note.txt", "text/plain", AttachmentMediaKind.FILE, byteArrayOf(1))),
+                explicitClientMessageId = "attachment",
+            )
+            time = time.plusMillis(250)
+            coordinator.sendMessageWithAttachments("blocked", "What is the answer?", explicitClientMessageId = "follow-up")
+            assertFalse(coordinator.hasAutomaticallyRetriablePrompts())
+            assertEquals(0, coordinator.retryUndeliveredMessage("blocked", "follow-up"))
+            assertTrue(delivered.isEmpty())
+
+            time = time.plusSeconds(1)
+            coordinator.sendMessageWithAttachments("other", "Unrelated", explicitClientMessageId = "unrelated")
+            assertEquals(listOf("unrelated"), delivered)
+
+            sandboxRunning = true
+            assertEquals(1, coordinator.retryUndeliveredMessage("blocked", "attachment"))
+            assertTrue(coordinator.hasAutomaticallyRetriablePrompts())
+            assertEquals(1, coordinator.flushPendingConversationsQueue())
+            assertEquals(listOf("unrelated", "attachment", "follow-up"), delivered)
+        } finally {
+            directory.deleteRecursively()
         }
     }
 

@@ -192,7 +192,14 @@ data class CommittedMessage(
     /** A `question` the agent asked. */
     val question: String? = null,
     val sentIds: List<String> = emptyList(),
+    @kotlinx.serialization.Transient
+    val pendingUploadProblem: PendingUploadProblem? = null,
 )
+
+@Serializable
+enum class PendingUploadProblem {
+    SANDBOX_NOT_RUNNING,
+}
 
 data class LiveTurnDraft(
     val conversationId: String,

@@ -88,6 +88,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalDensity
@@ -120,6 +121,7 @@ import com.lumenopen.lumenbox.conversation.WorkFilter
 import com.lumenopen.lumenbox.conversation.WorkList
 import com.lumenopen.lumenbox.contract.ApiEnvelopeException
 import com.lumenopen.lumenbox.conversation.ConversationBoardException
+import com.lumenopen.lumenbox.conversation.PendingUploadProblem
 import com.lumenopen.lumenbox.conversation.LightManagementException
 import com.lumenopen.lumenbox.contract.InboxDecisionItem
 import com.lumenopen.lumenbox.contract.OpenEnum
@@ -261,9 +263,6 @@ fun ConversationsSection(
     var templates by remember(connectionId) {
         mutableStateOf(lightManagementCoordinator?.readCachedTemplates() ?: DefaultStarterTemplates.items)
     }
-    var skills by remember(connectionId) {
-        mutableStateOf(lightManagementCoordinator?.readCachedSkills().orEmpty())
-    }
     var showNewConversationSheet by remember(connectionId) { mutableStateOf(false) }
     var creatingConversation by remember(connectionId) { mutableStateOf(false) }
     var createConversationError by remember(connectionId) { mutableStateOf<String?>(null) }
@@ -325,7 +324,6 @@ fun ConversationsSection(
         lightManagementCoordinator?.let { lm ->
             agents = lm.readCachedAgents()
             templates = lm.readCachedTemplates()
-            skills = lm.readCachedSkills()
         }
         if (isOnline) {
             directoryLoad = ConversationLoad.Loading
@@ -345,7 +343,6 @@ fun ConversationsSection(
                 lightManagementCoordinator?.let { lm ->
                     agents = runCatching { lm.refreshAgents() }.getOrDefault(agents)
                     templates = runCatching { lm.refreshTemplates() }.getOrDefault(templates)
-                    skills = runCatching { lm.refreshSkills() }.getOrDefault(skills)
                 }
             }.onFailure { err ->
                 if (err is CancellationException) throw err
@@ -520,6 +517,36 @@ fun ConversationsSection(
         }
     } else {
         val summary = conversations.firstOrNull { it.id == selectedConversationId }
+        val skillAgentId = summary?.agentId
+        val languageTag = LocalConfiguration.current.locales[0].toLanguageTag()
+        var skills by remember(lightManagementCoordinator, skillAgentId, languageTag, isOnline) {
+            mutableStateOf(
+                if (!isOnline && skillAgentId != null) {
+                    lightManagementCoordinator?.readCachedSkills(skillAgentId, languageTag).orEmpty()
+                } else emptyList()
+            )
+        }
+        var skillStatus by remember(lightManagementCoordinator, skillAgentId, languageTag, isOnline, timelineAttempt) {
+            mutableStateOf<Int?>(
+                when {
+                    !isOnline -> R.string.management_skills_offline
+                    skillAgentId == null || lightManagementCoordinator == null -> R.string.management_skills_failed
+                    else -> R.string.management_skills_loading
+                },
+            )
+        }
+        LaunchedEffect(lightManagementCoordinator, skillAgentId, languageTag, isOnline, timelineAttempt) {
+            if (!isOnline || skillAgentId == null || lightManagementCoordinator == null) return@LaunchedEffect
+            try {
+                skills = lightManagementCoordinator.refreshSkills(skillAgentId, languageTag)
+                skillStatus = R.string.management_no_skills.takeIf { skills.isEmpty() }
+            } catch (err: Exception) {
+                if (err is CancellationException) throw err
+                skills = emptyList()
+                skillStatus = R.string.management_skills_failed
+                if (err is ApiEnvelopeException && err.envelope.isAccessRemoved) onAccessRemoved?.invoke()
+            }
+        }
         val activeLiveTurn = liveTurnsMap[selectedConversationId]
         val otherConversations = conversations.filter { it.agentId == summary?.agentId && it.id != selectedConversationId }
         ImmersiveStreamingConversationScreen(
@@ -532,6 +559,7 @@ fun ConversationsSection(
             agents = agents,
             templates = templates,
             skills = skills,
+            skillStatus = skillStatus.takeIf { skills.isEmpty() },
             isHostReachable = isOnline,
             feedback = feedback,
             load = timelineLoad,
@@ -541,6 +569,9 @@ fun ConversationsSection(
                     try {
                         if (retry) coordinator.retryUndeliveredMessage(selectedConversationId, clientMessageId)
                         else coordinator.deleteUndeliveredMessage(selectedConversationId, clientMessageId)
+                        if (coordinator.hasAutomaticallyRetriablePrompts()) {
+                            OutboundSyncWorker.enqueueForConnection(context, connectionId)
+                        }
                     } catch (err: Exception) {
                         if (err is CancellationException) throw err
                         if (err is ApiEnvelopeException && err.envelope.isAccessRemoved) onAccessRemoved?.invoke()
@@ -599,7 +630,7 @@ fun ConversationsSection(
                             attachments = stagedFiles,
                         )
                         messages = coordinator.readCachedMessages(selectedConversationId)
-                        if (coordinator.pendingPromptCount() > 0) {
+                        if (coordinator.hasAutomaticallyRetriablePrompts()) {
                             OutboundSyncWorker.enqueueForConnection(context, connectionId)
                         }
                     } catch (err: ApiEnvelopeException) {
@@ -848,6 +879,7 @@ internal fun ImmersiveStreamingConversationScreen(
     agents: List<AgentDesktopSummary>,
     templates: List<StarterTemplateSummary>,
     skills: List<SlashSkillSummary>,
+    skillStatus: Int?,
     isHostReachable: Boolean,
     feedback: String?,
     load: ConversationLoad,
@@ -1667,6 +1699,7 @@ internal fun ImmersiveStreamingConversationScreen(
                         trigger = activeLexicalTrigger,
                         agents = agents,
                         skills = skills,
+                        skillStatus = skillStatus,
                         onPickAgent = { pickedAgent ->
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             val (nextText, _) = ComposerLexicalTriggerParser.applyAgentMention(
@@ -2008,7 +2041,14 @@ private fun CommittedMessageBubble(
                     )
                 }
                 if (message.pendingSend && onUndeliveredAction != null) {
-                    UndeliveredActions(isHostReachable, onUndeliveredAction)
+                    UndeliveredActions(
+                        canRetry = isHostReachable,
+                        label = when (message.pendingUploadProblem) {
+                            PendingUploadProblem.SANDBOX_NOT_RUNNING -> R.string.conversation_upload_sandbox_not_running
+                            null -> R.string.conversation_not_delivered
+                        },
+                        onAction = onUndeliveredAction,
+                    )
                 }
 
                 // Single-line collapsed pill for thinking + tool runs (noise reduction)
@@ -2109,12 +2149,19 @@ private fun messageRoleLabelRes(value: MessageRole): Int = when (value) {
     MessageRole.SYSTEM -> R.string.conversation_role_system
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun UndeliveredActions(canRetry: Boolean, onAction: (Boolean) -> Unit) {
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(stringResource(R.string.conversation_not_delivered), color = MaterialTheme.colorScheme.error)
-        TextButton(enabled = canRetry, onClick = { onAction(true) }) { Text(stringResource(R.string.organisation_discovery_retry)) }
-        TextButton(onClick = { onAction(false) }) { Text(stringResource(R.string.conversation_delete)) }
+private fun UndeliveredActions(
+    canRetry: Boolean,
+    @StringRes label: Int = R.string.conversation_not_delivered,
+    onAction: (Boolean) -> Unit,
+) {
+    Column {
+        Text(stringResource(label), color = MaterialTheme.colorScheme.error)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TextButton(enabled = canRetry, onClick = { onAction(true) }) { Text(stringResource(R.string.organisation_discovery_retry)) }
+            TextButton(onClick = { onAction(false) }) { Text(stringResource(R.string.conversation_delete)) }
+        }
     }
 }
 
