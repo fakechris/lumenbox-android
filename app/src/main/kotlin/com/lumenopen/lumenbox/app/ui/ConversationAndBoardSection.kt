@@ -2061,6 +2061,7 @@ private fun CommittedMessageBubble(
                         canRetry = isHostReachable && message.pendingUploadProblem?.canRetry != false,
                         label = when (message.pendingUploadProblem) {
                             PendingUploadProblem.SANDBOX_NOT_RUNNING -> R.string.conversation_upload_sandbox_not_running
+                            PendingUploadProblem.MODEL_NOT_CONFIGURED -> R.string.conversation_model_not_configured
                             PendingUploadProblem.UPLOADS_REJECTED -> R.string.conversation_uploads_rejected
                             PendingUploadProblem.SOURCE_MISSING -> R.string.conversation_upload_source_missing
                             PendingUploadProblem.DELIVERY_UNCONFIRMED -> R.string.conversation_upload_delivery_unconfirmed

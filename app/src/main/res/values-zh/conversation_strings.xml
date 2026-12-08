@@ -101,4 +101,5 @@
     <string name="conversation_code_copied">✓ 已复制</string>
     <string name="conversation_copy_code">复制代码</string>
     <string name="conversation_code_block_language_fallback">代码</string>
+    <string name="conversation_model_not_configured">未发送。请在 LumenBox「设置 → 模型」为此智能体配置模型，或请管理员配置，然后在这里重试。</string>
 </resources>

@@ -71,6 +71,7 @@ private data class StagedPromptBundle(
     val uploads: List<StagedUploadSpec> = emptyList(),
     val uploadProblem: PendingUploadProblem? = null,
     val messagePostAttempted: Boolean? = null,
+    val sendClientMessageId: String? = null,
 ) {
     fun pendingMessage() = CommittedMessage(
         id = "pending:$clientMessageId",
@@ -1232,10 +1233,14 @@ class ConversationAndBoardCoordinator(
                 val attachmentIds = currentBundle.uploads.mapNotNull { it.uploadedAttachmentId }
                 val reqBytes = LumenBoxJson.default.encodeToString(
                     SendMessage.serializer(),
-                    SendMessage(clientMessageId = currentBundle.clientMessageId, text = currentBundle.text, attachmentIds = attachmentIds.takeIf { it.isNotEmpty() }),
+                    SendMessage(
+                        clientMessageId = currentBundle.sendClientMessageId ?: key,
+                        text = currentBundle.text,
+                        attachmentIds = attachmentIds.takeIf { it.isNotEmpty() },
+                    ),
                 ).toByteArray(StandardCharsets.UTF_8)
 
-                if (attachmentIds.isNotEmpty()) {
+                if (!wasPosted) {
                     currentBundle = currentBundle.copy(messagePostAttempted = true)
                     if (!offline.putJsonIfPresent(STAGED_BUNDLES_TABLE, key, StagedPromptBundle.serializer(), currentBundle)) continue
                 }
@@ -1259,6 +1264,22 @@ class ConversationAndBoardCoordinator(
                     throwIfError(msgRes.statusCode, msgRes.body)
                 }
                 val errorCode = if (msgRes.statusCode >= 400) ApiErrorEnvelope.inBody(msgRes.body)?.code else null
+                if (msgRes.statusCode == 409 && errorCode == "model-not-configured") {
+                    val next = if (wasPosted) {
+                        currentBundle.copy(uploadProblem = PendingUploadProblem.DELIVERY_UNCONFIRMED)
+                    } else {
+                        // The host caches even refusals under both IDs. Change them only for a known first rejection.
+                        currentBundle.copy(
+                            sendClientMessageId = "cmsg_${UUID.randomUUID()}",
+                            sendIdempotencyKey = UUID.randomUUID().toString(),
+                            uploadProblem = PendingUploadProblem.MODEL_NOT_CONFIGURED,
+                            messagePostAttempted = false,
+                        )
+                    }
+                    offline.putJsonIfPresent(STAGED_BUNDLES_TABLE, key, StagedPromptBundle.serializer(), next)
+                    blockedConversations.add(currentBundle.conversationId)
+                    continue
+                }
                 if (attachmentIds.isNotEmpty() && msgRes.statusCode == 400 && errorCode == "upload-unknown") {
                     val problem = when {
                         wasPosted -> PendingUploadProblem.DELIVERY_UNCONFIRMED
