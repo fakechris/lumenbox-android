@@ -1460,6 +1460,7 @@ fun InstallationPane(
             target.preferredTab == OpenDeepLinkTarget.FocusTab.NEEDS_YOU
         ) {
             // Open the inbox immediately, but do not highlight a cached or unverified approval.
+            taskDetailWorkId = null
             applyFocusTab(target.copy(inboxId = null))
             try {
                 val transport = org.coordinator.transportForOrganisation(connectionId, resolved.connId)
