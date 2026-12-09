@@ -219,6 +219,19 @@ class ShareIntakeTest {
     }
 
     @Test
+    fun `a file the phone stopped reading at its limit is said as too large, not as unreadable`() {
+        // The platform reads no further than a file may be large, and says why it stopped.
+        val tooBigToRead = stream("content://other.app/docs/video", size = null)
+        val plan = ShareIntake.plan(RawShare(streams = listOf(tooBigToRead)), ownAuthorities, privateDirectories)
+
+        val draft = ShareIntake.assemble(plan, listOf(StreamRead.Failed(tooBigToRead, ShareRejectionProblem.TOO_LARGE)))
+
+        assertTrue(draft.attachments.isEmpty())
+        assertEquals(listOf(ShareRejection("report.pdf", ShareRejectionProblem.TOO_LARGE)), draft.rejections)
+        assertTrue(draft.isEmpty)
+    }
+
+    @Test
     fun `names are cleaned to what an upload may carry`() {
         fun nameOf(displayName: String?, uri: String = "content://other.app/docs/report%20v2.pdf") =
             ShareIntake.fileName(SharedStream(uri = uri, displayName = displayName))
