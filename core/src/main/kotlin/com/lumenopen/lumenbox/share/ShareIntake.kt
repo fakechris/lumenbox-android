@@ -1,0 +1,388 @@
+package com.lumenopen.lumenbox.share
+
+import com.lumenopen.lumenbox.contract.ApiEnvelopeException
+import com.lumenopen.lumenbox.conversation.ConversationAndBoardCoordinator
+import com.lumenopen.lumenbox.conversation.ConversationCreationUndelivered
+import com.lumenopen.lumenbox.conversation.ConversationCreationUnavailable
+import com.lumenopen.lumenbox.conversation.ConversationSummary
+import com.lumenopen.lumenbox.conversation.LEGACY_CONVERSATION_PREFIX
+import com.lumenopen.lumenbox.conversation.LightManagementCoordinator
+import com.lumenopen.lumenbox.conversation.LocalUploadAttachment
+import java.time.Instant
+import java.util.UUID
+
+/*
+ * Another app hands something over — text, a link, pictures, a file — for an agent to take care of
+ * (`INV-2276`). What comes in is not this app's to trust: it is looked at before it is read, and what
+ * is read is put in the outbox for the worker to send. Nothing here talks to the installation: a share
+ * made in a lift is as good as one made on Wi-Fi, it only leaves later.
+ */
+
+/** What another app handed over, as far as could be told without reading any of it. */
+data class RawShare(
+    val subject: String? = null,
+    val text: String? = null,
+    val streams: List<SharedStream> = emptyList(),
+)
+
+/**
+ * One thing handed over as an address. A `content://` address does not say where it leads; [realPath]
+ * is where it did lead once it was opened, when that could be told.
+ */
+data class SharedStream(
+    val uri: String,
+    val mimeType: String? = null,
+    /** The name the other app put on it, when it put one. */
+    val displayName: String? = null,
+    val sizeBytes: Long? = null,
+    val realPath: String? = null,
+)
+
+/** Why something that was shared does not go on. The words are the app's (`ShareWords.kt`). */
+enum class ShareRejectionProblem {
+    /** A `file://` address. Another app may not hand this app a path, whoever's file it names. */
+    FILE_ADDRESS,
+    /** Served by one of this app's own providers: a way to make this app read its own files out. */
+    OWN_PROVIDER,
+    /** It opens a file in this app's own private storage, whichever address was used to reach it. */
+    PRIVATE_FILE,
+    /** Neither a file nor a link. */
+    UNSUPPORTED_ADDRESS,
+    UNREADABLE,
+    EMPTY_FILE,
+    TOO_LARGE,
+    TOO_MUCH_ALTOGETHER,
+    /** More than a message may carry. */
+    TOO_MANY,
+}
+
+data class ShareRejection(val name: String?, val problem: ShareRejectionProblem)
+
+/** A message carries at most ten attachments — that is the contract's — and the rest is this phone's guard. */
+data class ShareLimits(
+    val maxAttachments: Int = 10,
+    val maxFileBytes: Long = 16L * 1024 * 1024,
+    val maxTotalBytes: Long = 48L * 1024 * 1024,
+)
+
+/** What is to become of each thing handed over, in the order they came. */
+sealed interface ShareStep {
+    data class Keep(val stream: SharedStream) : ShareStep
+    data class Refuse(val name: String?, val problem: ShareRejectionProblem) : ShareStep
+}
+
+class ShareIntakePlan(val text: String, val steps: List<ShareStep>) {
+    /** What is to be read, in the order it came. */
+    val toRead: List<SharedStream> get() = steps.filterIsInstance<ShareStep.Keep>().map { it.stream }
+}
+
+/** What came of reading one thing: its bytes, or why not. */
+sealed interface StreamRead {
+    val stream: SharedStream
+
+    data class Read(override val stream: SharedStream, val bytes: ByteArray) : StreamRead
+    data class Failed(override val stream: SharedStream, val problem: ShareRejectionProblem) : StreamRead
+}
+
+/** The share as a message: what was said, what was read, and what was left out and why. */
+class ShareDraft(
+    val text: String,
+    val attachments: List<LocalUploadAttachment>,
+    val rejections: List<ShareRejection>,
+) {
+    val isEmpty: Boolean get() = text.isBlank() && attachments.isEmpty()
+}
+
+object ShareIntake {
+    /** The contract allows a name of 120 characters on an upload. */
+    private const val MAX_NAME_LENGTH = 120
+
+    /**
+     * Decides what to do with everything handed over, before anything is read. An address that names
+     * a file by path, or is served by this app, or opens into this app's private directories, is
+     * refused: the app would otherwise be made to read out what only it can reach. A link is not a
+     * file and goes into the text.
+     */
+    fun plan(
+        share: RawShare,
+        ownAuthorities: Set<String>,
+        privateDirectories: List<String>,
+        limits: ShareLimits = ShareLimits(),
+    ): ShareIntakePlan {
+        val links = mutableListOf<String>()
+        val steps = mutableListOf<ShareStep>()
+        var kept = 0
+        var plannedBytes = 0L
+        for (stream in share.streams) {
+            val name = fileName(stream)
+            when (val verdict = verdict(stream, ownAuthorities, privateDirectories)) {
+                is Verdict.Link -> links += stream.uri.trim()
+                is Verdict.Refused -> steps += ShareStep.Refuse(name, verdict.problem)
+                Verdict.Take -> {
+                    val size = stream.sizeBytes?.coerceAtLeast(0L) ?: 0L
+                    val refusal = when {
+                        kept >= limits.maxAttachments -> ShareRejectionProblem.TOO_MANY
+                        size > limits.maxFileBytes -> ShareRejectionProblem.TOO_LARGE
+                        plannedBytes + size > limits.maxTotalBytes -> ShareRejectionProblem.TOO_MUCH_ALTOGETHER
+                        else -> null
+                    }
+                    if (refusal == null) {
+                        kept += 1
+                        plannedBytes += size
+                        steps += ShareStep.Keep(stream)
+                    } else {
+                        steps += ShareStep.Refuse(name, refusal)
+                    }
+                }
+            }
+        }
+        return ShareIntakePlan(composeText(share.subject, share.text, links), steps)
+    }
+
+    /**
+     * Puts the share together from what was read. What was not read, or was empty, or turned out
+     * larger than its address said, is left out and said — in the order it came.
+     */
+    fun assemble(plan: ShareIntakePlan, reads: List<StreamRead>, limits: ShareLimits = ShareLimits()): ShareDraft {
+        val attachments = mutableListOf<LocalUploadAttachment>()
+        val rejections = mutableListOf<ShareRejection>()
+        var totalBytes = 0L
+        for (step in plan.steps) {
+            when (step) {
+                is ShareStep.Refuse -> rejections += ShareRejection(step.name, step.problem)
+                is ShareStep.Keep -> {
+                    val read = reads.firstOrNull { it.stream == step.stream }
+                    val bytes = (read as? StreamRead.Read)?.bytes
+                    val name = fileName(step.stream)
+                    val refusal = when {
+                        read is StreamRead.Failed -> read.problem
+                        bytes == null -> ShareRejectionProblem.UNREADABLE
+                        bytes.isEmpty() -> ShareRejectionProblem.EMPTY_FILE
+                        bytes.size.toLong() > limits.maxFileBytes -> ShareRejectionProblem.TOO_LARGE
+                        totalBytes + bytes.size.toLong() > limits.maxTotalBytes -> ShareRejectionProblem.TOO_MUCH_ALTOGETHER
+                        else -> null
+                    }
+                    if (refusal != null || bytes == null) {
+                        rejections += ShareRejection(name, refusal ?: ShareRejectionProblem.UNREADABLE)
+                    } else {
+                        totalBytes += bytes.size.toLong()
+                        attachments += LocalUploadAttachment(
+                            localId = "share_${attachments.size}",
+                            fileName = name,
+                            mimeType = mimeType(step.stream),
+                            bytes = bytes,
+                        )
+                    }
+                }
+            }
+        }
+        return ShareDraft(plan.text, attachments, rejections)
+    }
+
+    /**
+     * Whether [path] is a file under one of [privateDirectories], whichever way the path was written:
+     * a directory given either way round, `..` inside it, a trailing " (deleted)".
+     * A path that is not absolute — the name of a pipe — is under none.
+     */
+    fun isInsidePrivateDirectory(path: String, privateDirectories: List<String>): Boolean {
+        val target = segments(path) ?: return false
+        return privateDirectories.any { directory ->
+            val base = segments(directory) ?: return@any false
+            base.size <= target.size && base.indices.all { target[it] == base[it] }
+        }
+    }
+
+    /**
+     * The one text that goes with the share. A browser gives a title and the address; the title goes
+     * first unless the text already has it. What was handed over as a link is added as a line of its
+     * own unless the text already says it.
+     */
+    fun composeText(subject: String?, text: String?, links: List<String>): String {
+        val title = subject?.trim().orEmpty()
+        val body = text?.trim().orEmpty()
+        val lines = mutableListOf<String>()
+        if (title.isNotEmpty() && (body.isEmpty() || !body.contains(title))) lines += title
+        if (body.isNotEmpty()) lines += body
+        for (link in links) {
+            if (lines.none { it.contains(link) }) lines += link
+        }
+        return lines.joinToString("\n")
+    }
+
+    /**
+     * The name an upload is given: what the other app called it, with what a name may not hold taken
+     * out; else the last stretch of its address; else a word of this app's own. A name that has no
+     * letter or digit in it is no name.
+     */
+    fun fileName(stream: SharedStream): String {
+        fun clean(raw: String): String =
+            raw.map { if (it.isISOControl() || it == '/' || it == '\\') '_' else it }.joinToString("").trim()
+        val given = clean(stream.displayName.orEmpty()).takeIf { it.any { character -> character.isLetterOrDigit() } }
+        val fromAddress = clean(stream.uri.trim().substringAfterLast('/').substringBefore('?').substringBefore('#'))
+            .takeIf { it.any { character -> character.isLetterOrDigit() } }
+        return (given ?: fromAddress ?: "attachment").take(MAX_NAME_LENGTH)
+    }
+
+    private sealed interface Verdict {
+        data object Take : Verdict
+        data class Refused(val problem: ShareRejectionProblem) : Verdict
+        data object Link : Verdict
+    }
+
+    private fun verdict(stream: SharedStream, ownAuthorities: Set<String>, privateDirectories: List<String>): Verdict {
+        val uri = stream.uri.trim()
+        val scheme = uri.substringBefore(':', "").lowercase()
+        return when (scheme) {
+            "content" -> when {
+                ownAuthorities.any { it.equals(authority(uri), ignoreCase = true) } -> Verdict.Refused(ShareRejectionProblem.OWN_PROVIDER)
+                stream.realPath?.let { isInsidePrivateDirectory(it, privateDirectories) } == true ->
+                    Verdict.Refused(ShareRejectionProblem.PRIVATE_FILE)
+                else -> Verdict.Take
+            }
+            "file" -> Verdict.Refused(ShareRejectionProblem.FILE_ADDRESS)
+            "http", "https" -> Verdict.Link
+            else -> Verdict.Refused(ShareRejectionProblem.UNSUPPORTED_ADDRESS)
+        }
+    }
+
+    private fun authority(uri: String): String =
+        uri.substringAfter("://", "").substringBefore('/').substringBefore('?').substringBefore('#')
+
+    /** The path's directories from the root, `.` dropped and `..` resolved; null when it is not absolute. */
+    private fun segments(path: String): List<String>? {
+        if (!path.startsWith("/")) return null
+        val segments = mutableListOf<String>()
+        for (raw in path.trim().split('/')) {
+            when (raw) {
+                "", "." -> Unit
+                ".." -> if (segments.isEmpty()) return null else segments.removeAt(segments.size - 1)
+                else -> segments += raw
+            }
+        }
+        return segments
+    }
+
+    private fun mimeType(stream: SharedStream): String =
+        stream.mimeType?.trim()?.takeIf { it.isNotEmpty() && !it.contains('*') } ?: "application/octet-stream"
+}
+
+/** Where a share is going. */
+sealed interface ShareTarget {
+    /** To an agent: its own conversation, the one it is opened by. */
+    data class Agent(val agentId: String, val agentName: String? = null) : ShareTarget
+
+    /** Into a conversation that is already there. */
+    data class Conversation(val conversationId: String) : ShareTarget
+}
+
+enum class ShareSendProblem {
+    NOTHING_TO_SHARE,
+    AGENT_REQUIRED,
+    /** This installation does not take a new conversation, so an agent with none cannot be written to. */
+    CANNOT_START_CONVERSATION,
+    /** The installation answered and would not have it. */
+    REFUSED,
+}
+
+class ShareSendException(val problem: ShareSendProblem, cause: Throwable? = null) :
+    IllegalStateException("share-send: ${problem.name}", cause)
+
+enum class ShareSendState {
+    SENT,
+    /**
+     * In the outbox: it goes when the installation can be reached. Whether the installation then takes
+     * it is told on the message itself, in the conversation.
+     */
+    WAITING_FOR_CONNECTION,
+}
+
+/** How the sending went, and the conversation it went to. */
+data class ShareSendOutcome(val conversationId: String, val state: ShareSendState)
+
+/**
+ * Puts a share in the outbox for an agent or a conversation.
+ *
+ * An agent with a conversation of its own gets one message, text and files together. An agent with
+ * none gets its conversation opened by the text, and the files follow as the next message: the
+ * contract's way of opening a conversation carries text alone. When nothing answers just now, both
+ * wait — the files behind the conversation's local name, and move to its real one when it is made.
+ */
+class ShareIntakeSender(
+    private val conversations: ConversationAndBoardCoordinator,
+    private val lightManagement: LightManagementCoordinator,
+) {
+    /**
+     * [text] is the share's text with anything the person added. [blankText] replaces it when there
+     * is none and files are going to an agent that has no conversation yet: opening one takes words.
+     */
+    suspend fun send(
+        target: ShareTarget,
+        text: String,
+        attachments: List<LocalUploadAttachment> = emptyList(),
+        blankText: String = "",
+    ): ShareSendOutcome {
+        val message = text.trim()
+        if (message.isEmpty() && attachments.isEmpty()) throw ShareSendException(ShareSendProblem.NOTHING_TO_SHARE)
+        return when (target) {
+            is ShareTarget.Conversation -> sendInto(target.conversationId, message, attachments)
+            is ShareTarget.Agent -> {
+                if (target.agentId.isBlank()) throw ShareSendException(ShareSendProblem.AGENT_REQUIRED)
+                val own = ownConversationOf(target.agentId)
+                if (own != null) {
+                    sendInto(own.id, message, attachments)
+                } else {
+                    openThenSend(target, message, attachments, blankText)
+                }
+            }
+        }
+    }
+
+    /**
+     * The agent's own conversation as this phone knows it: the `main` one that changed last, among
+     * those this credential may write in. What the phone has not heard of is not decided here — the
+     * opening request goes to the agent's own conversation on the installation either way.
+     */
+    private fun ownConversationOf(agentId: String): ConversationSummary? =
+        conversations.readCachedConversations()
+            .filter { it.agentId == agentId && it.kind == "main" && it.canWrite }
+            .maxByOrNull { runCatching { Instant.parse(it.updatedAt.orEmpty()) }.getOrDefault(Instant.MIN) }
+
+    private suspend fun sendInto(conversationId: String, message: String, attachments: List<LocalUploadAttachment>): ShareSendOutcome {
+        val sent = conversations.sendMessageWithAttachments(conversationId, message, attachments)
+        val state = if (sent.pendingSend) ShareSendState.WAITING_FOR_CONNECTION else ShareSendState.SENT
+        return ShareSendOutcome(conversationId, state)
+    }
+
+    private suspend fun openThenSend(
+        agent: ShareTarget.Agent,
+        message: String,
+        attachments: List<LocalUploadAttachment>,
+        blankText: String,
+    ): ShareSendOutcome {
+        val opening = message.ifEmpty { blankText.trim() }
+        if (opening.isEmpty()) throw ShareSendException(ShareSendProblem.NOTHING_TO_SHARE)
+        val clientKey = "cconv_${UUID.randomUUID()}"
+        val opened = try {
+            lightManagement.createConversation(
+                primaryAgentId = agent.agentId,
+                primaryAgentName = agent.agentName,
+                initialText = opening,
+                explicitClientConversationKey = clientKey,
+            )
+        } catch (_: ConversationCreationUndelivered) {
+            // Nothing answered. The opening words wait their turn; the files wait behind them, on the
+            // conversation's local name, and follow when it is made.
+            val waiting = "$LEGACY_CONVERSATION_PREFIX$clientKey"
+            if (attachments.isNotEmpty()) sendInto(waiting, "", attachments)
+            return ShareSendOutcome(waiting, ShareSendState.WAITING_FOR_CONNECTION)
+        } catch (err: ConversationCreationUnavailable) {
+            throw ShareSendException(ShareSendProblem.CANNOT_START_CONVERSATION, err)
+        } catch (err: ApiEnvelopeException) {
+            throw ShareSendException(ShareSendProblem.REFUSED, err)
+        } catch (err: com.lumenopen.lumenbox.conversation.LightManagementException) {
+            throw ShareSendException(ShareSendProblem.REFUSED, err)
+        }
+        if (attachments.isEmpty()) return ShareSendOutcome(opened.id, ShareSendState.SENT)
+        return sendInto(opened.id, "", attachments)
+    }
+}

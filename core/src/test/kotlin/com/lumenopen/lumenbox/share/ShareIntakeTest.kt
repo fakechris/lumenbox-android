@@ -1,0 +1,249 @@
+package com.lumenopen.lumenbox.share
+
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+
+/**
+ * What another app hands over is looked at before it is read (`INV-2276`): an address that would make
+ * this app read its own files is refused — by scheme, by the provider named in it, and by where the
+ * address really leads. Everything else is taken, up to what a message may carry.
+ */
+class ShareIntakeTest {
+    private val ownAuthorities = setOf("com.example.app.files", "com.example.app.diagnostics")
+    // What the platform hands over: this app's directories, in each of the ways the device spells them.
+    private val privateDirectories = listOf(
+        "/data/user/0/com.example.app",
+        "/data/data/com.example.app",
+        "/data/user_de/0/com.example.app",
+    )
+
+    private fun stream(uri: String, realPath: String? = null, size: Long? = 3) =
+        SharedStream(uri = uri, mimeType = "application/pdf", displayName = "report.pdf", sizeBytes = size, realPath = realPath)
+
+    private fun refusal(step: ShareStep) = (step as ShareStep.Refuse).problem
+
+    @Test
+    fun `a file address is refused, whoever's file it names`() {
+        for (uri in listOf(
+            "file:///sdcard/Download/report.pdf",
+            "file:///data/user/0/com.example.app/files/secret.db",
+            "FILE:///data/data/com.example.app/cache/x",
+        )) {
+            val plan = ShareIntake.plan(RawShare(streams = listOf(stream(uri))), ownAuthorities, privateDirectories)
+
+            assertEquals(listOf(ShareStep.Refuse("report.pdf", ShareRejectionProblem.FILE_ADDRESS)), plan.steps, uri)
+        }
+    }
+
+    @Test
+    fun `the app's own provider is refused, by the address and by where the address leads`() {
+        // By the provider named in the address, wherever the path says the file is.
+        val byAddress = ShareIntake.plan(
+            RawShare(streams = listOf(stream("content://com.example.app.files/deliverables/a.txt", realPath = "/elsewhere/a.txt"))),
+            ownAuthorities,
+            privateDirectories,
+        )
+        assertEquals(ShareRejectionProblem.OWN_PROVIDER, refusal(byAddress.steps.single()))
+        // Spelt in capitals: the same provider.
+        val capitalised = ShareIntake.plan(
+            RawShare(streams = listOf(stream("content://COM.EXAMPLE.APP.Diagnostics/diagnostics/log.txt"))),
+            ownAuthorities,
+            privateDirectories,
+        )
+        assertEquals(ShareRejectionProblem.OWN_PROVIDER, refusal(capitalised.steps.single()))
+        // By where it leads, under an address that is not this app's: the device's own, say, or a proxy.
+        for (path in listOf(
+            "/data/user/0/com.example.app/cache/diagnostics/log.txt",
+            "/data/data/com.example.app/databases/installations.db",
+            "/data/user_de/0/com.example.app/files/key.bin",
+            "/data/user/0/com.example.app/cache/../databases/x.db",
+            "/data/user/0/com.example.app/files/deliverables/../a.txt (deleted)",
+        )) {
+            val plan = ShareIntake.plan(
+                RawShare(streams = listOf(stream("content://com.android.providers.downloads.documents/42", realPath = path))),
+                ownAuthorities,
+                privateDirectories,
+            )
+            assertEquals(ShareRejectionProblem.PRIVATE_FILE, refusal(plan.steps.single()), path)
+        }
+    }
+
+    @Test
+    fun `another app's content address is taken, wherever inside that app it leads`() {
+        for (path in listOf(
+            "/data/user/0/com.tencent.mm/MicroMsg/Download/report.pdf",
+            "/data/user/0/com.android.providers.downloads/cache/42",
+            "pipe:[12345]",
+            "/storage/emulated/0/Download/report.pdf",
+            "/data/user/0/com.example.app.other/files/x",
+            "/data/user/0/com.example.app/../other.app/files/x",
+        )) {
+            val plan = ShareIntake.plan(
+                RawShare(streams = listOf(stream("content://com.android.providers.downloads.documents/42", realPath = path))),
+                ownAuthorities,
+                privateDirectories,
+            )
+            assertEquals(1, plan.toRead.size, path)
+        }
+    }
+
+    @Test
+    fun `a path is recognised under the private directories however it is written`() {
+        assertTrue(ShareIntake.isInsidePrivateDirectory("/data/user/0/com.example.app", privateDirectories), "the directory itself")
+        assertTrue(ShareIntake.isInsidePrivateDirectory("/data/user/0/./com.example.app//files/a", privateDirectories))
+        assertFalse(ShareIntake.isInsidePrivateDirectory("/data/user/0/com.example.app", listOf("/data/user/0/com.example.app/files")), "above the directory")
+        assertFalse(ShareIntake.isInsidePrivateDirectory("../com.example.app/files/a", privateDirectories), "relative")
+        assertFalse(ShareIntake.isInsidePrivateDirectory("pipe:[1]", privateDirectories), "not a file")
+    }
+
+    @Test
+    fun `links go into the text, and what is neither a file nor a link is refused`() {
+        val plan = ShareIntake.plan(
+            RawShare(
+                subject = "A title",
+                text = "https://example.com/a",
+                streams = listOf(
+                    stream("https://example.com/a", size = null),
+                    stream("https://example.com/b", size = null),
+                    stream("android.resource://com.example.app/raw/x"),
+                    stream("mailto:someone@example.com"),
+                    stream("   "),
+                ),
+            ),
+            ownAuthorities,
+            privateDirectories,
+        )
+
+        assertEquals("A title\nhttps://example.com/a\nhttps://example.com/b", plan.text)
+        assertEquals(
+            List(3) { ShareStep.Refuse("report.pdf", ShareRejectionProblem.UNSUPPORTED_ADDRESS) },
+            plan.steps,
+            "a link is not a step: there is nothing to read",
+        )
+    }
+
+    @Test
+    fun `a title goes before the text unless the text already has it`() {
+        assertEquals("Report\nQ3 is up 4%.", ShareIntake.composeText("Report", "Q3 is up 4%.", emptyList()))
+        assertEquals("Report\nQ3 is up 4%.", ShareIntake.composeText("  Report  ", "  Q3 is up 4%.  ", emptyList()))
+        assertEquals("Report: Q3 is up 4%.", ShareIntake.composeText("Report", "Report: Q3 is up 4%.", emptyList()), "the text opens with the title")
+        assertEquals("Q3 is up 4%.", ShareIntake.composeText(null, "Q3 is up 4%.", emptyList()))
+        assertEquals("Report", ShareIntake.composeText("Report", "   ", emptyList()))
+        assertEquals("", ShareIntake.composeText(" ", null, emptyList()))
+    }
+
+    @Test
+    fun `more than a message carries, or more than the phone will read, is left out and said`() {
+        val many = (1..12).map { stream("content://other.app/docs/$it", size = 10) }
+        val plan = ShareIntake.plan(RawShare(streams = many), ownAuthorities, privateDirectories)
+
+        assertEquals(10, plan.toRead.size)
+        assertEquals(10, plan.steps.indexOfFirst { it is ShareStep.Refuse }, "the eleventh is the first left out")
+        assertEquals(ShareRejectionProblem.TOO_MANY, refusal(plan.steps.last()))
+
+        val limits = ShareLimits(maxAttachments = 10, maxFileBytes = 100, maxTotalBytes = 150)
+        val sized = ShareIntake.plan(
+            RawShare(
+                streams = listOf(
+                    stream("content://other.app/docs/1", size = 60),
+                    stream("content://other.app/docs/2", size = 101),
+                    stream("content://other.app/docs/3", size = 60),
+                    stream("content://other.app/docs/4", size = 31),
+                    stream("content://other.app/docs/5", size = null),
+                ),
+            ),
+            ownAuthorities,
+            privateDirectories,
+            limits,
+        )
+        assertEquals(
+            listOf(
+                ShareStep.Keep(stream("content://other.app/docs/1", size = 60)),
+                ShareStep.Refuse("report.pdf", ShareRejectionProblem.TOO_LARGE),
+                ShareStep.Keep(stream("content://other.app/docs/3", size = 60)),
+                ShareStep.Refuse("report.pdf", ShareRejectionProblem.TOO_MUCH_ALTOGETHER),
+                ShareStep.Keep(stream("content://other.app/docs/5", size = null)),
+            ),
+            sized.steps,
+            "a size the address did not say counts as nothing until it is read",
+        )
+    }
+
+    @Test
+    fun `what was not read, or was empty, or was larger than it said, is left out and said, in order`() {
+        val streams = (1..5).map { stream("content://other.app/docs/$it", size = null) }
+        val plan = ShareIntake.plan(RawShare(streams = streams), ownAuthorities, privateDirectories)
+        val limits = ShareLimits(maxAttachments = 10, maxFileBytes = 100, maxTotalBytes = 150)
+
+        val draft = ShareIntake.assemble(
+            plan,
+            listOf(
+                StreamRead.Read(streams[0], ByteArray(60)),
+                StreamRead.Failed(streams[1], ShareRejectionProblem.UNREADABLE),
+                StreamRead.Read(streams[2], ByteArray(0)),
+                StreamRead.Read(streams[3], ByteArray(101)),
+                StreamRead.Read(streams[4], ByteArray(91)),
+            ),
+            limits,
+        )
+
+        assertEquals(listOf("share_0"), draft.attachments.map { it.localId })
+        assertEquals(
+            listOf(
+                ShareRejection("report.pdf", ShareRejectionProblem.UNREADABLE),
+                ShareRejection("report.pdf", ShareRejectionProblem.EMPTY_FILE),
+                ShareRejection("report.pdf", ShareRejectionProblem.TOO_LARGE),
+                ShareRejection("report.pdf", ShareRejectionProblem.TOO_MUCH_ALTOGETHER),
+            ),
+            draft.rejections,
+        )
+        assertFalse(draft.isEmpty)
+
+        // What was refused before reading is said in its place, among the others.
+        val mixed = ShareIntake.plan(RawShare(streams = listOf(streams[0], stream("file:///x"), streams[1])), ownAuthorities, privateDirectories)
+        val fromMixed = ShareIntake.assemble(
+            mixed,
+            listOf(StreamRead.Read(streams[0], ByteArray(1)), StreamRead.Failed(streams[1], ShareRejectionProblem.UNREADABLE)),
+            limits,
+        )
+        assertEquals(
+            listOf(
+                ShareRejection("report.pdf", ShareRejectionProblem.FILE_ADDRESS),
+                ShareRejection("report.pdf", ShareRejectionProblem.UNREADABLE),
+            ),
+            fromMixed.rejections,
+        )
+        assertEquals(listOf("share_0"), fromMixed.attachments.map { it.localId })
+    }
+
+    @Test
+    fun `names are cleaned to what an upload may carry`() {
+        fun nameOf(displayName: String?, uri: String = "content://other.app/docs/report%20v2.pdf") =
+            ShareIntake.fileName(SharedStream(uri = uri, displayName = displayName))
+
+        assertEquals("report v2.pdf", nameOf("  report v2.pdf  "))
+        assertEquals("a_b_c.txt", nameOf("a/b\\c.txt"), "no separator is kept in a name")
+        assertEquals("report%20v2.pdf", nameOf(null), "the address's last stretch, as it is")
+        assertEquals("x", nameOf("", uri = "content://other.app/docs/x?offset=1#page=2"))
+        assertEquals("attachment", nameOf(null, uri = "content://other.app/"))
+        assertEquals("attachment", nameOf(" / ", uri = "content://other.app/"), "a name that is all separators is no name")
+        assertEquals("report%20v2.pdf", nameOf(" / "), "so the address's last stretch is taken instead")
+        assertEquals(120, nameOf("n".repeat(300)).length, "what the contract allows")
+    }
+
+    @Test
+    fun `a mime type the other app left open is that of a file of no particular kind`() {
+        val stream = SharedStream(uri = "content://other.app/docs/1", mimeType = "*/*")
+        val plan = ShareIntake.plan(RawShare(streams = listOf(stream)), ownAuthorities, privateDirectories)
+
+        val draft = ShareIntake.assemble(plan, listOf(StreamRead.Read(stream, ByteArray(3))))
+
+        assertEquals("application/octet-stream", draft.attachments.single().mimeType)
+        assertEquals("file", draft.attachments.single().kind.wireName)
+        assertTrue(ShareDraft("", emptyList(), emptyList()).isEmpty)
+        assertTrue(ShareDraft("  ", emptyList(), emptyList()).isEmpty)
+        assertFalse(ShareDraft("", draft.attachments, emptyList()).isEmpty)
+    }
+}

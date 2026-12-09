@@ -1,0 +1,259 @@
+package com.lumenopen.lumenbox.share
+
+import com.lumenopen.lumenbox.contract.LumenBoxJson
+import com.lumenopen.lumenbox.conversation.ConversationAndBoardCoordinator
+import com.lumenopen.lumenbox.conversation.LightManagementCoordinator
+import com.lumenopen.lumenbox.conversation.LocalUploadAttachment
+import com.lumenopen.lumenbox.generated.models.MessageSent
+import com.lumenopen.lumenbox.generated.models.SendMessage
+import com.lumenopen.lumenbox.generated.models.Upload
+import com.lumenopen.lumenbox.storage.InMemoryKeyStoreVault
+import com.lumenopen.lumenbox.storage.InstallationConnection
+import com.lumenopen.lumenbox.storage.InstallationStore
+import com.lumenopen.lumenbox.transport.ApiTransport
+import com.lumenopen.lumenbox.transport.TransportRequest
+import com.lumenopen.lumenbox.transport.TransportResponse
+import java.io.File
+import java.nio.charset.StandardCharsets
+import java.nio.file.Files
+import java.time.OffsetDateTime
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+
+/**
+ * A share is put in the outbox for an agent or a conversation (`INV-2276`). The coordinators are the
+ * real ones, over a transport that answers as the contract says — or, as the share sheet has it,
+ * over nothing at all, when the outbox is all there is.
+ */
+class ShareIntakeSenderTest {
+    private class Host(val supportsStart: Boolean = true) {
+        val root = Files.createTempDirectory("lumenbox-share-send").toFile()
+        val store = InstallationStore(InMemoryKeyStoreVault(), File(root, "store"))
+        val starts = mutableListOf<String>()
+        val uploads = mutableListOf<String>()
+        val messages = mutableListOf<SendMessage>()
+        var refuseStart = false
+        var refuseMessages = false
+        val transport = ApiTransport { req ->
+            val body = req.body?.toString(StandardCharsets.UTF_8)
+            fun json(text: String) = TransportResponse(200, body = text.toByteArray(StandardCharsets.UTF_8))
+            when {
+                req.path == "/api/v1/meta" -> json(
+                    """{"api":"1.27","server":"0.4.28","installation":{"mode":"organisation"},"capabilities":""" +
+                        (if (supportsStart) """["listConversations","startConversation"]""" else """["listConversations"]""") +
+                        ""","preview":[]}""",
+                )
+                req.method == "GET" && req.path.startsWith("/api/v1/conversations?") -> json(
+                    """{"items":[{"id":"main-for-ada","agentId":"ada","agentName":"Ada","kind":"main","title":"Ada",
+                        "running":false,"canWrite":true,"updatedAt":"2026-12-09T11:00:00Z"}]}""",
+                )
+                req.method == "POST" && req.path == "/api/v1/conversations" -> {
+                    if (refuseStart) {
+                        TransportResponse(403, body = """{"code":"forbidden","error":"Not yours to open."}""".toByteArray())
+                    } else {
+                        val text = Json.parseToJsonElement(requireNotNull(body)).jsonObject.getValue("text").jsonPrimitive.content
+                        val key = Json.parseToJsonElement(requireNotNull(body)).jsonObject.getValue("clientMessageId").jsonPrimitive.content
+                        starts += text
+                        json(
+                            """{"conversation":{"id":"main-for-ada","agentId":"ada","agentName":"Ada","kind":"main","title":"Ada",
+                                "running":false,"canWrite":true},"sent":{"messageId":"sent-first","clientMessageId":"$key",
+                                "conversationId":"main-for-ada","acceptedAt":"2026-12-09T12:00:05Z"}}""",
+                        )
+                    }
+                }
+                req.method == "POST" && req.path.startsWith("/api/v1/uploads?") -> {
+                    uploads += req.path
+                    json(
+                        LumenBoxJson.default.encodeToString(
+                            Upload.serializer(),
+                            Upload(
+                                id = "att_${uploads.size - 1}",
+                                conversationId = "",
+                                name = req.path.substringAfter("name="),
+                                mimeType = "application/pdf",
+                                kind = "file",
+                                sizeBytes = req.body?.size?.toLong() ?: 0L,
+                                expiresAt = OffsetDateTime.parse("2027-01-01T00:00:00Z"),
+                            ),
+                        ),
+                    )
+                }
+                req.method == "POST" && req.path.endsWith("/messages") -> {
+                    if (refuseMessages) {
+                        TransportResponse(403, body = """{"code":"forbidden","error":"Not yours to write in."}""".toByteArray())
+                    } else {
+                    val sent = LumenBoxJson.default.decodeFromString(SendMessage.serializer(), requireNotNull(body))
+                    messages += sent
+                    json(
+                        LumenBoxJson.default.encodeToString(
+                            MessageSent.serializer(),
+                            MessageSent(
+                                messageId = "m_${messages.size}",
+                                clientMessageId = sent.clientMessageId,
+                                conversationId = req.path.removePrefix("/api/v1/conversations/").removeSuffix("/messages"),
+                                acceptedAt = OffsetDateTime.parse("2026-12-09T12:00:06Z"),
+                            ),
+                        ),
+                    )
+                    }
+                }
+                else -> TransportResponse(404, body = """{"code":"api-not-found","error":"no such thing"}""".toByteArray())
+            }
+        }
+
+        init {
+            store.addConnection(
+                InstallationConnection(
+                    id = "org-a",
+                    connId = "c_a",
+                    kind = InstallationConnection.Kind.ORGANISATION,
+                    displayName = "Roster Corp",
+                    serverOriginOrRelayUrl = "https://a.lumenbox.example",
+                ),
+            )
+        }
+    }
+
+    /** The two coordinators a share needs — answering, or with nothing behind them, as the share sheet has them. */
+    private class Coordinators(host: Host, online: Boolean) {
+        val transport = if (online) host.transport else null
+        val chat = ConversationAndBoardCoordinator("org-a", host.store, { transport })
+        val light = LightManagementCoordinator("org-a", host.store, { transport })
+        val sender = ShareIntakeSender(chat, light)
+    }
+
+    private val roots = mutableListOf<File>()
+
+    private fun host(supportsStart: Boolean = true) = Host(supportsStart).also { roots += it.root }
+
+    private fun file(name: String, size: Int = 4) =
+        LocalUploadAttachment(localId = "loc_$name", fileName = name, mimeType = "application/pdf", bytes = ByteArray(size) { 1 })
+
+    private fun problemOf(block: suspend () -> Unit): ShareSendProblem =
+        assertThrows(ShareSendException::class.java) { runBlocking { block() } }.problem
+
+    @AfterEach
+    fun removeRoots() {
+        roots.forEach { it.deleteRecursively() }
+    }
+
+    @Test
+    fun `to a conversation, the text and the files go as one message`() = runTest {
+        val host = host()
+        val c = Coordinators(host, online = true)
+
+        val outcome = c.sender.send(ShareTarget.Conversation("conv_1"), "Look at this", listOf(file("report.pdf")))
+
+        assertEquals(ShareSendOutcome("conv_1", ShareSendState.SENT), outcome)
+        assertEquals(1, host.uploads.size)
+        assertEquals(listOf("Look at this"), host.messages.map { it.text })
+        assertEquals(listOf(listOf("att_0")), host.messages.map { it.attachmentIds })
+    }
+
+    @Test
+    fun `to an agent with a conversation of its own, it goes into that conversation, also when nothing answers`() = runTest {
+        val host = host()
+        Coordinators(host, online = true).let { it.light.refreshConversationCreationSupport(); it.chat.refreshConversations() }
+
+        val quiet = Coordinators(host, online = false)
+        val outcome = quiet.sender.send(ShareTarget.Agent("ada", "Ada"), "Look at this", listOf(file("report.pdf")))
+
+        assertEquals(ShareSendOutcome("main-for-ada", ShareSendState.WAITING_FOR_CONNECTION), outcome)
+        assertTrue(quiet.light.undeliveredConversations().isEmpty(), "no conversation is opened: the agent has one")
+        val waiting = quiet.chat.readCachedMessages("main-for-ada").single { it.pendingSend }
+        assertEquals(1, waiting.attachments.size, "text and files in one message")
+        assertTrue(host.starts.isEmpty(), "and nothing was sent: nothing answered")
+    }
+
+    @Test
+    fun `to an agent without a conversation, nothing answering, the opening words wait and the files wait behind them`() = runTest {
+        val host = host()
+        // What the installation takes was learned while it answered — the share sheet itself never asks.
+        Coordinators(host, online = true).light.refreshConversationCreationSupport()
+        val quiet = Coordinators(host, online = false)
+
+        val outcome = quiet.sender.send(ShareTarget.Agent("ada", "Ada"), "", listOf(file("report.pdf")), blankText = "1 file")
+
+        assertTrue(outcome.conversationId.startsWith("local_conv_"), "the conversation has only its local name so far")
+        assertEquals(ShareSendState.WAITING_FOR_CONNECTION, outcome.state)
+        assertEquals(1, quiet.light.undeliveredConversations().size)
+        val behind = quiet.chat.readCachedMessages(outcome.conversationId).single()
+        assertEquals(1, behind.attachments.size)
+        assertTrue(behind.pendingSend)
+
+        // The installation answers again: the worker's order — the openings first, then the queue.
+        val back = Coordinators(host, online = true)
+        back.light.refreshConversationCreationSupport()
+        val opened = back.light.flushPendingConversationCreations().single()
+        assertEquals("main-for-ada", opened.id)
+        assertEquals(1, back.chat.flushPendingConversationsQueue())
+        assertEquals(listOf("1 file"), host.starts, "the blank text opened the conversation")
+        assertEquals(1, host.uploads.size)
+        assertEquals(listOf(""), host.messages.map { it.text }, "the files follow as a message of their own")
+        assertEquals(listOf(listOf("att_0")), host.messages.map { it.attachmentIds })
+        assertTrue(back.chat.readCachedMessages("main-for-ada").none { it.pendingSend }, "nothing is left waiting")
+    }
+
+    @Test
+    fun `to an agent without a conversation, answered, the words open it and the files follow`() = runTest {
+        val host = host()
+        val c = Coordinators(host, online = true)
+        c.light.refreshConversationCreationSupport()
+
+        val outcome = c.sender.send(ShareTarget.Agent("ada", "Ada"), "Summarise this", listOf(file("report.pdf")))
+
+        assertEquals(ShareSendOutcome("main-for-ada", ShareSendState.SENT), outcome)
+        assertEquals(listOf("Summarise this"), host.starts)
+        assertEquals(1, host.uploads.size)
+        assertEquals(listOf(""), host.messages.map { it.text })
+        assertEquals(listOf(listOf("att_0")), host.messages.map { it.attachmentIds })
+    }
+
+    @Test
+    fun `words alone to a new agent are one message, and nothing at all is refused`() = runTest {
+        val host = host()
+        Coordinators(host, online = true).light.refreshConversationCreationSupport()
+        val quiet = Coordinators(host, online = false)
+
+        val outcome = quiet.sender.send(ShareTarget.Agent("ada", "Ada"), "Hello")
+
+        assertEquals(ShareSendState.WAITING_FOR_CONNECTION, outcome.state)
+        assertTrue(quiet.chat.readCachedMessages(outcome.conversationId).isEmpty(), "nothing follows the words")
+        assertEquals(ShareSendProblem.NOTHING_TO_SHARE, problemOf { quiet.sender.send(ShareTarget.Conversation("conv_1"), "  ") })
+        assertEquals(ShareSendProblem.NOTHING_TO_SHARE, problemOf { quiet.sender.send(ShareTarget.Agent("ada"), "  ") })
+        assertEquals(ShareSendProblem.AGENT_REQUIRED, problemOf { quiet.sender.send(ShareTarget.Agent(" "), "Hello") })
+    }
+
+    @Test
+    fun `what the installation will not take is said by its kind`() = runTest {
+        val host = host()
+        val c = Coordinators(host, online = true)
+        c.light.refreshConversationCreationSupport()
+        host.refuseStart = true
+        assertEquals(ShareSendProblem.REFUSED, problemOf { c.sender.send(ShareTarget.Agent("ada"), "Hello") })
+        // Into a conversation that is there, a share is put in the outbox whatever comes: the
+        // installation's refusal, when it answers, is the message's own state in the conversation.
+        host.refuseMessages = true
+        assertEquals(
+            ShareSendOutcome("conv_1", ShareSendState.WAITING_FOR_CONNECTION),
+            c.sender.send(ShareTarget.Conversation("conv_1"), "Hello"),
+        )
+        assertTrue(c.chat.readCachedMessages("conv_1").single().pendingSend)
+
+        val plain = host(supportsStart = false)
+        Coordinators(plain, online = true).light.refreshConversationCreationSupport()
+        assertEquals(
+            ShareSendProblem.CANNOT_START_CONVERSATION,
+            problemOf { Coordinators(plain, online = false).sender.send(ShareTarget.Agent("ada"), "Hello") },
+        )
+        assertTrue(plain.starts.isEmpty())
+    }
+}
