@@ -14,7 +14,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material3.AlertDialog
@@ -793,7 +795,15 @@ private fun RepeatApprovalButton(
         AlertDialog(
             onDismissRequest = { confirming = false },
             title = { Text(stringResource(R.string.inbox_allow_repeats_title)) },
-            text = { Text(stringResource(R.string.inbox_allow_repeats_body)) },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text(stringResource(R.string.inbox_allow_repeats_body))
+                    Text(stringResource(R.string.inbox_allow_repeats_lifetime))
+                }
+            },
             confirmButton = {
                 TextButton(onClick = {
                     if (confirming) {

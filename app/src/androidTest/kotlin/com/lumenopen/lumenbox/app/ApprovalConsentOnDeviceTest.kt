@@ -3,10 +3,14 @@ package com.lumenopen.lumenbox.app
 import androidx.activity.compose.setContent
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.lumenopen.lumenbox.app.ui.NeedsYouInboxSection
@@ -26,6 +30,7 @@ import com.lumenopen.lumenbox.storage.InstallationStore
 import com.lumenopen.lumenbox.transport.ApiTransport
 import com.lumenopen.lumenbox.transport.TransportResponse
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -121,17 +126,23 @@ class ApprovalConsentOnDeviceTest {
     private fun cancel() = text("Cancel", "取消")
 
     private fun assertScopeExplanation() {
-        text("until the approval service restarts", "直到审批服务重启", substring = true).assertIsDisplayed()
-        text(
+        assertReadable(
             "repeat the same action without asking again, even in another chat",
             "重复执行同一操作，无需再次询问，即使换到另一个对话",
-            substring = true,
-        ).assertIsDisplayed()
-        text(
-            "Closing the chat or the app does not end this permission",
-            "关闭对话或应用不会结束这项授权",
-            substring = true,
-        ).assertIsDisplayed()
+        )
+        assertReadable(
+            "Closing the chat or the app does not end this permission. It ends when the approval service restarts.",
+            "关闭对话或应用不会结束这项授权。审批服务重启后，授权才会失效。",
+        )
+    }
+
+    private fun assertReadable(english: String, chinese: String) {
+        text(english, chinese, substring = true).performScrollTo().assertIsDisplayed()
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { action ->
+                val layouts = mutableListOf<TextLayoutResult>()
+                assertTrue(action(layouts))
+                assertFalse("The repeat approval explanation is clipped", layouts.single().hasVisualOverflow)
+            }
     }
 
     private fun text(english: String, chinese: String, substring: Boolean = false) =
