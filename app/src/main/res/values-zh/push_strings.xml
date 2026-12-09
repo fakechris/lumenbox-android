@@ -1,4 +1,5 @@
 <resources>
+    <string name="push_item_pending">有一条事项需要你处理</string>
     <!-- 系统通知渠道（名称与描述显示在系统通知设置里）。 -->
     <string name="push_channel_name">LumenBox 需要你与任务唤醒</string>
     <string name="push_channel_description">零明文唤醒后由手机直连服务器拉取的需要你确认与完成提醒</string>
@@ -6,6 +7,9 @@
     <!-- 零明文唤醒推送设置区。 -->
     <string name="push_wake_only_title">零明文唤醒推送 (Wake-Only Push)</string>
     <string name="push_wake_only_description">仅通过网关转发 { connId, seq } 唤醒信封；手机收到后先秒弹通用兜底通知，再直连服务器拉取真实标题并支持锁屏脱敏。</string>
+    <string name="push_background_unavailable">此版本不支持后台通知</string>
+    <string name="push_background_check_app">保存提醒级别不会开启后台通知。请打开 LumenBox，在「需要你」查看待审批事项。</string>
+    <string name="push_preferences_saved_on_phone">偏好已保存在此手机上。</string>
     <string name="push_level_needs_you_and_completions">需要你 + 任务完成</string>
     <string name="push_level_needs_you_only">仅需要你</string>
     <string name="push_level_off">关闭推送</string>

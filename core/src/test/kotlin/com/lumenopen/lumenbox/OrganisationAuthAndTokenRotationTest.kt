@@ -7,6 +7,7 @@ import com.lumenopen.lumenbox.auth.OrganisationAuthException
 import com.lumenopen.lumenbox.auth.OrganisationTokenManager
 import com.lumenopen.lumenbox.auth.PkceGenerator
 import com.lumenopen.lumenbox.auth.PkceOAuthClient
+import com.lumenopen.lumenbox.auth.matchesOAuthCallbackAddress
 import com.lumenopen.lumenbox.contract.ApiEnvelopeException
 import com.lumenopen.lumenbox.contract.LumenBoxJson
 import com.lumenopen.lumenbox.contract.OpenEnum
@@ -20,8 +21,10 @@ import com.lumenopen.lumenbox.storage.InstallationConnection
 import com.lumenopen.lumenbox.storage.InstallationStore
 import com.lumenopen.lumenbox.transport.TransportRequest
 import com.lumenopen.lumenbox.transport.TransportResponse
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
@@ -33,6 +36,8 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import java.io.File
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
@@ -42,6 +47,115 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
 class OrganisationAuthAndTokenRotationTest {
+    @ParameterizedTest
+    @ValueSource(strings = ["profile-revoked", "refresh-revoked", "refresh-rotated"])
+    fun `account name follows the current device after signing into the same organisation again`(late: String) = runTest {
+        val root = Files.createTempDirectory("lumenbox-account").toFile()
+        try {
+            val vault = InMemoryKeyStoreVault()
+            val store = InstallationStore(vault, File(root, "store"))
+            val clock = AtomicLong(0)
+            val oldResponse = CompletableDeferred<TransportResponse>()
+            val oldRequestStarted = CompletableDeferred<Unit>()
+            val tokenManager = OrganisationTokenManager(
+                store, vault, File(root, "locks"),
+                refreshRoundTrip = { _, request ->
+                    assertEquals("/api/v1/auth/refresh", request.path)
+                    assertTrue(request.body!!.toString(StandardCharsets.UTF_8).contains("refresh-device-a"))
+                    oldRequestStarted.complete(Unit)
+                    oldResponse.await()
+                },
+                clockMillis = clock::get,
+            )
+            var holdOldRequest = false
+            var newResponse = memberResponse("device-b", "Member B")
+            val coordinator = OrganisationSessionCoordinator(
+                store, vault, PkceOAuthClient(unauthenticatedRoundTrip = { _, _ ->
+                    error("The account read must not make unauthenticated requests")
+                }), tokenManager,
+                authenticatedRoundTrip = { _, request, headers ->
+                    assertEquals("GET", request.method)
+                    assertEquals("/api/v1/me", request.path)
+                    when (headers["Authorization"]) {
+                        "Bearer access-device-a" -> {
+                            if (holdOldRequest) {
+                                oldRequestStarted.complete(Unit)
+                                oldResponse.await()
+                            } else {
+                                memberResponse("device-a", "Member A")
+                            }
+                        }
+                        "Bearer access-device-b" -> newResponse
+                        else -> error("Unrecognised test account")
+                    }
+                },
+            )
+            val origin = "https://org.example"
+            val installationId = coordinator.deriveOrganisationConnectionId(origin)
+            val session = store.observeOrganisationSession(installationId)
+
+            fun signIn(device: String) {
+                store.addConnection(InstallationConnection(
+                    id = installationId,
+                    connId = "conn_$device",
+                    kind = InstallationConnection.Kind.ORGANISATION,
+                    displayName = "Test Organisation",
+                    serverOriginOrRelayUrl = origin,
+                ))
+                tokenManager.seedAuthenticatedSession(installationId, "access-$device", refreshToken = "refresh-$device")
+            }
+
+            signIn("device-a")
+            val firstSession = checkNotNull(session.first())
+            assertEquals("Member A", coordinator.fetchMemberName(installationId, firstSession))
+
+            holdOldRequest = true
+            if (late.startsWith("refresh")) clock.set(901_000)
+            val pending = async { coordinator.fetchMemberName(installationId, firstSession) }
+            oldRequestStarted.await()
+            coordinator.signOutLocally(installationId)
+            assertNull(session.first())
+            assertNull(coordinator.fetchMemberName(installationId, firstSession))
+            signIn("device-b")
+            val secondSession = checkNotNull(session.first())
+            assertEquals("conn_device-b", secondSession)
+
+            // Neither a revocation nor a successful rotation for the old device can modify the new sign-in.
+            val response = if (late == "refresh-rotated") {
+                TransportResponse(
+                    statusCode = 200,
+                    body = """{"accessToken":"rotated-device-a","refreshToken":"rotated-refresh-a"}""".toByteArray(),
+                )
+            } else {
+                TransportResponse(
+                    statusCode = 401,
+                    body = """{"code":"access-removed","error":"Device signed out"}""".toByteArray(),
+                )
+            }
+            oldResponse.complete(response)
+            pending.join()
+            assertTrue(pending.isCancelled)
+            assertEquals("refresh-device-b", store.readRefreshToken(installationId))
+            assertEquals("Member B", coordinator.fetchMemberName(installationId, secondSession))
+
+            // Never render a name if the response was meant for a different device.
+            newResponse = memberResponse("device-a", "Member A")
+            assertNull(coordinator.fetchMemberName(installationId, secondSession))
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    private fun memberResponse(device: String, name: String) = TransportResponse(statusCode = 200, body = """
+        {
+          "id": "synthetic-member", "name": "$name", "role": "driver",
+          "credential": {
+            "id": "$device", "kind": "device", "label": "Android", "scopes": [],
+            "createdAt": "2026-01-01T00:00:00Z", "expiresAt": "2026-01-01T00:15:00Z"
+          }
+        }
+    """.trimIndent().toByteArray())
+
     @Test
     fun `organisation discovery distinguishes address connectivity certificate and server errors`() {
         val errors = listOf(
@@ -82,7 +196,28 @@ class OrganisationAuthAndTokenRotationTest {
     }
 
     @Test
+    fun `OAuth callback normalizes only scheme host and HTTPS default port`() {
+        val redirect = "https://return.example/oauth/callback"
+        val response = "?code=fixture&state=test"
+        assertTrue(matchesOAuthCallbackAddress("HTTPS://RETURN.EXAMPLE:443/oauth/callback$response", redirect))
+        assertTrue(matchesOAuthCallbackAddress("https://return.example:8443/oauth/callback$response", "https://return.example:8443/oauth/callback"))
+        for (other in listOf(
+            "http://return.example/oauth/callback", "https://sub.return.example/oauth/callback",
+            "https://return.example:444/oauth/callback", "https://return.example/oauth", "$redirect/",
+            "$redirect/extra", "https://return.example/oauth/%63allback", "https://return.example/oauth/./callback",
+            "https://user@return.example/oauth/callback", "lumenbox://oauth/callback",
+        )) {
+            assertFalse(matchesOAuthCallbackAddress(other + response, redirect), other)
+        }
+        for (suffix in listOf("?", "?code=other", "#", "#fragment")) {
+            assertFalse(matchesOAuthCallbackAddress(redirect + response, redirect + suffix), suffix)
+        }
+        assertFalse(matchesOAuthCallbackAddress(redirect + response + "#", redirect))
+    }
+
+    @Test
     fun `DingTalk and Feishu PKCE discovery, state mismatch defense, asked_to_join state, and authenticated SPKI exchange`() = runTest {
+        val redirect = "https://return.example/oauth/callback"
         val tmpDir = Files.createTempDirectory("lumenbox-inv2255-oauth").toFile()
         try {
             val vault = InMemoryKeyStoreVault()
@@ -129,6 +264,7 @@ class OrganisationAuthAndTokenRotationTest {
                     req.method == "POST" && req.path == "/api/v1/auth/oauth/start" -> {
                         val obj = LumenBoxJson.default.parseToJsonElement(String(req.body!!, StandardCharsets.UTF_8)).jsonObject
                         assertEquals("S256", obj["codeChallengeMethod"]?.jsonPrimitive?.contentOrNull)
+                        assertEquals(redirect, obj["redirectUri"]?.jsonPrimitive?.contentOrNull)
                         lastChallengeSent = obj["codeChallenge"]?.jsonPrimitive?.contentOrNull
                         val state = obj["state"]!!.jsonPrimitive.content
                         val provider = obj["provider"]!!.jsonPrimitive.content
@@ -142,6 +278,7 @@ class OrganisationAuthAndTokenRotationTest {
                     req.method == "POST" && req.path == "/api/v1/auth/oauth/exchange" -> {
                         val obj = LumenBoxJson.default.parseToJsonElement(String(req.body!!, StandardCharsets.UTF_8)).jsonObject
                         val verifier = obj["codeVerifier"]!!.jsonPrimitive.content
+                        assertEquals(redirect, obj["redirectUri"]?.jsonPrimitive?.contentOrNull)
                         // Verify PKCE S256 matches the challenge committed during oauth/start!
                         assertEquals(lastChallengeSent, PkceGenerator.computeS256Challenge(verifier))
                         registeredStepUpKeyId = obj["stepUpKeyId"]?.jsonPrimitive?.contentOrNull
@@ -192,6 +329,7 @@ class OrganisationAuthAndTokenRotationTest {
 
             val oauthClient = PkceOAuthClient(
                 unauthenticatedRoundTrip = { base, req -> roundTrip(base, req, req.headers) },
+                configuredRedirectUri = redirect,
             )
             val tokenManager = OrganisationTokenManager(
                 store = store,
@@ -213,7 +351,7 @@ class OrganisationAuthAndTokenRotationTest {
 
             val orphan = assertThrows(OrganisationAuthException::class.java) {
                 kotlinx.coroutines.runBlocking {
-                    coordinator.handleOAuthCallback("lumenbox://oauth/callback?state=stale&code=stale")
+                    coordinator.handleOAuthCallback("$redirect?state=stale&code=stale")
                 }
             }
             assertEquals(AuthProblem.NO_PENDING_SIGN_IN, orphan.problem)
@@ -229,12 +367,27 @@ class OrganisationAuthAndTokenRotationTest {
             assertEquals("钉钉企业自建登录", providers[0].displayName)
 
             val ready = coordinator.onboardingState.value as OrganisationOnboardingState.ProvidersReady
+            val unconfigured = PkceOAuthClient(unauthenticatedRoundTrip = { _, _ -> error("No request without a redirect") })
+            val configError = assertThrows(OrganisationAuthException::class.java) {
+                kotlinx.coroutines.runBlocking { unconfigured.startPkceAuthorization(ready.discovery, "dingtalk") }
+            }
+            assertEquals(AuthProblem.OAUTH_REDIRECT_NOT_CONFIGURED, configError.problem)
 
-            // 1. State mismatch is rejected before hitting oauth/exchange
+            // Even the matching state cannot move a sign-in to a different return address.
+            val addressTestState = coordinator.beginCustomTabsSignIn(ready.discovery, "dingtalk").substringAfter("state=")
+            val differentAddress = assertThrows(OrganisationAuthException::class.java) {
+                kotlinx.coroutines.runBlocking {
+                    coordinator.handleOAuthCallback("lumenbox://oauth/callback?code=fixture&state=$addressTestState")
+                }
+            }
+            assertEquals(AuthProblem.UNEXPECTED_OAUTH_CALLBACK_PATH, differentAddress.problem)
+            assertNull(differentAddress.argument)
+            assertNull(registeredStepUpSpki)
+
             coordinator.beginCustomTabsSignIn(ready.discovery, "dingtalk")
             val tamperedErr = assertThrows(OrganisationAuthException::class.java) {
                 kotlinx.coroutines.runBlocking {
-                    coordinator.handleOAuthCallback("lumenbox://oauth/callback?code=auth_code_1&state=forged_state")
+                    coordinator.handleOAuthCallback("$redirect?code=auth_code_1&state=forged_state")
                 }
             }
             assertEquals(AuthProblem.OAUTH_STATE_MISMATCH, tamperedErr.problem)
@@ -244,7 +397,7 @@ class OrganisationAuthAndTokenRotationTest {
             coordinator.resetOnboarding()
             val state1 = authUrl1.substringAfter("state=")
             val outcome1 = coordinator.handleOAuthCallback(
-                "lumenbox://oauth/callback?code=auth_code_pending&state=${URLEncoder.encode(state1, "UTF-8")}"
+                "$redirect?code=auth_code_pending&state=${URLEncoder.encode(state1, "UTF-8")}"
             )
             assertTrue(outcome1 is OAuthExchangeOutcome.AskedToJoin)
             // The server's sentence is passed through as it came; the app has the words when it sends none.
@@ -260,7 +413,7 @@ class OrganisationAuthAndTokenRotationTest {
             val authUrl2 = coordinator.beginCustomTabsSignIn(ready2.discovery, "feishu")
             val state2 = authUrl2.substringAfter("state=")
             val outcome2 = coordinator.handleOAuthCallback(
-                "lumenbox://oauth/callback?code=auth_code_active&state=${URLEncoder.encode(state2, "UTF-8")}",
+                "$redirect?code=auth_code_active&state=${URLEncoder.encode(state2, "UTF-8")}",
                 deviceName = "Pixel 9",
             )
             assertTrue(outcome2 is OAuthExchangeOutcome.Authenticated)

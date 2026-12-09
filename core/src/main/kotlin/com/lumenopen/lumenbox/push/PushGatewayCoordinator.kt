@@ -7,6 +7,7 @@ import com.lumenopen.lumenbox.generated.models.DevicePush
 import com.lumenopen.lumenbox.generated.models.DevicePushRequest
 import com.lumenopen.lumenbox.session.OrganisationSessionCoordinator
 import com.lumenopen.lumenbox.storage.InstallationStore
+import com.lumenopen.lumenbox.storage.InstallationConnection
 import com.lumenopen.lumenbox.transport.ApiTransport
 import com.lumenopen.lumenbox.transport.TransportRequest
 import com.lumenopen.lumenbox.transport.TransportResponse
@@ -91,6 +92,18 @@ data class PushGatewayRegisterResponse(
 )
 
 @Serializable
+private data class FcmGatewayRegisterRequest(
+    val appId: String,
+    val deviceId: String,
+    val pushToken: String,
+    val platform: String = "android",
+    val provider: String = "fcm",
+)
+
+@Serializable
+private data class FcmGatewayRegisterResponse(val token: String)
+
+@Serializable
 data class PushGatewayUnregisterRequest(
     val appId: String,
     val deviceId: String,
@@ -115,6 +128,9 @@ class PushGatewayClient(
             OrganisationSessionCoordinator.defaultHttpsRoundTrip(origin, req, headers)
         },
 ) {
+    private val registrationLock = Mutex()
+    private var fcmRegistration: Pair<String, String>? = null
+
     companion object {
         const val DEFAULT_PUSH_GATEWAY_URL = "https://push.lumenbox.com"
         const val ENV_PUSH_GATEWAY_URL = "AGENTBOX_PUSH_GATEWAY_URL"
@@ -141,20 +157,24 @@ class PushGatewayClient(
     fun readCachedCapabilityToken(): String? =
         store.readCachedPushCapabilityToken()?.takeIf { LumenPushToken.isValid(it) }
 
-    suspend fun registerNativePushToken(registration: NativePushRegistrationToken): String {
-        require(registration.nativeToken.isNotBlank()) { "nativePushToken must not be blank" }
+    suspend fun registerNativePushToken(registration: NativePushRegistrationToken): String = registrationLock.withLock {
+        val nativeToken = registration.nativeToken.trim()
+        require(nativeToken.isNotEmpty()) { "nativePushToken must not be blank" }
+        val isFcm = registration.channel == PushChannelKind.FCM
+        if (isFcm) fcmRegistration?.takeIf { it.first == nativeToken }?.let { return@withLock it.second }
         val deviceId = store.getOrCreatePushInstallationDeviceId()
-        val reqPayload = PushGatewayRegisterRequest(
-            appId = appId,
-            deviceId = deviceId,
-            platform = "android",
-            channel = registration.channel.wireName,
-            nativePushToken = registration.nativeToken.trim(),
-        )
-        val bodyBytes = LumenBoxJson.default.encodeToString(
-            PushGatewayRegisterRequest.serializer(),
-            reqPayload,
-        ).toByteArray(StandardCharsets.UTF_8)
+        val body = if (isFcm) {
+            // The stock gateway's strict schema uses pushToken on input and token on output.
+            LumenBoxJson.default.encodeToString(
+                FcmGatewayRegisterRequest.serializer(),
+                FcmGatewayRegisterRequest(appId, deviceId, nativeToken),
+            )
+        } else {
+            LumenBoxJson.default.encodeToString(
+                PushGatewayRegisterRequest.serializer(),
+                PushGatewayRegisterRequest(appId, deviceId, channel = registration.channel.wireName, nativePushToken = nativeToken),
+            )
+        }
 
         val res = unauthenticatedRoundTrip(
             resolveGatewayOrigin(),
@@ -165,25 +185,28 @@ class PushGatewayClient(
                     "Content-Type" to "application/json",
                     "Accept" to "application/json",
                 ),
-                body = bodyBytes,
+                body = body.toByteArray(StandardCharsets.UTF_8),
                 idempotencyKey = UUID.randomUUID().toString(),
             ),
         )
         if (res.statusCode !in 200..299) {
             throw IllegalStateException("Push gateway registration failed with HTTP ${res.statusCode}")
         }
-        val parsed = LumenBoxJson.default.decodeFromString(
-            PushGatewayRegisterResponse.serializer(),
-            String(res.body, StandardCharsets.UTF_8),
-        )
-        require(LumenPushToken.isValid(parsed.pushToken)) {
+        val responseBody = String(res.body, StandardCharsets.UTF_8)
+        val token = if (isFcm) {
+            LumenBoxJson.default.decodeFromString(FcmGatewayRegisterResponse.serializer(), responseBody).token
+        } else {
+            LumenBoxJson.default.decodeFromString(PushGatewayRegisterResponse.serializer(), responseBody).pushToken
+        }
+        require(LumenPushToken.isValid(token)) {
             "Gateway returned malformed LumenPushToken capability wrapper"
         }
-        store.saveCachedPushCapabilityToken(parsed.pushToken, registration.channel.wireName)
-        return parsed.pushToken
+        store.saveCachedPushCapabilityToken(token, registration.channel.wireName)
+        fcmRegistration = if (isFcm) nativeToken to token else null
+        token
     }
 
-    suspend fun unregisterDeviceFromGateway(): Boolean {
+    suspend fun unregisterDeviceFromGateway(): Boolean = registrationLock.withLock {
         val deviceId = store.getOrCreatePushInstallationDeviceId()
         val bodyBytes = LumenBoxJson.default.encodeToString(
             PushGatewayUnregisterRequest.serializer(),
@@ -204,7 +227,9 @@ class PushGatewayClient(
             ),
         )
         store.clearCachedPushCapabilityToken()
-        return res.statusCode in 200..299
+        val success = res.statusCode in 200..299
+        if (success) fcmRegistration = null
+        success
     }
 }
 
@@ -375,34 +400,39 @@ class DevicePushSyncCoordinator(
         connectionId: String,
         preferencesOverride: ConnectionPushPreferences? = null,
     ): Boolean {
-        if (store.findById(connectionId) == null) return false
-        preferencesOverride?.let { savePreferencesLocal(connectionId, it) }
+        val connection = store.findById(connectionId) ?: return false
+        val kind = connection.kind
+        val connId = connection.connId
+        preferencesOverride?.let { prefs ->
+            store.withCurrentDeviceSession(connectionId, connId, kind) { savePreferencesLocal(connectionId, prefs) }
+        }
 
         return syncMutexFor(connectionId).withLock {
             repeat(MAX_RECONCILE_PASSES) {
-                val connection = store.findById(connectionId) ?: return@withLock false
-                val prefs = readPreferences(connectionId)
+                val prefs = store.withCurrentDeviceSession(connectionId, connId, kind) { readPreferences(connectionId) }
                 val ok = if (prefs.level == PushNotificationLevel.OFF) {
-                    sendDeleteLocked(connectionId)
+                    sendDeleteLocked(connection)
                 } else {
                     sendPutLocked(connection, prefs)
                 }
                 if (!ok) return@withLock false
-                if (markTold(connectionId, prefs)) return@withLock true
+                if (store.withCurrentDeviceSession(connectionId, connId, kind) { markTold(connectionId, prefs) }) {
+                    return@withLock true
+                }
             }
-            clearTold(connectionId)
             false
         }
     }
 
     private suspend fun sendPutLocked(
-        connection: com.lumenopen.lumenbox.storage.InstallationConnection,
+        connection: InstallationConnection,
         prefs: ConnectionPushPreferences,
     ): Boolean {
+        val transport = transportForConnection(connection.id) ?: return false
         val (capabilityToken, _) = ensureCapabilityToken() ?: return false
+        if (store.findById(connection.id)?.connId != connection.connId) return false
         require(LumenPushToken.isValid(capabilityToken)) { "Invalid LumenPushToken" }
 
-        val transport = transportForConnection(connection.id) ?: return false
         // `DevicePushRequest { pushToken, connId, level?, quietFrom?, quietUntil?, timeZone? }` (docs/110 §5.1):
         // the server's `level` is `needs-you` or `needs-you-and-completions`; off is `DELETE`, made above.
         val wireLevel = when (prefs.level) {
@@ -439,20 +469,24 @@ class DevicePushSyncCoordinator(
             DevicePush.serializer(),
             String(res.body, StandardCharsets.UTF_8),
         )
-        return push.deviceId.isNotBlank() && push.connId == connection.connId
+        val expectedDevice = connection.personalMetadata?.deviceId
+        return push.deviceId.isNotBlank() && push.connId == connection.connId &&
+            (expectedDevice == null || push.deviceId == expectedDevice)
     }
 
     /** Calls `DELETE /api/v1/devices/self/push` on the target installation. */
     suspend fun disableConnectionPush(connectionId: String): Boolean =
         syncMutexFor(connectionId).withLock {
+            val connection = store.findById(connectionId) ?: return@withLock false
             val sent = readPreferences(connectionId).copy(level = PushNotificationLevel.OFF)
-            if (!sendDeleteLocked(connectionId)) return@withLock false
-            markTold(connectionId, sent)
+            if (!sendDeleteLocked(connection)) return@withLock false
+            store.withCurrentDeviceSession(connection.id, connection.connId, connection.kind) { markTold(connectionId, sent) }
             true
         }
 
-    private suspend fun sendDeleteLocked(connectionId: String): Boolean {
-        val transport = transportForConnection(connectionId) ?: return false
+    private suspend fun sendDeleteLocked(connection: InstallationConnection): Boolean {
+        val transport = transportForConnection(connection.id) ?: return false
+        if (store.findById(connection.id)?.connId != connection.connId) return false
         val res = transport.send(
             TransportRequest(
                 method = "DELETE",

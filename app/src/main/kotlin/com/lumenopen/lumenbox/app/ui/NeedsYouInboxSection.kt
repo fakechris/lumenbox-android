@@ -5,6 +5,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.view.WindowManager
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -14,9 +15,14 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -27,8 +33,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -94,6 +102,7 @@ import kotlinx.coroutines.launch
  *   write-only sheet straight to the vault, never onto local disk or the offline queue.
  */
 @Composable
+@OptIn(ExperimentalFoundationApi::class)
 fun NeedsYouInboxSection(
     items: List<InboxDecisionItem>,
     isOnline: Boolean,
@@ -250,8 +259,7 @@ fun NeedsYouInboxSection(
             if (items.isEmpty()) {
                 Text(stringResource(R.string.inbox_empty), style = MaterialTheme.typography.bodyMedium)
             } else {
-                // The lit card (a link or a box row opened it) first in its group, as the flat list
-                // kept it first in the list; its way out stands above the groups.
+                // Keep the opened card above other groups so it is visible without searching the list.
                 val highlighted = items.firstOrNull { it.id == highlightedInboxId }
                 if (highlighted != null) {
                     Row(modifier = Modifier.fillMaxWidth()) {
@@ -262,7 +270,7 @@ fun NeedsYouInboxSection(
                     }
                 }
                 val groups = remember(items, highlightedInboxId) {
-                    InboxGrouping.grouped(items).map { grouped ->
+                    val groups = InboxGrouping.grouped(items).map { grouped ->
                         if (highlighted == null || grouped.items.firstOrNull { it.id == highlighted.id } == null) {
                             grouped
                         } else {
@@ -272,6 +280,7 @@ fun NeedsYouInboxSection(
                             )
                         }
                     }
+                    groups.sortedByDescending { group -> highlighted != null && group.items.firstOrNull()?.id == highlighted.id }
                 }
                 for ((index, grouped) in groups.withIndex()) {
                     key(grouped.group) {
@@ -286,6 +295,11 @@ fun NeedsYouInboxSection(
                     )
                     for (item in grouped.items) {
                         key(item.id) {
+                        val bringIntoView = if (item.id == highlightedInboxId) {
+                            val requester = remember { BringIntoViewRequester() }
+                            LaunchedEffect(requester) { requester.bringIntoView() }
+                            Modifier.bringIntoViewRequester(requester)
+                        } else Modifier
                         InboxGroupRow(
                             item = item,
                             busy = busyItemId == item.id,
@@ -334,6 +348,7 @@ fun NeedsYouInboxSection(
                             },
                             onAskPutOff = { putOffRequest = item },
                             onAskStop = { stopRequest = item },
+                            modifier = bringIntoView,
                         )
                         }
                     }
@@ -412,6 +427,7 @@ private fun InboxGroupRow(
     onResolveWork: (WorkResolutionKind) -> Unit,
     onAskPutOff: () -> Unit,
     onAskStop: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     // A thing with a conversation or a task to open goes there; one with neither is answered here,
     // so its row is not a way somewhere else and does not pretend to be one.
@@ -428,7 +444,7 @@ private fun InboxGroupRow(
             .testTag("inbox-row-${item.id}")
     }
     Column(
-        modifier = rowModifier.padding(vertical = 8.dp),
+        modifier = modifier.then(rowModifier).padding(vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Row(
@@ -599,9 +615,7 @@ private fun InboxRowActions(
                         }
                     }
                     if (ApprovalGrantScope.SESSION.wireName in item.scopes) {
-                        OutlinedButton(onClick = { onToolApproval(ToolApprovalDecision.Allow(ApprovalGrantScope.SESSION)) }, enabled = !busy) {
-                            Text(stringResource(R.string.inbox_allow_session))
-                        }
+                        RepeatApprovalButton(item, enabled = !busy, onDecision = onToolApproval)
                     }
                 }
 
@@ -764,12 +778,7 @@ internal fun ToolApprovalCard(
                 }
             }
             if (item.may("allow") && ApprovalGrantScope.SESSION.wireName in item.scopes) {
-                OutlinedButton(
-                    onClick = { onDecision(ToolApprovalDecision.Allow(ApprovalGrantScope.SESSION)) },
-                    enabled = !busy,
-                ) {
-                    Text(stringResource(R.string.inbox_allow_session))
-                }
+                RepeatApprovalButton(item, enabled = !busy, onDecision = onDecision)
             }
             if (item.may("deny")) {
                 OutlinedButton(
@@ -783,6 +792,48 @@ internal fun ToolApprovalCard(
         if (item.actions.isEmpty()) {
             Text(stringResource(R.string.inbox_handle_on_page), style = MaterialTheme.typography.bodySmall)
         }
+    }
+}
+
+@Composable
+private fun RepeatApprovalButton(
+    item: InboxDecisionItem.ToolApproval,
+    enabled: Boolean,
+    onDecision: (ToolApprovalDecision) -> Unit,
+) {
+    var confirming by remember(item.id, item.description, enabled) { mutableStateOf(false) }
+    OutlinedButton(onClick = { confirming = true }, enabled = enabled) {
+        Text(stringResource(R.string.inbox_allow_repeats))
+    }
+    if (confirming) {
+        AlertDialog(
+            onDismissRequest = { confirming = false },
+            title = { Text(stringResource(R.string.inbox_allow_repeats_title)) },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text(stringResource(R.string.inbox_allow_repeats_body))
+                    Text(stringResource(R.string.inbox_allow_repeats_lifetime))
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (confirming) {
+                        confirming = false
+                        onDecision(ToolApprovalDecision.Allow(ApprovalGrantScope.SESSION))
+                    }
+                }) {
+                    Text(stringResource(R.string.inbox_allow_repeats_confirm))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirming = false }) {
+                    Text(stringResource(R.string.pairing_cancel))
+                }
+            },
+        )
     }
 }
 

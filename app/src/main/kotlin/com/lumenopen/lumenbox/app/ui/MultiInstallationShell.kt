@@ -59,8 +59,11 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import com.lumenopen.lumenbox.app.security.ExplicitChallengeUiDialog
+import com.lumenopen.lumenbox.app.AppPushProvider
+import com.lumenopen.lumenbox.app.LumenBoxMessagingBridge
 import com.lumenopen.lumenbox.app.R
+import com.lumenopen.lumenbox.app.reconnectPairedPushTransport
+import com.lumenopen.lumenbox.app.security.ExplicitChallengeUiDialog
 import com.lumenopen.lumenbox.app.security.MeAppLockController
 import com.lumenopen.lumenbox.app.security.StepUpBiometricGateway
 import com.lumenopen.lumenbox.app.words.failureText
@@ -87,6 +90,7 @@ import com.lumenopen.lumenbox.pairing.QrScanOutcome
 import com.lumenopen.lumenbox.push.DevicePushSyncCoordinator
 import com.lumenopen.lumenbox.push.LumenBoxDeepLinkRouter
 import com.lumenopen.lumenbox.push.OpenDeepLinkTarget
+import com.lumenopen.lumenbox.push.fetchWakeNotification
 import com.lumenopen.lumenbox.relay.TransportPathMode
 import com.lumenopen.lumenbox.roster.BoxRowOpen
 import com.lumenopen.lumenbox.roster.ConversationSelection
@@ -110,9 +114,11 @@ import com.lumenopen.lumenbox.session.PersonalMacSessionState
 import com.lumenopen.lumenbox.storage.InstallationConnection
 import com.lumenopen.lumenbox.storage.InstallationPresence
 import com.lumenopen.lumenbox.storage.InstallationStore
+import com.lumenopen.lumenbox.transport.ApiTransport
 import com.lumenopen.lumenbox.storage.NeedsYouProjection
 import com.lumenopen.lumenbox.storage.PersonalInstallationAlreadyExistsException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 
@@ -173,6 +179,7 @@ sealed interface InstallationContext {
         val onRefreshDevices: () -> Unit,
         val onRevokeDevice: (String) -> Unit,
         val onUnpairMac: () -> Unit,
+        val notificationTransport: (suspend (InstallationConnection) -> ApiTransport?)? = null,
     ) : InstallationContext {
         override val online: Boolean get() = state is PersonalMacSessionState.Online
         override val cacheKey: Any get() = state
@@ -625,6 +632,9 @@ fun MultiInstallationShell(
                                 InstallationConnection.Kind.PERSONAL_MAC -> InstallationContext.PersonalMac(
                                     state = personalState,
                                     pendingOfflineActions = personalCoordinator.pendingOfflineActionCount(),
+                                    notificationTransport = if (AppPushProvider.personalWakeSupported) {
+                                        { connection -> personalCoordinator.reconnectPairedPushTransport(connection, store) }
+                                    } else null,
                                     pairedDevices = pairedDevices,
                                     onReconnect = {
                                         scope.launch {
@@ -646,7 +656,11 @@ fun MultiInstallationShell(
                                         }
                                     },
                                     onUnpairMac = {
+                                        val connId = store.findPersonalInstallation()?.connId
                                         personalCoordinator.unpairLocalMac()
+                                        if (AppPushProvider.personalWakeSupported && connId != null) {
+                                            LumenBoxMessagingBridge.cancelConnectionNotifications(context, connId)
+                                        }
                                     },
                                 )
                                 InstallationConnection.Kind.ORGANISATION -> InstallationContext.Organisation(
@@ -1154,6 +1168,7 @@ fun InstallationPane(
     val destinationStateHolder = rememberSaveableStateHolder()
     val composerAttachmentDrafts = remember(connectionId) { ConversationComposerAttachmentDrafts(connectionId) }
     var highlightedInboxId by remember(connectionId) { mutableStateOf<String?>(null) }
+    var notificationItemUnavailable by remember(connectionId) { mutableStateOf(false) }
     // INV-2762: the task whose detail stands over this pane, opened from a row of 需要你 or of 任务.
     var taskDetailWorkId by remember(connectionId) { mutableStateOf<String?>(null) }
     // Bumped after a decision made in the detail, so the task list reads what changed.
@@ -1221,6 +1236,7 @@ fun InstallationPane(
     // A process death keeps the open id but not this; the rules then hold nothing and nothing is
     // closed behind the person's back.
     var selection by remember(connectionId) { mutableStateOf<ConversationSelection?>(null) }
+    var scrollToLatestConversationId by remember(connectionId) { mutableStateOf<String?>(null) }
 
     val isOnline = installation.online
     val isPersonalMac = installation is InstallationContext.PersonalMac
@@ -1266,8 +1282,13 @@ fun InstallationPane(
      * A conversation is opened, from wherever: remembered for its `updatedAt` so what changes
      * after this is news on the roster (INV-2760), and anything it displaced is put away.
      */
-    fun openConversation(conversationIdToOpen: String, origin: ConversationSelection.Origin) {
+    fun openConversation(
+        conversationIdToOpen: String,
+        origin: ConversationSelection.Origin,
+        scrollToLatest: Boolean = false,
+    ) {
         selectedConversationId = conversationIdToOpen
+        scrollToLatestConversationId = conversationIdToOpen.takeIf { scrollToLatest }
         desktopViewerOpen = false
         directoryRequested = false
         // Opened from anywhere but a row of the needs-you box: nothing is asked for on the dock
@@ -1443,10 +1464,53 @@ fun InstallationPane(
     LaunchedEffect(routedOpenTarget, connectionId) {
         val target = routedOpenTarget ?: return@LaunchedEffect
         val resolved = LumenBoxDeepLinkRouter.resolveTargetConnection(store, target)
-        if (resolved?.id == connectionId) {
-            applyFocusTab(target)
-            onConsumeRoutedOpenTarget()
-        }
+        if (resolved?.id != connectionId) return@LaunchedEffect
+        notificationItemUnavailable = false
+        val org = installation as? InstallationContext.Organisation
+        val personalTransport = (installation as? InstallationContext.PersonalMac)?.notificationTransport
+        val seq = target.seq
+        if (seq != null && seq >= 0 && target.connId == resolved.connId &&
+            (personalTransport != null || (org != null && target.preferredTab == OpenDeepLinkTarget.FocusTab.NEEDS_YOU))
+        ) {
+            // Open the inbox immediately, but do not highlight a cached or unverified approval.
+            taskDetailWorkId = null
+            val unverified = target.copy(inboxId = null, workId = null, conversationId = null)
+            applyFocusTab(unverified)
+            try {
+                val transport = org?.coordinator?.transportForOrganisation(connectionId, resolved.connId)
+                    ?: personalTransport?.invoke(resolved)
+                val summary = transport?.let { fetchWakeNotification(it, seq) }
+                val focusedTarget = summary?.let {
+                    unverified.copy(inboxId = it.inboxId, workId = it.workId)
+                }
+                val refreshed = if (focusedTarget?.inboxId != null) {
+                    inboxCoordinator.refreshInbox(transport, session = resolved)
+                } else null
+                if (store.findByConnId(resolved.connId)?.id == connectionId) {
+                    refreshed?.let { inboxItems = it; onInboxRead() }
+                    if (activeDest == WorkspacePrimaryDestination.MATTERS && segment == MattersSegment.NEEDS_YOU) {
+                        val pending = refreshed.orEmpty().any { it.id == focusedTarget?.inboxId }
+                        val workUpdate = summary?.kind != "approval" && focusedTarget?.workId != null
+                        if (focusedTarget != null && (pending || workUpdate)) {
+                            applyFocusTab(focusedTarget)
+                        } else {
+                            notificationItemUnavailable = true
+                        }
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: ApiEnvelopeException) {
+                if (error.envelope.isAccessRemoved && org != null) org.onAccessRemoved(org.projection.displayName)
+                if (error.envelope.isAccessRemoved && personalTransport != null) {
+                    LumenBoxMessagingBridge.cancelConnectionNotifications(context, resolved.connId)
+                }
+                notificationItemUnavailable = true
+            } catch (_: Exception) {
+                notificationItemUnavailable = true
+            }
+        } else applyFocusTab(target)
+        onConsumeRoutedOpenTarget()
     }
 
     /** The full refresh the organisation pane does when it comes up and when the person syncs again. */
@@ -1886,18 +1950,23 @@ fun InstallationPane(
                                     isOnline = isOnline,
                                     coordinator = conversationCoordinator,
                                     lightManagementCoordinator = lightManagementCoordinator,
+                                    isOrganisation = installation is InstallationContext.Organisation,
                                     enableOrganisationStreamRecovery = !isPersonalMac,
                                     directoryRefreshRevision = if (installation is InstallationContext.PersonalMac) null else conversationDirectoryRevision,
                                     selectedConversationId = selectedConversationId,
-                                    onSelectConversationId = { conversationIdToOpen ->
+                                    onSelectConversationId = { conversationIdToOpen, scrollToLatest ->
                                         if (conversationIdToOpen == null) {
                                             // Going back clears the selection: the roster is the first screen again (INV-2760).
                                             selection = null
                                             selectedConversationId = null
+                                            scrollToLatestConversationId = null
                                         } else {
-                                            openConversation(conversationIdToOpen, ConversationSelection.Origin.LIST)
+                                            openConversation(conversationIdToOpen, ConversationSelection.Origin.LIST, scrollToLatest)
                                         }
                                     },
+                                    scrollToLatestOnOpen = selectedConversationId != null &&
+                                        selectedConversationId == scrollToLatestConversationId,
+                                    onConsumedScrollToLatest = { scrollToLatestConversationId = null },
                                     pendingQuestions = inboxItems.filterIsInstance<InboxDecisionItem.Question>(),
                                     // INV-2761: the whole inbox, so a conversation's dock can answer what waits in it.
                                     inboxItems = inboxItems,
@@ -1981,6 +2050,12 @@ fun InstallationPane(
                         )
                         when (segment) {
                             MattersSegment.NEEDS_YOU -> {
+                                if (notificationItemUnavailable) {
+                                    Text(
+                                        stringResource(R.string.inbox_push_item_unavailable),
+                                        style = MaterialTheme.typography.bodySmall,
+                                    )
+                                }
                                 NeedsYouInboxSection(
                                     items = inboxItems,
                                     isOnline = isOnline,
@@ -2010,7 +2085,10 @@ fun InstallationPane(
                                         }
                                     },
 
-                                    onRefreshed = onInboxRead,
+                                    onRefreshed = {
+                                        notificationItemUnavailable = false
+                                        onInboxRead()
+                                    },
                                 )
                             }
 

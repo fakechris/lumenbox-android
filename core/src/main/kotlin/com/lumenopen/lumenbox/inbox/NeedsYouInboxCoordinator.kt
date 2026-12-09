@@ -13,6 +13,7 @@ import com.lumenopen.lumenbox.generated.models.WorkDecision
 import com.lumenopen.lumenbox.security.StepUpAuthenticationException
 import com.lumenopen.lumenbox.security.StepUpChallenge
 import com.lumenopen.lumenbox.security.StepUpProblem
+import com.lumenopen.lumenbox.storage.InstallationConnection
 import com.lumenopen.lumenbox.storage.InstallationStore
 import com.lumenopen.lumenbox.storage.OutboundActionDraft
 import com.lumenopen.lumenbox.transport.ApiTransport
@@ -164,9 +165,15 @@ class NeedsYouInboxCoordinator(
      * Reads `GET /api/v1/inbox`, every page up to [MAX_INBOX_PAGES], sending `If-None-Match` when an
      * `ETag` is cached (`docs/106 §4.1`). What is kept is the items as the server sent them.
      */
-    suspend fun refreshInbox(): List<InboxDecisionItem> {
-        val transport = transportProvider() ?: return readCachedItems()
-        val offline = store.openOfflineStore(connectionId)
+    suspend fun refreshInbox(
+        transport: ApiTransport? = transportProvider(),
+        session: InstallationConnection? = null,
+    ): List<InboxDecisionItem> {
+        if (transport == null) return readCachedItems()
+        fun <T> inSession(action: () -> T): T =
+            if (session == null) action() else store.withCurrentDeviceSession(connectionId, session.connId, session.kind, action)
+
+        val offline = inSession { store.openOfflineStore(connectionId) }
         val headers = LinkedHashMap<String, String>()
         headers["Accept"] = "application/json"
         offline.getText(INBOX_ETAG_TABLE, INBOX_ETAG_ROW)?.takeIf { it.isNotBlank() }?.let { etag ->
@@ -174,15 +181,12 @@ class NeedsYouInboxCoordinator(
         }
 
         val res = transport.send(TransportRequest(method = "GET", path = "/api/v1/inbox?limit=$INBOX_PAGE", headers = headers))
-        if (res.statusCode == 304) {
+        if (res.statusCode == 304) return inSession {
             val cached = readCachedItems()
             store.updateNeedsYouCount(connectionId, cached.size)
-            return cached
+            cached
         }
         throwIfError(res.statusCode, res.body)
-        res.headers["etag"]?.takeIf { it.isNotBlank() }?.let { etag ->
-            offline.putText(INBOX_ETAG_TABLE, INBOX_ETAG_ROW, etag)
-        }
 
         val items = decode(InboxPage.serializer(), res.body).items.toMutableList()
         var cursor = decode(InboxPage.serializer(), res.body).nextCursor
@@ -198,8 +202,11 @@ class NeedsYouInboxCoordinator(
             cursor = page.nextCursor
         }
 
-        InboxCache.write(offline, items)
-        store.updateNeedsYouCount(connectionId, items.size)
+        inSession {
+            res.headers["etag"]?.takeIf { it.isNotBlank() }?.let { offline.putText(INBOX_ETAG_TABLE, INBOX_ETAG_ROW, it) }
+            InboxCache.write(offline, items)
+            store.updateNeedsYouCount(connectionId, items.size)
+        }
         return items.map { InboxDecisionItem.from(it) }
     }
 

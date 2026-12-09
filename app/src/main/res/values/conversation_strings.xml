@@ -33,13 +33,13 @@
     <!-- An open conversation: header, offline banner, and search. -->
     <string name="conversation_back">← Back</string>
     <string name="conversation_untitled">Conversation %1$s</string>
-    <string name="conversation_role_me">Me</string>
+    <string name="conversation_role_user">User</string>
     <string name="conversation_role_agent">Agent</string>
     <string name="conversation_role_system">System</string>
     <string name="conversation_search">Search</string>
     <string name="conversation_hide_search">Hide search</string>
     <string name="conversation_stop">Stop</string>
-    <string name="conversation_offline_banner">The connection is down or the Mac is asleep, so live work is paused. You are reading what is saved on this phone; messages you send are kept here, encrypted, and sent when the connection is back.</string>
+    <string name="conversation_offline_banner">You’re offline. Saved messages are still readable. Queued messages send automatically when possible.</string>
     <string name="conversation_search_hint">Search keywords, tool output, or cards in this conversation…</string>
     <string name="conversation_no_matches">No matches</string>
     <plurals name="conversation_match_count">
@@ -68,14 +68,12 @@
     <string name="conversation_start_recording_failed">Could not start the recording: %1$s</string>
     <string name="conversation_finish_recording_failed">Could not finish the recording: %1$s</string>
     <string name="conversation_message_hint">Message the agent…</string>
-    <string name="conversation_offline_hint">Offline: write it now, it is sent when connected…</string>
     <string name="conversation_send">Send</string>
     <string name="conversation_queue">Queue</string>
 
     <!-- The agent's honest working indicator beside the title. -->
     <string name="conversation_working_status">● %1$s · Working</string>
     <string name="conversation_recently_completed">✓ %1$s · Just finished</string>
-    <string name="conversation_offline_cache">○ %1$s · Offline cache mode</string>
     <string name="conversation_idle_online">● %1$s · Online</string>
 
     <!-- A message bubble and its actions. -->
@@ -85,7 +83,9 @@
     <string name="conversation_upload_sandbox_not_running">File not sent. Try again when the agent’s sandbox is running.</string>
     <string name="conversation_uploads_rejected">The host couldn’t use these uploads. Retry to upload the attachments again.</string>
     <string name="conversation_upload_source_missing">An attachment is no longer on this device. Attach the original files to a new message.</string>
-    <string name="conversation_upload_delivery_unconfirmed">Delivery couldn’t be confirmed. Check the conversation before sending again.</string>
+    <string name="conversation_message_queued">Queued to send automatically</string>
+    <string name="conversation_delivery_unconfirmed">Delivery not confirmed. Check this chat before sending again.</string>
+    <string name="conversation_remove_from_queue">Remove from queue</string>
     <string name="conversation_delete">Delete</string>
     <string name="conversation_image_attachment">Image attachment · %1$s%2$s</string>
     <string name="conversation_voice_attachment">Voice memo · %1$s%2$s</string>
@@ -104,4 +104,5 @@
     <string name="conversation_code_copied">✓ Copied</string>
     <string name="conversation_copy_code">Copy code</string>
     <string name="conversation_code_block_language_fallback">code</string>
+    <string name="conversation_model_not_configured">Not sent. Set up a model for this agent in LumenBox Settings → Model, or ask your administrator. Then retry here.</string>
 </resources>

@@ -8,6 +8,7 @@
     <string name="inbox_sync">同步</string>
     <string name="inbox_empty">没有事等你。</string>
     <string name="inbox_deeplink_chip">从链接打开 · %1$s</string>
+    <string name="inbox_push_item_unavailable">无法打开这条通知对应的事项，可能已处理。如果当前离线，请重新连接后刷新。</string>
     <plurals name="inbox_offline_queue">
         <item quantity="other">%1$d 条确认还没送到，连上后自动重发</item>
     </plurals>
@@ -23,7 +24,11 @@
     <string name="inbox_step_up_chip">需要先验证身份</string>
     <string name="inbox_allow_once">允许一次</string>
     <string name="inbox_allow_once_step_up">验证身份 · 允许一次</string>
-    <string name="inbox_allow_session">这次会话内都允许</string>
+    <string name="inbox_allow_repeats">允许重复执行…</string>
+    <string name="inbox_allow_repeats_title">允许重复执行？</string>
+    <string name="inbox_allow_repeats_body">智能体可以重复执行同一操作，无需再次询问，即使换到另一个对话。</string>
+    <string name="inbox_allow_repeats_lifetime">关闭对话或应用不会结束这项授权。审批服务重启后，授权才会失效。</string>
+    <string name="inbox_allow_repeats_confirm">允许重复执行</string>
     <string name="inbox_refuse">拒绝</string>
     <string name="inbox_handle_on_page">这里做不了：这一类事项只能在网页上处理。什么都没有改动。</string>
 

@@ -3,6 +3,7 @@ package com.lumenopen.lumenbox.auth
 import com.lumenopen.lumenbox.contract.ApiEnvelopeException
 import com.lumenopen.lumenbox.contract.ApiErrorEnvelope
 import com.lumenopen.lumenbox.contract.LumenBoxJson
+import com.lumenopen.lumenbox.storage.InstallationConnection
 import com.lumenopen.lumenbox.storage.InstallationStore
 import com.lumenopen.lumenbox.storage.KeyStoreVault
 import com.lumenopen.lumenbox.transport.ApiTransport
@@ -41,6 +42,8 @@ private data class InMemoryAccessToken(
     val issuedForRefreshTokenSha256Hex: String,
 )
 
+typealias RefreshRoundTrip = suspend (String, TransportRequest) -> TransportResponse
+
 /**
  * Hardware-backed rotating token lifecycle manager (`docs/106 §4.3`, `docs/110 §4.2, §4.5`, INV-2255).
  *
@@ -61,9 +64,10 @@ class OrganisationTokenManager(
     private val store: InstallationStore,
     private val vault: KeyStoreVault,
     private val lockDirectory: File,
-    private val refreshRoundTrip: suspend (baseOrigin: String, request: TransportRequest) -> TransportResponse,
+    private val refreshRoundTrip: RefreshRoundTrip,
     private val clockMillis: () -> Long = { System.currentTimeMillis() },
     private val proactiveRefreshSkewMillis: Long = 30_000L,
+    private val sessionKind: InstallationConnection.Kind = InstallationConnection.Kind.ORGANISATION,
 ) {
     companion object {
         const val DEFAULT_ACCESS_TOKEN_TTL_SECONDS = 900L // 15 minutes
@@ -107,7 +111,15 @@ class OrganisationTokenManager(
      * Returns a valid in-memory access token, rotating the stored refresh token under
      * [CrossProcessFileLock] if expired, missing, or [forceRefresh] is true.
      */
-    suspend fun validAccessToken(connectionId: String, forceRefresh: Boolean = false): String {
+    suspend fun validAccessToken(connectionId: String, forceRefresh: Boolean = false): String =
+        validAccessToken(connectionId, forceRefresh, sessionId = null)
+
+    private suspend fun validAccessToken(
+        connectionId: String,
+        forceRefresh: Boolean,
+        sessionId: String?,
+        refresh: RefreshRoundTrip = refreshRoundTrip,
+    ): String {
         if (!forceRefresh) {
             peekAccessTokenInMemory(connectionId)?.let { return it }
         }
@@ -130,7 +142,7 @@ class OrganisationTokenManager(
             withContext(Dispatchers.IO) {
                 val lockFile = File(lockDirectory, "refresh-$connectionId.lock")
                 CrossProcessFileLock.withLock(lockFile) {
-                    rotateUnderCrossProcessLock(connectionId, previousToken, forceRefresh)
+                    rotateUnderCrossProcessLock(connectionId, previousToken, forceRefresh, sessionId, refresh)
                 }
             }
         }
@@ -139,33 +151,46 @@ class OrganisationTokenManager(
     /**
      * Creates an [ApiTransport] for [connectionId] that automatically attaches the 15-minute
      * in-memory `Bearer` token, refreshes once on an expired token `401`, and wipes immediately
-     * on `401 code: "access-removed"`.
+     * on `401 code: "access-removed"`. When bound to a device session, an in-flight response
+     * cannot touch credentials or return data after that session is replaced.
      */
     fun createAuthenticatedTransport(
         connectionId: String,
+        sessionId: String? = null,
         roundTrip: suspend (baseOrigin: String, request: TransportRequest, headers: Map<String, String>) -> TransportResponse,
+    ): ApiTransport = createBoundTransport(connectionId, sessionId, refreshRoundTrip, roundTrip)
+
+    internal fun createBoundTransport(
+        connectionId: String,
+        sessionId: String?,
+        refresh: RefreshRoundTrip,
+        roundTrip: suspend (String, TransportRequest, Map<String, String>) -> TransportResponse,
     ): ApiTransport = ApiTransport { request ->
-        val conn = store.findById(connectionId)
-            ?: throw OrganisationAuthException(AuthProblem.CONNECTION_MISSING)
-        val token = validAccessToken(connectionId, forceRefresh = false)
-        val firstResponse = executeOnce(conn.serverOriginOrRelayUrl, connectionId, request, token, roundTrip)
+        val conn = forSession(connectionId, sessionId) {
+            store.findById(connectionId) ?: throw OrganisationAuthException(AuthProblem.CONNECTION_MISSING)
+        }
+        val token = validAccessToken(connectionId, forceRefresh = false, sessionId = sessionId, refresh = refresh)
+        val firstResponse = executeOnce(conn.serverOriginOrRelayUrl, connectionId, sessionId, request, token, roundTrip)
         if (firstResponse.statusCode != 401) {
             return@ApiTransport firstResponse
         }
         // Note: if 401 was `access-removed`, `executeOnce` already wiped and threw ApiEnvelopeException!
-        val refreshedToken = validAccessToken(connectionId, forceRefresh = true)
-        executeOnce(conn.serverOriginOrRelayUrl, connectionId, request, refreshedToken, roundTrip)
+        val refreshedToken = validAccessToken(connectionId, forceRefresh = true, sessionId = sessionId, refresh = refresh)
+        executeOnce(conn.serverOriginOrRelayUrl, connectionId, sessionId, request, refreshedToken, roundTrip)
     }
 
     private fun rotateUnderCrossProcessLock(
         connectionId: String,
         previousAccessToken: String?,
         forceRefresh: Boolean,
+        sessionId: String?,
+        refresh: RefreshRoundTrip,
     ): String {
         val connection = store.findById(connectionId)
             ?: throw OrganisationAuthException(AuthProblem.CONNECTION_MISSING)
-        val storedRefreshToken = store.readRefreshToken(connectionId)
-            ?: throw OrganisationAuthException(AuthProblem.MISSING_REFRESH_TOKEN)
+        val storedRefreshToken = forSession(connectionId, sessionId) {
+            store.readRefreshToken(connectionId) ?: throw OrganisationAuthException(AuthProblem.MISSING_REFRESH_TOKEN)
+        }
         val storedRtHash = sha256Hex(storedRefreshToken)
         // Below this point `presentedToken` is the token the request carries, which a `409` may change.
 
@@ -188,12 +213,14 @@ class OrganisationTokenManager(
             presentations++
             val presentedRtHash = sha256Hex(presentedToken)
             // Reuse the persisted Idempotency-Key if an earlier attempt for this exact refreshToken crashed/dropped!
-            val existingAttempt = readPendingAttempt(connectionId)
-            val idempotencyKey = if (existingAttempt != null && existingAttempt.refreshTokenSha256Hex == presentedRtHash) {
-                existingAttempt.idempotencyKey
-            } else {
-                UUID.randomUUID().toString().also { freshKey ->
-                    writePendingAttempt(connectionId, PendingRefreshAttempt(presentedRtHash, freshKey))
+            val idempotencyKey = forSession(connectionId, sessionId) {
+                val existingAttempt = readPendingAttempt(connectionId)
+                if (existingAttempt != null && existingAttempt.refreshTokenSha256Hex == presentedRtHash) {
+                    existingAttempt.idempotencyKey
+                } else {
+                    UUID.randomUUID().toString().also { freshKey ->
+                        writePendingAttempt(connectionId, PendingRefreshAttempt(presentedRtHash, freshKey))
+                    }
                 }
             }
 
@@ -203,7 +230,7 @@ class OrganisationTokenManager(
             ).toByteArray(StandardCharsets.UTF_8)
 
             val response = kotlinx.coroutines.runBlocking {
-                refreshRoundTrip(
+                refresh(
                     connection.serverOriginOrRelayUrl,
                     TransportRequest(
                         method = "POST",
@@ -218,6 +245,7 @@ class OrganisationTokenManager(
                     ),
                 )
             }
+            forSession(connectionId, sessionId) {}
 
             if (response.statusCode == 409) {
                 val env = decodeErrorEnvelopeOrNull(response.body)
@@ -225,7 +253,7 @@ class OrganisationTokenManager(
                     // Spent under some other key, by a process that then could not keep the pair; nothing
                     // ended. The newer token is where this device keeps its tokens when it was kept at
                     // all; when it was not, the device signs in again (`docs/110 §4.4`).
-                    val newest = store.readRefreshToken(connectionId)
+                    val newest = forSession(connectionId, sessionId) { store.readRefreshToken(connectionId) }
                     if (newest != null && newest != presentedToken) {
                         // A newer token is kept; present it, or leave it for the next refresh to.
                         if (presentations < 3) {
@@ -234,7 +262,7 @@ class OrganisationTokenManager(
                         }
                         throw ApiEnvelopeException(409, env)
                     }
-                    clearCredentials(connectionId)
+                    forSession(connectionId, sessionId) { clearCredentials(connectionId) }
                     throw ApiEnvelopeException(409, env)
                 }
                 // Any other 409 is a refusal like the rest.
@@ -242,7 +270,7 @@ class OrganisationTokenManager(
             if (response.statusCode == 401) {
                 val env = decodeErrorEnvelopeOrNull(response.body)
                 if (env != null && env.isAccessRemoved) {
-                    wipeOnAccessRemoved(connectionId)
+                    forSession(connectionId, sessionId) { wipeOnAccessRemoved(connectionId) }
                     throw ApiEnvelopeException(401, env)
                 }
                 if (env != null) {
@@ -265,14 +293,15 @@ class OrganisationTokenManager(
                 ?: obj["expiresIn"]?.jsonPrimitive?.longOrNull
                 ?: DEFAULT_ACCESS_TOKEN_TTL_SECONDS
 
-            store.saveRefreshToken(connectionId, nextRefreshToken)
-            clearPendingAttempt(connectionId)
-            val nextRtHash = sha256Hex(nextRefreshToken)
-            memoryTokens[connectionId] = InMemoryAccessToken(
-                value = nextAccessToken,
-                expiresAtEpochMillis = clockMillis() + expiresIn.coerceAtLeast(1L) * 1_000L,
-                issuedForRefreshTokenSha256Hex = nextRtHash,
-            )
+            forSession(connectionId, sessionId) {
+                store.saveRefreshToken(connectionId, nextRefreshToken)
+                clearPendingAttempt(connectionId)
+                memoryTokens[connectionId] = InMemoryAccessToken(
+                    value = nextAccessToken,
+                    expiresAtEpochMillis = clockMillis() + expiresIn.coerceAtLeast(1L) * 1_000L,
+                    issuedForRefreshTokenSha256Hex = sha256Hex(nextRefreshToken),
+                )
+            }
             return nextAccessToken
         }
     }
@@ -287,6 +316,7 @@ class OrganisationTokenManager(
     private suspend fun executeOnce(
         baseOrigin: String,
         connectionId: String,
+        sessionId: String?,
         request: TransportRequest,
         accessToken: String,
         roundTrip: suspend (String, TransportRequest, Map<String, String>) -> TransportResponse,
@@ -298,16 +328,22 @@ class OrganisationTokenManager(
         request.idempotencyKey?.let { mergedHeaders["Idempotency-Key"] = it }
         mergedHeaders["Authorization"] = "Bearer $accessToken"
 
+        forSession(connectionId, sessionId) {}
         val res = roundTrip(baseOrigin, request, mergedHeaders)
-        if (res.statusCode == 401 && res.body.isNotEmpty()) {
-            val env = decodeErrorEnvelopeOrNull(res.body)
-            if (env != null && env.isAccessRemoved) {
-                wipeOnAccessRemoved(connectionId)
-                throw ApiEnvelopeException(401, env)
+        return forSession(connectionId, sessionId) {
+            if (res.statusCode == 401 && res.body.isNotEmpty()) {
+                val env = decodeErrorEnvelopeOrNull(res.body)
+                if (env != null && env.isAccessRemoved) {
+                    wipeOnAccessRemoved(connectionId)
+                    throw ApiEnvelopeException(401, env)
+                }
             }
+            res
         }
-        return res
     }
+
+    private fun <T> forSession(connectionId: String, sessionId: String?, action: () -> T): T =
+        if (sessionId == null) action() else store.withCurrentDeviceSession(connectionId, sessionId, sessionKind, action)
 
     private fun wipeOnAccessRemoved(connectionId: String) {
         memoryTokens.remove(connectionId)

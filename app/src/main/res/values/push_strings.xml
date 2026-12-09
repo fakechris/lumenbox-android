@@ -1,4 +1,5 @@
 <resources>
+    <string name="push_item_pending">An item needs your attention</string>
     <!-- The system notification channel (its name and description show in the system settings). -->
     <string name="push_channel_name">Needs you and tasks</string>
     <string name="push_channel_description">Needs-you and task-completion reminders, pulled from the server by this phone after a zero-content wake-up.</string>
@@ -6,6 +7,9 @@
     <!-- The wake-only push section. -->
     <string name="push_wake_only_title">Wake-only push</string>
     <string name="push_wake_only_description">The gateway forwards only a { connId, seq } wake envelope. This phone first posts a generic fallback notice, then pulls the real title from the server and can hide it on the lock screen.</string>
+    <string name="push_background_unavailable">Background notifications are not available in this build</string>
+    <string name="push_background_check_app">Saving a reminder level does not enable background notifications. Open LumenBox and check Needs you for approvals.</string>
+    <string name="push_preferences_saved_on_phone">Preferences saved on this phone.</string>
     <string name="push_level_needs_you_and_completions">Needs you + finished tasks</string>
     <string name="push_level_needs_you_only">Needs you only</string>
     <string name="push_level_off">Turn off push</string>

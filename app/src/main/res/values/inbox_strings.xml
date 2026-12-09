@@ -8,6 +8,7 @@
     <string name="inbox_sync">Sync</string>
     <string name="inbox_empty">Nothing waits on you.</string>
     <string name="inbox_deeplink_chip">Opened from a link · %1$s</string>
+    <string name="inbox_push_item_unavailable">Couldn’t open this notification’s item. It may already be resolved. If you’re offline, reconnect and refresh.</string>
     <plurals name="inbox_offline_queue">
         <item quantity="one">%1$d decision has not reached the server yet and is sent when connected</item>
         <item quantity="other">%1$d decisions have not reached the server yet and are sent when connected</item>
@@ -24,7 +25,11 @@
     <string name="inbox_step_up_chip">An identity check is needed first</string>
     <string name="inbox_allow_once">Allow once</string>
     <string name="inbox_allow_once_step_up">Verify identity · Allow once</string>
-    <string name="inbox_allow_session">Allow for this session</string>
+    <string name="inbox_allow_repeats">Allow repeats…</string>
+    <string name="inbox_allow_repeats_title">Allow repeats?</string>
+    <string name="inbox_allow_repeats_body">The agent can repeat the same action without asking again, even in another chat.</string>
+    <string name="inbox_allow_repeats_lifetime">Closing the chat or the app does not end this permission. It ends when the approval service restarts.</string>
+    <string name="inbox_allow_repeats_confirm">Allow repeats</string>
     <string name="inbox_refuse">Refuse</string>
     <string name="inbox_handle_on_page">This cannot be done here: this kind of item can only be handled on the web. Nothing was changed.</string>
 
