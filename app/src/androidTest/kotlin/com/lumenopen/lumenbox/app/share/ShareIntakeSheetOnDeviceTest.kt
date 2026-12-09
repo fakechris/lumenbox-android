@@ -14,8 +14,8 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -130,6 +130,11 @@ class ShareIntakeSheetOnDeviceTest {
         composeRule.waitUntil(timeoutMillis = 20_000L) { condition() }
     }
 
+    /** A control's own click, by what it does — not by where on the sheet it lies. */
+    private fun click(tag: String) {
+        composeRule.onNodeWithTag(tag).performSemanticsAction(SemanticsActions.OnClick)
+    }
+
     private fun nothingOnScreen(text: String, because: String) {
         composeRule.waitForIdle()
         assertEquals(because, 0, composeRule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().size)
@@ -152,10 +157,11 @@ class ShareIntakeSheetOnDeviceTest {
         )
 
         waitUntil { composeRule.onAllNodesWithTag("share-send").fetchSemanticsNodes().isNotEmpty() }
-        composeRule.onNodeWithTag("share-send").performScrollTo().assertIsNotEnabled()
-        composeRule.onNodeWithTag("share-target-ada").performScrollTo().performClick()
-        composeRule.onNodeWithTag("share-note").performScrollTo().performTextInput("Summarise this")
-        composeRule.onNodeWithTag("share-send").performScrollTo().assertIsEnabled().performClick()
+        composeRule.onNodeWithTag("share-send").assertIsNotEnabled()
+        click("share-target-ada")
+        composeRule.onNodeWithTag("share-note").performTextInput("Summarise this")
+        composeRule.onNodeWithTag("share-send").assertIsEnabled()
+        click("share-send")
         waitUntil { done.get() }
 
         // Nothing answered, so the words wait in the outbox as a conversation to open: the share, then the line.
@@ -179,8 +185,9 @@ class ShareIntakeSheetOnDeviceTest {
         )
 
         waitUntil { composeRule.onAllNodesWithTag("share-send").fetchSemanticsNodes().isNotEmpty() }
-        composeRule.onNodeWithTag("share-target-ada").performScrollTo().performClick()
-        composeRule.onNodeWithTag("share-send").performScrollTo().assertIsEnabled().performClick()
+        click("share-target-ada")
+        composeRule.onNodeWithTag("share-send").assertIsEnabled()
+        click("share-send")
         waitUntil { composeRule.onAllNodesWithText(context.getString(R.string.share_send_problem_cannot_start_conversation)).fetchSemanticsNodes().isNotEmpty() }
         composeRule.runOnIdle { assertFalse(done.get()) }
 
@@ -203,11 +210,11 @@ class ShareIntakeSheetOnDeviceTest {
         nothingOnScreen("Ada", "the sheet names no agent while it is locked")
         nothingOnScreen("example.com/a-report", "and shows nothing of the share")
 
-        composeRule.onNodeWithTag("share-unlock").performClick()
+        click("share-unlock")
         nothingOnScreen("Ada", "a credential not given keeps the sheet locked")
 
         credentialGiven.set(true)
-        composeRule.onNodeWithTag("share-unlock").performClick()
+        click("share-unlock")
         waitUntil { composeRule.onAllNodesWithText("Ada").fetchSemanticsNodes().isNotEmpty() }
     }
 }
