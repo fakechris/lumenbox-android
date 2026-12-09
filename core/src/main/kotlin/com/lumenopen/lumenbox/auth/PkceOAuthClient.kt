@@ -160,6 +160,8 @@ data class PendingPkceSession(
     val expiresAtEpochMillis: Long,
 )
 
+internal fun organisationDeviceConnectionId(deviceId: String): String = "conn_$deviceId"
+
 sealed interface OAuthExchangeOutcome {
     data class Authenticated(
         val connId: String,
@@ -474,7 +476,7 @@ class PkceOAuthClient(
         val tokens = signIn.tokens
             ?: throw OrganisationAuthException(AuthProblem.EXCHANGE_RESPONSE_MISSING_TOKENS)
         return OAuthExchangeOutcome.Authenticated(
-            connId = "conn_${tokens.deviceId}",
+            connId = organisationDeviceConnectionId(tokens.deviceId),
             deviceId = tokens.deviceId,
             accessToken = tokens.accessToken,
             expiresInSeconds = tokens.expiresInSeconds.toLong(),
