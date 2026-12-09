@@ -32,7 +32,10 @@ import com.lumenopen.lumenbox.transport.TransportRequest
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
@@ -355,10 +358,19 @@ internal suspend fun PersonalMacSessionCoordinator.reconnectPairedPushTransport(
 ): ApiTransport? {
     if (connection.personalMetadata?.signedIn != true || store.findById(connection.id)?.connId != connection.connId) return null
     activePairedDeviceTransport(connection.connId)?.let { return it }
-    return withTimeoutOrNull(8_000) {
+    return withPairedPushReconnectDeadline {
         reconnectPairedDeviceTransport(connection.connId, publishPresence)
     }
 }
+
+internal suspend fun <T> withPairedPushReconnectDeadline(reconnect: suspend () -> T): T? =
+    try {
+        withTimeoutOrNull(8_000) { reconnect() }
+    } catch (_: TimeoutCancellationException) {
+        // The relay handshake can have its own shorter deadline. A caller cancellation still propagates.
+        currentCoroutineContext().ensureActive()
+        null
+    }
 
 private fun TransportRequest.headersWithIdempotencyKey(): Map<String, String> =
     idempotencyKey?.let { headers + ("Idempotency-Key" to it) } ?: headers

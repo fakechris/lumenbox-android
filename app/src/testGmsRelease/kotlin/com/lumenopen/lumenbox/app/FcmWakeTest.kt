@@ -3,6 +3,10 @@ package com.lumenopen.lumenbox.app
 import com.lumenopen.lumenbox.contract.WakePayload
 import com.lumenopen.lumenbox.storage.InstallationConnection
 import com.lumenopen.lumenbox.storage.PersonalMacPairingMetadata
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -10,6 +14,16 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class FcmWakeTest {
+    @Test
+    fun `relay's own deadline returns unavailable but a caller deadline still cancels`() = runBlocking {
+        assertNull(withPairedPushReconnectDeadline { withTimeout(10L) { awaitCancellation() } })
+        val continued = withTimeoutOrNull(10L) {
+            withPairedPushReconnectDeadline<String> { awaitCancellation() }
+            true
+        }
+        assertNull(continued)
+    }
+
     @Test
     fun `organisation and signed-in personal pairings are eligible but legacy personal is not`() {
         val personal = InstallationConnection(
