@@ -30,7 +30,11 @@ class LumenBoxFcmService : FirebaseMessagingService() {
         val preferences = AppPushProvider.coordinator(applicationContext, store) { null }.readPreferences(connection.id)
         if (preferences.level == PushNotificationLevel.OFF) return
         var posted = false
-        WakeNotificationCoordinator(store, transportForConnection = { null }) { displayed ->
+        WakeNotificationCoordinator(
+            store,
+            transportForConnection = { null },
+            fallbackBody = getString(R.string.push_item_pending),
+        ) { displayed ->
             posted = LumenBoxMessagingBridge.postSystemNotification(applicationContext, displayed)
         }.postFallback(wake)
         if (!posted) return
@@ -64,7 +68,11 @@ class FcmWakeWorker(context: Context, parameters: WorkerParameters) : CoroutineW
         val org = buildBackgroundOrganisationCoordinator(applicationContext, store)
         val preferences = AppPushProvider.coordinator(applicationContext, store) { null }
         if (preferences.readPreferences(connection.id).level == PushNotificationLevel.OFF) return@withContext Result.success()
-        WakeNotificationCoordinator(store, transportForConnection = { org.transportForOrganisation(it.id, connId) }) { displayed ->
+        WakeNotificationCoordinator(
+            store,
+            transportForConnection = { org.transportForOrganisation(it.id, connId) },
+            fallbackBody = applicationContext.getString(R.string.push_item_pending),
+        ) { displayed ->
             if (preferences.readPreferences(connection.id).level != PushNotificationLevel.OFF) {
                 LumenBoxMessagingBridge.postSystemNotification(applicationContext, displayed, onlyIfAlreadyPosted = true)
             }

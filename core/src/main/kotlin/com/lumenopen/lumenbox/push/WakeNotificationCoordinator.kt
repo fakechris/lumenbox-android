@@ -39,6 +39,7 @@ data class DisplayedNotification(
 class WakeNotificationCoordinator(
     private val store: InstallationStore,
     private val transportForConnection: suspend (InstallationConnection) -> ApiTransport?,
+    private val fallbackBody: String = FALLBACK_BODY,
     private val postOrUpdateNotification: (DisplayedNotification) -> Unit,
 ) {
     companion object {
@@ -62,11 +63,11 @@ class WakeNotificationCoordinator(
         val fallback = DisplayedNotification(
             notificationKey = notificationKey(wake),
             title = initialTitle,
-            body = FALLBACK_BODY,
+            body = fallbackBody,
             isGenericFallback = true,
             redactOnLockScreen = connection?.redactLockScreenNotifications ?: true,
             publicLockScreenTitle = initialTitle,
-            publicLockScreenBody = FALLBACK_BODY,
+            publicLockScreenBody = fallbackBody,
             deepLinkUri = fallbackDeepLink,
         )
         postOrUpdateNotification(fallback)
@@ -90,11 +91,11 @@ class WakeNotificationCoordinator(
                 DisplayedNotification(
                     notificationKey = notificationKey(wake),
                     title = connection.displayName,
-                    body = FALLBACK_BODY,
+                    body = fallbackBody,
                     isGenericFallback = false,
                     redactOnLockScreen = true,
                     publicLockScreenTitle = connection.displayName,
-                    publicLockScreenBody = FALLBACK_BODY,
+                    publicLockScreenBody = fallbackBody,
                     deepLinkUri = richDeepLink,
                 )
             } else {
@@ -105,7 +106,7 @@ class WakeNotificationCoordinator(
                     isGenericFallback = false,
                     redactOnLockScreen = false,
                     publicLockScreenTitle = connection.displayName,
-                    publicLockScreenBody = FALLBACK_BODY,
+                    publicLockScreenBody = fallbackBody,
                     deepLinkUri = richDeepLink,
                 )
             }

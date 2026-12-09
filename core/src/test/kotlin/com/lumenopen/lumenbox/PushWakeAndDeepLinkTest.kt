@@ -276,6 +276,7 @@ class PushWakeAndDeepLinkTest {
             )
 
             val postedTimeline = mutableListOf<DisplayedNotification>()
+            val fallbackBody = "有一条事项需要你处理"
             var networkReachable = true
 
             val coordinator = WakeNotificationCoordinator(
@@ -306,6 +307,7 @@ class PushWakeAndDeepLinkTest {
                         )
                     }
                 },
+                fallbackBody = fallbackBody,
                 postOrUpdateNotification = { postedTimeline.add(it) },
             )
 
@@ -314,7 +316,7 @@ class PushWakeAndDeepLinkTest {
             val finalOpen = coordinator.handleWakeMessage(wake1)
             assertEquals(2, postedTimeline.size)
             assertTrue(postedTimeline[0].isGenericFallback)
-            assertEquals(WakeNotificationCoordinator.FALLBACK_BODY, postedTimeline[0].body)
+            assertEquals(fallbackBody, postedTimeline[0].body)
             assertFalse(finalOpen.isGenericFallback)
             assertEquals("Approve deploy to prod", finalOpen.title)
             assertEquals("Agent coder wants to run kubectl apply", finalOpen.body)
@@ -328,7 +330,8 @@ class PushWakeAndDeepLinkTest {
             assertEquals(2, postedTimeline.size)
             assertTrue(finalRedacted.redactOnLockScreen)
             assertEquals("Strict Bank Org", finalRedacted.title)
-            assertEquals(WakeNotificationCoordinator.FALLBACK_BODY, finalRedacted.body)
+            assertEquals(fallbackBody, finalRedacted.body)
+            assertEquals(fallbackBody, finalRedacted.publicLockScreenBody)
             assertFalse(finalRedacted.body.contains("kubectl"))
             // Deep-link still routes straight to the decision once unlocked!
             assertTrue(finalRedacted.deepLinkUri!!.contains("apr_prod_99"), finalRedacted.deepLinkUri)
@@ -340,7 +343,7 @@ class PushWakeAndDeepLinkTest {
             assertEquals(1, postedTimeline.size)
             assertTrue(finalOffline.isGenericFallback)
             assertEquals("Open Org", finalOffline.title)
-            assertEquals(WakeNotificationCoordinator.FALLBACK_BODY, finalOffline.body)
+            assertEquals(fallbackBody, finalOffline.body)
         } finally {
             tmpDir.deleteRecursively()
         }
