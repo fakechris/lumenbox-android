@@ -33,7 +33,7 @@
     <!-- An open conversation: header, offline banner, and search. -->
     <string name="conversation_back">← Back</string>
     <string name="conversation_untitled">Conversation %1$s</string>
-    <string name="conversation_role_me">Me</string>
+    <string name="conversation_role_user">User</string>
     <string name="conversation_role_agent">Agent</string>
     <string name="conversation_role_system">System</string>
     <string name="conversation_search">Search</string>

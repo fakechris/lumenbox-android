@@ -32,7 +32,7 @@
     <!-- 打开的对话：页头、离线横幅与搜索。 -->
     <string name="conversation_back">← 返回</string>
     <string name="conversation_untitled">对话 %1$s</string>
-    <string name="conversation_role_me">我</string>
+    <string name="conversation_role_user">用户</string>
     <string name="conversation_role_agent">智能体</string>
     <string name="conversation_role_system">系统</string>
     <string name="conversation_search">搜索</string>
