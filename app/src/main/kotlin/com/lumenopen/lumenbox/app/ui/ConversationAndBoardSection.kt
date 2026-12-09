@@ -82,12 +82,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -223,7 +228,7 @@ fun ConversationsSection(
     coordinator: ConversationAndBoardCoordinator,
     lightManagementCoordinator: LightManagementCoordinator? = null,
     selectedConversationId: String?,
-    onSelectConversationId: (String?) -> Unit,
+    onSelectConversationId: (String?, Boolean) -> Unit,
     pendingQuestions: List<InboxDecisionItem.Question>,
     composerAttachmentDrafts: ConversationComposerAttachmentDrafts,
     onOpenQuestionInbox: (String?) -> Unit,
@@ -248,6 +253,8 @@ fun ConversationsSection(
     dockCardUpRequestId: Int = 0,
     onConsumeDockCardUpRequest: () -> Unit = {},
     dockCardUpInboxId: String? = null,
+    scrollToLatestOnOpen: Boolean = false,
+    onConsumedScrollToLatest: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -433,7 +440,7 @@ fun ConversationsSection(
                         if (retry) {
                             lightManagementCoordinator?.retryUndeliveredConversation(key)?.let {
                                 conversations = coordinator.readCachedConversations()
-                                onSelectConversationId(it.id)
+                                onSelectConversationId(it.id, startsInMainConversation)
                             }
                         } else {
                             lightManagementCoordinator?.deleteUndeliveredConversation(key)
@@ -456,7 +463,7 @@ fun ConversationsSection(
                 feedback = null
                 if (isOnline) directoryAttempt++ else onReconnect()
             },
-            onOpenConversation = { convId -> onSelectConversationId(convId) },
+            onOpenConversation = { convId -> onSelectConversationId(convId, false) },
             modifier = modifier,
         )
 
@@ -489,7 +496,7 @@ fun ConversationsSection(
                             conversations = coordinator.readCachedConversations()
                             showNewConversationSheet = false
                             onConsumeNewConversationRequest()
-                            onSelectConversationId(created.id)
+                            onSelectConversationId(created.id, startsInMainConversation)
                         } catch (err: ApiEnvelopeException) {
                             if (err.envelope.isAccessRemoved) {
                                 showNewConversationSheet = false
@@ -566,6 +573,8 @@ fun ConversationsSection(
         val otherConversations = conversations.filter { it.agentId == summary?.agentId && it.id != selectedConversationId }
         ImmersiveStreamingConversationScreen(
             conversationId = selectedConversationId,
+            scrollToLatestOnOpen = scrollToLatestOnOpen,
+            onConsumedScrollToLatest = onConsumedScrollToLatest,
             composerAttachmentDrafts = composerAttachmentDrafts,
             summary = summary,
             messages = messages,
@@ -596,7 +605,7 @@ fun ConversationsSection(
                     }
                 }
             },
-            onBackToList = { onSelectConversationId(null) },
+            onBackToList = { onSelectConversationId(null, false) },
             onStopTurn = {
                 scope.launch {
                     feedback = null
@@ -678,7 +687,7 @@ fun ConversationsSection(
             onInboxItemsChanged = onInboxItemsChanged,
             agentWork = agentWork,
             otherConversations = otherConversations,
-            onSelectConversation = { convId -> onSelectConversationId(convId) },
+            onSelectConversation = { convId -> onSelectConversationId(convId, false) },
             resolveDeliverablePreview = { delivId, forceRefresh ->
                 coordinator.resolveDeliverablePreview(delivId, forceRefresh = forceRefresh)
             },
@@ -929,6 +938,8 @@ internal fun ImmersiveStreamingConversationScreen(
     conversationCoordinator: ConversationAndBoardCoordinator? = null,
     onAccessRemoved: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
+    scrollToLatestOnOpen: Boolean = false,
+    onConsumedScrollToLatest: () -> Unit = {},
 ) {
     BackHandler(onBack = onBackToList)
 
@@ -1119,6 +1130,15 @@ internal fun ImmersiveStreamingConversationScreen(
     var scrollAnchor by remember(conversationId) {
         mutableStateOf(ChatScrollAnchorState(isPinnedToBottom = true, lastObservedMessageCount = timelineItems.size))
     }
+    var followLatestAfterOpen by remember(conversationId) { mutableStateOf(false) }
+    val timelineUserScroll = remember(conversationId) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (source == NestedScrollSource.UserInput && available.y != 0f) followLatestAfterOpen = false
+                return Offset.Zero
+            }
+        }
+    }
 
     val isViewportAtBottom by remember {
         derivedStateOf {
@@ -1142,7 +1162,14 @@ internal fun ImmersiveStreamingConversationScreen(
         }
     }
 
-    LaunchedEffect(timelineItems.size) {
+    LaunchedEffect(scrollToLatestOnOpen, timelineItems.size) {
+        if (scrollToLatestOnOpen && timelineItems.isNotEmpty()) {
+            scrollAnchor = ChatScrollAnchorMachine.onUserJumpToBottom(scrollAnchor, timelineItems.size)
+            followLatestAfterOpen = true
+            listState.requestScrollToItem(timelineItems.lastIndex)
+            onConsumedScrollToLatest()
+            return@LaunchedEffect
+        }
         val (nextAnchor, shouldScroll) = ChatScrollAnchorMachine.onMessageCountUpdated(
             previous = scrollAnchor,
             newMessageCount = timelineItems.size,
@@ -1150,6 +1177,28 @@ internal fun ImmersiveStreamingConversationScreen(
         scrollAnchor = nextAnchor
         if (shouldScroll && timelineItems.isNotEmpty() && !isSearchOpen) {
             listState.animateScrollToItem(timelineItems.lastIndex)
+        }
+    }
+
+    LaunchedEffect(followLatestAfterOpen, isSearchOpen) {
+        if (isSearchOpen) followLatestAfterOpen = false
+        if (!followLatestAfterOpen) return@LaunchedEffect
+        // The keyboard and work bar can resize the viewport after the initial jump.
+        snapshotFlow {
+            val layout = listState.layoutInfo
+            val tail = layout.visibleItemsInfo.lastOrNull()
+            if (tail != null && listState.canScrollForward) {
+                val lastIndex = layout.totalItemsCount - 1
+                val offset = if (tail.index == lastIndex) {
+                    (tail.size + layout.afterContentPadding - layout.viewportEndOffset).coerceAtLeast(0)
+                } else 0
+                Triple(lastIndex, offset, layout.viewportSize.height)
+            } else null
+        }.collect { pending ->
+            if (followLatestAfterOpen && pending != null) {
+                val (index, offset) = pending
+                listState.requestScrollToItem(index, offset)
+            }
         }
     }
 
@@ -1482,7 +1531,7 @@ internal fun ImmersiveStreamingConversationScreen(
             } else {
                 LazyColumn(
                     state = listState,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.fillMaxSize().nestedScroll(timelineUserScroll).testTag("conversation-timeline"),
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
