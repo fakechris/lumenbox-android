@@ -1,0 +1,173 @@
+package com.lumenopen.lumenbox.app
+
+import androidx.activity.compose.setContent
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import com.lumenopen.lumenbox.app.ui.NeedsYouInboxSection
+import com.lumenopen.lumenbox.app.ui.ToolApprovalCard
+import com.lumenopen.lumenbox.contract.ApprovalGrantScope
+import com.lumenopen.lumenbox.contract.InboxDecisionItem
+import com.lumenopen.lumenbox.contract.LumenBoxJson
+import com.lumenopen.lumenbox.generated.models.ApprovalDecision
+import com.lumenopen.lumenbox.generated.models.DecisionAck
+import com.lumenopen.lumenbox.generated.models.InboxApproval
+import com.lumenopen.lumenbox.generated.models.InboxItem
+import com.lumenopen.lumenbox.inbox.NeedsYouInboxCoordinator
+import com.lumenopen.lumenbox.inbox.ToolApprovalDecision
+import com.lumenopen.lumenbox.storage.InMemoryKeyStoreVault
+import com.lumenopen.lumenbox.storage.InstallationConnection
+import com.lumenopen.lumenbox.storage.InstallationStore
+import com.lumenopen.lumenbox.transport.ApiTransport
+import com.lumenopen.lumenbox.transport.TransportResponse
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import java.time.OffsetDateTime
+import java.util.concurrent.CopyOnWriteArrayList
+
+@RunWith(AndroidJUnit4::class)
+class ApprovalConsentOnDeviceTest {
+    @get:Rule
+    val compose = createAndroidComposeRule<MainActivity>()
+
+    @get:Rule
+    val files = TemporaryFolder()
+
+    @Test
+    fun inboxExplainsScopeBeforeSendingARepeatApproval() {
+        val posts = CopyOnWriteArrayList<ApprovalDecision>()
+        val store = InstallationStore(InMemoryKeyStoreVault(), files.newFolder())
+        store.addConnection(
+            InstallationConnection(
+                id = "test-org",
+                connId = "test-device",
+                kind = InstallationConnection.Kind.ORGANISATION,
+                displayName = "Test",
+                serverOriginOrRelayUrl = "https://approval.example.invalid",
+            ),
+        )
+        val transport = ApiTransport { request ->
+            check(request.method == "POST" && request.path == "/api/v1/approvals/test")
+            posts += LumenBoxJson.default.decodeFromString(ApprovalDecision.serializer(), request.body!!.decodeToString())
+            val ack = DecisionAck(id = "test", outcome = "allowed", at = OffsetDateTime.now())
+            TransportResponse(200, emptyMap(), LumenBoxJson.default.encodeToString(DecisionAck.serializer(), ack).encodeToByteArray())
+        }
+        val coordinator = NeedsYouInboxCoordinator("test-org", store, transportProvider = { transport })
+        val approval = approval()
+        render {
+            NeedsYouInboxSection(listOf(approval), isOnline = true, coordinator = coordinator, onItemsChanged = {})
+        }
+
+        repeatApproval().performClick()
+        assertScopeExplanation()
+        assertTrue(posts.isEmpty())
+
+        cancel().performClick()
+        confirmRepeatApproval().assertDoesNotExist()
+        assertTrue(posts.isEmpty())
+
+        repeatApproval().performClick()
+        confirmRepeatApproval().performClick()
+        compose.waitUntil(timeoutMillis = 5_000) { posts.isNotEmpty() }
+        assertEquals(listOf(ApprovalDecision(decision = "allow", scope = "session")), posts.toList())
+    }
+
+    @Test
+    fun conversationCardExplainsTheSameScopeBeforeConfirming() {
+        val decisions = mutableListOf<ToolApprovalDecision>()
+        val approval = approval()
+        render {
+            ToolApprovalCard(approval, busy = false, onDecision = { decisions += it })
+        }
+
+        repeatApproval().performClick()
+        assertScopeExplanation()
+        compose.runOnIdle { assertTrue(decisions.isEmpty()) }
+        cancel().performClick()
+        confirmRepeatApproval().assertDoesNotExist()
+        compose.runOnIdle { assertTrue(decisions.isEmpty()) }
+        repeatApproval().performClick()
+        confirmRepeatApproval().performClick()
+        compose.runOnIdle { assertEquals(listOf(ToolApprovalDecision.Allow(ApprovalGrantScope.SESSION)), decisions) }
+    }
+
+    @Test
+    fun onceOnlyDoesNotGainARepeatOptionAndTheNarrowActionsStayDirect() {
+        val decisions = mutableListOf<ToolApprovalDecision>()
+        val approval = approval(scopes = listOf("once"))
+        render {
+            ToolApprovalCard(approval, busy = false, onDecision = { decisions += it })
+        }
+
+        repeatApproval().assertDoesNotExist()
+        text("Allow once", "允许一次").performClick()
+        text("Refuse", "拒绝").performClick()
+        compose.runOnIdle {
+            assertEquals(listOf(ToolApprovalDecision.Allow(ApprovalGrantScope.ONCE), ToolApprovalDecision.Deny()), decisions)
+        }
+    }
+
+    private fun repeatApproval() = text("Allow repeats…", "允许重复执行…")
+    private fun confirmRepeatApproval() = text("Allow repeats", "允许重复执行")
+    private fun cancel() = text("Cancel", "取消")
+
+    private fun assertScopeExplanation() {
+        assertReadable(
+            "repeat the same action without asking again, even in another chat",
+            "重复执行同一操作，无需再次询问，即使换到另一个对话",
+        )
+        assertReadable(
+            "Closing the chat or the app does not end this permission. It ends when the approval service restarts.",
+            "关闭对话或应用不会结束这项授权。审批服务重启后，授权才会失效。",
+        )
+    }
+
+    private fun assertReadable(english: String, chinese: String) {
+        text(english, chinese, substring = true).performScrollTo().assertIsDisplayed()
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { action ->
+                val layouts = mutableListOf<TextLayoutResult>()
+                assertTrue(action(layouts))
+                assertFalse("The repeat approval explanation is clipped", layouts.single().hasVisualOverflow)
+            }
+    }
+
+    private fun text(english: String, chinese: String, substring: Boolean = false) =
+        compose.onNodeWithText(if (language() == "zh") chinese else english, substring = substring)
+
+    private fun language() = InstrumentationRegistry.getArguments().getString("expectedLanguage")
+        ?: compose.activity.resources.configuration.locales[0].language
+
+    private fun render(content: @Composable () -> Unit) {
+        compose.runOnUiThread {
+            compose.activity.setContent { MaterialTheme { content() } }
+        }
+    }
+
+    private fun approval(scopes: List<String> = listOf("once", "session")) =
+        InboxDecisionItem.ToolApproval(
+            InboxItem(
+                id = "approval:test",
+                kind = "approval",
+                title = "Write a file",
+                detail = "",
+                decision = true,
+                actions = listOf("allow", "deny"),
+                stepUpRequired = false,
+                approval = InboxApproval(id = "test", description = "Write to consent-test.txt", scopes = scopes, requestedAt = OffsetDateTime.now()),
+            ),
+        )
+}
