@@ -89,6 +89,7 @@ fun NewConversationRosterSheet(
     // INV-2760: an agent chosen before the sheet opened (from the roster's row without a chat yet).
     preselectedAgentId: String? = null,
     startsInMainConversation: Boolean = false,
+    isOrganisation: Boolean = false,
     onDismiss: () -> Unit,
     onCreateRequested: (
         primaryAgentId: String,
@@ -334,6 +335,9 @@ fun NewConversationRosterSheet(
 
         }
 
+        if (isOrganisation && startsInMainConversation) {
+            MainConversationAudienceNotice(Modifier.padding(horizontal = 16.dp).padding(top = 8.dp))
+        }
         Row(
             modifier = Modifier.fillMaxWidth()
                 .padding(horizontal = 16.dp)
@@ -377,6 +381,16 @@ fun NewConversationRosterSheet(
             }
         }
     }
+}
+
+@Composable
+internal fun MainConversationAudienceNotice(modifier: Modifier = Modifier) {
+    Text(
+        stringResource(R.string.management_main_conversation_audience),
+        modifier = modifier,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
 }
 
 /**

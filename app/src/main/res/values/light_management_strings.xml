@@ -3,6 +3,7 @@
     <string name="management_new_title">New conversation</string>
     <string name="management_send_to_agent">Message an agent</string>
     <string name="management_send_to_agent_hint">Choose an agent to send a message to its main conversation.</string>
+    <string name="management_main_conversation_audience">Other members with access to this agent may see your messages.</string>
     <string name="management_send_now">Send message</string>
     <string name="management_queue_message">Queue message</string>
     <string name="management_first_message_required">Enter a message to send.</string>
