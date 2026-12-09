@@ -74,6 +74,10 @@ signing inputs and the callback setting:
 ./gradlew :app:assembleRelease :app:bundleRelease -PlumenboxOAuthAppLink=https://return.example/oauth/callback
 ```
 
+Pass the same setting to `assembleGmsRelease` and `bundleGmsRelease` with the GMS build inputs.
+If both packages are installed on the same phone, build them with separate callback hosts so
+Android never has to choose between two apps for the same URL.
+
 For real acceptance, the domain must serve `/.well-known/assetlinks.json` over HTTPS without a
 redirect. List the `delegate_permission/common.handle_all_urls` relation for each distributed
 candidate's application ID and the SHA-256 certificate fingerprint of the APK **as installed**
