@@ -33,6 +33,7 @@ import com.lumenopen.lumenbox.transport.TransportResponse
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.StateFlow
@@ -156,6 +157,7 @@ class PersonalMacSessionCoordinator(
         private const val HOST_STATUS_ROW = "latest"
         private const val DEVICES_CACHE_TABLE = "pairedDevices"
         private const val DEVICES_CACHE_ROW = "items"
+        private const val PAIRED_REFRESH_TIMEOUT_MS = 8_000L
     }
 
     private val b64Encoder = Base64.getUrlEncoder().withoutPadding()
@@ -511,7 +513,10 @@ class PersonalMacSessionCoordinator(
         val transport = tokenManager.createBoundTransport(
             pairing.id,
             connId,
-            refresh = { _, request -> relayRoundTrip(request, mux = session.mux) },
+            refresh = { _, request ->
+                withTimeoutOrNull(PAIRED_REFRESH_TIMEOUT_MS) { relayRoundTrip(request, mux = session.mux) }
+                    ?: throw NoiseRelayException("refresh_timeout", "The paired Mac did not answer the credential refresh")
+            },
         ) { _, request, headers -> relayRoundTrip(request, headers, session.mux) }
         return ApiTransport { request ->
             try {

@@ -38,6 +38,7 @@ import com.lumenopen.lumenbox.conversation.SseFrame
 import kotlinx.coroutines.async
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import com.lumenopen.lumenbox.transport.TransportRequest
@@ -273,6 +274,11 @@ class PersonalRelayCredentialsTest {
             val wake = WakeNotificationCoordinator(fixture.store, transportForConnection = {
                 background.activePairedDeviceTransport(it.connId)
             }, postOrUpdateNotification = { notifications += it })
+            fixture.host.dropNextRefreshReply = true
+            wake.handleWakeMessage(WakePayload(conn.connId, 73))
+            assertEquals(listOf(true), notifications.map { it.isGenericFallback })
+            assertEquals("lbxr_1", fixture.store.readRefreshToken(conn.id))
+            notifications.clear()
             wake.handleWakeMessage(WakePayload(conn.connId, 73))
             assertEquals(listOf(true, false), notifications.map { it.isGenericFallback })
             assertTrue(notifications.last().redactOnLockScreen)
@@ -282,6 +288,10 @@ class PersonalRelayCredentialsTest {
             assertEquals(conn.connId, LumenBoxDeepLinkRouter.resolveTargetConnection(fixture.store, link)?.connId)
             assertEquals(listOf("/api/v1/auth/refresh", "/api/v1/notifications/73"), fixture.host.requests.takeLast(2).map { it.path })
             assertEquals("Bearer lbxd_2", authorization(fixture.host.requests.last().headers))
+            val attempts = fixture.host.requests.filter { it.path == "/api/v1/auth/refresh" }
+            assertEquals(2, attempts.size)
+            assertNotNull(attempts.first().headers["Idempotency-Key"])
+            assertEquals(attempts.first().headers["Idempotency-Key"], attempts.last().headers["Idempotency-Key"])
 
             fixture.host.deviceRemoved = true
             assertNull(wake.enrich(WakePayload(conn.connId, 73)))
@@ -783,6 +793,8 @@ class PersonalRelayCredentialsTest {
         /** The Mac expired the access token (a 401 `api-credential-expired`), as after its fifteen minutes. */
         @Volatile
         var accessExpired = false
+        @Volatile
+        var dropNextRefreshReply = false
 
         /** Another process of this phone refreshed the pair: the Mac holds one this coordinator has not seen. */
         fun rotateElsewhere() {
@@ -821,7 +833,14 @@ class PersonalRelayCredentialsTest {
                 requests.add(SeenRequest(req.method, req.path, req.headers, req.body?.copyOf()))
                 val path = req.path
                 return when {
-                    req.method == "POST" && path == "/api/v1/auth/refresh" -> refresh(req)
+                    req.method == "POST" && path == "/api/v1/auth/refresh" -> {
+                        val response = refresh(req)
+                        if (dropNextRefreshReply) {
+                            dropNextRefreshReply = false
+                            awaitCancellation()
+                        }
+                        response
+                    }
                     !signsIn -> ok("""{"ok":true}""")
                     deviceRemoved -> error(401, "access-removed")
                     req.method == "PUT" && path == "/api/v1/devices/self/push" ->
