@@ -2,6 +2,7 @@ package com.lumenopen.lumenbox.storage
 
 import com.lumenopen.lumenbox.contract.LumenBoxJson
 import com.lumenopen.lumenbox.relay.X25519Keypair
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -159,6 +160,15 @@ class InstallationStore(
 
     fun observeOrganisationSession(id: String) =
         organisationSessions.map { it[id] }.distinctUntilChanged()
+
+    internal fun <T> withCurrentOrganisationSession(id: String, sessionId: String, action: () -> T): T =
+        synchronized(lock) {
+            val connection = connections[id]
+            if (connection?.kind != InstallationConnection.Kind.ORGANISATION || connection.connId != sessionId) {
+                throw CancellationException()
+            }
+            action()
+        }
 
     fun findByConnId(connId: String): InstallationConnection? =
         synchronized(lock) { connections.values.firstOrNull { it.connId == connId } }

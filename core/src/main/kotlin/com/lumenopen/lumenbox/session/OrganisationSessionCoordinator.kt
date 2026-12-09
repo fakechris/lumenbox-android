@@ -312,21 +312,15 @@ class OrganisationSessionCoordinator(
     }
 
     fun transportForOrganisation(connectionId: String): ApiTransport =
-        tokenManager.createAuthenticatedTransport(connectionId, authenticatedRoundTrip)
+        tokenManager.createAuthenticatedTransport(connectionId, roundTrip = authenticatedRoundTrip)
 
     suspend fun fetchMemberName(connectionId: String, sessionId: String): String? {
         fun isCurrentSession() = store.findById(connectionId)?.connId == sessionId
         if (!isCurrentSession()) return null
 
-        val transport = tokenManager.createAuthenticatedTransport(connectionId) { origin, request, headers ->
-            if (!isCurrentSession()) throw CancellationException()
-            val response = authenticatedRoundTrip(origin, request, headers)
-            currentCoroutineContext().ensureActive()
-            // Ignore even a revocation response if it belongs to the previous sign-in.
-            if (!isCurrentSession()) throw CancellationException()
-            response
-        }
+        val transport = tokenManager.createAuthenticatedTransport(connectionId, sessionId, authenticatedRoundTrip)
         val response = transport.send(TransportRequest(method = "GET", path = "/api/v1/me"))
+        currentCoroutineContext().ensureActive()
         if (!isCurrentSession()) return null
         if (response.statusCode == 401) throw OrganisationAuthException(AuthProblem.REFRESH_DENIED_HTTP, httpStatus = 401)
         if (response.statusCode !in 200..299) return null

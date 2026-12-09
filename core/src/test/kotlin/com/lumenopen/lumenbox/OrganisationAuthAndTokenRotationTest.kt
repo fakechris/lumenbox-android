@@ -35,6 +35,8 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import java.io.File
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
@@ -44,17 +46,26 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
 class OrganisationAuthAndTokenRotationTest {
-    @Test
-    fun `account name follows the current device after signing into the same organisation again`() = runTest {
+    @ParameterizedTest
+    @ValueSource(strings = ["profile-revoked", "refresh-revoked", "refresh-rotated"])
+    fun `account name follows the current device after signing into the same organisation again`(late: String) = runTest {
         val root = Files.createTempDirectory("lumenbox-account").toFile()
         try {
             val vault = InMemoryKeyStoreVault()
             val store = InstallationStore(vault, File(root, "store"))
-            val tokenManager = OrganisationTokenManager(store, vault, File(root, "locks"), { _, _ ->
-                error("The test credentials should not need refresh")
-            })
+            val clock = AtomicLong(0)
             val oldResponse = CompletableDeferred<TransportResponse>()
             val oldRequestStarted = CompletableDeferred<Unit>()
+            val tokenManager = OrganisationTokenManager(
+                store, vault, File(root, "locks"),
+                refreshRoundTrip = { _, request ->
+                    assertEquals("/api/v1/auth/refresh", request.path)
+                    assertTrue(request.body!!.toString(StandardCharsets.UTF_8).contains("refresh-device-a"))
+                    oldRequestStarted.complete(Unit)
+                    oldResponse.await()
+                },
+                clockMillis = clock::get,
+            )
             var holdOldRequest = false
             var newResponse = memberResponse("device-b", "Member B")
             val coordinator = OrganisationSessionCoordinator(
@@ -98,6 +109,7 @@ class OrganisationAuthAndTokenRotationTest {
             assertEquals("Member A", coordinator.fetchMemberName(installationId, firstSession))
 
             holdOldRequest = true
+            if (late.startsWith("refresh")) clock.set(901_000)
             val pending = async { coordinator.fetchMemberName(installationId, firstSession) }
             oldRequestStarted.await()
             coordinator.signOutLocally(installationId)
@@ -107,13 +119,22 @@ class OrganisationAuthAndTokenRotationTest {
             val secondSession = checkNotNull(session.first())
             assertEquals("conn_device-b", secondSession)
 
-            // A late response for the previous device must not wipe the new device.
-            oldResponse.complete(TransportResponse(
-                statusCode = 401,
-                body = """{"code":"access-removed","error":"Device signed out"}""".toByteArray(),
-            ))
+            // Neither a revocation nor a successful rotation for the old device can modify the new sign-in.
+            val response = if (late == "refresh-rotated") {
+                TransportResponse(
+                    statusCode = 200,
+                    body = """{"accessToken":"rotated-device-a","refreshToken":"rotated-refresh-a"}""".toByteArray(),
+                )
+            } else {
+                TransportResponse(
+                    statusCode = 401,
+                    body = """{"code":"access-removed","error":"Device signed out"}""".toByteArray(),
+                )
+            }
+            oldResponse.complete(response)
             pending.join()
             assertTrue(pending.isCancelled)
+            assertEquals("refresh-device-b", store.readRefreshToken(installationId))
             assertEquals("Member B", coordinator.fetchMemberName(installationId, secondSession))
 
             // Never render a name if the response was meant for a different device.
