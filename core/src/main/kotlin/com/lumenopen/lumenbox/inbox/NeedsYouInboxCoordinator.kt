@@ -189,34 +189,49 @@ class NeedsYouInboxCoordinator(
             headers["If-None-Match"] = etag
         }
 
-        val res = transport.send(TransportRequest(method = "GET", path = "/api/v1/inbox?limit=$INBOX_PAGE", headers = headers))
-        if (res.statusCode == 304) return inSession {
-            val cached = readCachedItems()
-            store.updateNeedsYouCount(connectionId, cached.size)
-            cached
-        }
-        throwIfError(res.statusCode, res.body)
+        var etag: String? = null
+        val answered = InboxCache.reading(
+            connectionId,
+            cache = { items ->
+                inSession {
+                    InboxCache.write(offline, items)
+                    // After what it names: an `ETag` ahead of what is cached would have the server
+                    // answer `304` for content this phone never got.
+                    etag?.takeIf { it.isNotBlank() }?.let { offline.putText(INBOX_ETAG_TABLE, INBOX_ETAG_ROW, it) }
+                }
+            },
+        ) {
+            val res = transport.send(TransportRequest(method = "GET", path = "/api/v1/inbox?limit=$INBOX_PAGE", headers = headers))
+            // `304`: the server has what is cached, and nothing new goes in.
+            if (res.statusCode == 304) return@reading null
+            throwIfError(res.statusCode, res.body)
+            etag = res.headers["etag"]
 
-        val items = decode(InboxPage.serializer(), res.body).items.toMutableList()
-        var cursor = decode(InboxPage.serializer(), res.body).nextCursor
-        var pages = 1
-        while (cursor != null && pages < MAX_INBOX_PAGES) {
-            pages += 1
-            val next = transport.send(
-                TransportRequest(method = "GET", path = "/api/v1/inbox?limit=$INBOX_PAGE&cursor=${urlEncode(cursor)}", headers = mapOf("Accept" to "application/json"))
-            )
-            throwIfError(next.statusCode, next.body)
-            val page = decode(InboxPage.serializer(), next.body)
-            items += page.items
-            cursor = page.nextCursor
+            val items = decode(InboxPage.serializer(), res.body).items.toMutableList()
+            var cursor = decode(InboxPage.serializer(), res.body).nextCursor
+            var pages = 1
+            while (cursor != null && pages < MAX_INBOX_PAGES) {
+                pages += 1
+                val next = transport.send(
+                    TransportRequest(method = "GET", path = "/api/v1/inbox?limit=$INBOX_PAGE&cursor=${urlEncode(cursor)}", headers = mapOf("Accept" to "application/json"))
+                )
+                throwIfError(next.statusCode, next.body)
+                val page = decode(InboxPage.serializer(), next.body)
+                items += page.items
+                cursor = page.nextCursor
+            }
+            items
         }
-
-        inSession {
-            res.headers["etag"]?.takeIf { it.isNotBlank() }?.let { offline.putText(INBOX_ETAG_TABLE, INBOX_ETAG_ROW, it) }
-            InboxCache.write(offline, items)
-            store.updateNeedsYouCount(connectionId, items.size)
+        // `304`: what is cached is what the server has.
+        if (answered == null) {
+            return inSession {
+                val cached = readCachedItems()
+                store.updateNeedsYouCount(connectionId, cached.size)
+                cached
+            }
         }
-        return items.map { InboxDecisionItem.from(it) }
+        inSession { store.updateNeedsYouCount(connectionId, answered.size) }
+        return answered.map { InboxDecisionItem.from(it) }
     }
 
     /**

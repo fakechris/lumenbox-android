@@ -351,21 +351,25 @@ class OrganisationSessionCoordinator(
 
     suspend fun refreshInbox(connectionId: String): List<InboxDecisionItem> {
         val transport = transportForOrganisation(connectionId)
-        val res = transport.send(
-            TransportRequest(
-                method = "GET",
-                path = "/api/v1/inbox",
-                headers = mapOf("Accept" to "application/json"),
+        // `InboxPage { items: [InboxItem], nextCursor? }`, kept as the server sent it — through
+        // `reading`, so that a card taken out of the cache while this was out is not put back (`INV-2584`).
+        val items = InboxCache.reading(
+            connectionId,
+            cache = { kept -> InboxCache.write(store.openOfflineStore(connectionId), kept) },
+        ) {
+            val res = transport.send(
+                TransportRequest(
+                    method = "GET",
+                    path = "/api/v1/inbox",
+                    headers = mapOf("Accept" to "application/json"),
+                )
             )
-        )
-        if (res.statusCode !in 200..299) return readCachedInboxItems(connectionId)
-        // `InboxPage { items: [InboxItem], nextCursor? }`, kept as the server sent it.
-        val page = LumenBoxJson.default.decodeFromString(InboxPage.serializer(), String(res.body, StandardCharsets.UTF_8))
-        val offline = store.openOfflineStore(connectionId)
-        InboxCache.write(offline, page.items)
-        store.updateNeedsYouCount(connectionId, page.items.size)
+            if (res.statusCode !in 200..299) return@reading null
+            LumenBoxJson.default.decodeFromString(InboxPage.serializer(), String(res.body, StandardCharsets.UTF_8)).items
+        } ?: return readCachedInboxItems(connectionId)
+        store.updateNeedsYouCount(connectionId, items.size)
         store.updatePresence(connectionId, InstallationPresence.OnlineDirect)
-        return page.items.map { InboxDecisionItem.from(it) }
+        return items.map { InboxDecisionItem.from(it) }
     }
 
     suspend fun listDevices(connectionId: String): List<PairedDeviceSummary> {

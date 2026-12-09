@@ -24,7 +24,9 @@ class InboxDecisionWiringTest {
 
     @Test
     fun `a prompt closes with its card, in the dock too`() {
-        assertTrue(lines("NeedDockView.kt").any { it.contains("activeSecretPrompt = promptStillAsked(activeSecretPrompt, cached)") })
+        val resets = "activeSecretPrompt = promptStillAsked(activeSecretPrompt, cached)"
+        assertTrue(lines("NeedDockView.kt").any { it.contains(resets) }, "the dock forgets a prompt whose card left, a failed attempt included")
+        assertTrue(lines("NeedsYouInboxSection.kt").any { it.contains(resets) }, "the list forgets it too: a later sync that lists the card again must not reopen the sheet by itself")
         assertTrue(lines("NeedsYouInboxSection.kt").any { it.contains("promptStillAsked(activeSecretPrompt, items)") })
     }
 

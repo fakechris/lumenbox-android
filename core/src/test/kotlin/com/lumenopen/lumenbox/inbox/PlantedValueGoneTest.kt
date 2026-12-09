@@ -3,6 +3,7 @@ package com.lumenopen.lumenbox.inbox
 import com.lumenopen.lumenbox.contract.ApiEnvelopeException
 import com.lumenopen.lumenbox.contract.InboxDecisionItem
 import com.lumenopen.lumenbox.contract.LumenBoxJson
+import com.lumenopen.lumenbox.conversation.ConversationAndBoardCoordinator
 import com.lumenopen.lumenbox.generated.models.InboxPage
 import com.lumenopen.lumenbox.secretItem
 import com.lumenopen.lumenbox.security.JcaP256StepUpSigner
@@ -12,6 +13,8 @@ import com.lumenopen.lumenbox.storage.InstallationStore
 import com.lumenopen.lumenbox.transport.ApiTransport
 import com.lumenopen.lumenbox.transport.TransportRequest
 import com.lumenopen.lumenbox.transport.TransportResponse
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
@@ -27,7 +30,9 @@ import java.nio.file.Files
  * A planted value the server no longer asks for (`INV-2584`): the answer comes back `api-not-found`,
  * and the card must not stay on this phone as something that can still be submitted — while all that
  * makes it a secret here still holds: nothing of it is kept, what was typed is wiped, and the server's
- * own error still comes back to be shown. Every other refusal leaves the card where it is.
+ * own error still comes back to be shown. Every other refusal leaves the card where it is. And the
+ * card stays out: a listing of the inbox that was asked for before it left, and answered after,
+ * holds it still — it is not published over the card's leaving.
  */
 class PlantedValueGoneTest {
     private class Host(val saved: MutableList<com.lumenopen.lumenbox.generated.models.InboxItem>) {
@@ -189,6 +194,81 @@ class PlantedValueGoneTest {
             coordinator.readCachedItems().map { it.id },
             "not the status the contract answers gone with: the card stays",
         )
+    }
+
+    /** A transport that holds the inbox listing back until [listingMayComeBack], and says when it was asked. */
+    private class SlowListing(private val inner: ApiTransport) {
+        val listingAsked = CompletableDeferred<Unit>()
+        val listingMayComeBack = CompletableDeferred<Unit>()
+        val transport = ApiTransport { req ->
+            if (req.path.startsWith("/api/v1/inbox?")) {
+                listingAsked.complete(Unit)
+                listingMayComeBack.await()
+            }
+            inner.send(req)
+        }
+    }
+
+    private suspend fun NeedsYouInboxCoordinator.answerGone(characters: String = "ghp_synthetic_not_a_real_token"): ApiEnvelopeException {
+        val gone = assertThrows(ApiEnvelopeException::class.java) {
+            kotlinx.coroutines.runBlocking { submitSecretDirectToVault(secretCard(), characters.toCharArray()) }
+        }
+        assertEquals("api-not-found", gone.envelope.code)
+        return gone
+    }
+
+    @Test
+    fun `a listing asked for before the card was taken out does not put it back`() = runTest {
+        val host = Host(mutableListOf(secretItem()))
+        val coordinator = coordinator(host)
+        coordinator.refreshInbox()
+        // The inbox is asked for again, and is slow to answer: what it answers was made while the
+        // card was still in it — with a new card beside it — and arrives after the card's own
+        // answer said it was gone.
+        val slow = SlowListing(host.transport)
+        val out = async { coordinator.refreshInbox(transport = slow.transport) }
+        slow.listingAsked.await()
+        coordinator.answerGone()
+        assertEquals(emptyList<String>(), coordinator.readCachedItems().map { it.id }, "taken out as it is answered")
+        host.saved += secretItem(id = "secret:OTHER", name = "OTHER")
+
+        slow.listingMayComeBack.complete(Unit)
+        // The listing holds both; what it publishes is the card that is still the server's to ask.
+        assertEquals(listOf("secret:OTHER"), out.await().map { it.id }, "what the slow listing publishes")
+        assertEquals(listOf("secret:OTHER"), coordinator.readCachedItems().map { it.id }, "what the cache holds once it is published")
+        assertEquals(1, host.needsYouCount())
+    }
+
+    @Test
+    fun `the directory's own read of the inbox does not put the card back either`() = runTest {
+        val host = Host(mutableListOf(secretItem()))
+        val coordinator = coordinator(host)
+        coordinator.refreshInbox()
+        // The directory reads the first page of the inbox when something in it changed.
+        val slow = SlowListing(host.transport)
+        val directory = ConversationAndBoardCoordinator(connectionId = "org-a", store = host.store, transportProvider = { slow.transport })
+        val out = async { directory.refreshInboxSnapshot() }
+        slow.listingAsked.await()
+        coordinator.answerGone()
+
+        slow.listingMayComeBack.complete(Unit)
+        assertEquals(emptyList<String>(), out.await().map { it.id }, "what the directory publishes")
+        assertEquals(emptyList<String>(), coordinator.readCachedItems().map { it.id }, "what the cache holds once it is published")
+        assertEquals(0, host.needsYouCount())
+    }
+
+    @Test
+    fun `a listing asked for after the card was taken out publishes what the server sends`() = runTest {
+        val host = Host(mutableListOf(secretItem()))
+        val coordinator = coordinator(host)
+        coordinator.refreshInbox()
+        coordinator.answerGone()
+        // The server no longer lists that card, and has another one since.
+        host.saved[0] = secretItem(id = "secret:OTHER", name = "OTHER")
+
+        assertEquals(listOf("secret:OTHER"), coordinator.refreshInbox().map { it.id })
+        assertEquals(listOf("secret:OTHER"), coordinator.readCachedItems().map { it.id }, "what was taken out is not kept out of what is asked for after it")
+        assertEquals(1, host.needsYouCount())
     }
 
     @Test

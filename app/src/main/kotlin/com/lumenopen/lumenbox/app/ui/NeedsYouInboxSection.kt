@@ -145,7 +145,16 @@ fun NeedsYouInboxSection(
         scope.launch {
             try {
                 // Made or failed, the list shown is what the cache holds once the attempt is over.
-                runInboxDecision(readCached = { coordinator.readCachedItemsOrNull() }, onSettled = onItemsChanged, attempt = block)
+                runInboxDecision(
+                    readCached = { coordinator.readCachedItemsOrNull() },
+                    onSettled = { cached ->
+                        // A secret's sheet closes with its card, a failed attempt included: left
+                        // set, a later sync that lists the card again would open it by itself.
+                        activeSecretPrompt = promptStillAsked(activeSecretPrompt, cached)
+                        onItemsChanged(cached)
+                    },
+                    attempt = block,
+                )
             } catch (_: StepUpCancelledException) {
                 actionFeedback = stepUpCancelledFeedback
             } catch (err: StepUpScreenLockRequiredException) {
