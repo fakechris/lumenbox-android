@@ -295,6 +295,56 @@ class PlantedValueGoneTest {
     }
 
     @Test
+    fun `a listing that dropped a card does not keep the tag of what the server sent`() = runTest {
+        val host = Host(mutableListOf(secretItem()))
+        val coordinator = coordinator(host)
+        // The server's listing, and the tag it goes by: a read that sends the tag back is answered `304`.
+        var tag = "\"e1\""
+        var listed = listOf("secret:GITHUB_TOKEN")
+        val listingAsked = CompletableDeferred<Unit>()
+        val listingMayComeBack = CompletableDeferred<Unit>()
+        var holdNext = false
+        val sentTags = mutableListOf<String?>()
+        val transport = ApiTransport { req ->
+            if (!req.path.startsWith("/api/v1/inbox?")) return@ApiTransport host.transport.send(req)
+            if (holdNext) {
+                holdNext = false
+                listingAsked.complete(Unit)
+                listingMayComeBack.await()
+            }
+            sentTags += req.headers["If-None-Match"]
+            val body = LumenBoxJson.default.encodeToString(
+                InboxPage.serializer(),
+                InboxPage(items = listed.map { secretItem(id = it, name = it) }),
+            ).toByteArray(StandardCharsets.UTF_8)
+            if (req.headers["If-None-Match"] == tag) TransportResponse(304, mapOf("etag" to tag)) else TransportResponse(200, mapOf("etag" to tag), body)
+        }
+        assertEquals(listOf("secret:GITHUB_TOKEN"), coordinator.refreshInbox(transport = transport).map { it.id })
+
+        // A read is out when the card is found gone — and the server, by the time it answers, has
+        // another card and asks for the first one again.
+        holdNext = true
+        val out = async { coordinator.refreshInbox(transport = transport) }
+        listingAsked.await()
+        coordinator.answerGone()
+        tag = "\"e2\""
+        listed = listOf("secret:GITHUB_TOKEN", "secret:OTHER")
+        listingMayComeBack.complete(Unit)
+        assertEquals(listOf("secret:OTHER"), out.await().map { it.id }, "the card taken out while the read was out is not put back by it")
+
+        // The next read is the server's to answer: what is cached is not the list its tag names.
+        assertEquals(
+            listOf("secret:GITHUB_TOKEN", "secret:OTHER"),
+            coordinator.refreshInbox(transport = transport).map { it.id },
+            "a tag of a list a card was dropped from is not kept to be answered 304 against",
+        )
+        assertEquals(listOf(null, "\"e1\"", null), sentTags)
+        // A read that dropped nothing keeps the tag, and the server may answer `304` to it.
+        assertEquals(listOf("secret:GITHUB_TOKEN", "secret:OTHER"), coordinator.refreshInbox(transport = transport).map { it.id })
+        assertEquals(listOf(null, "\"e1\"", null, "\"e2\""), sentTags)
+    }
+
+    @Test
     fun `a cache that cannot be opened says nothing, where an empty one says nothing is in it`() = runTest {
         val host = Host(mutableListOf())
         coordinator(host)

@@ -143,18 +143,20 @@ class InboxCacheOrderTest {
     fun `what a read keeps is what its caller is asked to put in, where the caller still may`() = runTest {
         val held = heldListing("secret:GITHUB_TOKEN")
         val cached = mutableListOf<List<InboxItem>>()
-        val out = async { InboxCache.reading(connection, cache = { cached += it }) { held.awaitTurn() } }
+        val dropped = mutableListOf<Int>()
+        val out = async { InboxCache.reading(connection, cache = { kept, gone -> cached += kept; dropped += gone }) { held.awaitTurn() } }
         held.asked.await()
         InboxCache.remove(offline, "secret:GITHUB_TOKEN")
         held.mayAnswer.complete(Unit)
         assertEquals(emptyList<InboxItem>(), out.await())
         assertEquals(listOf(emptyList<InboxItem>()), cached, "the caller is asked to put in what was kept")
+        assertEquals(listOf(1), dropped, "and told how many cards were dropped from what the server sent")
 
         // A caller that may not put anything in any more — its session is over — refuses, and its
         // refusal comes back.
         val refused = assertThrows(CancellationException::class.java) {
             runBlocking {
-                InboxCache.reading(connection, cache = { throw CancellationException("the session is over") }) { heldListing("secret:OTHER").answered() }
+                InboxCache.reading(connection, cache = { _, _ -> throw CancellationException("the session is over") }) { heldListing("secret:OTHER").answered() }
             }
         }
         assertEquals("the session is over", refused.message)

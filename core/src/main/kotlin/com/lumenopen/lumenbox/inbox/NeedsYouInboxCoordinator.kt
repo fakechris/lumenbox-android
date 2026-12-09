@@ -192,12 +192,20 @@ class NeedsYouInboxCoordinator(
         var etag: String? = null
         val answered = InboxCache.reading(
             connectionId,
-            cache = { items ->
+            cache = { items, dropped ->
                 inSession {
                     InboxCache.write(offline, items)
-                    // After what it names: an `ETag` ahead of what is cached would have the server
-                    // answer `304` for content this phone never got.
-                    etag?.takeIf { it.isNotBlank() }?.let { offline.putText(INBOX_ETAG_TABLE, INBOX_ETAG_ROW, it) }
+                    // An `ETag` names what the server sent, and is kept after what it names: a tag
+                    // ahead of what is cached would have the server answer `304` for content this
+                    // phone never got. When a card the server sent was dropped here — it was taken
+                    // out while this read was out — what is cached is not what the tag names, and the
+                    // tag must go: kept, the next read would be answered `304` for a list this phone
+                    // is not showing.
+                    if (dropped == 0) {
+                        etag?.takeIf { it.isNotBlank() }?.let { offline.putText(INBOX_ETAG_TABLE, INBOX_ETAG_ROW, it) }
+                    } else {
+                        offline.deleteRow(INBOX_ETAG_TABLE, INBOX_ETAG_ROW)
+                    }
                 }
             },
         ) {

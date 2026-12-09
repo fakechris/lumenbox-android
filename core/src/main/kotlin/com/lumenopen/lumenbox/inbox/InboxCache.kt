@@ -50,12 +50,14 @@ object InboxCache {
      * Null when [read] answers null, and nothing goes in. A [read] that throws is back too, with
      * nothing, and the failure comes back as it was.
      *
-     * [cache] is called under the same order as [remove], so nothing is taken out between what is
-     * dropped here and what goes in.
+     * [cache] is called with what is kept and how many cards were dropped, under the same order as
+     * [remove], so nothing is taken out between what is dropped here and what goes in. What a
+     * caller keeps beside the list — a tag naming the server's answer — is not good for a list a
+     * card was dropped from.
      */
     suspend fun reading(
         connectionId: String,
-        cache: (List<InboxItem>) -> Unit,
+        cache: (kept: List<InboxItem>, dropped: Int) -> Unit,
         read: suspend () -> List<InboxItem>?,
     ): List<InboxItem>? {
         val takenOut = takenOutOf(connectionId)
@@ -68,7 +70,7 @@ object InboxCache {
             return synchronized(takenOut) {
                 val gone = if (setOutAt == 0) takenOut.cardIds.toSet() else takenOut.cardIds.subList(setOutAt, takenOut.cardIds.size).toSet()
                 val kept = if (gone.isEmpty()) answered else answered.filterNot { it.id in gone }
-                cache(kept)
+                cache(kept, answered.size - kept.size)
                 kept
             }
         } finally {
@@ -82,7 +84,7 @@ object InboxCache {
 
     /** [reading] for [offline]'s connection, putting what is kept into [offline]. */
     suspend fun reading(offline: ConnectionOfflineStore, read: suspend () -> List<InboxItem>?): List<InboxItem>? =
-        reading(offline.connectionId, cache = { write(offline, it) }, read = read)
+        reading(offline.connectionId, cache = { kept, _ -> write(offline, kept) }, read = read)
 
     /**
      * Takes a card out, and has it kept out of every listing of this connection's inbox that was
