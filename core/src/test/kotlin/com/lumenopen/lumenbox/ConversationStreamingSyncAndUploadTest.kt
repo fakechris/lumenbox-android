@@ -71,6 +71,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -944,6 +945,102 @@ class ConversationStreamingSyncAndUploadTest {
     @Test
     fun `an expired attachment never makes a possibly accepted draft post with new ids`() = runTest {
         verifyAttachmentExpiry(expireAfterSubmission = true, legacyMissingFile = false)
+    }
+
+    @Test
+    fun `model configuration retries the same attachment draft and a lost retry receipt reuses its new identity`() = runTest {
+        val directory = Files.createTempDirectory("lumenbox-model-retry").toFile()
+        try {
+            val vault = InMemoryKeyStoreVault()
+            val store = InstallationStore(vault, directory)
+            store.addConnection(connection("org", InstallationConnection.Kind.ORGANISATION, "https://example.org"))
+            val bytes = byteArrayOf(23, 42)
+            val file = LocalUploadAttachment("file", "draft.txt", "text/plain", AttachmentMediaKind.FILE, bytes)
+            val postRequests = mutableListOf<Pair<String, SendMessage>>()
+            val repliesByHeader = mutableMapOf<String, TransportResponse>()
+            val repliesById = mutableMapOf<String, TransportResponse>()
+            val refused = TransportResponse(409, body = """{"code":"model-not-configured","error":"Set up a model."}""".toByteArray())
+            var configured = false
+            var uploads = 0
+            var accepted = 0
+            val transport = ApiTransport { request ->
+                if (request.path.startsWith("/api/v1/uploads?")) {
+                    uploads++
+                    assertTrue(bytes.contentEquals(request.body!!))
+                    ok(Upload.serializer(), Upload("upload", "conv", file.fileName, file.mimeType, "file", 2, at(2)))
+                } else {
+                    val message = json.decodeFromString(SendMessage.serializer(), request.body!!.toString(StandardCharsets.UTF_8))
+                    assertEquals(listOf("upload"), message.attachmentIds)
+                    val header = checkNotNull(request.idempotencyKey)
+                    postRequests += header to message
+                    repliesByHeader[header] ?: repliesById[message.clientMessageId] ?: if (configured) {
+                        accepted++
+                        val reply = ok(MessageSent.serializer(), MessageSent("message", message.clientMessageId, "conv", at(1)))
+                        repliesByHeader[header] = reply
+                        repliesById[message.clientMessageId] = reply
+                        throw IOException("Accepted, but the response was lost")
+                    } else {
+                        repliesByHeader[header] = refused
+                        repliesById[message.clientMessageId] = refused
+                        refused
+                    }
+                }
+            }
+            val coordinator = ConversationAndBoardCoordinator("org", store, { transport })
+            val pending = coordinator.sendMessageWithAttachments("conv", "Read this file", listOf(file), "draft")
+            assertTrue(pending.pendingSend)
+            assertEquals(PendingUploadProblem.MODEL_NOT_CONFIGURED, pending.pendingUploadProblem)
+            assertEquals(0, accepted)
+            assertEquals(0, coordinator.flushPendingConversationsQueue())
+            assertEquals(1, postRequests.size)
+            val reopened = InstallationStore(vault, directory)
+            val offline = reopened.openOfflineStore("org")
+            val retry = ConversationAndBoardCoordinator("org", reopened, { transport })
+            assertEquals(pending, retry.readCachedMessages("conv").single())
+            assertTrue(bytes.contentEquals(offline.get("stagedUploadBlobs", "draft_file")!!))
+            configured = true
+            assertEquals(0, retry.retryUndeliveredMessage("conv", "draft"))
+            assertEquals(1, accepted)
+            assertTrue(retry.readCachedMessages("conv").single().pendingSend)
+            assertEquals(1, retry.retryUndeliveredMessage("conv", "draft"))
+            assertEquals(1, accepted)
+            assertEquals(1, uploads)
+            assertNotEquals(postRequests[0].first, postRequests[1].first)
+            assertNotEquals(postRequests[0].second.clientMessageId, postRequests[1].second.clientMessageId)
+            assertEquals(postRequests[1], postRequests[2])
+            val delivered = retry.readCachedMessages("conv").single()
+            assertFalse(delivered.pendingSend)
+            assertEquals("draft", delivered.clientMessageId)
+            assertEquals("upload", delivered.attachments.single().id)
+            assertTrue(offline.rowKeys("stagedUploadBlobs").isEmpty())
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `a model refusal after an ambiguous post cannot replace the original sending identity`() = runTest {
+        val directory = Files.createTempDirectory("lumenbox-model-unconfirmed").toFile()
+        try {
+            val store = InstallationStore(InMemoryKeyStoreVault(), directory)
+            store.addConnection(connection("org", InstallationConnection.Kind.ORGANISATION, "https://example.org"))
+            val postRequests = mutableListOf<Pair<String?, SendMessage>>()
+            val transport = ApiTransport { request ->
+                val message = json.decodeFromString(SendMessage.serializer(), request.body!!.toString(StandardCharsets.UTF_8))
+                postRequests += request.idempotencyKey to message
+                if (postRequests.size == 1) throw IOException("Receipt lost")
+                TransportResponse(409, body = """{"code":"model-not-configured","error":"Set up a model."}""".toByteArray())
+            }
+            val coordinator = ConversationAndBoardCoordinator("org", store, { transport })
+            assertTrue(coordinator.sendMessageWithAttachments("conv", "Hello", explicitClientMessageId = "draft").pendingSend)
+            assertEquals(0, coordinator.retryUndeliveredMessage("conv", "draft"))
+            assertEquals(0, coordinator.retryUndeliveredMessage("conv", "draft"))
+            assertEquals(2, postRequests.size)
+            assertEquals(postRequests[0], postRequests[1])
+            assertEquals(PendingUploadProblem.DELIVERY_UNCONFIRMED, coordinator.readCachedMessages("conv").single().pendingUploadProblem)
+        } finally {
+            directory.deleteRecursively()
+        }
     }
 
     @Test

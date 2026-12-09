@@ -104,4 +104,5 @@
     <string name="conversation_code_copied">✓ Copied</string>
     <string name="conversation_copy_code">Copy code</string>
     <string name="conversation_code_block_language_fallback">code</string>
+    <string name="conversation_model_not_configured">Not sent. Set up a model for this agent in LumenBox Settings → Model, or ask your administrator. Then retry here.</string>
 </resources>
