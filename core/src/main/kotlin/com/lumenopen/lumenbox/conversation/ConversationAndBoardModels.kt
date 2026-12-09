@@ -192,7 +192,24 @@ data class CommittedMessage(
     /** A `question` the agent asked. */
     val question: String? = null,
     val sentIds: List<String> = emptyList(),
+    @kotlinx.serialization.Transient
+    val pendingDelivery: PendingMessageDelivery? = null,
 )
+
+sealed interface PendingMessageDelivery {
+    data object Queued : PendingMessageDelivery
+    data object Unconfirmed : PendingMessageDelivery
+    data class Failed(val problem: PendingUploadProblem) : PendingMessageDelivery
+}
+
+@Serializable
+enum class PendingUploadProblem(val canRetry: Boolean) {
+    SANDBOX_NOT_RUNNING(true),
+    MODEL_NOT_CONFIGURED(true),
+    UPLOADS_REJECTED(true),
+    SOURCE_MISSING(false),
+    DELIVERY_UNCONFIRMED(false),
+}
 
 data class LiveTurnDraft(
     val conversationId: String,

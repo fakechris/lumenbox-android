@@ -88,6 +88,8 @@ fun NewConversationRosterSheet(
     errorMessage: String?,
     // INV-2760: an agent chosen before the sheet opened (from the roster's row without a chat yet).
     preselectedAgentId: String? = null,
+    startsInMainConversation: Boolean = false,
+    isOrganisation: Boolean = false,
     onDismiss: () -> Unit,
     onCreateRequested: (
         primaryAgentId: String,
@@ -105,7 +107,8 @@ fun NewConversationRosterSheet(
         )
     }
     var extraParticipantIds by remember { mutableStateOf<Set<String>>(emptySet()) }
-    var multiAgentMode by rememberSaveable { mutableStateOf(false) }
+    var requestedMultiAgentMode by rememberSaveable { mutableStateOf(false) }
+    val multiAgentMode = requestedMultiAgentMode && !startsInMainConversation
     var selectedTemplateId by rememberSaveable { mutableStateOf<String?>(null) }
     var customTitle by rememberSaveable { mutableStateOf("") }
     var initialPrompt by rememberSaveable { mutableStateOf("") }
@@ -130,19 +133,25 @@ fun NewConversationRosterSheet(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(stringResource(R.string.management_new_title), style = MaterialTheme.typography.titleMedium)
                     Text(
-                        if (multiAgentMode) stringResource(R.string.management_multi_hint)
-                        else stringResource(R.string.management_single_hint),
+                        stringResource(if (startsInMainConversation) R.string.management_send_to_agent else R.string.management_new_title),
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                    Text(
+                        stringResource(when {
+                            startsInMainConversation -> R.string.management_send_to_agent_hint
+                            multiAgentMode -> R.string.management_multi_hint
+                            else -> R.string.management_single_hint
+                        }),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                FilterChip(
+                if (!startsInMainConversation) FilterChip(
                     selected = multiAgentMode,
                     onClick = {
-                        multiAgentMode = !multiAgentMode
-                        if (!multiAgentMode) extraParticipantIds = emptySet()
+                        requestedMultiAgentMode = !multiAgentMode
+                        if (!requestedMultiAgentMode) extraParticipantIds = emptySet()
                     },
                     label = { Text(stringResource(R.string.management_multi_chip)) },
                 )
@@ -294,7 +303,7 @@ fun NewConversationRosterSheet(
                                 } else {
                                     selectedTemplateId = tpl.id
                                     initialPrompt = tpl.displayPrompt(context)
-                                    if (customTitle.isBlank()) customTitle = tpl.displayTitle(context)
+                                    if (!startsInMainConversation && customTitle.isBlank()) customTitle = tpl.displayTitle(context)
                                     tpl.recommendedAgentId?.takeIf { id -> agents.any { it.id == id } }?.let {
                                         selectedPrimaryId = it
                                     }
@@ -306,7 +315,7 @@ fun NewConversationRosterSheet(
                 }
             }
 
-            OutlinedTextField(
+            if (!startsInMainConversation) OutlinedTextField(
                 value = customTitle,
                 onValueChange = { customTitle = it },
                 singleLine = true,
@@ -318,12 +327,17 @@ fun NewConversationRosterSheet(
                 value = initialPrompt,
                 onValueChange = { initialPrompt = it },
                 maxLines = 4,
-                placeholder = { Text(stringResource(R.string.management_prompt_placeholder)) },
+                placeholder = {
+                    Text(stringResource(if (startsInMainConversation) R.string.management_message_placeholder else R.string.management_prompt_placeholder))
+                },
                 modifier = Modifier.fillMaxWidth(),
             )
 
         }
 
+        if (isOrganisation && startsInMainConversation) {
+            MainConversationAudienceNotice(Modifier.padding(horizontal = 16.dp).padding(top = 8.dp))
+        }
         Row(
             modifier = Modifier.fillMaxWidth()
                 .padding(horizontal = 16.dp)
@@ -343,22 +357,40 @@ fun NewConversationRosterSheet(
                         add(selectedPrimaryId.trim())
                         if (multiAgentMode) addAll(extraParticipantIds)
                     }.distinct()
+                    val submittedText = initialPrompt.trim().takeIf { it.isNotEmpty() }
+                    if (startsInMainConversation) initialPrompt = ""
                     onCreateRequested(
                         selectedPrimaryId.trim(),
                         primaryAgent?.name,
                         allIds,
-                        customTitle.trim().takeIf { it.isNotEmpty() },
-                        selectedTemplateId,
-                        initialPrompt.trim().takeIf { it.isNotEmpty() },
+                        customTitle.trim().takeIf { it.isNotEmpty() && !startsInMainConversation },
+                        selectedTemplateId.takeUnless { startsInMainConversation },
+                        submittedText,
                     )
                 },
-                enabled = selectedPrimaryId.isNotBlank() && !isSubmitting,
+                enabled = selectedPrimaryId.isNotBlank() && !isSubmitting &&
+                    (!startsInMainConversation || initialPrompt.isNotBlank()),
                 modifier = Modifier.weight(1f),
             ) {
-                Text(if (isHostReachable) stringResource(R.string.management_create_now) else stringResource(R.string.management_create_offline))
+                Text(stringResource(when {
+                    startsInMainConversation && isHostReachable -> R.string.management_send_now
+                    startsInMainConversation -> R.string.management_queue_message
+                    isHostReachable -> R.string.management_create_now
+                    else -> R.string.management_create_offline
+                }))
             }
         }
     }
+}
+
+@Composable
+internal fun MainConversationAudienceNotice(modifier: Modifier = Modifier) {
+    Text(
+        stringResource(R.string.management_main_conversation_audience),
+        modifier = modifier,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
 }
 
 /**
@@ -431,6 +463,7 @@ fun ComposerAutocompleteSuggestionBar(
     trigger: ComposerLexicalTrigger,
     agents: List<AgentDesktopSummary>,
     skills: List<SlashSkillSummary>,
+    skillStatus: Int?,
     onPickAgent: (AgentDesktopSummary) -> Unit,
     onPickSkill: (SlashSkillSummary) -> Unit,
 ) {
@@ -488,10 +521,10 @@ fun ComposerAutocompleteSuggestionBar(
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Text(
-                        text = if (matches.isEmpty()) {
-                            stringResource(R.string.management_no_skill_match, trigger.query)
-                        } else {
-                            pluralStringResource(R.plurals.management_skills_available, matches.size, matches.size)
+                        text = when {
+                            skillStatus != null -> stringResource(skillStatus)
+                            matches.isEmpty() -> stringResource(R.string.management_no_skill_match, trigger.query)
+                            else -> pluralStringResource(R.plurals.management_skills_available, matches.size, matches.size)
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSecondaryContainer,
@@ -517,9 +550,9 @@ fun ComposerAutocompleteSuggestionBar(
                                             val cleanName = skill.name.removePrefix("/")
                                             val argHint = skill.argumentHint?.takeIf { it.isNotBlank() }?.let { " $it" }.orEmpty()
                                             Text(
-                                                "/$cleanName$argHint",
+                                                if (skill.useText.isNullOrBlank()) "/$cleanName$argHint" else skill.name,
                                                 style = MaterialTheme.typography.labelMedium,
-                                                fontFamily = FontFamily.Monospace,
+                                                fontFamily = if (skill.useText.isNullOrBlank()) FontFamily.Monospace else null,
                                             )
                                             skill.summary?.takeIf { it.isNotBlank() }?.let { desc ->
                                                 Text(

@@ -21,6 +21,8 @@ import com.lumenopen.lumenbox.conversation.LightManagementProblem
 internal fun LightManagementProblem.res(argument: String?): Pair<Int, Array<Any>> = when (this) {
     LightManagementProblem.PRIMARY_AGENT_REQUIRED ->
         R.string.conversation_problem_primary_agent_required to emptyArray()
+    LightManagementProblem.FIRST_MESSAGE_REQUIRED ->
+        R.string.management_first_message_required to emptyArray()
     LightManagementProblem.CONVERSATION_CREATION_UNSUPPORTED ->
         R.string.conversation_problem_creation_unsupported to emptyArray()
     LightManagementProblem.CONVERSATION_CREATION_UNDELIVERED ->

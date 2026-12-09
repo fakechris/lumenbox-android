@@ -96,4 +96,7 @@
 
     <!-- Section 7 · account: signing out of an organisation (the personal Mac\'s is the unpairing\'s). -->
     <string name="me_org_sign_out">Sign out</string>
+    <string name="me_org_member">Signed in as %1$s</string>
+    <string name="me_org_member_loading">Checking who is signed in…</string>
+    <string name="me_org_member_unavailable">Couldn’t load the account name.</string>
 </resources>

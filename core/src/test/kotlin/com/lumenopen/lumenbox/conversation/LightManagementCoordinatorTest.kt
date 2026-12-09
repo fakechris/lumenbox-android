@@ -17,6 +17,9 @@ import java.nio.file.Files
 import java.time.Instant
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
@@ -234,6 +237,90 @@ class LightManagementCoordinatorTest {
     }
 
     @Test
+    fun `released startConversation sends one message to the agent main and retries idempotently`() = runTest {
+        val directory = Files.createTempDirectory("lumenbox-stable-start").toFile()
+        try {
+            val store = newTestStore(directory)
+            val requests = mutableListOf<TransportRequest>()
+            var result = 0
+            val transport = ApiTransport { request ->
+                when (request.path) {
+                    "/api/v1/meta" -> TransportResponse(200, body = """
+                        {"api":"1.27","server":"0.4.28","installation":{"mode":"organisation"},
+                         "capabilities":["listConversations","startConversation"],"preview":[]}
+                    """.trimIndent().toByteArray())
+                    "/api/v1/conversations" -> {
+                        assertEquals("POST", request.method)
+                        requests += request
+                        val body = Json.parseToJsonElement(requireNotNull(request.body).decodeToString()).jsonObject
+                        val messageId = body.getValue("clientMessageId").jsonPrimitive.content
+                        when (result) {
+                            0 -> throw java.io.IOException("Disconnected before acknowledgement")
+                            404 -> TransportResponse(404, body = """{"code":"api-not-found","error":"Not found"}""".toByteArray())
+                            else -> TransportResponse(200, body = """
+                                {"conversation":{"id":"main-for-ada","agentId":"ada","agentName":"Ada",
+                                 "kind":"main","title":"Ada","running":false,"canWrite":true},
+                                 "sent":{"messageId":"sent-first","clientMessageId":"$messageId",
+                                 "conversationId":"main-for-ada","acceptedAt":"2026-04-18T10:00:05Z"}}
+                            """.trimIndent().toByteArray())
+                        }
+                    }
+                    else -> error("Unexpected request ${request.path}")
+                }
+            }
+            val coordinator = LightManagementCoordinator("conn_alpha", store, { transport })
+            val chat = ConversationAndBoardCoordinator("conn_alpha", store, { transport })
+            assertTrue(coordinator.refreshConversationCreationSupport())
+            assertEquals(ConversationStartMode.SEND_TO_AGENT, coordinator.conversationStartMode())
+
+            val blank = runCatching { coordinator.createConversation(primaryAgentId = "ada", initialText = " ") }
+            assertEquals(LightManagementProblem.FIRST_MESSAGE_REQUIRED, (blank.exceptionOrNull() as LightManagementException).reason)
+            val multi = runCatching {
+                coordinator.createConversation("ada", participantAgentIds = listOf("helper"), initialText = "Hello")
+            }
+            assertTrue(multi.exceptionOrNull() is ConversationCreationUnavailable)
+            assertEquals(0, coordinator.pendingCreateConversationCount())
+            assertTrue(requests.isEmpty())
+
+            val disconnected = runCatching { coordinator.createConversation("ada", initialText = "Hello Ada") }
+            assertTrue(disconnected.exceptionOrNull() is ConversationCreationUndelivered)
+            assertTrue(chat.readCachedConversations().isEmpty())
+            val key = coordinator.undeliveredConversations().single().key
+            val restored = LightManagementCoordinator("conn_alpha", store, { transport })
+            assertTrue(restored.hasAutomaticallyRetriableConversationDrafts())
+            result = 404
+            assertTrue(restored.flushPendingConversationCreations().isEmpty())
+            assertFalse(restored.hasAutomaticallyRetriableConversationDrafts())
+            assertEquals(ConversationStartMode.SEND_TO_AGENT, restored.conversationStartMode())
+            assertTrue(restored.flushPendingConversationCreations().isEmpty())
+            assertEquals(2, requests.size, "A missing target leaves a manual draft, not repeated automatic sends")
+
+            result = 200
+            val opened = restored.retryUndeliveredConversation(key)!!
+            assertEquals("main-for-ada", opened.id)
+            assertEquals("main", opened.kind)
+            assertEquals(0, restored.pendingCreateConversationCount())
+            val first = chat.readCachedMessages(opened.id).single()
+            assertEquals("sent-first", first.id)
+            assertEquals("Hello Ada", first.text)
+            assertEquals("2026-04-18T10:00:05Z", first.createdAt)
+            assertFalse(first.pendingSend)
+            assertEquals(3, requests.size)
+            for (request in requests) {
+                val body = Json.parseToJsonElement(requireNotNull(request.body).decodeToString()).jsonObject
+                assertEquals(setOf("clientMessageId", "agentId", "text"), body.keys)
+                assertEquals("ada", body.getValue("agentId").jsonPrimitive.content)
+                assertEquals("Hello Ada", body.getValue("text").jsonPrimitive.content)
+                assertEquals(first.clientMessageId, body.getValue("clientMessageId").jsonPrimitive.content)
+                assertNotNull(request.idempotencyKey)
+                assertEquals(requests.first().idempotencyKey, request.idempotencyKey)
+            }
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
     fun `legacy follow-ups stay visible until creation succeeds and send to the new conversation`() = runTest {
         val directory = Files.createTempDirectory("lumenbox-legacy-draft").toFile()
         try {
@@ -289,7 +376,7 @@ class LightManagementCoordinatorTest {
     }
 
     @Test
-    fun `templates, skills, and agents refresh cleanly and fall back to DefaultStarterTemplates on 404`() = runTest {
+    fun `templates and agents refresh cleanly and templates fall back to DefaultStarterTemplates on 404`() = runTest {
         val tmpDir = Files.createTempDirectory("lumenbox-inv2270-tpl").toFile()
         try {
             val store = newTestStore(tmpDir)
@@ -312,12 +399,6 @@ class LightManagementCoordinatorTest {
                                 .toByteArray(StandardCharsets.UTF_8),
                         )
                     }
-                    "/api/v1/skills" -> TransportResponse(
-                        statusCode = 200,
-                        headers = emptyMap(),
-                        body = """{"items":[{"name":"code-review","summary":"审查变更集","argumentHint":"<PR#>"}]}"""
-                            .toByteArray(StandardCharsets.UTF_8),
-                    )
                     else -> TransportResponse(statusCode = 404, headers = emptyMap(), body = ByteArray(0))
                 }
             }
@@ -343,11 +424,53 @@ class LightManagementCoordinatorTest {
             assertEquals(listOf("srv_tpl_1"), liveTemplates.map { it.id })
             assertEquals(listOf("srv_tpl_1"), coord.readCachedTemplates().map { it.id })
 
-            val skills = coord.refreshSkills()
-            assertEquals(listOf("code-review"), skills.map { it.name })
-            assertEquals(listOf("code-review"), coord.readCachedSkills().map { it.name })
         } finally {
             tmpDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `skill completion uses the current Agent and locale and clears its cache on denied access`() = runTest {
+        val directory = Files.createTempDirectory("lumenbox-agent-skills").toFile()
+        try {
+            val store = newTestStore(directory)
+            var denyWriter = false
+            var online = true
+            val transport = ApiTransport { req ->
+                assertEquals("GET", req.method)
+                assertEquals("zh-CN", req.headers["Accept-Language"])
+                when (req.path) {
+                    "/api/v1/skills?agentId=writer%40shared" -> if (denyWriter) TransportResponse(404) else
+                        TransportResponse(200, body = """{"items":[{"slug":"read-only-review","name":"审核","description":"只读审查","useText":"使用审核技能。"}]}""".toByteArray())
+                    "/api/v1/skills?agentId=coder" -> TransportResponse(
+                        200, body = """{"items":[{"name":"build","summary":"Compile","argumentHint":"<target>"}]}""".toByteArray(),
+                    )
+                    "/api/v1/skills?agentId=empty" -> TransportResponse(200, body = """{"items":[]}""".toByteArray())
+                    else -> error("Unexpected skill query: ${req.path}")
+                }
+            }
+            val coord = LightManagementCoordinator("conn_alpha", store, { transport.takeIf { online } })
+            val writer = coord.refreshSkills("writer@shared", "zh-CN")
+            val skill = ComposerLexicalTriggerParser.filterSkills(writer, "read-only").single()
+            assertEquals("审核", skill.name)
+            assertEquals("只读审查", skill.summary)
+            val input = "/rea"
+            val trigger = requireNotNull(ComposerLexicalTriggerParser.detect(input))
+            assertEquals("使用审核技能。" to "使用审核技能。".length, ComposerLexicalTriggerParser.applySlashSkill(input, trigger, skill))
+            assertTrue(coord.readCachedSkills("coder", "zh-CN").isEmpty())
+            assertEquals("<target>", coord.refreshSkills("coder", "zh-CN").single().argumentHint)
+            assertTrue(coord.refreshSkills("empty", "zh-CN").isEmpty())
+
+            online = false
+            assertEquals(writer, coord.refreshSkills("writer@shared", "zh-CN"))
+            assertTrue(coord.refreshSkills("writer@shared", "en-US").isEmpty())
+            online = true
+            denyWriter = true
+            assertTrue(runCatching { coord.refreshSkills("writer@shared", "zh-CN") }.isFailure)
+            assertTrue(coord.readCachedSkills("writer@shared", "zh-CN").isEmpty())
+            assertEquals("build", coord.readCachedSkills("coder", "zh-CN").single().name)
+        } finally {
+            directory.deleteRecursively()
         }
     }
 

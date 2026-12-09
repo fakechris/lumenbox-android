@@ -30,8 +30,10 @@ import com.lumenopen.lumenbox.transport.ApiTransport
 import com.lumenopen.lumenbox.transport.EncryptedRelayTransport
 import com.lumenopen.lumenbox.transport.TransportRequest
 import com.lumenopen.lumenbox.transport.TransportResponse
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.StateFlow
@@ -155,6 +157,7 @@ class PersonalMacSessionCoordinator(
         private const val HOST_STATUS_ROW = "latest"
         private const val DEVICES_CACHE_TABLE = "pairedDevices"
         private const val DEVICES_CACHE_ROW = "items"
+        private const val PAIRED_REFRESH_TIMEOUT_MS = 8_000L
     }
 
     private val b64Encoder = Base64.getUrlEncoder().withoutPadding()
@@ -169,10 +172,12 @@ class PersonalMacSessionCoordinator(
         lockDirectory = lockDirectory,
         refreshRoundTrip = { _, request -> relayRoundTrip(request) },
         clockMillis = clockMillis,
+        sessionKind = InstallationConnection.Kind.PERSONAL_MAC,
     )
 
     @Volatile
     private var activeSession: ConnectedPhoneSession? = null
+    private var activeSessionConnId: String? = null
 
     private val _state = MutableStateFlow<PersonalMacSessionState>(PersonalMacSessionState.Unpaired)
     val state: StateFlow<PersonalMacSessionState> = _state.asStateFlow()
@@ -320,6 +325,14 @@ class PersonalMacSessionCoordinator(
         activeSession?.takeIf { _state.value is PersonalMacSessionState.Online } ?: connectPairedMac()
     }
 
+    suspend fun reconnectPairedDeviceTransport(connId: String, publishPresence: Boolean = true): ApiTransport? = reconnectMutex.withLock {
+        activePairedDeviceTransport(connId)?.let { return@withLock it }
+        val pairing = store.findPersonalInstallation()?.takeIf { it.connId == connId } ?: return@withLock null
+        if (pairing.personalMetadata?.signedIn != true || store.readRefreshToken(pairing.id) == null) return@withLock null
+        connectPairedMac(expectedConnId = connId, publishPresence = publishPresence)
+        activePairedDeviceTransport(connId)
+    }
+
     suspend fun maintainConnection() {
         val initialDelay = 2_000L
         var delayMillis = initialDelay
@@ -345,21 +358,22 @@ class PersonalMacSessionCoordinator(
     private fun PersonalMacSessionState.needsReconnect(): Boolean =
         this is PersonalMacSessionState.Disconnected || this is PersonalMacSessionState.HostSleeping
 
-    private suspend fun connectPairedMac(): ConnectedPhoneSession {
+    private suspend fun connectPairedMac(expectedConnId: String? = null, publishPresence: Boolean = true): ConnectedPhoneSession {
         val generation = pairingGeneration()
         val personal = store.findPersonalInstallation()
             ?: throw IllegalStateException("No paired personal Mac installation")
+        if (expectedConnId != null && personal.connId != expectedConnId) throw CancellationException()
         val metadata = personal.personalMetadata
             ?: throw IllegalStateException("Missing personal Mac pairing metadata")
         val deviceKeypair = store.readPersonalDeviceKeypair(personal.id)
             ?: throw IllegalStateException("Missing device static X25519 key in vault")
 
-        val offline = store.openOfflineStore(personal.id)
-        val previousLastSeen = readHostStatus(offline)?.lastSeenAt
+        val offline = if (publishPresence) store.openOfflineStore(personal.id) else null
+        val previousLastSeen = offline?.let(::readHostStatus)?.lastSeenAt
         _state.value = PersonalMacSessionState.Connecting(personal.id, personal.displayName, previousLastSeen)
 
         closeActiveSession()
-        store.updatePresence(personal.id, InstallationPresence.Disconnected(previousLastSeen))
+        if (publishPresence) store.updatePresence(personal.id, InstallationPresence.Disconnected(previousLastSeen))
 
         val hostPub = b64Decoder.decode(metadata.hostPublicKeyBase64Url)
         return try {
@@ -369,17 +383,20 @@ class PersonalMacSessionCoordinator(
                 relayUrl = personal.serverOriginOrRelayUrl,
                 routeId = metadata.routeId,
                 directUrls = metadata.directUrls,
-                onHostSleeping = { info -> onHostSleepingReceived(personal.id, info) },
+                onHostSleeping = { info ->
+                    if (publishPresence && store.findById(personal.id)?.connId == personal.connId) onHostSleepingReceived(personal.id, info)
+                },
             )
-            if (generation != pairingGeneration()) {
+            if (generation != pairingGeneration() || store.findPersonalInstallation()?.connId != personal.connId) {
                 session.close()
-                throw IllegalStateException("Personal Mac pairing changed during reconnect")
+                throw CancellationException("Personal Mac pairing changed during reconnect")
             }
             synchronized(sessionLock) {
                 activeSession = session
+                activeSessionConnId = personal.connId
             }
             val nowIso = clock().toString()
-            offline.putJson(
+            offline?.putJson(
                 HOST_STATUS_TABLE,
                 HOST_STATUS_ROW,
                 PersistedHostStatus.serializer(),
@@ -389,7 +406,7 @@ class PersonalMacSessionCoordinator(
                 TransportPathMode.DIRECT -> InstallationPresence.OnlineDirect
                 TransportPathMode.RELAY -> InstallationPresence.OnlineRelay
             }
-            store.updatePresence(personal.id, presence)
+            if (publishPresence) store.updatePresence(personal.id, presence)
             _state.value = PersonalMacSessionState.Online(
                 installationId = personal.id,
                 displayName = personal.displayName,
@@ -403,8 +420,9 @@ class PersonalMacSessionCoordinator(
                 synchronized(sessionLock) {
                     if (activeSession === session) {
                         activeSession = null
-                        if (_state.value is PersonalMacSessionState.Online) {
-                            store.updatePresence(personal.id, InstallationPresence.Disconnected(nowIso))
+                        activeSessionConnId = null
+                        if (_state.value is PersonalMacSessionState.Online && store.findById(personal.id)?.connId == personal.connId) {
+                            if (publishPresence) store.updatePresence(personal.id, InstallationPresence.Disconnected(nowIso))
                             _state.value = PersonalMacSessionState.Disconnected(
                                 installationId = personal.id,
                                 displayName = personal.displayName,
@@ -419,10 +437,11 @@ class PersonalMacSessionCoordinator(
             }
             session
         } catch (err: Throwable) {
-            if (generation != pairingGeneration()) throw err
+            if (generation != pairingGeneration() || store.findPersonalInstallation()?.connId != personal.connId) throw err
+            if (!publishPresence) throw err
             val code = (err as? NoiseRelayException)?.code ?: "connect_failed"
             // Preserve HostSleeping banner if the Mac was known to have suspended and is still asleep!
-            val status = readHostStatus(offline)
+            val status = offline?.let(::readHostStatus)
             if (status != null && status.sleeping && (code == "host_offline" || code == "relay_closed" || code == "ws_connect_failed")) {
                 store.updatePresence(personal.id, InstallationPresence.HostSleeping(status.lastSeenAt, status.reason))
                 _state.value = PersonalMacSessionState.HostSleeping(
@@ -478,6 +497,33 @@ class PersonalMacSessionCoordinator(
                         throw err
                     }
                 }
+            }
+        }
+    }
+
+    /** Push registration and notification reads belong to one signed-in pairing, never the legacy relay. */
+    fun activePairedDeviceTransport(connId: String): ApiTransport? {
+        val pairing = store.findPersonalInstallation()?.takeIf { it.connId == connId } ?: return null
+        val session = synchronized(sessionLock) {
+            activeSession?.takeIf { activeSessionConnId == connId && !it.mux.isClosed }
+        } ?: return null
+        if (pairing.personalMetadata?.let { it.signedIn && it.deviceId == session.deviceId } != true) return null
+        if (store.readRefreshToken(pairing.id) == null) return null
+
+        val transport = tokenManager.createBoundTransport(
+            pairing.id,
+            connId,
+            refresh = { _, request ->
+                withTimeoutOrNull(PAIRED_REFRESH_TIMEOUT_MS) { relayRoundTrip(request, mux = session.mux) }
+                    ?: throw NoiseRelayException("refresh_timeout", "The paired Mac did not answer the credential refresh")
+            },
+        ) { _, request, headers -> relayRoundTrip(request, headers, session.mux) }
+        return ApiTransport { request ->
+            try {
+                transport.send(request)
+            } catch (error: ApiEnvelopeException) {
+                if (error.envelope.isAccessRemoved) session.close()
+                throw error
             }
         }
     }
@@ -541,9 +587,9 @@ class PersonalMacSessionCoordinator(
     private suspend fun relayRoundTrip(
         request: TransportRequest,
         headers: Map<String, String> = request.headers,
+        mux: com.lumenopen.lumenbox.relay.RelayMux? = activeRelayMux(),
     ): TransportResponse {
-        val mux = activeRelayMux()
-            ?: throw NoiseRelayException("relay_offline", "The Mac's relay session is not connected")
+        if (mux == null) throw NoiseRelayException("relay_offline", "The Mac's relay session is not connected")
         val merged = LinkedHashMap<String, String>(headers)
         request.idempotencyKey?.let { merged["Idempotency-Key"] = it }
         val response = mux.request(
@@ -667,6 +713,7 @@ class PersonalMacSessionCoordinator(
         val prev = synchronized(sessionLock) {
             val s = activeSession
             activeSession = null
+            activeSessionConnId = null
             s
         }
         prev?.close()

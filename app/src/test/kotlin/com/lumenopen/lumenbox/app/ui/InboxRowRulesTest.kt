@@ -46,4 +46,13 @@ class DeliverableOpeningTest {
         assertEquals("d_1-Week 3_report_ final.md", deliverableFileName(ticket))
         assertEquals("d_1-file", deliverableFileName(ticket.copy(title = "///")))
     }
+
+    @Test
+    fun `file viewers match the media type without server parameters`() {
+        assertEquals("text/plain", deliverableViewerType("text/plain; charset=utf-8"))
+        assertEquals("text/plain", deliverableViewerType(" Text/Plain ; charset=utf-8"))
+        assertEquals("application/pdf", deliverableViewerType("application/pdf"))
+        assertEquals("application/octet-stream", deliverableViewerType(""))
+        assertEquals("application/octet-stream", deliverableViewerType(" ; charset=utf-8"))
+    }
 }

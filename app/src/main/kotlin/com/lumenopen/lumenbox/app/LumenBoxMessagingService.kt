@@ -1,5 +1,6 @@
 package com.lumenopen.lumenbox.app
 
+import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -7,7 +8,9 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.IBinder
 import com.lumenopen.lumenbox.app.security.AndroidKeyStoreVault
 import com.lumenopen.lumenbox.auth.OrganisationTokenManager
@@ -25,10 +28,14 @@ import com.lumenopen.lumenbox.session.PersonalMacSessionCoordinator
 import com.lumenopen.lumenbox.storage.InstallationConnection
 import com.lumenopen.lumenbox.storage.InstallationStore
 import com.lumenopen.lumenbox.transport.ApiTransport
+import com.lumenopen.lumenbox.transport.TransportRequest
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
@@ -38,6 +45,7 @@ import java.util.concurrent.atomic.AtomicInteger
  * Shared notification constants & Android notification channel / `Notification.Builder` helper (`docs/110 §5.3`).
  */
 object LumenBoxMessagingBridge {
+    private const val NOTIFICATION_ID = 1000
     const val CHANNEL_ID = "lumenbox_needs_you"
     const val ACTION_PUSH_WAKE = "com.lumenopen.lumenbox.action.PUSH_WAKE"
     const val ACTION_PUSH_NEW_TOKEN = "com.lumenopen.lumenbox.action.PUSH_NEW_TOKEN"
@@ -60,9 +68,31 @@ object LumenBoxMessagingBridge {
         return mgr
     }
 
-    fun postSystemNotification(context: Context, displayed: DisplayedNotification) {
+    internal fun cancelConnectionNotifications(context: Context, connId: String) {
+        val manager = context.getSystemService(NotificationManager::class.java)
+        for (posted in manager.activeNotifications) {
+            if (posted.id == NOTIFICATION_ID && posted.tag?.substringBeforeLast(':') == connId) {
+                manager.cancel(posted.tag, posted.id)
+            }
+        }
+    }
+
+    fun postSystemNotification(
+        context: Context,
+        displayed: DisplayedNotification,
+        onlyIfAlreadyPosted: Boolean = false,
+    ): Boolean {
         val mgr = ensureNotificationChannel(context)
-        val notificationId = (displayed.notificationKey.hashCode() and 0x7fffffff).coerceAtLeast(1000)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) return false
+        if (!mgr.areNotificationsEnabled() ||
+            mgr.getNotificationChannel(CHANNEL_ID)?.importance == NotificationManager.IMPORTANCE_NONE
+        ) return false
+        val tag = displayed.notificationKey
+        if (onlyIfAlreadyPosted && mgr.activeNotifications.none { it.id == NOTIFICATION_ID && it.tag == tag }) {
+            return false
+        }
 
         val contentIntent = Intent(context, MainActivity::class.java).apply {
             action = Intent.ACTION_VIEW
@@ -71,7 +101,7 @@ object LumenBoxMessagingBridge {
         }
         val pendingIntent = PendingIntent.getActivity(
             context,
-            notificationId,
+            NOTIFICATION_ID,
             contentIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
@@ -100,7 +130,12 @@ object LumenBoxMessagingBridge {
             builder.setVisibility(Notification.VISIBILITY_PUBLIC)
         }
 
-        mgr.notify(notificationId, builder.build())
+        return try {
+            mgr.notify(tag, NOTIFICATION_ID, builder.build())
+            true
+        } catch (_: SecurityException) {
+            false
+        }
     }
 }
 
@@ -178,7 +213,7 @@ class LumenBoxMessagingService : Service() {
     private suspend fun handleWakeIntent(intent: Intent) {
         val appCtx = applicationContext
         val store = AppInstallationStore.get(appCtx)
-        val orgCoordinator = buildOrganisationCoordinator(appCtx, store)
+        val orgCoordinator = buildBackgroundOrganisationCoordinator(appCtx, store)
         var transientPersonalCoordinator: PersonalMacSessionCoordinator? = null
 
         val wakeCoordinator = WakeNotificationCoordinator(
@@ -218,7 +253,7 @@ class LumenBoxMessagingService : Service() {
 
         val appCtx = applicationContext
         val store = AppInstallationStore.get(appCtx)
-        val orgCoordinator = buildOrganisationCoordinator(appCtx, store)
+        val orgCoordinator = buildBackgroundOrganisationCoordinator(appCtx, store)
         val gatewayClient = PushGatewayClient(store = store)
         val syncCoordinator = DevicePushSyncCoordinator(
             store = store,
@@ -255,16 +290,7 @@ class LumenBoxMessagingService : Service() {
                 orgCoordinator.transportForOrganisation(conn.id)
 
             InstallationConnection.Kind.PERSONAL_MAC -> {
-                val connector = WebSocketRelayConnector(
-                    lanDiscovery = NsdLanDiscoveryProvider(appCtx),
-                )
-                val personal = PersonalMacSessionCoordinator(
-                    store = store,
-                    connector = connector,
-                    // With the device's bearer on every request, as in the foreground (INV-2345).
-                    vault = AndroidKeyStoreVault(appCtx),
-                    lockDirectory = File(appCtx.noBackupFilesDir, "locks"),
-                )
+                val personal = buildBackgroundPersonalCoordinator(appCtx, store)
                 onPersonalCoordinatorCreated(personal)
                 runCatching { personal.reconnect() }.getOrNull() ?: return null
                 personal.activeApiTransport()
@@ -289,40 +315,62 @@ class LumenBoxMessagingService : Service() {
         return out
     }
 
-    private fun buildOrganisationCoordinator(
-        appCtx: Context,
-        store: InstallationStore,
-    ): OrganisationSessionCoordinator {
-        val vault = AndroidKeyStoreVault(appCtx)
-        val lockDir = File(appCtx.noBackupFilesDir, "locks")
-        val oauthClient = PkceOAuthClient(
-            unauthenticatedRoundTrip = { baseOrigin, req ->
-                val headers = LinkedHashMap(req.headers)
-                req.idempotencyKey?.let { headers["Idempotency-Key"] = it }
-                OrganisationSessionCoordinator.defaultHttpsRoundTrip(baseOrigin, req, headers)
-            },
-        )
-        val tokenManager = OrganisationTokenManager(
-            store = store,
-            vault = vault,
-            lockDirectory = lockDir,
-            refreshRoundTrip = { baseOrigin, req ->
-                val headers = LinkedHashMap(req.headers)
-                req.idempotencyKey?.let { headers["Idempotency-Key"] = it }
-                OrganisationSessionCoordinator.defaultHttpsRoundTrip(baseOrigin, req, headers)
-            },
-        )
-        return OrganisationSessionCoordinator(
-            store = store,
-            vault = vault,
-            oauthClient = oauthClient,
-            tokenManager = tokenManager,
-        )
-    }
-
     private fun stopSelfIfIdle(startId: Int) {
         if (activeJobs.get() <= 0) {
             stopSelfResult(startId)
         }
     }
 }
+
+internal fun buildBackgroundOrganisationCoordinator(
+    appContext: Context,
+    store: InstallationStore,
+): OrganisationSessionCoordinator {
+    val vault = AndroidKeyStoreVault(appContext)
+    val lockDir = File(appContext.noBackupFilesDir, "locks")
+    val request = OrganisationSessionCoordinator.Companion::defaultHttpsRoundTrip
+    val oauthClient = PkceOAuthClient(
+        unauthenticatedRoundTrip = { origin, req -> request(origin, req, req.headersWithIdempotencyKey()) },
+    )
+    val tokenManager = OrganisationTokenManager(
+        store = store,
+        vault = vault,
+        lockDirectory = lockDir,
+        refreshRoundTrip = { origin, req -> request(origin, req, req.headersWithIdempotencyKey()) },
+    )
+    return OrganisationSessionCoordinator(store = store, vault = vault, oauthClient = oauthClient, tokenManager = tokenManager)
+}
+
+internal fun buildBackgroundPersonalCoordinator(
+    appContext: Context,
+    store: InstallationStore,
+): PersonalMacSessionCoordinator = PersonalMacSessionCoordinator(
+    store = store,
+    connector = WebSocketRelayConnector(lanDiscovery = NsdLanDiscoveryProvider(appContext)),
+    vault = AndroidKeyStoreVault(appContext),
+    lockDirectory = File(appContext.noBackupFilesDir, "locks"),
+)
+
+internal suspend fun PersonalMacSessionCoordinator.reconnectPairedPushTransport(
+    connection: InstallationConnection,
+    store: InstallationStore,
+    publishPresence: Boolean = true,
+): ApiTransport? {
+    if (connection.personalMetadata?.signedIn != true || store.findById(connection.id)?.connId != connection.connId) return null
+    activePairedDeviceTransport(connection.connId)?.let { return it }
+    return withPairedPushReconnectDeadline {
+        reconnectPairedDeviceTransport(connection.connId, publishPresence)
+    }
+}
+
+internal suspend fun <T> withPairedPushReconnectDeadline(reconnect: suspend () -> T): T? =
+    try {
+        withTimeoutOrNull(8_000) { reconnect() }
+    } catch (_: TimeoutCancellationException) {
+        // The relay handshake can have its own shorter deadline. A caller cancellation still propagates.
+        currentCoroutineContext().ensureActive()
+        null
+    }
+
+private fun TransportRequest.headersWithIdempotencyKey(): Map<String, String> =
+    idempotencyKey?.let { headers + ("Idempotency-Key" to it) } ?: headers

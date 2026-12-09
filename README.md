@@ -56,6 +56,39 @@ with `git archive`, so the server is not built. The Mac's randomness is replaced
 stream, so the same commit gives the same file; when the server changes the link, the difference in
 the file is what `ParsedPairingOffer.parse` has to follow.
 
+## Organisation sign-in for Android release candidates
+
+Use an approved HTTPS callback on a domain the team controls, for example
+`-PlumenboxOAuthAppLink=https://return.example/oauth/callback`. This single setting supplies both
+the exact manifest App Link and the OAuth redirect, including for any additional release build type.
+Use a lowercase DNS host, HTTPS on the default port, and a canonical, case-sensitive path without
+credentials, query, or fragment. A build without the setting can still pair with a personal host,
+but cannot start organisation OAuth. For isolated development against older servers only,
+`:app:assembleDebug -PlumenboxLegacyOAuth=true` explicitly selects the old custom scheme instead.
+
+Build the signed standard APK and AAB with the existing external `LUMENBOX_RELEASE_STORE_FILE`,
+`LUMENBOX_RELEASE_STORE_PASSWORD`, `LUMENBOX_RELEASE_KEY_ALIAS`, and `LUMENBOX_RELEASE_KEY_PASSWORD`
+signing inputs and the callback setting:
+
+```bash
+./gradlew :app:assembleRelease :app:bundleRelease -PlumenboxOAuthAppLink=https://return.example/oauth/callback
+```
+
+Pass the same setting to `assembleGmsRelease` and `bundleGmsRelease` with the GMS build inputs.
+If both packages are installed on the same phone, build them with separate callback hosts so
+Android never has to choose between two apps for the same URL.
+
+For real acceptance, the domain must serve `/.well-known/assetlinks.json` over HTTPS without a
+redirect. List the `delegate_permission/common.handle_all_urls` relation for each distributed
+candidate's application ID and the SHA-256 certificate fingerprint of the APK **as installed**
+(the Play app-signing certificate for Play delivery, not the upload key). Register the identical
+callback in the test organisation server's `AGENTBOX_APP_REDIRECTS` and restart it. On Android 12+
+check `adb shell pm get-app-links <application-id>` for `verified` on the host; a user-selected
+default is not sufficient. On older Android versions the system handles App Link verification and
+resolution, without the app's runtime verification-state API. Complete normal DingTalk or Feishu
+test-member sign-in and confirm the browser returns to Android; a forced intent or fixture
+certificate alone does not verify the association.
+
 ## Verification
 
 ```bash
@@ -103,6 +136,35 @@ On Android 13 and later the app's language can be set on its own, with no root, 
 installed: `adb shell cmd locale set-app-locales com.lumenopen.lumenbox --locales zh-CN`, and taken
 away again with `--locales ""`. It comes before the system's language, so `scripts/device-tests.sh`
 takes it away first: a run asks for the system's language.
+
+### GMS release build and isolated FCM acceptance (INV-2897, INV-2905)
+
+Standard debug and release builds do not include Firebase. The opt-in `gmsRelease`
+APK/AAB uses package `com.lumenopen.lumenbox.gms`, release minification and resource
+shrinking, and the same external `LUMENBOX_RELEASE_*` signing inputs as the standard
+release. For acceptance, use a disposable signing key and the Android client config
+from an **existing approved nonproduction** Firebase project for that package.
+Keep the config and signing key outside the repo. Configure each isolated host to use
+the supplied HTTPS push gateway; it must use that Firebase project and allow this
+package if its app allowlist is enabled.
+
+```bash
+./gradlew -PlumenboxGms=true \
+  -PlumenboxGmsConfig=/path/outside/repo/google-services.json \
+  -PlumenboxGmsGateway=https://your-isolated-gateway.example \
+  :app:assembleGmsRelease :app:bundleGmsRelease :app:testGmsReleaseUnitTest :app:lintGmsRelease
+```
+
+On a device with Google Play Services, pair with the isolated personal host
+through its encrypted relay, or sign in to the isolated organisation as a regular
+test member. Personal push uses the current pairing's device credential; it
+does not use a legacy pairing without credentials. Enable Android notifications
+and the **Needs you and tasks** channel, then confirm the installation received
+this device's push settings in **Me**. Press Home (do not force-stop the app),
+create one identifiable harmless approval, and tap the system notification.
+Verify the matching approval, not just the list or badge. Capture provider
+delivery and opening without exposing device tokens or credentials. A synthetic
+wake or a host-to-loopback gateway POST cannot prove provider delivery.
 
 ## Strings and languages
 

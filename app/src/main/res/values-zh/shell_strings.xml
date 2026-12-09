@@ -16,7 +16,7 @@
     <string name="shell_installation_kind_organisation">组织</string>
 
     <!-- 整个外壳的全局横幅。 -->
-    <string name="shell_banner_deep_link_not_signed_in">打开了钉钉或飞书卡片里的链接，但这台手机还没有登录那台服务器。</string>
+    <string name="shell_banner_deep_link_not_signed_in">此链接对应的安装未在这台手机上连接。</string>
     <string name="shell_banner_access_removed">你在「%1$s」的访问权限已变更或设备已被移除，该组织的本地凭据与离线缓存已自动安全擦除。</string>
     <string name="shell_close">关闭</string>
 

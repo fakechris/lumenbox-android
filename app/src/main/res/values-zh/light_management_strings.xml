@@ -1,6 +1,13 @@
 <resources>
     <!-- 发起新对话：选主责智能体和协同的智能体。 -->
     <string name="management_new_title">发起新对话</string>
+    <string name="management_send_to_agent">给智能体发消息</string>
+    <string name="management_send_to_agent_hint">选择一位智能体，消息将发到它的主对话。</string>
+    <string name="management_main_conversation_audience">组织内其他有权访问此智能体的人可能看到你的消息。</string>
+    <string name="management_send_now">发送消息</string>
+    <string name="management_queue_message">加入待发队列</string>
+    <string name="management_first_message_required">请输入要发送的消息。</string>
+    <string name="management_message_placeholder">输入消息…</string>
     <string name="management_multi_hint">多智能体协同模式：先选主责智能体，再勾选协同的智能体</string>
     <string name="management_single_hint">选择 1 位专职智能体直聊，或切换多智能体协同</string>
     <string name="management_multi_chip">多 @智能体 协作</string>
@@ -25,6 +32,10 @@
     <!-- 输入框上方的 @ 提及与 / 技能建议。 -->
     <string name="management_mention_label">提及协同的智能体 (@%1$s)</string>
     <string name="management_no_skill_match">未找到匹配 /%1$s 的技能（可直接发送斜杠指令）</string>
+    <string name="management_no_skills">该智能体暂无可用技能。</string>
+    <string name="management_skills_failed">无法加载该智能体的技能。</string>
+    <string name="management_skills_loading">正在加载技能…</string>
+    <string name="management_skills_offline">联网后可查看可用技能。</string>
     <plurals name="management_skills_available">
         <item quantity="other">可用的斜杠技能：%1$d 条</item>
     </plurals>
