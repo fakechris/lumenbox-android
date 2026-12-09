@@ -162,6 +162,15 @@ class NeedsYouInboxCoordinator(
     fun readCachedItems(): List<InboxDecisionItem> = readCachedItemsOf(store, connectionId)
 
     /**
+     * The cache as it can be read, or null when it cannot be — for a screen deciding what to show
+     * once an attempt to answer is over (`INV-2584`). [readCachedItems] reads an installation whose
+     * cache will not open as nothing cached, which is right for a box over every installation and
+     * wrong here: that would take every card off the screen because the store did not answer.
+     */
+    fun readCachedItemsOrNull(): List<InboxDecisionItem>? =
+        runCatching { InboxCache.views(store.openOfflineStore(connectionId)) }.getOrNull()
+
+    /**
      * Reads `GET /api/v1/inbox`, every page up to [MAX_INBOX_PAGES], sending `If-None-Match` when an
      * `ETag` is cached (`docs/106 §4.1`). What is kept is the items as the server sent them.
      */
@@ -432,7 +441,7 @@ class NeedsYouInboxCoordinator(
             // credential may read. Either way its card comes off this phone — not left as something
             // that can be submitted again, and refused again. The server's error still comes back.
             val gone = res.statusCode == 404 && ApiErrorEnvelope.inBody(res.body)?.code == "api-not-found"
-            if (gone) removeItemFromCache(item.id)
+            if (gone) takeCardOutKeepingTheRefusal(item.id, res.statusCode, res.body)
             throwIfError(res.statusCode, res.body)
             InboxCache.remove(store.openOfflineStore(connectionId), item.id)
             store.updateNeedsYouCount(connectionId, readCachedItems().size)
@@ -546,6 +555,26 @@ class NeedsYouInboxCoordinator(
         val offline = runCatching { store.openOfflineStore(connectionId) }.getOrNull() ?: return
         val remaining = InboxCache.remove(offline, itemId)
         store.updateNeedsYouCount(connectionId, remaining.size)
+    }
+
+    /**
+     * Takes out a card the server says is gone. Should the cache refuse — it cannot be written just
+     * then — the server's refusal is still what the caller gets, with the cache's own failure on it:
+     * a failure of this phone's storage does not stand in for the server's word. The card stays
+     * until the next refresh reads the server again.
+     */
+    private fun takeCardOutKeepingTheRefusal(itemId: String, statusCode: Int, body: ByteArray) {
+        try {
+            removeItemFromCache(itemId)
+        } catch (cleanup: Exception) {
+            try {
+                throwIfError(statusCode, body)
+            } catch (refusal: ApiEnvelopeException) {
+                refusal.addSuppressed(cleanup)
+                throw refusal
+            }
+            throw cleanup
+        }
     }
 
     private fun <T> encode(serializer: kotlinx.serialization.KSerializer<T>, value: T): String =

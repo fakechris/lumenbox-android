@@ -18,6 +18,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -74,7 +75,7 @@ class InboxDecisionAttemptTest {
         val coordinator = host.coordinator()
         val prompt = coordinator.refreshInbox().single() as InboxDecisionItem.SecretPrompt
         return runCatching {
-            runInboxDecision(readCached = { coordinator.readCachedItems() }, onSettled = { shown += it }) {
+            runInboxDecision(readCached = { coordinator.readCachedItemsOrNull() }, onSettled = { shown += it }) {
                 coordinator.submitSecretDirectToVault(prompt, "ghp_synthetic_not_a_real_token".toCharArray())
             }
         }.exceptionOrNull()
@@ -146,6 +147,52 @@ class InboxDecisionAttemptTest {
         assertEquals(sentence, sentenceForAGoneCard(CARD.id, emptyList(), sentence), "the dock is about to leave: the page says it")
         assertNull(sentenceForAGoneCard(CARD.id, stillThere, sentence), "the dock is still there to say it itself")
         assertNull(sentenceForAGoneCard(CARD.id, emptyList(), null), "nothing failed: the card left because it was answered")
+    }
+
+    @Test
+    fun `a cache that will not open gives the screen nothing, where an empty one gives it an empty list`() = runBlocking {
+        var told: List<InboxDecisionItem>? = null
+        var emptied: List<InboxDecisionItem>? = null
+
+        runCatching {
+            runInboxDecision(readCached = { null }, onSettled = { told = it }) { throw IllegalStateException("the server said no") }
+        }
+        runCatching {
+            runInboxDecision(readCached = { emptyList() }, onSettled = { emptied = it }) { throw IllegalStateException("the server said no") }
+        }
+
+        assertNull(told, "a cache that could not be opened says nothing: no card comes off the screen")
+        assertEquals(emptyList<InboxDecisionItem>(), emptied, "an empty cache is an answer")
+    }
+
+    @Test
+    fun `nothing is said about a card when the cache could not be read`() {
+        val sentence = "Not submitted (api-not-found): That request is no longer here."
+
+        assertNull(sentenceForAGoneCard(CARD.id, null, sentence), "whether the card left is not known: nothing is said")
+        assertEquals(sentence, sentenceForAGoneCard(CARD.id, emptyList(), sentence))
+    }
+
+    @Test
+    fun `the sentence of a gone card is not hidden behind an older error of the page`() {
+        val gone = "Not saved: that request is no longer here."
+
+        assertEquals(gone, conversationPageError(goneCard = gone, feedback = "Stopping failed earlier.", picker = null, preview = null))
+        // Without one, the page's order is what it was.
+        assertEquals("Stopping failed earlier.", conversationPageError(null, "Stopping failed earlier.", "The image could not be read.", "The preview link is offline"))
+        assertEquals("The image could not be read.", conversationPageError(null, null, "The image could not be read.", "The preview link is offline"))
+        assertEquals("The preview link is offline", conversationPageError(null, null, null, "The preview link is offline"))
+        assertNull(conversationPageError(null, null, null, null))
+    }
+
+    @Test
+    fun `a prompt a screen keeps open is one whose card is still in the list`() {
+        val prompt = InboxDecisionItem.from(CARD) as InboxDecisionItem.SecretPrompt
+        val anotherCard = listOf(InboxDecisionItem.from(CARD.copy(id = "secret:OTHER")))
+
+        assertSame(prompt, promptStillAsked(prompt, listOf(prompt)), "refused, and the card is still there: the prompt stays open")
+        assertNull(promptStillAsked(prompt, anotherCard), "the card left: its prompt closes")
+        assertNull(promptStillAsked(null, anotherCard), "nothing was open")
     }
 
     private companion object {

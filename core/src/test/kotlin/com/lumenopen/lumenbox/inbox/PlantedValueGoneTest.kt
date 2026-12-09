@@ -14,8 +14,10 @@ import com.lumenopen.lumenbox.transport.TransportRequest
 import com.lumenopen.lumenbox.transport.TransportResponse
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import java.io.File
 import java.nio.charset.StandardCharsets
@@ -29,7 +31,8 @@ import java.nio.file.Files
  */
 class PlantedValueGoneTest {
     private class Host(val saved: MutableList<com.lumenopen.lumenbox.generated.models.InboxItem>) {
-        val store = InstallationStore(InMemoryKeyStoreVault(), File(Files.createTempDirectory("lumenbox-planted-gone").toFile(), "store"))
+        val root = Files.createTempDirectory("lumenbox-planted-gone").toFile()
+        val store = InstallationStore(InMemoryKeyStoreVault(), File(root, "store"))
         var answerStatus = 404
         var answerBody = """{"code":"api-not-found","error":"That request is no longer here."}"""
         val requests = mutableListOf<TransportRequest>()
@@ -186,5 +189,52 @@ class PlantedValueGoneTest {
             coordinator.readCachedItems().map { it.id },
             "not the status the contract answers gone with: the card stays",
         )
+    }
+
+    @Test
+    fun `the server's refusal is what comes back when the card cannot be taken out of the cache`() = runTest {
+        val host = Host(mutableListOf(secretItem()))
+        val coordinator = coordinator(host)
+        coordinator.refreshInbox()
+        // The cache is there and then cannot be written: the directory that holds it is made read-only.
+        val cacheFile = host.root.walkTopDown().first { it.name == "inboxSnapshot.bin" }
+        assertTrue(cacheFile.parentFile.setWritable(false), "the cache's directory is made read-only")
+        assumeTrue(!cacheFile.parentFile.canWrite(), "this test needs a user the file system can refuse")
+        try {
+            val typed = "ghp_synthetic_not_a_real_token".toCharArray()
+            val gone = assertThrows(ApiEnvelopeException::class.java) {
+                kotlinx.coroutines.runBlocking { coordinator.submitSecretDirectToVault(coordinator.secretCard(), typed) }
+            }
+            // What the server said, not a failure of this phone's storage; that one rides along on it.
+            assertEquals("api-not-found", gone.envelope.code)
+            assertEquals(1, gone.suppressed.size, "the cache's own failure is kept with the refusal")
+            assertTrue(typed.all { it == '\u0000' }, "what was typed is wiped, failed or not")
+        } finally {
+            cacheFile.parentFile.setWritable(true)
+        }
+    }
+
+    @Test
+    fun `a cache that cannot be opened says nothing, where an empty one says nothing is in it`() = runTest {
+        val host = Host(mutableListOf())
+        coordinator(host)
+        host.store.addConnection(
+            InstallationConnection(
+                id = "org-empty",
+                connId = "c_empty",
+                kind = InstallationConnection.Kind.ORGANISATION,
+                displayName = "Quiet Corp",
+                serverOriginOrRelayUrl = "https://empty.lumenbox.example",
+            ),
+        )
+        val empty = NeedsYouInboxCoordinator(connectionId = "org-empty", store = host.store, transportProvider = { null })
+        val unopened = NeedsYouInboxCoordinator(connectionId = "org-never-paired", store = host.store, transportProvider = { null })
+
+        // Over every installation, both read as nothing.
+        assertEquals(emptyList<InboxDecisionItem>(), empty.readCachedItems())
+        assertEquals(emptyList<InboxDecisionItem>(), unopened.readCachedItems())
+        // For a screen deciding what to show, an empty box is an answer; an unopened one is not.
+        assertEquals(emptyList<InboxDecisionItem>(), empty.readCachedItemsOrNull())
+        assertNull(unopened.readCachedItemsOrNull())
     }
 }

@@ -145,7 +145,7 @@ fun NeedsYouInboxSection(
         scope.launch {
             try {
                 // Made or failed, the list shown is what the cache holds once the attempt is over.
-                runInboxDecision(readCached = { coordinator.readCachedItems() }, onSettled = onItemsChanged, attempt = block)
+                runInboxDecision(readCached = { coordinator.readCachedItemsOrNull() }, onSettled = onItemsChanged, attempt = block)
             } catch (_: StepUpCancelledException) {
                 actionFeedback = stepUpCancelledFeedback
             } catch (err: StepUpScreenLockRequiredException) {
@@ -382,7 +382,7 @@ fun NeedsYouInboxSection(
 
     // A secret is asked for only while its card is in the list (`INV-2584`): one the server stopped
     // asking for is taken out by the attempt that found out, and the sheet closes on it.
-    activeSecretPrompt?.takeIf { prompt -> stillAsked(prompt.id, items) }?.let { prompt ->
+    promptStillAsked(activeSecretPrompt, items)?.let { prompt ->
         AskSecretSecureDialog(
             item = prompt,
             busy = busyItemId == prompt.id,

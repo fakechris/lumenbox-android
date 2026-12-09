@@ -174,9 +174,12 @@ internal fun ConversationNeedDock(
             try {
                 // Made or failed, the list shown is what the cache holds once the attempt is over.
                 runInboxDecision(
-                    readCached = { coordinator.readCachedItems() },
+                    readCached = { coordinator.readCachedItemsOrNull() },
                     onSettled = { cached ->
                         settled = cached
+                        // A prompt closes with its card (`INV-2584`): the dock may be showing another
+                        // card of this conversation by now, and the one that left cannot be answered again.
+                        activeSecretPrompt = promptStillAsked(activeSecretPrompt, cached)
                         onItemsChanged(cached)
                     },
                     attempt = block,
