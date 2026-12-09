@@ -7,11 +7,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -22,6 +24,7 @@ import com.lumenopen.lumenbox.app.ui.InstallationContext
 import com.lumenopen.lumenbox.app.ui.InstallationPane
 import com.lumenopen.lumenbox.app.ui.MeAppearanceState
 import com.lumenopen.lumenbox.app.ui.MeDiagnostics
+import com.lumenopen.lumenbox.app.ui.PushPreferencesSectionCard
 import com.lumenopen.lumenbox.auth.OrganisationTokenManager
 import com.lumenopen.lumenbox.auth.PkceOAuthClient
 import com.lumenopen.lumenbox.contract.LumenBoxJson
@@ -65,8 +68,7 @@ import org.junit.runner.RunWith
  * notification stops and what this app cannot see, the cover of the app lock follows its
  * controller (driven directly — no real lifecycle timing), and the diagnostics bundle names no
  * installation. The store is seeded and a transport answers as the contract says, exactly as
- * `RosterOnDeviceTest` does; nothing here reads a word of the interface in any one language — the
- * test tags only.
+ * `RosterOnDeviceTest` does; labels are checked using the current app language.
  */
 @RunWith(AndroidJUnit4::class)
 class MeTabOnDeviceTest {
@@ -287,6 +289,10 @@ class MeTabOnDeviceTest {
             pushSyncCoordinator = coordinator,
         )
         composeRule.onNodeWithTag("me-push-card").performScrollTo().assertExists()
+        val unavailable = composeRule.activity.getString(R.string.push_background_unavailable)
+        val fallback = composeRule.activity.getString(R.string.push_background_check_app)
+        composeRule.onNodeWithText(unavailable).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText(fallback).performScrollTo().assertIsDisplayed()
         assertEquals(PushNotificationLevel.NEEDS_YOU_AND_COMPLETIONS, coordinator.readPreferences("org-push").level)
         // One switch for every installation, both ways: turning it off is what remembers what each
         // installation had, and turning it on gives that back.
@@ -304,6 +310,33 @@ class MeTabOnDeviceTest {
         // And the chips of this installation's own card still write the preference.
         composeRule.onNodeWithTag("me-push-level-off").performScrollTo().performClick()
         assertEquals(PushNotificationLevel.OFF, coordinator.readPreferences("org-push").level)
+    }
+
+    @Test
+    fun aBuildWithANativePushChannelDoesNotShowTheStandardBuildWarning() {
+        val tmpDir = Files.createTempDirectory("lumenbox-me-push-provider").toFile()
+        val store = seedOrgStore(tmpDir, "org-push-provider", "Push Corp", "push-host")
+        val coordinator = DevicePushSyncCoordinator(
+            store = store,
+            gatewayClient = PushGatewayClient(store = store),
+            transportForConnection = { null },
+        )
+        composeRule.runOnUiThread {
+            composeRule.activity.setContent {
+                MaterialTheme {
+                    PushPreferencesSectionCard(
+                        connectionId = "org-push-provider",
+                        isOnline = false,
+                        store = store,
+                        pushSyncCoordinator = coordinator,
+                        includesNativeChannel = true,
+                    )
+                }
+            }
+        }
+        composeRule.onNodeWithText(composeRule.activity.getString(R.string.push_wake_only_title)).assertIsDisplayed()
+        composeRule.onNodeWithText(composeRule.activity.getString(R.string.push_background_unavailable)).assertDoesNotExist()
+        composeRule.onNodeWithText(composeRule.activity.getString(R.string.push_background_check_app)).assertDoesNotExist()
     }
 
     @Test
