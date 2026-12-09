@@ -268,4 +268,94 @@ class LiveTurnTextReconciliationTest {
         coordinator.refreshConversationMessages("c1", requireConnection = true)
         assertEquals("", liveText(coordinator), "the grown record still trims what it now holds")
     }
+
+    @Test
+    fun `a new record that says more than the last one is its own piece, not that one grown`() = runTest {
+        val host = Host()
+        val coordinator = coordinator(host)
+        coordinator.applyConversationStreamFrame("c1", textFrame("AAAX"))
+
+        // Two records, each its own piece: "A", then "AA". Together they hold "AAA".
+        host.save("m1", 10, "A")
+        host.save("m2", 20, "AA")
+        coordinator.refreshConversationMessages("c1", requireConnection = true)
+        assertEquals("X", liveText(coordinator), "all of AAA is saved; the second record is not the first one grown")
+    }
+
+    @Test
+    fun `a record that grows after another was saved replaces what it held, and is not added again`() = runTest {
+        val host = Host()
+        val coordinator = coordinator(host)
+        coordinator.applyConversationStreamFrame("c1", textFrame("ABBBX"))
+
+        host.save("m1", 10, "A")
+        host.save("m2", 20, "B")
+        coordinator.refreshConversationMessages("c1", requireConnection = true)
+        assertEquals("BBX", liveText(coordinator), "A and the first B are saved")
+
+        // The second record grows to "BB": saved is "A" + "BB" — not "A" + "B" + "BB".
+        host.grow("m2", "BB")
+        coordinator.refreshConversationMessages("c1", requireConnection = true)
+        assertEquals("BX", liveText(coordinator), "what it held before is not counted a second time")
+    }
+
+    @Test
+    fun `two records saved within one second are both taken, whichever way round the list has them`() = runTest {
+        val host = Host()
+        val coordinator = coordinator(host)
+        coordinator.applyConversationStreamFrame("c1", textFrame("AB"))
+
+        // One record on a whole second, the next half a second later. Their times are written with
+        // different fractional widths, and the second still comes after the first.
+        host.save("m1", 10, "A")
+        host.save("m2", 10, "B").let { m ->
+            host.saved[host.saved.indexOf(m)] = m.copy(at = m.at!!.plusNanos(500_000_000L))
+        }
+        coordinator.refreshConversationMessages("c1", requireConnection = true)
+        assertEquals(listOf("m2", "m1"), coordinator.readCachedMessages("c1").map { it.id }, "the list has them by their written times")
+        assertEquals("", liveText(coordinator), "A then B is what was saved, by the moment each was saved")
+    }
+
+    @Test
+    fun `a record without a time that was there before the draft does not cut`() = runTest {
+        val host = Host()
+        val coordinator = coordinator(host)
+        // An earlier turn's record with no time of its own: there is nothing to place it by.
+        host.save("m_old", 10, "A").let { m -> host.saved[host.saved.indexOf(m)] = m.copy(at = null) }
+        coordinator.refreshConversationMessages("c1", requireConnection = true)
+
+        // This turn begins with the same word.
+        coordinator.applyConversationStreamFrame("c1", textFrame("A"))
+        assertEquals("A", liveText(coordinator), "what was there before the draft began is not this turn's checkpoint")
+        coordinator.refreshConversationMessages("c1", requireConnection = true)
+        assertEquals("A", liveText(coordinator), "and does not become it by being read again")
+    }
+
+    @Test
+    fun `a record of this turn without a time goes by its words alone, before the ones with a time`() = runTest {
+        val host = Host()
+        val coordinator = coordinator(host)
+        coordinator.applyConversationStreamFrame("c1", textFrame("AB"))
+
+        host.save("m_untimed", 10, "A").let { m -> host.saved[host.saved.indexOf(m)] = m.copy(at = null) }
+        host.save("m2", 20, "B")
+        coordinator.refreshConversationMessages("c1", requireConnection = true)
+        assertEquals("", liveText(coordinator), "A and B are saved: the record without a time is taken as coming first")
+    }
+
+    @Test
+    fun `a record longer than what this phone heard, but not starting with it, cuts nothing`() = runTest {
+        val host = Host()
+        val coordinator = coordinator(host)
+        coordinator.applyConversationStreamFrame("c1", textFrame("AB"))
+
+        // Longer than "AB", so not a prefix of it — and "AB" is not the start of it either: this is
+        // not what was said with words missed after, and nothing of it is known to be saved.
+        host.save("m_odd", 10, "unrelated")
+        coordinator.refreshConversationMessages("c1", requireConnection = true)
+        assertEquals("AB", liveText(coordinator), "nothing is guessed: the live words stay as they are")
+
+        coordinator.applyConversationStreamFrame("c1", textFrame("C"))
+        assertEquals("ABC", liveText(coordinator), "what this phone heard is still whole, and the next word lines up with it")
+    }
 }

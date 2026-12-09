@@ -1583,24 +1583,22 @@ class ConversationAndBoardCoordinator(
      * carries no time, and the two clocks need not agree. A record without a time of its own
      * cannot be placed this way, and goes by its words alone.
      *
-     * Each record is applied for what it holds, and is not applied again while it holds the same
-     * words — two records can hold the same piece, and a refresh brings the same records back.
-     * A record that grows is applied again for what it now holds. What was saved is a run of the
-     * words from the start, so a record stands to it in one of three ways, and the stream replays
-     * nothing, so words that arrived while this phone was away are known only from the record:
-     * - **Grown** — the record is the one that ended what was saved, and now says more: it is the
-     *   whole of what was said so far, and what was saved grows to all of it.
-     * - **A new piece after it** — the record stands after what was saved, and what was saved
-     *   followed by its words is what this phone received, or the start of it: each record holds
-     *   its own piece, and the pieces add up.
-     * - **More than this phone heard** — its words start with everything this phone received: the
-     *   rest arrived while away. The record is what was said, so it is all saved — and the words
-     *   this phone holds are made whole from it, or the next word received could never line up
-     *   with the record again.
+     * What is saved is what the records hold, each taken for what it holds, in the server's
+     * order. A record is taken as it stands now — a new piece, or the same record grown, in place
+     * of what was taken from it before — and is not taken again while it holds the same words:
+     * two records can hold the same piece, and a refresh brings the same records back. Which is
+     * which goes by the record and not by its words: a new record that begins with what another
+     * one holds is its own piece.
      *
-     * A record that is none of these stops nothing: the records after it are still looked at,
-     * since a record not yet placeable can sit among them. Nothing is guessed — the live words
-     * stay as they are. Shown twice for a moment is better than cut before its time.
+     * What a turn said is a run of the words from the start, so what the records hold together is
+     * either the start of what this phone received, or more than it — the stream replays nothing,
+     * so words that arrived while this phone was away are known only from the record, which is
+     * what was said: it is all saved, and the words this phone holds are made whole from it, or
+     * the next word received could never line up with the record again.
+     *
+     * A record that fits neither way is not taken, and stops nothing: the records after it are
+     * still looked at, since a record not yet placeable can sit among them. Nothing is guessed —
+     * the live words stay as they are. Shown twice for a moment is better than cut before its time.
      */
     private fun reconcileLiveTurnText(conversationId: String, messages: List<CommittedMessage>) {
         val draft = _liveTurns.value[conversationId] ?: return
@@ -1608,32 +1606,33 @@ class ConversationAndBoardCoordinator(
         val reconciliation = liveTurnTextReconciliations[conversationId] ?: return
         if (draft.turnId != reconciliation.turnId) return
 
-        for (message in messages) {
-            if (message.kind != "agent" || message.id in reconciliation.baselineAgentMessageIds) continue
-            if (savedBeforeDraft(message, reconciliation.baselineEdge)) continue
-            // Applied for these very words already: nothing more to take from it.
-            if (reconciliation.appliedRecordTexts[message.id] == message.text) continue
+        // The records to look at: of this turn, and not taken for the words they hold now.
+        val lookedAt = messages.filter { message ->
+            message.kind == "agent" &&
+                message.id !in reconciliation.baselineAgentMessageIds &&
+                !savedBeforeDraft(message, reconciliation.baselineEdge) &&
+                reconciliation.appliedRecordTexts[message.id] != message.text
+        }
 
+        var taken = false
+        // In the server's order, so that a record is looked at once everything before it has been taken.
+        for (message in inServerOrder(lookedAt)) {
+            // What is saved once this record is taken as it stands now.
+            val saved = savedTextOf(messages, reconciliation.appliedRecordTexts, now = message)
             val received = reconciliation.streamedResponseText
-            val persisted = reconciliation.persistedResponseText
-            val appended = persisted + message.text
-            val nextPersisted = when {
-                // Grown: the record is the one that ended what was saved, and now says more.
-                message.text.startsWith(persisted) && message.text.length > persisted.length &&
-                    received.startsWith(message.text) -> message.text
-                // A new piece after what was saved, of which this phone has the start.
-                message.text.isNotEmpty() && received.startsWith(appended) -> appended
-                // More than this phone heard: the record is what was said, missed words included.
-                message.text.length > received.length && message.text.startsWith(received) -> {
-                    reconciliation.streamedResponseText = message.text
-                    message.text
-                }
+            when {
+                // What this phone heard begins with all of it.
+                received.startsWith(saved) -> Unit
+                // More than this phone heard: the records are what was said, missed words included.
+                saved.length > received.length && saved.startsWith(received) ->
+                    reconciliation.streamedResponseText = saved
                 // Not placeable yet: looked past, not stopped at.
                 else -> continue
             }
-            reconciliation.persistedResponseText = nextPersisted
             reconciliation.appliedRecordTexts[message.id] = message.text
+            taken = true
         }
+        if (taken) reconciliation.persistedResponseText = savedTextOf(messages, reconciliation.appliedRecordTexts, now = null)
 
         val current = _liveTurns.value[conversationId] ?: return
         val unsavedSuffix = reconciliation.streamedResponseText.removePrefix(reconciliation.persistedResponseText)
@@ -1652,6 +1651,20 @@ class ConversationAndBoardCoordinator(
         val order = messageOrderOf(message) ?: return false
         return order <= edge
     }
+
+    /**
+     * The records in the server's order: by the moment each was saved, and not by how its time is
+     * written — two records within one second can be written with different fractional widths.
+     * A record without a time of its own cannot be placed, and comes first, as it does in the list.
+     */
+    private fun inServerOrder(messages: List<CommittedMessage>): List<CommittedMessage> =
+        messages.sortedWith(compareBy(nullsFirst(naturalOrder<MessageOrder>())) { messageOrderOf(it) })
+
+    /** What the records taken as saved hold, in the server's order — with [now] as it stands in place of what was taken from it before. */
+    private fun savedTextOf(messages: List<CommittedMessage>, applied: Map<String, String>, now: CommittedMessage?): String =
+        inServerOrder(messages.filter { it.id in applied || it.id == now?.id }).joinToString("") { message ->
+            if (now != null && message.id == now.id) now.text else applied.getValue(message.id)
+        }
 
     private fun messageOrderOf(message: CommittedMessage): MessageOrder? {
         val instant = parseMessageInstant(message.createdAt) ?: return null
