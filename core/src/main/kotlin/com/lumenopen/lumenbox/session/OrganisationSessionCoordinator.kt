@@ -8,12 +8,14 @@ import com.lumenopen.lumenbox.auth.OrganisationServerDiscovery
 import com.lumenopen.lumenbox.auth.OrganisationTokenManager
 import com.lumenopen.lumenbox.auth.PendingPkceSession
 import com.lumenopen.lumenbox.auth.PkceOAuthClient
+import com.lumenopen.lumenbox.auth.organisationDeviceConnectionId
 import com.lumenopen.lumenbox.contract.ApiEnvelopeException
 import com.lumenopen.lumenbox.contract.InboxDecisionItem
 import com.lumenopen.lumenbox.contract.LumenBoxJson
 import com.lumenopen.lumenbox.conversation.isoInstant
 import com.lumenopen.lumenbox.generated.models.DevicePage
 import com.lumenopen.lumenbox.generated.models.InboxPage
+import com.lumenopen.lumenbox.generated.models.Me
 import com.lumenopen.lumenbox.inbox.InboxCache
 import com.lumenopen.lumenbox.security.StepUpSigner
 import com.lumenopen.lumenbox.storage.InstallationConnection
@@ -32,6 +34,8 @@ import java.util.UUID
 import javax.net.ssl.SSLException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -309,6 +313,27 @@ class OrganisationSessionCoordinator(
 
     fun transportForOrganisation(connectionId: String): ApiTransport =
         tokenManager.createAuthenticatedTransport(connectionId, authenticatedRoundTrip)
+
+    suspend fun fetchMemberName(connectionId: String, sessionId: String): String? {
+        fun isCurrentSession() = store.findById(connectionId)?.connId == sessionId
+        if (!isCurrentSession()) return null
+
+        val transport = tokenManager.createAuthenticatedTransport(connectionId) { origin, request, headers ->
+            if (!isCurrentSession()) throw CancellationException()
+            val response = authenticatedRoundTrip(origin, request, headers)
+            currentCoroutineContext().ensureActive()
+            // Ignore even a revocation response if it belongs to the previous sign-in.
+            if (!isCurrentSession()) throw CancellationException()
+            response
+        }
+        val response = transport.send(TransportRequest(method = "GET", path = "/api/v1/me"))
+        if (!isCurrentSession()) return null
+        if (response.statusCode == 401) throw OrganisationAuthException(AuthProblem.REFRESH_DENIED_HTTP, httpStatus = 401)
+        if (response.statusCode !in 200..299) return null
+        val member = LumenBoxJson.default.decodeFromString(Me.serializer(), String(response.body, StandardCharsets.UTF_8))
+        if (organisationDeviceConnectionId(member.credential.id) != sessionId) return null
+        return member.name.takeIf { it.isNotBlank() }
+    }
 
     fun sseConnectorForOrganisation(connectionId: String): com.lumenopen.lumenbox.conversation.LiveSseConnector =
         com.lumenopen.lumenbox.conversation.LiveSseConnector.overOrganisationHttps(

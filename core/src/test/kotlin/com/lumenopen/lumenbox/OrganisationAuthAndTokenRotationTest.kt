@@ -20,8 +20,10 @@ import com.lumenopen.lumenbox.storage.InstallationConnection
 import com.lumenopen.lumenbox.storage.InstallationStore
 import com.lumenopen.lumenbox.transport.TransportRequest
 import com.lumenopen.lumenbox.transport.TransportResponse
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
@@ -42,6 +44,96 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
 class OrganisationAuthAndTokenRotationTest {
+    @Test
+    fun `account name follows the current device after signing into the same organisation again`() = runTest {
+        val root = Files.createTempDirectory("lumenbox-account").toFile()
+        try {
+            val vault = InMemoryKeyStoreVault()
+            val store = InstallationStore(vault, File(root, "store"))
+            val tokenManager = OrganisationTokenManager(store, vault, File(root, "locks"), { _, _ ->
+                error("The test credentials should not need refresh")
+            })
+            val oldResponse = CompletableDeferred<TransportResponse>()
+            val oldRequestStarted = CompletableDeferred<Unit>()
+            var holdOldRequest = false
+            var newResponse = memberResponse("device-b", "Member B")
+            val coordinator = OrganisationSessionCoordinator(
+                store, vault, PkceOAuthClient(unauthenticatedRoundTrip = { _, _ ->
+                    error("The account read must not make unauthenticated requests")
+                }), tokenManager,
+                authenticatedRoundTrip = { _, request, headers ->
+                    assertEquals("GET", request.method)
+                    assertEquals("/api/v1/me", request.path)
+                    when (headers["Authorization"]) {
+                        "Bearer access-device-a" -> {
+                            if (holdOldRequest) {
+                                oldRequestStarted.complete(Unit)
+                                oldResponse.await()
+                            } else {
+                                memberResponse("device-a", "Member A")
+                            }
+                        }
+                        "Bearer access-device-b" -> newResponse
+                        else -> error("Unrecognised test account")
+                    }
+                },
+            )
+            val origin = "https://org.example"
+            val installationId = coordinator.deriveOrganisationConnectionId(origin)
+            val session = store.observeOrganisationSession(installationId)
+
+            fun signIn(device: String) {
+                store.addConnection(InstallationConnection(
+                    id = installationId,
+                    connId = "conn_$device",
+                    kind = InstallationConnection.Kind.ORGANISATION,
+                    displayName = "Test Organisation",
+                    serverOriginOrRelayUrl = origin,
+                ))
+                tokenManager.seedAuthenticatedSession(installationId, "access-$device", refreshToken = "refresh-$device")
+            }
+
+            signIn("device-a")
+            val firstSession = checkNotNull(session.first())
+            assertEquals("Member A", coordinator.fetchMemberName(installationId, firstSession))
+
+            holdOldRequest = true
+            val pending = async { coordinator.fetchMemberName(installationId, firstSession) }
+            oldRequestStarted.await()
+            coordinator.signOutLocally(installationId)
+            assertNull(session.first())
+            assertNull(coordinator.fetchMemberName(installationId, firstSession))
+            signIn("device-b")
+            val secondSession = checkNotNull(session.first())
+            assertEquals("conn_device-b", secondSession)
+
+            // A late response for the previous device must not wipe the new device.
+            oldResponse.complete(TransportResponse(
+                statusCode = 401,
+                body = """{"code":"access-removed","error":"Device signed out"}""".toByteArray(),
+            ))
+            pending.join()
+            assertTrue(pending.isCancelled)
+            assertEquals("Member B", coordinator.fetchMemberName(installationId, secondSession))
+
+            // Never render a name if the response was meant for a different device.
+            newResponse = memberResponse("device-a", "Member A")
+            assertNull(coordinator.fetchMemberName(installationId, secondSession))
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    private fun memberResponse(device: String, name: String) = TransportResponse(statusCode = 200, body = """
+        {
+          "id": "synthetic-member", "name": "$name", "role": "driver",
+          "credential": {
+            "id": "$device", "kind": "device", "label": "Android", "scopes": [],
+            "createdAt": "2026-01-01T00:00:00Z", "expiresAt": "2026-01-01T00:15:00Z"
+          }
+        }
+    """.trimIndent().toByteArray())
+
     @Test
     fun `organisation discovery distinguishes address connectivity certificate and server errors`() {
         val errors = listOf(

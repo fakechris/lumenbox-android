@@ -33,7 +33,9 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -56,6 +58,7 @@ import com.lumenopen.lumenbox.app.words.labelRes
 import com.lumenopen.lumenbox.app.words.nameRes
 import com.lumenopen.lumenbox.app.words.sentence
 import com.lumenopen.lumenbox.app.words.sentenceRes
+import com.lumenopen.lumenbox.contract.ApiEnvelopeException
 import com.lumenopen.lumenbox.me.ConnectionFailure
 import com.lumenopen.lumenbox.me.ConnectionStatus
 import com.lumenopen.lumenbox.me.ConnectionStatuses
@@ -73,6 +76,7 @@ import com.lumenopen.lumenbox.session.PersonalMacSessionState
 import com.lumenopen.lumenbox.storage.InstallationConnection
 import com.lumenopen.lumenbox.storage.InstallationStore
 import com.lumenopen.lumenbox.storage.NeedsYouProjection
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 /**
@@ -463,11 +467,18 @@ fun MeScreen(
         // 7 · 账号: leaving an installation, each in its own words and confirmation.
         MeSectionCard(tag = "me-section-account", title = R.string.me_section_account_title) {
             when (installation) {
-                is InstallationContext.Organisation -> OutlinedButton(
-                    onClick = { pendingOrganisationRemoval = installation.projection },
-                    modifier = Modifier.fillMaxWidth().testTag("me-org-sign-out"),
-                ) {
-                    Text(stringResource(R.string.me_org_sign_out))
+                is InstallationContext.Organisation -> {
+                    MeOrganisationMember(
+                        organisation = installation,
+                        store = store,
+                        onSignInAgain = onOrganisationSignInAgain,
+                    )
+                    OutlinedButton(
+                        onClick = { pendingOrganisationRemoval = installation.projection },
+                        modifier = Modifier.fillMaxWidth().testTag("me-org-sign-out"),
+                    ) {
+                        Text(stringResource(R.string.me_org_sign_out))
+                    }
                 }
                 is InstallationContext.PersonalMac -> OutlinedButton(
                     onClick = onUnpairPersonalMac,
@@ -498,6 +509,61 @@ fun MeScreen(
                 }
             },
         )
+    }
+}
+
+@Composable
+private fun MeOrganisationMember(
+    organisation: InstallationContext.Organisation,
+    store: InstallationStore,
+    onSignInAgain: (String) -> Unit,
+) {
+    val installationId = organisation.projection.installationId
+    val sessionId by remember(store, installationId) {
+        store.observeOrganisationSession(installationId)
+    }.collectAsState(initial = null)
+    val activeSession = sessionId ?: return
+    key(installationId, activeSession) {
+        var name by remember { mutableStateOf<String?>(null) }
+        var loading by remember { mutableStateOf(true) }
+        var signInExpired by remember { mutableStateOf(false) }
+        var attempt by remember { mutableIntStateOf(0) }
+
+        LaunchedEffect(attempt) {
+            try {
+                name = organisation.coordinator.fetchMemberName(installationId, activeSession)
+            } catch (err: CancellationException) {
+                throw err
+            } catch (err: Exception) {
+                if (err is ApiEnvelopeException && err.envelope.isAccessRemoved) {
+                    organisation.onAccessRemoved(organisation.projection.displayName)
+                }
+                signInExpired = ConnectionStatuses.failureOf(err) == ConnectionFailure.SIGN_IN_EXPIRED
+            }
+            loading = false
+        }
+
+        val member = name
+        if (member != null) {
+            Text(
+                stringResource(R.string.me_org_member, member),
+                modifier = Modifier.testTag("me-org-member"),
+            )
+        } else if (loading) {
+            Text(stringResource(R.string.me_org_member_loading))
+        } else if (signInExpired) {
+            Text(stringResource(R.string.me_status_sign_in_expired))
+            OutlinedButton(onClick = {
+                store.findById(installationId)?.serverOriginOrRelayUrl?.let(onSignInAgain)
+            }) {
+                Text(stringResource(R.string.me_action_sign_in_again))
+            }
+        } else {
+            Text(stringResource(R.string.me_org_member_unavailable))
+            OutlinedButton(onClick = { loading = true; attempt += 1 }) {
+                Text(stringResource(R.string.organisation_discovery_retry))
+            }
+        }
     }
 }
 
