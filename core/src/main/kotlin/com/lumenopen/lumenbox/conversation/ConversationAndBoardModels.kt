@@ -193,8 +193,14 @@ data class CommittedMessage(
     val question: String? = null,
     val sentIds: List<String> = emptyList(),
     @kotlinx.serialization.Transient
-    val pendingUploadProblem: PendingUploadProblem? = null,
+    val pendingDelivery: PendingMessageDelivery? = null,
 )
+
+sealed interface PendingMessageDelivery {
+    data object Queued : PendingMessageDelivery
+    data object Unconfirmed : PendingMessageDelivery
+    data class Failed(val problem: PendingUploadProblem) : PendingMessageDelivery
+}
 
 @Serializable
 enum class PendingUploadProblem(val canRetry: Boolean) {
