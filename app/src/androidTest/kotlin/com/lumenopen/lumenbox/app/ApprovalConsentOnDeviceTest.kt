@@ -1,11 +1,18 @@
 package com.lumenopen.lumenbox.app
 
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -84,6 +91,35 @@ class ApprovalConsentOnDeviceTest {
         confirmRepeatApproval().performClick()
         compose.waitUntil(timeoutMillis = 5_000) { posts.isNotEmpty() }
         assertEquals(listOf(ApprovalDecision(decision = "allow", scope = "session")), posts.toList())
+    }
+
+    @Test
+    fun highlightedApprovalIsBroughtIntoViewFromAScrolledInbox() {
+        val store = InstallationStore(InMemoryKeyStoreVault(), files.newFolder())
+        val coordinator = NeedsYouInboxCoordinator("test-org", store, transportProvider = { null })
+        val items = (1..15).map { index ->
+            InboxDecisionItem.ToolApproval(approval().wire.copy(id = "approval:$index"))
+        }
+        val highlight = mutableStateOf<String?>(null)
+        render {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                NeedsYouInboxSection(
+                    items,
+                    isOnline = true,
+                    coordinator = coordinator,
+                    highlightedInboxId = highlight.value,
+                    onItemsChanged = {},
+                )
+            }
+        }
+
+        val target = compose.onNodeWithTag("inbox-row-approval:1")
+        target.performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("inbox-row-approval:15").performScrollTo()
+        target.assertIsNotDisplayed()
+
+        compose.runOnIdle { highlight.value = "approval:1" }
+        target.assertIsDisplayed()
     }
 
     @Test
