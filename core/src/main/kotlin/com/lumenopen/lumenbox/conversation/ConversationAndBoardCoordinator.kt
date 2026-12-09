@@ -73,6 +73,15 @@ private data class StagedPromptBundle(
     val messagePostAttempted: Boolean? = null,
     val sendClientMessageId: String? = null,
 ) {
+    // Older drafts with every attachment uploaded may already have posted.
+    val mayHavePosted get() = messagePostAttempted ?: uploads.all { it.uploadedAttachmentId != null }
+
+    fun delivery(): PendingMessageDelivery = when (val problem = uploadProblem) {
+        PendingUploadProblem.DELIVERY_UNCONFIRMED -> PendingMessageDelivery.Unconfirmed
+        null -> if (mayHavePosted) PendingMessageDelivery.Unconfirmed else PendingMessageDelivery.Queued
+        else -> PendingMessageDelivery.Failed(problem)
+    }
+
     fun pendingMessage() = CommittedMessage(
         id = "pending:$clientMessageId",
         conversationId = conversationId,
@@ -85,6 +94,7 @@ private data class StagedPromptBundle(
         },
         pendingSend = true,
         kind = "person",
+        pendingDelivery = delivery(),
     )
 }
 
@@ -294,16 +304,16 @@ class ConversationAndBoardCoordinator(
     fun readCachedMessages(conversationId: String): List<CommittedMessage> {
         val offline = openStoreOrNull() ?: return emptyList()
         val cached = offline.getJson(MESSAGES_TABLE, conversationId, ListSerializer(CommittedMessage.serializer())).orEmpty()
-        return withPendingUploadProblems(offline, cached)
+        return withPendingDelivery(offline, cached)
     }
 
-    private fun withPendingUploadProblems(
+    private fun withPendingDelivery(
         offline: ConnectionOfflineStore,
         messages: List<CommittedMessage>,
     ): List<CommittedMessage> = messages.map { message ->
         val key = message.clientMessageId
         if (!message.pendingSend || key == null) message else message.copy(
-            pendingUploadProblem = offline.getJson(STAGED_BUNDLES_TABLE, key, StagedPromptBundle.serializer())?.uploadProblem,
+            pendingDelivery = offline.getJson(STAGED_BUNDLES_TABLE, key, StagedPromptBundle.serializer())?.delivery(),
         )
     }
 
@@ -1158,8 +1168,7 @@ class ConversationAndBoardCoordinator(
                 currentBundle = currentBundle.copy(uploadProblem = null)
                 if (!offline.putJsonIfPresent(STAGED_BUNDLES_TABLE, key, StagedPromptBundle.serializer(), currentBundle)) continue
             }
-            // Old partial bundles could not have posted a message; old fully uploaded ones might have.
-            val wasPosted = currentBundle.messagePostAttempted ?: currentBundle.uploads.all { it.uploadedAttachmentId != null }
+            val wasPosted = currentBundle.mayHavePosted
             currentBundle = currentBundle.copy(messagePostAttempted = wasPosted)
             var uploadFailed = false
 
@@ -1624,7 +1633,7 @@ class ConversationAndBoardCoordinator(
             mergeCachedMessages(cached.orEmpty(), incoming)
         }
         reconcileLiveTurnText(conversationId, ordered)
-        return withPendingUploadProblems(offline, ordered)
+        return withPendingDelivery(offline, ordered)
     }
 
     private fun mergeCachedMessages(

@@ -14,6 +14,7 @@ import com.lumenopen.lumenbox.conversation.LiveSseConnector
 import com.lumenopen.lumenbox.conversation.LocalUploadAttachment
 import com.lumenopen.lumenbox.conversation.MarkdownBlock
 import com.lumenopen.lumenbox.conversation.MarkdownBlockParser
+import com.lumenopen.lumenbox.conversation.PendingMessageDelivery
 import com.lumenopen.lumenbox.conversation.PendingUploadProblem
 import com.lumenopen.lumenbox.conversation.SseFrame
 import com.lumenopen.lumenbox.conversation.VirtualizedChatTimelineItem
@@ -877,7 +878,7 @@ class ConversationStreamingSyncAndUploadTest {
             )
             assertTrue(firstMsg.pendingSend)
             assertEquals("person", firstMsg.kind)
-            assertEquals(com.lumenopen.lumenbox.conversation.PendingUploadProblem.SANDBOX_NOT_RUNNING, firstMsg.pendingUploadProblem)
+            assertEquals(PendingMessageDelivery.Failed(PendingUploadProblem.SANDBOX_NOT_RUNNING), firstMsg.pendingDelivery)
             assertEquals(1, coordinator.pendingPromptCount())
             assertFalse(coordinator.hasAutomaticallyRetriablePrompts())
             assertEquals(2, uploadCalls.size) // image (200) + voice (503)
@@ -893,12 +894,12 @@ class ConversationStreamingSyncAndUploadTest {
             // uploads only the remaining voice attachment, then the message POST drops.
             attemptPhase = 2
             val reopened = ConversationAndBoardCoordinator("org-upload", store, transportProvider = { transport })
-            assertEquals(firstMsg.pendingUploadProblem, reopened.readCachedMessages("conv_media").single().pendingUploadProblem)
+            assertEquals(firstMsg.pendingDelivery, reopened.readCachedMessages("conv_media").single().pendingDelivery)
             assertEquals(0, reopened.flushPendingConversationsQueue())
             assertEquals(2, uploadCalls.size)
             val deliveredInPhase2 = coordinator.retryUndeliveredMessage("conv_media", "cmsg_fixed_1")
             assertEquals(0, deliveredInPhase2)
-            assertNull(coordinator.readCachedMessages("conv_media").single().pendingUploadProblem)
+            assertEquals(PendingMessageDelivery.Unconfirmed, coordinator.readCachedMessages("conv_media").single().pendingDelivery)
             assertTrue(coordinator.hasAutomaticallyRetriablePrompts())
             assertEquals(3, uploadCalls.size) // only voice retried!
             assertEquals("/api/v1/uploads?conversationId=conv_media&name=note.m4a", uploadCalls[2].path)
@@ -924,7 +925,7 @@ class ConversationStreamingSyncAndUploadTest {
             val timeline = coordinator.readCachedMessages("conv_media")
             assertEquals(1, timeline.size)
             assertFalse(timeline.single().pendingSend)
-            assertNull(timeline.single().pendingUploadProblem)
+            assertNull(timeline.single().pendingDelivery)
             assertEquals("srv_msg_99", timeline.single().id)
             assertEquals(0L, coordinator.currentDurableSeq(), "the answer names the message, not a position in the ledger")
         } finally {
@@ -989,7 +990,7 @@ class ConversationStreamingSyncAndUploadTest {
             val coordinator = ConversationAndBoardCoordinator("org", store, { transport })
             val pending = coordinator.sendMessageWithAttachments("conv", "Read this file", listOf(file), "draft")
             assertTrue(pending.pendingSend)
-            assertEquals(PendingUploadProblem.MODEL_NOT_CONFIGURED, pending.pendingUploadProblem)
+            assertEquals(PendingMessageDelivery.Failed(PendingUploadProblem.MODEL_NOT_CONFIGURED), pending.pendingDelivery)
             assertEquals(0, accepted)
             assertEquals(0, coordinator.flushPendingConversationsQueue())
             assertEquals(1, postRequests.size)
@@ -1001,7 +1002,7 @@ class ConversationStreamingSyncAndUploadTest {
             configured = true
             assertEquals(0, retry.retryUndeliveredMessage("conv", "draft"))
             assertEquals(1, accepted)
-            assertTrue(retry.readCachedMessages("conv").single().pendingSend)
+            assertEquals(PendingMessageDelivery.Unconfirmed, retry.readCachedMessages("conv").single().pendingDelivery)
             assertEquals(1, retry.retryUndeliveredMessage("conv", "draft"))
             assertEquals(1, accepted)
             assertEquals(1, uploads)
@@ -1037,7 +1038,7 @@ class ConversationStreamingSyncAndUploadTest {
             assertEquals(0, coordinator.retryUndeliveredMessage("conv", "draft"))
             assertEquals(2, postRequests.size)
             assertEquals(postRequests[0], postRequests[1])
-            assertEquals(PendingUploadProblem.DELIVERY_UNCONFIRMED, coordinator.readCachedMessages("conv").single().pendingUploadProblem)
+            assertEquals(PendingMessageDelivery.Unconfirmed, coordinator.readCachedMessages("conv").single().pendingDelivery)
         } finally {
             directory.deleteRecursively()
         }
@@ -1145,8 +1146,9 @@ class ConversationStreamingSyncAndUploadTest {
             assertEquals(if (legacyMissingFile || expireAfterSubmission) 0 else 1, worker.await())
 
             if (legacyMissingFile || expireAfterSubmission) {
-                val expected = if (legacyMissingFile) PendingUploadProblem.SOURCE_MISSING else PendingUploadProblem.DELIVERY_UNCONFIRMED
-                assertEquals(expected, reopened.readCachedMessages("c1").single().pendingUploadProblem)
+                val expected = if (legacyMissingFile) PendingMessageDelivery.Failed(PendingUploadProblem.SOURCE_MISSING)
+                    else PendingMessageDelivery.Unconfirmed
+                assertEquals(expected, reopened.readCachedMessages("c1").single().pendingDelivery)
                 val calls = uploadRequests.size
                 assertFalse(reopened.hasAutomaticallyRetriablePrompts())
                 assertEquals(0, reopened.retryUndeliveredMessage("c1", "draft"))
@@ -1169,6 +1171,29 @@ class ConversationStreamingSyncAndUploadTest {
             assertEquals(1, deliveries)
             assertFalse(reopened.readCachedMessages("c1").single().pendingSend)
             assertTrue(reopenedStore.openOfflineStore("org").rowKeys("stagedUploadBlobs").isEmpty())
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `an offline message remains queued after reopening until a post makes delivery uncertain`() = runTest {
+        val directory = Files.createTempDirectory("lumenbox-pending-status").toFile()
+        try {
+            val vault = InMemoryKeyStoreVault()
+            val store = InstallationStore(vault, directory)
+            store.addConnection(connection("org", InstallationConnection.Kind.ORGANISATION, "https://example.org"))
+            val offline = ConversationAndBoardCoordinator("org", store, { null })
+            val queued = offline.sendMessageWithAttachments("conv", "Hello", explicitClientMessageId = "draft")
+            assertEquals(PendingMessageDelivery.Queued, queued.pendingDelivery)
+
+            val reopened = InstallationStore(vault, directory)
+            val transport = ApiTransport { throw IOException("No receipt") }
+            val online = ConversationAndBoardCoordinator("org", reopened, { transport })
+            assertEquals(PendingMessageDelivery.Queued, online.readCachedMessages("conv").single().pendingDelivery)
+            assertEquals(0, online.flushPendingConversationsQueue())
+            assertEquals(PendingMessageDelivery.Unconfirmed, online.readCachedMessages("conv").single().pendingDelivery)
+            assertTrue(online.hasAutomaticallyRetriablePrompts())
         } finally {
             directory.deleteRecursively()
         }

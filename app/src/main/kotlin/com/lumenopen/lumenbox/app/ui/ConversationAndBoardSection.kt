@@ -126,6 +126,7 @@ import com.lumenopen.lumenbox.conversation.WorkFilter
 import com.lumenopen.lumenbox.conversation.WorkList
 import com.lumenopen.lumenbox.contract.ApiEnvelopeException
 import com.lumenopen.lumenbox.conversation.ConversationBoardException
+import com.lumenopen.lumenbox.conversation.PendingMessageDelivery
 import com.lumenopen.lumenbox.conversation.PendingUploadProblem
 import com.lumenopen.lumenbox.conversation.LightManagementException
 import com.lumenopen.lumenbox.contract.InboxDecisionItem
@@ -965,6 +966,7 @@ internal fun ImmersiveStreamingConversationScreen(
     val listState = rememberLazyListState()
     val focusManager = LocalFocusManager.current
     val density = LocalDensity.current
+    val showingOfflineHistory = load == ConversationLoad.Offline && messages.isNotEmpty()
 
     // INV-2761: the need dock above the composer, the bar of this agent's unfinished work at the
     // top, a task's detail and a deliverable's preview — all opened from inside the conversation.
@@ -1397,8 +1399,7 @@ internal fun ImmersiveStreamingConversationScreen(
                     }
                 }
 
-                // Honest offline cut-off banner (replaces fake spinning indicator on disconnect / Mac sleep)
-                AnimatedVisibility(visible = workingState.showOfflineBanner) {
+                AnimatedVisibility(visible = showingOfflineHistory) {
                     Surface(
                         color = MaterialTheme.colorScheme.tertiaryContainer,
                         shape = MaterialTheme.shapes.small,
@@ -1509,7 +1510,7 @@ internal fun ImmersiveStreamingConversationScreen(
             }
         }
 
-        ConversationLoadStatus(load, onRetry)
+        if (!showingOfflineHistory) ConversationLoadStatus(load, onRetry)
         // 2. Virtualized LazyColumn Message Stream + Floating "Jump to Bottom" Pill
         val highlightedMessageId = searchMatches.getOrNull(matchCursor)?.messageId
         Box(
@@ -1801,12 +1802,7 @@ internal fun ImmersiveStreamingConversationScreen(
                     OutlinedTextField(
                         value = inputDraft,
                         onValueChange = { inputDraft = it },
-                        placeholder = {
-                            Text(
-                                if (isHostReachable) stringResource(R.string.conversation_message_hint)
-                                else stringResource(R.string.conversation_offline_hint)
-                            )
-                        },
+                        placeholder = { Text(stringResource(R.string.conversation_message_hint)) },
                         maxLines = if (dockLayout.composerOneLine) 1 else 5,
                         modifier = Modifier.weight(1f),
                     )
@@ -1901,13 +1897,11 @@ private fun HonestWorkingSubtitleRow(
             )
         }
 
-        HonestWorkingPhase.OFFLINE -> {
-            Text(
-                text = stringResource(R.string.conversation_offline_cache, agentLabel),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
+        HonestWorkingPhase.OFFLINE -> Text(
+            text = agentLabel,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
 
         HonestWorkingPhase.IDLE_ONLINE -> {
             Text(
@@ -2112,19 +2106,8 @@ private fun CommittedMessageBubble(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                if (message.pendingSend && onUndeliveredAction != null) {
-                    UndeliveredActions(
-                        canRetry = isHostReachable && message.pendingUploadProblem?.canRetry != false,
-                        label = when (message.pendingUploadProblem) {
-                            PendingUploadProblem.SANDBOX_NOT_RUNNING -> R.string.conversation_upload_sandbox_not_running
-                            PendingUploadProblem.MODEL_NOT_CONFIGURED -> R.string.conversation_model_not_configured
-                            PendingUploadProblem.UPLOADS_REJECTED -> R.string.conversation_uploads_rejected
-                            PendingUploadProblem.SOURCE_MISSING -> R.string.conversation_upload_source_missing
-                            PendingUploadProblem.DELIVERY_UNCONFIRMED -> R.string.conversation_upload_delivery_unconfirmed
-                            null -> R.string.conversation_not_delivered
-                        },
-                        onAction = onUndeliveredAction,
-                    )
+                if (message.pendingSend) {
+                    PendingMessageNotice(message.pendingDelivery, isHostReachable, onUndeliveredAction)
                 }
 
                 // Single-line collapsed pill for thinking + tool runs (noise reduction)
@@ -2227,13 +2210,45 @@ private fun messageRoleLabelRes(value: MessageRole): Int = when (value) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
+private fun PendingMessageNotice(
+    delivery: PendingMessageDelivery?,
+    isHostReachable: Boolean,
+    onAction: ((Boolean) -> Unit)?,
+) {
+    val failure = (delivery as? PendingMessageDelivery.Failed)?.problem
+    val label = when (failure) {
+        PendingUploadProblem.SANDBOX_NOT_RUNNING -> R.string.conversation_upload_sandbox_not_running
+        PendingUploadProblem.MODEL_NOT_CONFIGURED -> R.string.conversation_model_not_configured
+        PendingUploadProblem.UPLOADS_REJECTED -> R.string.conversation_uploads_rejected
+        PendingUploadProblem.SOURCE_MISSING -> R.string.conversation_upload_source_missing
+        PendingUploadProblem.DELIVERY_UNCONFIRMED, null ->
+            if (delivery == PendingMessageDelivery.Queued) R.string.conversation_message_queued
+            else R.string.conversation_delivery_unconfirmed
+    }
+    Column {
+        Text(
+            stringResource(label),
+            color = if (failure != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (delivery != null && onAction != null) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (isHostReachable && failure?.canRetry == true) {
+                    TextButton(onClick = { onAction(true) }) { Text(stringResource(R.string.organisation_discovery_retry)) }
+                }
+                TextButton(onClick = { onAction(false) }) { Text(stringResource(R.string.conversation_remove_from_queue)) }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
 private fun UndeliveredActions(
     canRetry: Boolean,
-    @StringRes label: Int = R.string.conversation_not_delivered,
     onAction: (Boolean) -> Unit,
 ) {
     Column {
-        Text(stringResource(label), color = MaterialTheme.colorScheme.error)
+        Text(stringResource(R.string.conversation_not_delivered), color = MaterialTheme.colorScheme.error)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             TextButton(enabled = canRetry, onClick = { onAction(true) }) { Text(stringResource(R.string.organisation_discovery_retry)) }
             TextButton(onClick = { onAction(false) }) { Text(stringResource(R.string.conversation_delete)) }
