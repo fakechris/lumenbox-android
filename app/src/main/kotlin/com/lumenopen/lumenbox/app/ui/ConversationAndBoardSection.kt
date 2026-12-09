@@ -1188,11 +1188,16 @@ internal fun ImmersiveStreamingConversationScreen(
             val layout = listState.layoutInfo
             val tail = layout.visibleItemsInfo.lastOrNull()
             if (tail != null && listState.canScrollForward) {
-                (layout.totalItemsCount - 1) to layout.viewportSize.height
+                val lastIndex = layout.totalItemsCount - 1
+                val offset = if (tail.index == lastIndex) {
+                    (tail.size + layout.afterContentPadding - layout.viewportEndOffset).coerceAtLeast(0)
+                } else 0
+                Triple(lastIndex, offset, layout.viewportSize.height)
             } else null
         }.collect { pending ->
             if (followLatestAfterOpen && pending != null) {
-                listState.requestScrollToItem(pending.first)
+                val (index, offset) = pending
+                listState.requestScrollToItem(index, offset)
             }
         }
     }

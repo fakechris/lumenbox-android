@@ -9,6 +9,7 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotDisplayed
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -110,5 +111,24 @@ class ConversationScrollOnDeviceTest {
         composeRule.runOnIdle { opened.value = false }
         composeRule.runOnIdle { opened.value = true }
         composeRule.onNodeWithText("Incoming while reading history").assertIsNotDisplayed()
+
+        composeRule.runOnIdle { opened.value = false }
+        composeRule.runOnIdle {
+            val longMessage = (List(40) { "Long message paragraph ${it + 1}" } + "End of sent message")
+                .joinToString("\n\n")
+            messages.value += message(33, longMessage)
+            workBarShown.value = false
+            scrollToLatest.value = true
+            opened.value = true
+        }
+        fun assertLongMessageEndIsInTimeline() {
+            val viewport = composeRule.onNodeWithTag("conversation-timeline").getUnclippedBoundsInRoot()
+            val end = composeRule.onNodeWithText("End of sent message", useUnmergedTree = true)
+                .getUnclippedBoundsInRoot()
+            check(end.top >= viewport.top && end.bottom <= viewport.bottom) { "End $end outside $viewport" }
+        }
+        assertLongMessageEndIsInTimeline()
+        composeRule.runOnIdle { workBarShown.value = true }
+        assertLongMessageEndIsInTimeline()
     }
 }
