@@ -11,7 +11,9 @@
     <string name="sign_in_authorization_url_invalid">服务端返回的授权地址无效</string>
     <string name="sign_in_authorization_url_not_https">OAuth 授权地址必须使用 HTTPS</string>
     <string name="sign_in_oauth_callback_invalid">无效的 OAuth 回调地址</string>
-    <string name="sign_in_oauth_callback_unexpected">非预期的 OAuth 回调路径：%1$s</string>
+    <string name="sign_in_oauth_callback_unexpected">登录返回了意外的地址，请重新登录。</string>
+    <string name="sign_in_oauth_link_unconfigured">此版本未配置组织登录，请向管理员获取支持组织登录的版本。</string>
+    <string name="sign_in_oauth_link_unverified">Android 尚未验证登录链接。请检查网络后重试，若仍失败，请联系管理员。</string>
     <string name="sign_in_request_failed_http">请求失败（HTTP %1$d）</string>
     <string name="sign_in_connection_missing">这个组织的连接已经不在了，可能被远程擦除过。请重新登录。</string>
     <string name="sign_in_missing_refresh_token">这台手机的登录凭据不完整，请重新登录</string>

@@ -28,7 +28,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import com.lumenopen.lumenbox.app.BuildConfig
 import com.lumenopen.lumenbox.app.R
+import com.lumenopen.lumenbox.app.organisationOAuthLinkIsVerified
 import com.lumenopen.lumenbox.app.words.label
 import com.lumenopen.lumenbox.app.words.text
 import com.lumenopen.lumenbox.session.OrganisationDiscoveryError
@@ -54,6 +56,7 @@ fun OrganisationSignInScreen(
     var showDiscoveryScanner by remember { mutableStateOf(false) }
     var serverAddressConfirmed by remember(initialServerUrl) { mutableStateOf(initialServerUrl != null) }
     val browserLaunchError = stringResource(R.string.organisation_sign_in_browser_error)
+    val unverifiedLinkError = stringResource(R.string.sign_in_oauth_link_unverified)
     val browserRetryError = stringResource(R.string.organisation_sign_in_browser_retry_error)
 
     val isBusy = state is OrganisationOnboardingState.Discovering ||
@@ -200,16 +203,22 @@ fun OrganisationSignInScreen(
                                 onClick = {
                                     launchError = null
                                     scope.launch {
-                                        runCatching {
-                                            val authUrl = coordinator.beginCustomTabsSignIn(
+                                        if (!organisationOAuthLinkIsVerified(context)) {
+                                            launchError = unverifiedLinkError
+                                            return@launch
+                                        }
+                                        val authUrl = runCatching {
+                                            coordinator.beginCustomTabsSignIn(
                                                 discovery = state.discovery,
                                                 providerId = provider.id,
                                             )
+                                        }.getOrElse { return@launch }
+                                        runCatching {
                                             val customTabs = CustomTabsIntent.Builder()
                                                 .setShareState(CustomTabsIntent.SHARE_STATE_OFF)
                                                 .build()
                                             customTabs.launchUrl(context, Uri.parse(authUrl))
-                                        }.onFailure { err ->
+                                        }.onFailure {
                                             launchError = browserLaunchError
                                         }
                                     }
@@ -242,13 +251,21 @@ fun OrganisationSignInScreen(
                         )
                         OutlinedButton(
                             onClick = {
-                                runCatching {
-                                    CustomTabsIntent.Builder()
-                                        .setShareState(CustomTabsIntent.SHARE_STATE_OFF)
-                                        .build()
-                                        .launchUrl(context, Uri.parse(state.pending.authorizationUrl))
-                                }.onFailure { err ->
+                                launchError = null
+                                if (state.pending.redirectUri != BuildConfig.ORGANISATION_OAUTH_REDIRECT) {
+                                    coordinator.resetOnboarding()
                                     launchError = browserRetryError
+                                } else if (!organisationOAuthLinkIsVerified(context)) {
+                                    launchError = unverifiedLinkError
+                                } else {
+                                    runCatching {
+                                        CustomTabsIntent.Builder()
+                                            .setShareState(CustomTabsIntent.SHARE_STATE_OFF)
+                                            .build()
+                                            .launchUrl(context, Uri.parse(state.pending.authorizationUrl))
+                                    }.onFailure {
+                                        launchError = browserRetryError
+                                    }
                                 }
                             },
                         ) {
