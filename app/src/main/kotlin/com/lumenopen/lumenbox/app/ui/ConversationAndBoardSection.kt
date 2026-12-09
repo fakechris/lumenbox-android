@@ -82,12 +82,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -1125,6 +1130,15 @@ internal fun ImmersiveStreamingConversationScreen(
     var scrollAnchor by remember(conversationId) {
         mutableStateOf(ChatScrollAnchorState(isPinnedToBottom = true, lastObservedMessageCount = timelineItems.size))
     }
+    var followLatestAfterOpen by remember(conversationId) { mutableStateOf(false) }
+    val timelineUserScroll = remember(conversationId) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (source == NestedScrollSource.UserInput && available.y != 0f) followLatestAfterOpen = false
+                return Offset.Zero
+            }
+        }
+    }
 
     val isViewportAtBottom by remember {
         derivedStateOf {
@@ -1151,6 +1165,7 @@ internal fun ImmersiveStreamingConversationScreen(
     LaunchedEffect(scrollToLatestOnOpen, timelineItems.size) {
         if (scrollToLatestOnOpen && timelineItems.isNotEmpty()) {
             scrollAnchor = ChatScrollAnchorMachine.onUserJumpToBottom(scrollAnchor, timelineItems.size)
+            followLatestAfterOpen = true
             listState.requestScrollToItem(timelineItems.lastIndex)
             onConsumedScrollToLatest()
             return@LaunchedEffect
@@ -1162,6 +1177,23 @@ internal fun ImmersiveStreamingConversationScreen(
         scrollAnchor = nextAnchor
         if (shouldScroll && timelineItems.isNotEmpty() && !isSearchOpen) {
             listState.animateScrollToItem(timelineItems.lastIndex)
+        }
+    }
+
+    LaunchedEffect(followLatestAfterOpen, isSearchOpen) {
+        if (isSearchOpen) followLatestAfterOpen = false
+        if (!followLatestAfterOpen) return@LaunchedEffect
+        // The keyboard and work bar can resize the viewport after the initial jump.
+        snapshotFlow {
+            val layout = listState.layoutInfo
+            val tail = layout.visibleItemsInfo.lastOrNull()
+            if (tail != null && listState.canScrollForward) {
+                (layout.totalItemsCount - 1) to layout.viewportSize.height
+            } else null
+        }.collect { pending ->
+            if (followLatestAfterOpen && pending != null) {
+                listState.requestScrollToItem(pending.first)
+            }
         }
     }
 
@@ -1494,7 +1526,7 @@ internal fun ImmersiveStreamingConversationScreen(
             } else {
                 LazyColumn(
                     state = listState,
-                    modifier = Modifier.fillMaxSize().testTag("conversation-timeline"),
+                    modifier = Modifier.fillMaxSize().nestedScroll(timelineUserScroll).testTag("conversation-timeline"),
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
