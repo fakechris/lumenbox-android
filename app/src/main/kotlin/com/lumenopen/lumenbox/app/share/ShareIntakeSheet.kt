@@ -51,7 +51,9 @@ import com.lumenopen.lumenbox.share.ShareLimits
 import com.lumenopen.lumenbox.share.ShareRejection
 import com.lumenopen.lumenbox.share.ShareSendException
 import com.lumenopen.lumenbox.share.ShareSendProblem
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** What the sheet has found once it looked: still looking, nowhere to send, or where and what. */
 internal sealed interface ShareStage {
@@ -224,12 +226,16 @@ private fun ReadyPane(
             scope.launch {
                 try {
                     val waiting = onSend(choice, form.message(ready.draft.text))
-                    Toast.makeText(
-                        context,
-                        context.getString(if (waiting) R.string.share_queued else R.string.share_sent, choice.name),
-                        Toast.LENGTH_LONG,
-                    ).show()
-                    onDone()
+                    // A toast, and the leaving it announces, belong to the main thread whatever
+                    // thread the send came back on.
+                    withContext(Dispatchers.Main.immediate) {
+                        Toast.makeText(
+                            context,
+                            context.getString(if (waiting) R.string.share_queued else R.string.share_sent, choice.name),
+                            Toast.LENGTH_LONG,
+                        ).show()
+                        onDone()
+                    }
                 } catch (err: ShareSendException) {
                     problem = err.problem
                 } finally {

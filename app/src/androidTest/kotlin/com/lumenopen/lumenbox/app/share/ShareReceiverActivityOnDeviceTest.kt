@@ -32,7 +32,9 @@ class ShareReceiverActivityOnDeviceTest {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         assertTrue("this test needs a phone with no installation", AppInstallationStore.get(context).listConnections().isEmpty())
 
-        val share = Intent(Intent.ACTION_SEND)
+        // As the system's share panel hands it over: to this app's receiver by name.
+        val share = Intent(context, ShareReceiverActivity::class.java)
+            .setAction(Intent.ACTION_SEND)
             .setType("text/plain")
             .putExtra(Intent.EXTRA_SUBJECT, "A page")
             .putExtra(Intent.EXTRA_TEXT, "https://example.com/a-page")

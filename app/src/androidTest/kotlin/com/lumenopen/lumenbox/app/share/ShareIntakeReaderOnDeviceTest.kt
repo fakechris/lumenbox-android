@@ -45,7 +45,7 @@ class ShareIntakeReaderOnDeviceTest {
 
         val share = ShareIntakeReader.read(several) ?: error("a SEND_MULTIPLE intent is a share")
         assertEquals(listOf(first.toString(), second.toString(), third.toString()), share.streams.map { it.uri })
-        assertNull(share.streams.first().mimeType, "`*/*` says nothing: what a thing is, is asked of its own address")
+        assertNull("`*/*` says nothing: what a thing is, is asked of its own address", share.streams.first().mimeType)
 
         val one = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
