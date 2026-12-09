@@ -243,6 +243,7 @@ fun ConversationsSection(
     onAccessRemoved: (() -> Unit)? = null,
     onReconnect: () -> Unit,
     modifier: Modifier = Modifier,
+    isOrganisation: Boolean = false,
     enableOrganisationStreamRecovery: Boolean = false,
     directoryRefreshRevision: Int? = null,
     // INV-2760: the roster opens the same new-conversation flow with an agent already chosen.
@@ -476,6 +477,7 @@ fun ConversationsSection(
                 errorMessage = createConversationError,
                 preselectedAgentId = newConversationForAgentId,
                 startsInMainConversation = startsInMainConversation,
+                isOrganisation = isOrganisation,
                 onDismiss = {
                     showNewConversationSheet = false
                     onConsumeNewConversationRequest()
@@ -577,6 +579,7 @@ fun ConversationsSection(
             onConsumedScrollToLatest = onConsumedScrollToLatest,
             composerAttachmentDrafts = composerAttachmentDrafts,
             summary = summary,
+            isOrganisation = isOrganisation,
             messages = messages,
             pendingQuestions = pendingQuestions,
             liveTurn = activeLiveTurn,
@@ -940,6 +943,7 @@ internal fun ImmersiveStreamingConversationScreen(
     modifier: Modifier = Modifier,
     scrollToLatestOnOpen: Boolean = false,
     onConsumedScrollToLatest: () -> Unit = {},
+    isOrganisation: Boolean = false,
 ) {
     BackHandler(onBack = onBackToList)
 
@@ -1786,6 +1790,9 @@ internal fun ImmersiveStreamingConversationScreen(
                     )
                 }
 
+                if (isOrganisation && summary?.kind == "main") {
+                    MainConversationAudienceNotice()
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),

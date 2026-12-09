@@ -13,7 +13,9 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
 
 internal object AppPushProvider {
+    const val includesNativeChannel = true
     const val personalWakeSupported = true
+
     private var gateway: PushGatewayClient? = null
 
     @Synchronized

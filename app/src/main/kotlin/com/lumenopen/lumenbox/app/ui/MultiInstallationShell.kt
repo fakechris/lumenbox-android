@@ -1950,6 +1950,7 @@ fun InstallationPane(
                                     isOnline = isOnline,
                                     coordinator = conversationCoordinator,
                                     lightManagementCoordinator = lightManagementCoordinator,
+                                    isOrganisation = installation is InstallationContext.Organisation,
                                     enableOrganisationStreamRecovery = !isPersonalMac,
                                     directoryRefreshRevision = if (installation is InstallationContext.PersonalMac) null else conversationDirectoryRevision,
                                     selectedConversationId = selectedConversationId,
