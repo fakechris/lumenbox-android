@@ -278,6 +278,7 @@ class PushWakeAndDeepLinkTest {
             val postedTimeline = mutableListOf<DisplayedNotification>()
             val fallbackBody = "有一条事项需要你处理"
             var networkReachable = true
+            var beforeReply: (InstallationConnection) -> Unit = {}
 
             val coordinator = WakeNotificationCoordinator(
                 store = store,
@@ -291,6 +292,7 @@ class PushWakeAndDeepLinkTest {
                         )
                         assertEquals("GET", req.method)
                         assertEquals("/api/v1/notifications/901", req.path)
+                        beforeReply(conn)
                         TransportResponse(
                             statusCode = 200,
                             headers = mapOf("content-type" to "application/json"),
@@ -344,6 +346,22 @@ class PushWakeAndDeepLinkTest {
             assertTrue(finalOffline.isGenericFallback)
             assertEquals("Open Org", finalOffline.title)
             assertEquals(fallbackBody, finalOffline.body)
+
+            postedTimeline.clear()
+            networkReachable = true
+            beforeReply = { store.updateLockScreenRedaction(it.id, redact = true) }
+            val nowPrivate = coordinator.handleWakeMessage(wake1)
+            assertFalse(postedTimeline.first().redactOnLockScreen)
+            assertTrue(nowPrivate.redactOnLockScreen)
+            assertEquals(fallbackBody, nowPrivate.body)
+            assertEquals(fallbackBody, nowPrivate.publicLockScreenBody)
+            assertFalse(nowPrivate.isGenericFallback)
+
+            postedTimeline.clear()
+            beforeReply = { store.wipeConnection(it.id) }
+            assertTrue(coordinator.handleWakeMessage(wake1).isGenericFallback)
+            assertEquals(1, postedTimeline.size)
+            assertEquals(fallbackBody, postedTimeline.single().body)
         } finally {
             tmpDir.deleteRecursively()
         }

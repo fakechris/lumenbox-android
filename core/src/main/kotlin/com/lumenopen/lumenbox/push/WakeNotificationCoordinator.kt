@@ -52,8 +52,7 @@ class WakeNotificationCoordinator(
         return enrich(wake) ?: fallback
     }
 
-    fun postFallback(wake: WakePayload): DisplayedNotification {
-        val connection = store.findByConnId(wake.connId)
+    fun postFallback(wake: WakePayload): DisplayedNotification = store.withConnectionByConnId(wake.connId) { connection ->
         val initialTitle = connection?.displayName ?: FALLBACK_TITLE
         val fallbackDeepLink = LumenBoxDeepLinkRouter.buildNotificationOpenUri(
             connId = wake.connId,
@@ -71,7 +70,7 @@ class WakeNotificationCoordinator(
             deepLinkUri = fallbackDeepLink,
         )
         postOrUpdateNotification(fallback)
-        return fallback
+        fallback
     }
 
     suspend fun enrich(wake: WakePayload): DisplayedNotification? {
@@ -79,7 +78,6 @@ class WakeNotificationCoordinator(
         return try {
             val transport = transportForConnection(connection) ?: return null
             val summary = fetchWakeNotification(transport, wake.seq) ?: return null
-            if (store.findByConnId(wake.connId)?.id != connection.id) return null
             val richDeepLink = LumenBoxDeepLinkRouter.buildNotificationOpenUri(
                 connId = wake.connId,
                 seq = wake.seq,
@@ -87,31 +85,23 @@ class WakeNotificationCoordinator(
                 conversationId = null,
                 workId = summary.workId,
             )
-            val updated = if (connection.redactLockScreenNotifications) {
-                DisplayedNotification(
+            // Re-read after the fetch and hold the setting stable until the notification is posted.
+            store.withConnectionByConnId(wake.connId) { current ->
+                if (current?.id != connection.id) return@withConnectionByConnId null
+                val redact = current.redactLockScreenNotifications
+                val updated = DisplayedNotification(
                     notificationKey = notificationKey(wake),
-                    title = connection.displayName,
-                    body = fallbackBody,
+                    title = if (redact) current.displayName else summary.title,
+                    body = if (redact) fallbackBody else summary.body,
                     isGenericFallback = false,
-                    redactOnLockScreen = true,
-                    publicLockScreenTitle = connection.displayName,
+                    redactOnLockScreen = redact,
+                    publicLockScreenTitle = current.displayName,
                     publicLockScreenBody = fallbackBody,
                     deepLinkUri = richDeepLink,
                 )
-            } else {
-                DisplayedNotification(
-                    notificationKey = notificationKey(wake),
-                    title = summary.title,
-                    body = summary.body,
-                    isGenericFallback = false,
-                    redactOnLockScreen = false,
-                    publicLockScreenTitle = connection.displayName,
-                    publicLockScreenBody = fallbackBody,
-                    deepLinkUri = richDeepLink,
-                )
+                postOrUpdateNotification(updated)
+                updated
             }
-            postOrUpdateNotification(updated)
-            updated
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {

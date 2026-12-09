@@ -173,6 +173,9 @@ class InstallationStore(
     fun findByConnId(connId: String): InstallationConnection? =
         synchronized(lock) { connections.values.firstOrNull { it.connId == connId } }
 
+    internal fun <T> withConnectionByConnId(connId: String, action: (InstallationConnection?) -> T): T =
+        synchronized(lock) { action(connections.values.firstOrNull { it.connId == connId }) }
+
     fun listConnections(): List<InstallationConnection> =
         synchronized(lock) { connections.values.sortedBy { it.id } }
 
