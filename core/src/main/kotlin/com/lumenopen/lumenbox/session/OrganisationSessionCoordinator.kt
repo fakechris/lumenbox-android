@@ -311,8 +311,8 @@ class OrganisationSessionCoordinator(
         return outcome
     }
 
-    fun transportForOrganisation(connectionId: String): ApiTransport =
-        tokenManager.createAuthenticatedTransport(connectionId, roundTrip = authenticatedRoundTrip)
+    fun transportForOrganisation(connectionId: String, sessionId: String? = null): ApiTransport =
+        tokenManager.createAuthenticatedTransport(connectionId, sessionId, roundTrip = authenticatedRoundTrip)
 
     suspend fun fetchMemberName(connectionId: String, sessionId: String): String? {
         fun isCurrentSession() = store.findById(connectionId)?.connId == sessionId

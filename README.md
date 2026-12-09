@@ -104,6 +104,34 @@ installed: `adb shell cmd locale set-app-locales com.lumenopen.lumenbox --locale
 away again with `--locales ""`. It comes before the system's language, so `scripts/device-tests.sh`
 takes it away first: a run asks for the system's language.
 
+### GMS release build and isolated FCM acceptance (INV-2897)
+
+Standard debug and release builds do not include Firebase. The opt-in `gmsRelease`
+APK/AAB uses package `com.lumenopen.lumenbox.gms`, release minification and resource
+shrinking, and the same external `LUMENBOX_RELEASE_*` signing inputs as the standard
+release. For acceptance, use a disposable signing key and the Android client config
+from an **existing approved nonproduction** Firebase project for that package.
+Keep the config and signing key outside the repo. The isolated organisation must
+send through the supplied HTTPS push gateway, which must use that Firebase project
+and allow this package if its app allowlist is enabled.
+
+```bash
+./gradlew -PlumenboxGms=true \
+  -PlumenboxGmsConfig=/path/outside/repo/google-services.json \
+  -PlumenboxGmsGateway=https://your-isolated-gateway.example \
+  :app:assembleGmsRelease :app:bundleGmsRelease :app:testGmsReleaseUnitTest :app:lintGmsRelease
+```
+
+On a device with Google Play Services and no other LumenBox build claiming the
+same custom sign-in URI, sign in to the isolated organisation as a
+regular test member. Enable Android notifications and the **Needs you and tasks**
+channel, then confirm that the organisation received this device's push settings
+in **Me**. Press Home (do not force-stop the app), create one identifiable harmless
+approval, wait for the system notification, and tap it. Verify the matching
+approval, not just the list or badge. Capture provider delivery and the opening
+without exposing device tokens or credentials; a synthetic wake cannot prove
+provider delivery.
+
 ## Strings and languages
 
 The app speaks English and Simplified Chinese. A sentence a person reads comes from the resources,

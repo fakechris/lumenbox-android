@@ -29,6 +29,24 @@ jobs:
         run: ./gradlew :app:lintDebug
       - name: Run the gates over the string resources and the sentences written into the code
         run: ./gradlew :app:testDebugUnitTest
+      - name: Build and test GMS release with inert Firebase config
+        run: |
+          config="$RUNNER_TEMP/fcm-build-fixture.json"
+          cat > "$config" <<'JSON'
+          {
+            "project_info": {"project_number": "123456789012", "project_id": "lumenbox-fcm-fixture"},
+            "client": [{
+              "client_info": {
+                "mobilesdk_app_id": "1:123456789012:android:1234567890abcdef",
+                "android_client_info": {"package_name": "com.lumenopen.lumenbox.gms"}
+              },
+              "api_key": [{"current_key": "fixture-not-a-real-api-key"}]
+            }]
+          }
+          JSON
+          ./gradlew -PlumenboxGms=true -PlumenboxGmsConfig="$config" \
+            -PlumenboxGmsGateway=https://isolated-fcm.invalid \
+            :app:assembleGmsRelease :app:bundleGmsRelease :app:testGmsReleaseUnitTest :app:lintGmsRelease
 
   instrumented:
     # The crypto runs on Android's providers, not OpenJDK's: an algorithm name or a JDK API that

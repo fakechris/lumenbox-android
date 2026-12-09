@@ -745,9 +745,7 @@ private fun MePersonalDevices(installation: InstallationContext.PersonalMac) {
 }
 
 /**
- * What this phone can see of every link a notification passes, read at once (`INV-2763`). The push
- * token of this build answers at once — no channel SDK is wired, so a phone with no cached token
- * says so honestly on the page.
+ * What this phone can see of every link a notification passes, read at once (`INV-2763`).
  */
 private suspend fun readNotificationFacts(
     context: Context,

@@ -8,6 +8,7 @@
     <string name="inbox_sync">Sync</string>
     <string name="inbox_empty">Nothing waits on you.</string>
     <string name="inbox_deeplink_chip">Opened from a link · %1$s</string>
+    <string name="inbox_push_item_unavailable">Couldn’t open this notification’s item. It may already be resolved. If you’re offline, reconnect and refresh.</string>
     <plurals name="inbox_offline_queue">
         <item quantity="one">%1$d decision has not reached the server yet and is sent when connected</item>
         <item quantity="other">%1$d decisions have not reached the server yet and are sent when connected</item>

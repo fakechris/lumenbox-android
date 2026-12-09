@@ -33,7 +33,6 @@ import com.lumenopen.lumenbox.auth.PkceOAuthClient
 import com.lumenopen.lumenbox.push.DevicePushSyncCoordinator
 import com.lumenopen.lumenbox.push.LumenBoxDeepLinkRouter
 import com.lumenopen.lumenbox.push.OpenDeepLinkTarget
-import com.lumenopen.lumenbox.push.PushGatewayClient
 import com.lumenopen.lumenbox.relay.WebSocketRelayConnector
 import com.lumenopen.lumenbox.session.OrganisationSessionCoordinator
 import com.lumenopen.lumenbox.session.PersonalMacSessionCoordinator
@@ -114,10 +113,9 @@ class MainActivity : ComponentActivity() {
             tokenManager = tokenManager,
             stepUpSigner = stepUpSigner,
         )
-        val pushGatewayClient = PushGatewayClient(store = installationStore)
-        pushSyncCoordinator = DevicePushSyncCoordinator(
+        pushSyncCoordinator = AppPushProvider.coordinator(
+            context = applicationContext,
             store = installationStore,
-            gatewayClient = pushGatewayClient,
             transportForConnection = { connId ->
                 val conn = installationStore.findById(connId)
                 when (conn?.kind) {

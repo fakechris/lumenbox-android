@@ -5,6 +5,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.view.WindowManager
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -15,6 +16,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -33,6 +36,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -98,6 +102,7 @@ import kotlinx.coroutines.launch
  *   write-only sheet straight to the vault, never onto local disk or the offline queue.
  */
 @Composable
+@OptIn(ExperimentalFoundationApi::class)
 fun NeedsYouInboxSection(
     items: List<InboxDecisionItem>,
     isOnline: Boolean,
@@ -254,8 +259,7 @@ fun NeedsYouInboxSection(
             if (items.isEmpty()) {
                 Text(stringResource(R.string.inbox_empty), style = MaterialTheme.typography.bodyMedium)
             } else {
-                // The lit card (a link or a box row opened it) first in its group, as the flat list
-                // kept it first in the list; its way out stands above the groups.
+                // Keep the opened card above other groups so it is visible without searching the list.
                 val highlighted = items.firstOrNull { it.id == highlightedInboxId }
                 if (highlighted != null) {
                     Row(modifier = Modifier.fillMaxWidth()) {
@@ -266,7 +270,7 @@ fun NeedsYouInboxSection(
                     }
                 }
                 val groups = remember(items, highlightedInboxId) {
-                    InboxGrouping.grouped(items).map { grouped ->
+                    val groups = InboxGrouping.grouped(items).map { grouped ->
                         if (highlighted == null || grouped.items.firstOrNull { it.id == highlighted.id } == null) {
                             grouped
                         } else {
@@ -276,6 +280,7 @@ fun NeedsYouInboxSection(
                             )
                         }
                     }
+                    groups.sortedByDescending { group -> highlighted != null && group.items.firstOrNull()?.id == highlighted.id }
                 }
                 for ((index, grouped) in groups.withIndex()) {
                     key(grouped.group) {
@@ -290,6 +295,11 @@ fun NeedsYouInboxSection(
                     )
                     for (item in grouped.items) {
                         key(item.id) {
+                        val bringIntoView = if (item.id == highlightedInboxId) {
+                            val requester = remember { BringIntoViewRequester() }
+                            LaunchedEffect(requester) { requester.bringIntoView() }
+                            Modifier.bringIntoViewRequester(requester)
+                        } else Modifier
                         InboxGroupRow(
                             item = item,
                             busy = busyItemId == item.id,
@@ -338,6 +348,7 @@ fun NeedsYouInboxSection(
                             },
                             onAskPutOff = { putOffRequest = item },
                             onAskStop = { stopRequest = item },
+                            modifier = bringIntoView,
                         )
                         }
                     }
@@ -414,6 +425,7 @@ private fun InboxGroupRow(
     onResolveWork: (WorkResolutionKind) -> Unit,
     onAskPutOff: () -> Unit,
     onAskStop: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     // A thing with a conversation or a task to open goes there; one with neither is answered here,
     // so its row is not a way somewhere else and does not pretend to be one.
@@ -430,7 +442,7 @@ private fun InboxGroupRow(
             .testTag("inbox-row-${item.id}")
     }
     Column(
-        modifier = rowModifier.padding(vertical = 8.dp),
+        modifier = modifier.then(rowModifier).padding(vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Row(

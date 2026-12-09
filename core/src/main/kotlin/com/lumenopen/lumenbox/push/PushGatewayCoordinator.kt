@@ -91,6 +91,18 @@ data class PushGatewayRegisterResponse(
 )
 
 @Serializable
+private data class FcmGatewayRegisterRequest(
+    val appId: String,
+    val deviceId: String,
+    val pushToken: String,
+    val platform: String = "android",
+    val provider: String = "fcm",
+)
+
+@Serializable
+private data class FcmGatewayRegisterResponse(val token: String)
+
+@Serializable
 data class PushGatewayUnregisterRequest(
     val appId: String,
     val deviceId: String,
@@ -115,6 +127,9 @@ class PushGatewayClient(
             OrganisationSessionCoordinator.defaultHttpsRoundTrip(origin, req, headers)
         },
 ) {
+    private val registrationLock = Mutex()
+    private var fcmRegistration: Pair<String, String>? = null
+
     companion object {
         const val DEFAULT_PUSH_GATEWAY_URL = "https://push.lumenbox.com"
         const val ENV_PUSH_GATEWAY_URL = "AGENTBOX_PUSH_GATEWAY_URL"
@@ -141,20 +156,24 @@ class PushGatewayClient(
     fun readCachedCapabilityToken(): String? =
         store.readCachedPushCapabilityToken()?.takeIf { LumenPushToken.isValid(it) }
 
-    suspend fun registerNativePushToken(registration: NativePushRegistrationToken): String {
-        require(registration.nativeToken.isNotBlank()) { "nativePushToken must not be blank" }
+    suspend fun registerNativePushToken(registration: NativePushRegistrationToken): String = registrationLock.withLock {
+        val nativeToken = registration.nativeToken.trim()
+        require(nativeToken.isNotEmpty()) { "nativePushToken must not be blank" }
+        val isFcm = registration.channel == PushChannelKind.FCM
+        if (isFcm) fcmRegistration?.takeIf { it.first == nativeToken }?.let { return@withLock it.second }
         val deviceId = store.getOrCreatePushInstallationDeviceId()
-        val reqPayload = PushGatewayRegisterRequest(
-            appId = appId,
-            deviceId = deviceId,
-            platform = "android",
-            channel = registration.channel.wireName,
-            nativePushToken = registration.nativeToken.trim(),
-        )
-        val bodyBytes = LumenBoxJson.default.encodeToString(
-            PushGatewayRegisterRequest.serializer(),
-            reqPayload,
-        ).toByteArray(StandardCharsets.UTF_8)
+        val body = if (isFcm) {
+            // The stock gateway's strict schema uses pushToken on input and token on output.
+            LumenBoxJson.default.encodeToString(
+                FcmGatewayRegisterRequest.serializer(),
+                FcmGatewayRegisterRequest(appId, deviceId, nativeToken),
+            )
+        } else {
+            LumenBoxJson.default.encodeToString(
+                PushGatewayRegisterRequest.serializer(),
+                PushGatewayRegisterRequest(appId, deviceId, channel = registration.channel.wireName, nativePushToken = nativeToken),
+            )
+        }
 
         val res = unauthenticatedRoundTrip(
             resolveGatewayOrigin(),
@@ -165,25 +184,28 @@ class PushGatewayClient(
                     "Content-Type" to "application/json",
                     "Accept" to "application/json",
                 ),
-                body = bodyBytes,
+                body = body.toByteArray(StandardCharsets.UTF_8),
                 idempotencyKey = UUID.randomUUID().toString(),
             ),
         )
         if (res.statusCode !in 200..299) {
             throw IllegalStateException("Push gateway registration failed with HTTP ${res.statusCode}")
         }
-        val parsed = LumenBoxJson.default.decodeFromString(
-            PushGatewayRegisterResponse.serializer(),
-            String(res.body, StandardCharsets.UTF_8),
-        )
-        require(LumenPushToken.isValid(parsed.pushToken)) {
+        val responseBody = String(res.body, StandardCharsets.UTF_8)
+        val token = if (isFcm) {
+            LumenBoxJson.default.decodeFromString(FcmGatewayRegisterResponse.serializer(), responseBody).token
+        } else {
+            LumenBoxJson.default.decodeFromString(PushGatewayRegisterResponse.serializer(), responseBody).pushToken
+        }
+        require(LumenPushToken.isValid(token)) {
             "Gateway returned malformed LumenPushToken capability wrapper"
         }
-        store.saveCachedPushCapabilityToken(parsed.pushToken, registration.channel.wireName)
-        return parsed.pushToken
+        store.saveCachedPushCapabilityToken(token, registration.channel.wireName)
+        fcmRegistration = if (isFcm) nativeToken to token else null
+        token
     }
 
-    suspend fun unregisterDeviceFromGateway(): Boolean {
+    suspend fun unregisterDeviceFromGateway(): Boolean = registrationLock.withLock {
         val deviceId = store.getOrCreatePushInstallationDeviceId()
         val bodyBytes = LumenBoxJson.default.encodeToString(
             PushGatewayUnregisterRequest.serializer(),
@@ -204,7 +226,9 @@ class PushGatewayClient(
             ),
         )
         store.clearCachedPushCapabilityToken()
-        return res.statusCode in 200..299
+        val success = res.statusCode in 200..299
+        if (success) fcmRegistration = null
+        success
     }
 }
 
@@ -399,10 +423,10 @@ class DevicePushSyncCoordinator(
         connection: com.lumenopen.lumenbox.storage.InstallationConnection,
         prefs: ConnectionPushPreferences,
     ): Boolean {
+        val transport = transportForConnection(connection.id) ?: return false
         val (capabilityToken, _) = ensureCapabilityToken() ?: return false
         require(LumenPushToken.isValid(capabilityToken)) { "Invalid LumenPushToken" }
 
-        val transport = transportForConnection(connection.id) ?: return false
         // `DevicePushRequest { pushToken, connId, level?, quietFrom?, quietUntil?, timeZone? }` (docs/110 §5.1):
         // the server's `level` is `needs-you` or `needs-you-and-completions`; off is `DELETE`, made above.
         val wireLevel = when (prefs.level) {

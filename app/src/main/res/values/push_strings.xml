@@ -1,4 +1,5 @@
 <resources>
+    <string name="push_item_pending">An item needs your attention</string>
     <!-- The system notification channel (its name and description show in the system settings). -->
     <string name="push_channel_name">Needs you and tasks</string>
     <string name="push_channel_description">Needs-you and task-completion reminders, pulled from the server by this phone after a zero-content wake-up.</string>
