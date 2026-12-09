@@ -7,6 +7,7 @@ import com.lumenopen.lumenbox.storage.InstallationStore
 import com.lumenopen.lumenbox.transport.ApiTransport
 
 internal object AppPushProvider {
+    const val personalWakeSupported = false
     fun coordinator(
         context: Context,
         store: InstallationStore,

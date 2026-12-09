@@ -3,6 +3,15 @@ package com.lumenopen.lumenbox
 import com.lumenopen.lumenbox.auth.OrganisationTokenManager
 import com.lumenopen.lumenbox.contract.ApiEnvelopeException
 import com.lumenopen.lumenbox.contract.LumenBoxJson
+import com.lumenopen.lumenbox.contract.WakePayload
+import com.lumenopen.lumenbox.push.DevicePushSyncCoordinator
+import com.lumenopen.lumenbox.push.DisplayedNotification
+import com.lumenopen.lumenbox.push.LumenBoxDeepLinkRouter
+import com.lumenopen.lumenbox.push.NativePushChannelAdapter
+import com.lumenopen.lumenbox.push.NativePushRegistrationToken
+import com.lumenopen.lumenbox.push.PushChannelKind
+import com.lumenopen.lumenbox.push.PushGatewayClient
+import com.lumenopen.lumenbox.push.WakeNotificationCoordinator
 import com.lumenopen.lumenbox.relay.HostMuxHandlers
 import com.lumenopen.lumenbox.relay.NoiseSymmetricState
 import com.lumenopen.lumenbox.relay.NoiseTransportSession
@@ -27,6 +36,7 @@ import com.lumenopen.lumenbox.storage.InstallationStore
 import com.lumenopen.lumenbox.storage.KeyStoreVault
 import com.lumenopen.lumenbox.conversation.SseFrame
 import kotlinx.coroutines.async
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -202,10 +212,113 @@ class PersonalRelayCredentialsTest {
         val (fixture, coordinator) = paired(signsIn = false)
         try {
             assertNull(fixture.store.readRefreshToken(PersonalMacSessionCoordinator.PERSONAL_INSTALLATION_ID))
+            assertNull(coordinator.activePairedDeviceTransport(fixture.store.findPersonalInstallation()!!.connId))
             val response = coordinator.activeApiTransport()!!.send(TransportRequest(method = "GET", path = "/api/v1/me"))
             assertEquals(200, response.statusCode)
             assertNull(authorization(fixture.host.requests.last().headers))
         } finally {
+            fixture.close()
+        }
+    }
+
+    @Test
+    fun `Personal push sync and background notification reads use only the signed-in pairing`() = runTest {
+        val (fixture, foreground) = paired()
+        val background = PersonalMacSessionCoordinator(
+            store = fixture.store, connector = fixture.connector, vault = fixture.vault,
+            lockDirectory = fixture.locks, clockMillis = fixture.clock::get,
+        )
+        try {
+            val conn = fixture.store.findPersonalInstallation()!!
+            fixture.store.addConnection(organisationConnection())
+            val gatewayBodies = mutableListOf<JsonObject>()
+            fun capability(letter: Char) = "LumenPushToken[${letter.toString().repeat(22)}]"
+            var native = "fixture-one"
+            val push = DevicePushSyncCoordinator(
+                store = fixture.store,
+                gatewayClient = PushGatewayClient(fixture.store, gatewayOriginOverride = "https://gateway.invalid",
+                    unauthenticatedRoundTrip = { origin, req ->
+                        assertEquals("https://gateway.invalid", origin)
+                        assertEquals("/v1/devices/register", req.path)
+                        assertNull(authorization(req.headers))
+                        gatewayBodies += json.parseToJsonElement(req.body!!.decodeToString()).jsonObject
+                        TransportResponse(200, body = """{"token":"${capability(if (native == "fixture-one") 'A' else 'B')}"}""".encodeToByteArray())
+                    },
+                ),
+                channelAdapters = listOf(NativePushChannelAdapter { NativePushRegistrationToken(PushChannelKind.FCM, native) }),
+                transportForConnection = { id -> foreground.activePairedDeviceTransport(conn.connId).takeIf { id == conn.id } },
+            )
+            assertTrue(push.syncConnectionPush(conn.id))
+            native = "fixture-two"
+            assertTrue(push.syncConnectionPush(conn.id))
+            assertEquals(listOf("fixture-one", "fixture-two"), gatewayBodies.map { it["pushToken"]?.jsonPrimitive?.content })
+            assertEquals(1, gatewayBodies.map { it["deviceId"] }.distinct().size)
+            val registrations = fixture.host.requests.filter { it.method == "PUT" && it.path == "/api/v1/devices/self/push" }
+            assertEquals(2, registrations.size)
+            for ((index, registration) in registrations.withIndex()) {
+                assertEquals("Bearer lbxd_1", authorization(registration.headers))
+                val body = json.parseToJsonElement(registration.body!!.decodeToString()).jsonObject
+                assertEquals(conn.connId, body["connId"]?.jsonPrimitive?.content)
+                assertEquals(capability(if (index == 0) 'A' else 'B'), body["pushToken"]?.jsonPrimitive?.content)
+                assertFalse(registration.body.decodeToString().contains("fixture-"))
+            }
+
+            // Cold/background coordinator: the bearer is refreshed over the same Noise connection.
+            val presence = fixture.store.findById(conn.id)?.presence
+            assertNotNull(background.reconnectPairedDeviceTransport(conn.connId, publishPresence = false))
+            assertEquals(presence, fixture.store.findById(conn.id)?.presence)
+            assertNull(background.activePairedDeviceTransport("another-installation"))
+            fixture.store.updateLockScreenRedaction(conn.id, true)
+            val notifications = mutableListOf<DisplayedNotification>()
+            val wake = WakeNotificationCoordinator(fixture.store, transportForConnection = {
+                background.activePairedDeviceTransport(it.connId)
+            }, postOrUpdateNotification = { notifications += it })
+            wake.handleWakeMessage(WakePayload(conn.connId, 73))
+            assertEquals(listOf(true, false), notifications.map { it.isGenericFallback })
+            assertTrue(notifications.last().redactOnLockScreen)
+            assertFalse(notifications.any { it.body.contains("fixture approval") })
+            val link = LumenBoxDeepLinkRouter.parseOpenUri(notifications.last().deepLinkUri!!)!!
+            assertEquals("approval:fixture", link.inboxId)
+            assertEquals(conn.connId, LumenBoxDeepLinkRouter.resolveTargetConnection(fixture.store, link)?.connId)
+            assertEquals(listOf("/api/v1/auth/refresh", "/api/v1/notifications/73"), fixture.host.requests.takeLast(2).map { it.path })
+            assertEquals("Bearer lbxd_2", authorization(fixture.host.requests.last().headers))
+
+            fixture.host.deviceRemoved = true
+            assertNull(wake.enrich(WakePayload(conn.connId, 73)))
+            assertNull(fixture.store.findPersonalInstallation())
+            assertNull(fixture.store.readRefreshToken(conn.id))
+            assertNotNull(fixture.store.findById("org-1"))
+            assertEquals(2, notifications.size)
+            assertNull(LumenBoxDeepLinkRouter.resolveTargetConnection(fixture.store, link.copy(installationId = "org-1")))
+        } finally {
+            foreground.closeActiveSession()
+            background.closeActiveSession()
+            fixture.close()
+        }
+    }
+
+    @Test
+    fun `a retained push transport cannot call a replacement pairing under the same local id`() = runTest {
+        val (fixture, coordinator) = paired()
+        try {
+            val first = fixture.store.findPersonalInstallation()!!
+            val stale = coordinator.activePairedDeviceTransport(first.connId)!!
+            coordinator.unpairLocalMac()
+            val fresh = secret(0x66)
+            fixture.host.showNewSecret(fresh)
+            coordinator.pairAndConnect(fixture.offerUriFor(fresh), "Another fixture pairing", "Test phone")
+            val current = fixture.store.findPersonalInstallation()!!
+            assertEquals(first.id, current.id)
+            assertFalse(first.connId == current.connId)
+            val requestCount = fixture.host.requests.size
+            assertThrows(CancellationException::class.java) {
+                kotlinx.coroutines.runBlocking { stale.send(TransportRequest(method = "GET", path = "/api/v1/notifications/73")) }
+            }
+            assertNull(coordinator.activePairedDeviceTransport(first.connId))
+            assertEquals(requestCount, fixture.host.requests.size)
+            assertNotNull(coordinator.activePairedDeviceTransport(current.connId))
+        } finally {
+            coordinator.closeActiveSession()
             fixture.close()
         }
     }
@@ -711,6 +824,13 @@ class PersonalRelayCredentialsTest {
                     req.method == "POST" && path == "/api/v1/auth/refresh" -> refresh(req)
                     !signsIn -> ok("""{"ok":true}""")
                     deviceRemoved -> error(401, "access-removed")
+                    req.method == "PUT" && path == "/api/v1/devices/self/push" ->
+                        admit(authorization(req.headers)) ?: ok(
+                            """{"deviceId":"$deviceId","connId":"conn_mac_$deviceId","level":"needs-you","updatedAt":"2026-11-28T10:00:00Z"}""",
+                        )
+                    path == "/api/v1/notifications/73" -> admit(authorization(req.headers)) ?: ok(
+                        """{"seq":73,"kind":"approval","itemId":"approval:fixture","title":"Review","body":"fixture approval","at":"2026-11-28T10:00:00Z"}""",
+                    )
                     else -> admit(authorization(req.headers)) ?: ok("""{"ok":true,"deviceId":"dev_1"}""")
                 }
             }
@@ -847,7 +967,7 @@ class PersonalRelayCredentialsTest {
             sym.mixKey(X25519Curve.diffieHellman(hostEph.privateKey, clientEphPub))
             val reply = buildJsonObject {
                 put("deviceId", deviceId)
-                put("connId", "conn_mac_1")
+                put("connId", "conn_mac_$deviceId")
                 put("scopes", JsonArray(listOf(JsonPrimitive("work:read"), JsonPrimitive("work:decide"), JsonPrimitive("devices:manage"))))
                 if (host.signsIn) put("tokens", json.parseToJsonElement(host.tokensJson()).jsonObject)
             }.toString().toByteArray(StandardCharsets.UTF_8)

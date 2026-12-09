@@ -59,8 +59,11 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import com.lumenopen.lumenbox.app.security.ExplicitChallengeUiDialog
+import com.lumenopen.lumenbox.app.AppPushProvider
+import com.lumenopen.lumenbox.app.LumenBoxMessagingBridge
 import com.lumenopen.lumenbox.app.R
+import com.lumenopen.lumenbox.app.reconnectPairedPushTransport
+import com.lumenopen.lumenbox.app.security.ExplicitChallengeUiDialog
 import com.lumenopen.lumenbox.app.security.MeAppLockController
 import com.lumenopen.lumenbox.app.security.StepUpBiometricGateway
 import com.lumenopen.lumenbox.app.words.failureText
@@ -111,6 +114,7 @@ import com.lumenopen.lumenbox.session.PersonalMacSessionState
 import com.lumenopen.lumenbox.storage.InstallationConnection
 import com.lumenopen.lumenbox.storage.InstallationPresence
 import com.lumenopen.lumenbox.storage.InstallationStore
+import com.lumenopen.lumenbox.transport.ApiTransport
 import com.lumenopen.lumenbox.storage.NeedsYouProjection
 import com.lumenopen.lumenbox.storage.PersonalInstallationAlreadyExistsException
 import kotlinx.coroutines.CompletableDeferred
@@ -175,6 +179,7 @@ sealed interface InstallationContext {
         val onRefreshDevices: () -> Unit,
         val onRevokeDevice: (String) -> Unit,
         val onUnpairMac: () -> Unit,
+        val notificationTransport: (suspend (InstallationConnection) -> ApiTransport?)? = null,
     ) : InstallationContext {
         override val online: Boolean get() = state is PersonalMacSessionState.Online
         override val cacheKey: Any get() = state
@@ -627,6 +632,9 @@ fun MultiInstallationShell(
                                 InstallationConnection.Kind.PERSONAL_MAC -> InstallationContext.PersonalMac(
                                     state = personalState,
                                     pendingOfflineActions = personalCoordinator.pendingOfflineActionCount(),
+                                    notificationTransport = if (AppPushProvider.personalWakeSupported) {
+                                        { connection -> personalCoordinator.reconnectPairedPushTransport(connection, store) }
+                                    } else null,
                                     pairedDevices = pairedDevices,
                                     onReconnect = {
                                         scope.launch {
@@ -648,7 +656,11 @@ fun MultiInstallationShell(
                                         }
                                     },
                                     onUnpairMac = {
+                                        val connId = store.findPersonalInstallation()?.connId
                                         personalCoordinator.unpairLocalMac()
+                                        if (AppPushProvider.personalWakeSupported && connId != null) {
+                                            LumenBoxMessagingBridge.cancelConnectionNotifications(context, connId)
+                                        }
                                     },
                                 )
                                 InstallationConnection.Kind.ORGANISATION -> InstallationContext.Organisation(
@@ -1455,24 +1467,31 @@ fun InstallationPane(
         if (resolved?.id != connectionId) return@LaunchedEffect
         notificationItemUnavailable = false
         val org = installation as? InstallationContext.Organisation
+        val personalTransport = (installation as? InstallationContext.PersonalMac)?.notificationTransport
         val seq = target.seq
-        if (org != null && seq != null && seq >= 0 && target.connId == resolved.connId &&
-            target.preferredTab == OpenDeepLinkTarget.FocusTab.NEEDS_YOU
+        if (seq != null && seq >= 0 && target.connId == resolved.connId &&
+            (personalTransport != null || (org != null && target.preferredTab == OpenDeepLinkTarget.FocusTab.NEEDS_YOU))
         ) {
             // Open the inbox immediately, but do not highlight a cached or unverified approval.
             taskDetailWorkId = null
-            applyFocusTab(target.copy(inboxId = null))
+            val unverified = target.copy(inboxId = null, workId = null, conversationId = null)
+            applyFocusTab(unverified)
             try {
-                val transport = org.coordinator.transportForOrganisation(connectionId, resolved.connId)
-                val focusedTarget = fetchWakeNotification(transport, seq)?.let {
-                    target.copy(inboxId = it.inboxId, workId = it.workId)
+                val transport = org?.coordinator?.transportForOrganisation(connectionId, resolved.connId)
+                    ?: personalTransport?.invoke(resolved)
+                val summary = transport?.let { fetchWakeNotification(it, seq) }
+                val focusedTarget = summary?.let {
+                    unverified.copy(inboxId = it.inboxId, workId = it.workId)
                 }
-                val refreshed = if (focusedTarget?.inboxId != null) inboxCoordinator.refreshInbox() else null
+                val refreshed = if (focusedTarget?.inboxId != null) {
+                    inboxCoordinator.refreshInbox(transport, session = resolved)
+                } else null
                 if (store.findByConnId(resolved.connId)?.id == connectionId) {
                     refreshed?.let { inboxItems = it; onInboxRead() }
                     if (activeDest == WorkspacePrimaryDestination.MATTERS && segment == MattersSegment.NEEDS_YOU) {
                         val pending = refreshed.orEmpty().any { it.id == focusedTarget?.inboxId }
-                        if (focusedTarget != null && (pending || focusedTarget.workId != null)) {
+                        val workUpdate = summary?.kind != "approval" && focusedTarget?.workId != null
+                        if (focusedTarget != null && (pending || workUpdate)) {
                             applyFocusTab(focusedTarget)
                         } else {
                             notificationItemUnavailable = true
@@ -1482,7 +1501,10 @@ fun InstallationPane(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: ApiEnvelopeException) {
-                if (error.envelope.isAccessRemoved) org.onAccessRemoved(org.projection.displayName)
+                if (error.envelope.isAccessRemoved && org != null) org.onAccessRemoved(org.projection.displayName)
+                if (error.envelope.isAccessRemoved && personalTransport != null) {
+                    LumenBoxMessagingBridge.cancelConnectionNotifications(context, resolved.connId)
+                }
                 notificationItemUnavailable = true
             } catch (_: Exception) {
                 notificationItemUnavailable = true

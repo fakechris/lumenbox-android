@@ -161,10 +161,15 @@ class InstallationStore(
     fun observeOrganisationSession(id: String) =
         organisationSessions.map { it[id] }.distinctUntilChanged()
 
-    internal fun <T> withCurrentOrganisationSession(id: String, sessionId: String, action: () -> T): T =
+    internal fun <T> withCurrentDeviceSession(
+        id: String,
+        sessionId: String,
+        kind: InstallationConnection.Kind,
+        action: () -> T,
+    ): T =
         synchronized(lock) {
             val connection = connections[id]
-            if (connection?.kind != InstallationConnection.Kind.ORGANISATION || connection.connId != sessionId) {
+            if (connection?.kind != kind || connection.connId != sessionId) {
                 throw CancellationException()
             }
             action()

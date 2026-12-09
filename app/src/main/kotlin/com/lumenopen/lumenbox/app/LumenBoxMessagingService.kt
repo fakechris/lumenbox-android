@@ -65,6 +65,15 @@ object LumenBoxMessagingBridge {
         return mgr
     }
 
+    internal fun cancelConnectionNotifications(context: Context, connId: String) {
+        val manager = context.getSystemService(NotificationManager::class.java)
+        for (posted in manager.activeNotifications) {
+            if (posted.id == NOTIFICATION_ID && posted.tag?.substringBeforeLast(':') == connId) {
+                manager.cancel(posted.tag, posted.id)
+            }
+        }
+    }
+
     fun postSystemNotification(
         context: Context,
         displayed: DisplayedNotification,
@@ -278,16 +287,7 @@ class LumenBoxMessagingService : Service() {
                 orgCoordinator.transportForOrganisation(conn.id)
 
             InstallationConnection.Kind.PERSONAL_MAC -> {
-                val connector = WebSocketRelayConnector(
-                    lanDiscovery = NsdLanDiscoveryProvider(appCtx),
-                )
-                val personal = PersonalMacSessionCoordinator(
-                    store = store,
-                    connector = connector,
-                    // With the device's bearer on every request, as in the foreground (INV-2345).
-                    vault = AndroidKeyStoreVault(appCtx),
-                    lockDirectory = File(appCtx.noBackupFilesDir, "locks"),
-                )
+                val personal = buildBackgroundPersonalCoordinator(appCtx, store)
                 onPersonalCoordinatorCreated(personal)
                 runCatching { personal.reconnect() }.getOrNull() ?: return null
                 personal.activeApiTransport()
@@ -336,6 +336,28 @@ internal fun buildBackgroundOrganisationCoordinator(
         refreshRoundTrip = { origin, req -> request(origin, req, req.headersWithIdempotencyKey()) },
     )
     return OrganisationSessionCoordinator(store = store, vault = vault, oauthClient = oauthClient, tokenManager = tokenManager)
+}
+
+internal fun buildBackgroundPersonalCoordinator(
+    appContext: Context,
+    store: InstallationStore,
+): PersonalMacSessionCoordinator = PersonalMacSessionCoordinator(
+    store = store,
+    connector = WebSocketRelayConnector(lanDiscovery = NsdLanDiscoveryProvider(appContext)),
+    vault = AndroidKeyStoreVault(appContext),
+    lockDirectory = File(appContext.noBackupFilesDir, "locks"),
+)
+
+internal suspend fun PersonalMacSessionCoordinator.reconnectPairedPushTransport(
+    connection: InstallationConnection,
+    store: InstallationStore,
+    publishPresence: Boolean = true,
+): ApiTransport? {
+    if (connection.personalMetadata?.signedIn != true || store.findById(connection.id)?.connId != connection.connId) return null
+    activePairedDeviceTransport(connection.connId)?.let { return it }
+    return withTimeoutOrNull(8_000) {
+        reconnectPairedDeviceTransport(connection.connId, publishPresence)
+    }
 }
 
 private fun TransportRequest.headersWithIdempotencyKey(): Map<String, String> =

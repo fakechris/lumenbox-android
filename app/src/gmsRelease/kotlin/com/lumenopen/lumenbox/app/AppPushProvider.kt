@@ -7,13 +7,13 @@ import com.lumenopen.lumenbox.push.NativePushChannelAdapter
 import com.lumenopen.lumenbox.push.NativePushRegistrationToken
 import com.lumenopen.lumenbox.push.PushChannelKind
 import com.lumenopen.lumenbox.push.PushGatewayClient
-import com.lumenopen.lumenbox.storage.InstallationConnection
 import com.lumenopen.lumenbox.storage.InstallationStore
 import com.lumenopen.lumenbox.transport.ApiTransport
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
 
 internal object AppPushProvider {
+    const val personalWakeSupported = true
     private var gateway: PushGatewayClient? = null
 
     @Synchronized
@@ -32,13 +32,7 @@ internal object AppPushProvider {
         store = store,
         gatewayClient = gateway(context, store),
         channelAdapters = listOf(NativePushChannelAdapter { nativeToken() }),
-        transportForConnection = { id ->
-            if (store.findById(id)?.kind == InstallationConnection.Kind.ORGANISATION) {
-                transportForConnection(id)
-            } else {
-                null
-            }
-        },
+        transportForConnection = transportForConnection,
     )
 
     private suspend fun nativeToken(): NativePushRegistrationToken? = suspendCancellableCoroutine { continuation ->
