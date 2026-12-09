@@ -122,7 +122,8 @@ class MainActivity : ComponentActivity() {
                 val conn = installationStore.findById(connId)
                 when (conn?.kind) {
                     com.lumenopen.lumenbox.storage.InstallationConnection.Kind.PERSONAL_MAC ->
-                        personalCoordinator.activeApiTransport()
+                        if (AppPushProvider.personalWakeSupported) personalCoordinator.activePairedDeviceTransport(conn.connId)
+                        else personalCoordinator.activeApiTransport()
                     com.lumenopen.lumenbox.storage.InstallationConnection.Kind.ORGANISATION ->
                         organisationCoordinator.transportForOrganisation(connId)
                     null -> null

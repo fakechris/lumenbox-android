@@ -32,7 +32,10 @@ import com.lumenopen.lumenbox.transport.TransportRequest
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
@@ -63,6 +66,15 @@ object LumenBoxMessagingBridge {
         }
         mgr.createNotificationChannel(channel)
         return mgr
+    }
+
+    internal fun cancelConnectionNotifications(context: Context, connId: String) {
+        val manager = context.getSystemService(NotificationManager::class.java)
+        for (posted in manager.activeNotifications) {
+            if (posted.id == NOTIFICATION_ID && posted.tag?.substringBeforeLast(':') == connId) {
+                manager.cancel(posted.tag, posted.id)
+            }
+        }
     }
 
     fun postSystemNotification(
@@ -278,16 +290,7 @@ class LumenBoxMessagingService : Service() {
                 orgCoordinator.transportForOrganisation(conn.id)
 
             InstallationConnection.Kind.PERSONAL_MAC -> {
-                val connector = WebSocketRelayConnector(
-                    lanDiscovery = NsdLanDiscoveryProvider(appCtx),
-                )
-                val personal = PersonalMacSessionCoordinator(
-                    store = store,
-                    connector = connector,
-                    // With the device's bearer on every request, as in the foreground (INV-2345).
-                    vault = AndroidKeyStoreVault(appCtx),
-                    lockDirectory = File(appCtx.noBackupFilesDir, "locks"),
-                )
+                val personal = buildBackgroundPersonalCoordinator(appCtx, store)
                 onPersonalCoordinatorCreated(personal)
                 runCatching { personal.reconnect() }.getOrNull() ?: return null
                 personal.activeApiTransport()
@@ -337,6 +340,37 @@ internal fun buildBackgroundOrganisationCoordinator(
     )
     return OrganisationSessionCoordinator(store = store, vault = vault, oauthClient = oauthClient, tokenManager = tokenManager)
 }
+
+internal fun buildBackgroundPersonalCoordinator(
+    appContext: Context,
+    store: InstallationStore,
+): PersonalMacSessionCoordinator = PersonalMacSessionCoordinator(
+    store = store,
+    connector = WebSocketRelayConnector(lanDiscovery = NsdLanDiscoveryProvider(appContext)),
+    vault = AndroidKeyStoreVault(appContext),
+    lockDirectory = File(appContext.noBackupFilesDir, "locks"),
+)
+
+internal suspend fun PersonalMacSessionCoordinator.reconnectPairedPushTransport(
+    connection: InstallationConnection,
+    store: InstallationStore,
+    publishPresence: Boolean = true,
+): ApiTransport? {
+    if (connection.personalMetadata?.signedIn != true || store.findById(connection.id)?.connId != connection.connId) return null
+    activePairedDeviceTransport(connection.connId)?.let { return it }
+    return withPairedPushReconnectDeadline {
+        reconnectPairedDeviceTransport(connection.connId, publishPresence)
+    }
+}
+
+internal suspend fun <T> withPairedPushReconnectDeadline(reconnect: suspend () -> T): T? =
+    try {
+        withTimeoutOrNull(8_000) { reconnect() }
+    } catch (_: TimeoutCancellationException) {
+        // The relay handshake can have its own shorter deadline. A caller cancellation still propagates.
+        currentCoroutineContext().ensureActive()
+        null
+    }
 
 private fun TransportRequest.headersWithIdempotencyKey(): Map<String, String> =
     idempotencyKey?.let { headers + ("Idempotency-Key" to it) } ?: headers

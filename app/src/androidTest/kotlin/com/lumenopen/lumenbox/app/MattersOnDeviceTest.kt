@@ -4,6 +4,8 @@ import androidx.activity.compose.setContent
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.MutableState
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertCountEquals
@@ -34,6 +36,8 @@ import com.lumenopen.lumenbox.generated.models.WorkChange
 import com.lumenopen.lumenbox.generated.models.WorkChangePage
 import com.lumenopen.lumenbox.generated.models.WorkPage
 import com.lumenopen.lumenbox.inbox.NeedsYouInboxCoordinator
+import com.lumenopen.lumenbox.push.LumenBoxDeepLinkRouter
+import com.lumenopen.lumenbox.push.OpenDeepLinkTarget
 import com.lumenopen.lumenbox.relay.TransportPathMode
 import com.lumenopen.lumenbox.session.PersonalMacSessionState
 import com.lumenopen.lumenbox.storage.InMemoryKeyStoreVault
@@ -77,6 +81,8 @@ class MattersOnDeviceTest {
         work: List<Work>,
         workById: (String) -> Work? = { null },
         history: List<WorkChange> = emptyList(),
+        wakeTarget: MutableState<OpenDeepLinkTarget?>? = null,
+        notificationAnswer: (TransportRequest) -> TransportResponse = { TransportResponse(404) },
         postAnswer: (TransportRequest) -> TransportResponse,
     ): Pair<InstallationStore, NeedsYouInboxCoordinator> {
         val tmpDir = Files.createTempDirectory("lumenbox-matters").toFile()
@@ -85,7 +91,7 @@ class MattersOnDeviceTest {
             InstallationConnection(
                 id = "org-matters",
                 connId = "c_matters",
-                kind = InstallationConnection.Kind.ORGANISATION,
+                kind = if (wakeTarget != null) InstallationConnection.Kind.PERSONAL_MAC else InstallationConnection.Kind.ORGANISATION,
                 displayName = "Matters Corp",
                 serverOriginOrRelayUrl = "https://matters.lumenbox.example",
             ),
@@ -94,6 +100,7 @@ class MattersOnDeviceTest {
         store.updatePresence("org-matters", InstallationPresence.OnlineDirect)
         val transport = ApiTransport { request ->
             when {
+                request.method == "GET" && request.path.startsWith("/api/v1/notifications/") -> notificationAnswer(request)
                 request.method == "GET" && request.path.startsWith("/api/v1/inbox") -> TransportResponse(
                     200,
                     mapOf("etag" to "\"etag-matters\""),
@@ -199,14 +206,17 @@ class MattersOnDeviceTest {
                             onRefreshDevices = {},
                             onRevokeDevice = {},
                             onUnpairMac = {},
+                            notificationTransport = if (wakeTarget == null) null else { conn ->
+                                transport.takeIf { conn.connId == "c_matters" }
+                            },
                         ),
                         inboxCoordinator = inboxCoordinator,
                         conversationCoordinator = conversationCoordinator,
                         lightManagementCoordinator = lightManagementCoordinator,
                         desktopCoordinator = desktopCoordinator,
                         pushSyncCoordinator = null,
-                        routedOpenTarget = null,
-                        onConsumeRoutedOpenTarget = {},
+                        routedOpenTarget = wakeTarget?.value,
+                        onConsumeRoutedOpenTarget = { wakeTarget?.value = null },
                         onImmersiveConversationChanged = {},
                         onOpenNeedsYouEntry = {},
                     )
@@ -215,6 +225,47 @@ class MattersOnDeviceTest {
         }
         composeRule.waitForIdle()
         return store to inboxCoordinator
+    }
+
+    @Test
+    fun personalNotificationOpensOnlyTheCurrentApprovalForItsSequence() {
+        fun approval(id: String, title: String) = InboxItem(
+            id = id,
+            kind = "approval",
+            title = title,
+            detail = "Disposable approval",
+            decision = true,
+            actions = listOf("allow", "deny"),
+            stepUpRequired = false,
+        )
+        fun target(seq: Long): OpenDeepLinkTarget = LumenBoxDeepLinkRouter.parseOpenUri(
+            LumenBoxDeepLinkRouter.buildNotificationOpenUri("c_matters", seq, inboxId = "approval:another"),
+        )!!
+        val open = mutableStateOf<OpenDeepLinkTarget?>(target(73))
+        val reads = CopyOnWriteArrayList<String>()
+        seededPane(
+            inbox = listOf(approval("approval:another", "Different pending item"), approval("approval:exact", "Matching pending item")),
+            work = emptyList(),
+            wakeTarget = open,
+            notificationAnswer = { request ->
+                reads += request.path
+                if (request.path.endsWith("/73")) TransportResponse(
+                    200,
+                    body = """{"seq":73,"kind":"approval","itemId":"approval:exact","title":"Matching pending item","body":"Fixture","at":"2026-11-28T10:00:00Z"}""".encodeToByteArray(),
+                ) else TransportResponse(404)
+            },
+            postAnswer = { TransportResponse(404) },
+        )
+        val exact = composeRule.activity.getString(R.string.inbox_deeplink_chip, "approval:exact")
+        val another = composeRule.activity.getString(R.string.inbox_deeplink_chip, "approval:another")
+        composeRule.onNodeWithText(exact).assertExists()
+        composeRule.onNodeWithText(another).assertDoesNotExist()
+
+        composeRule.runOnIdle { open.value = target(74) }
+        composeRule.onNodeWithText(composeRule.activity.getString(R.string.inbox_push_item_unavailable)).assertExists()
+        composeRule.onNodeWithText(exact).assertDoesNotExist()
+        composeRule.onNodeWithText(another).assertDoesNotExist()
+        org.junit.Assert.assertEquals(listOf("/api/v1/notifications/73", "/api/v1/notifications/74"), reads)
     }
 
     private fun ackPost(request: TransportRequest): TransportResponse {

@@ -7,6 +7,7 @@ import com.lumenopen.lumenbox.generated.models.DevicePush
 import com.lumenopen.lumenbox.generated.models.DevicePushRequest
 import com.lumenopen.lumenbox.session.OrganisationSessionCoordinator
 import com.lumenopen.lumenbox.storage.InstallationStore
+import com.lumenopen.lumenbox.storage.InstallationConnection
 import com.lumenopen.lumenbox.transport.ApiTransport
 import com.lumenopen.lumenbox.transport.TransportRequest
 import com.lumenopen.lumenbox.transport.TransportResponse
@@ -399,32 +400,37 @@ class DevicePushSyncCoordinator(
         connectionId: String,
         preferencesOverride: ConnectionPushPreferences? = null,
     ): Boolean {
-        if (store.findById(connectionId) == null) return false
-        preferencesOverride?.let { savePreferencesLocal(connectionId, it) }
+        val connection = store.findById(connectionId) ?: return false
+        val kind = connection.kind
+        val connId = connection.connId
+        preferencesOverride?.let { prefs ->
+            store.withCurrentDeviceSession(connectionId, connId, kind) { savePreferencesLocal(connectionId, prefs) }
+        }
 
         return syncMutexFor(connectionId).withLock {
             repeat(MAX_RECONCILE_PASSES) {
-                val connection = store.findById(connectionId) ?: return@withLock false
-                val prefs = readPreferences(connectionId)
+                val prefs = store.withCurrentDeviceSession(connectionId, connId, kind) { readPreferences(connectionId) }
                 val ok = if (prefs.level == PushNotificationLevel.OFF) {
-                    sendDeleteLocked(connectionId)
+                    sendDeleteLocked(connection)
                 } else {
                     sendPutLocked(connection, prefs)
                 }
                 if (!ok) return@withLock false
-                if (markTold(connectionId, prefs)) return@withLock true
+                if (store.withCurrentDeviceSession(connectionId, connId, kind) { markTold(connectionId, prefs) }) {
+                    return@withLock true
+                }
             }
-            clearTold(connectionId)
             false
         }
     }
 
     private suspend fun sendPutLocked(
-        connection: com.lumenopen.lumenbox.storage.InstallationConnection,
+        connection: InstallationConnection,
         prefs: ConnectionPushPreferences,
     ): Boolean {
         val transport = transportForConnection(connection.id) ?: return false
         val (capabilityToken, _) = ensureCapabilityToken() ?: return false
+        if (store.findById(connection.id)?.connId != connection.connId) return false
         require(LumenPushToken.isValid(capabilityToken)) { "Invalid LumenPushToken" }
 
         // `DevicePushRequest { pushToken, connId, level?, quietFrom?, quietUntil?, timeZone? }` (docs/110 §5.1):
@@ -463,20 +469,24 @@ class DevicePushSyncCoordinator(
             DevicePush.serializer(),
             String(res.body, StandardCharsets.UTF_8),
         )
-        return push.deviceId.isNotBlank() && push.connId == connection.connId
+        val expectedDevice = connection.personalMetadata?.deviceId
+        return push.deviceId.isNotBlank() && push.connId == connection.connId &&
+            (expectedDevice == null || push.deviceId == expectedDevice)
     }
 
     /** Calls `DELETE /api/v1/devices/self/push` on the target installation. */
     suspend fun disableConnectionPush(connectionId: String): Boolean =
         syncMutexFor(connectionId).withLock {
+            val connection = store.findById(connectionId) ?: return@withLock false
             val sent = readPreferences(connectionId).copy(level = PushNotificationLevel.OFF)
-            if (!sendDeleteLocked(connectionId)) return@withLock false
-            markTold(connectionId, sent)
+            if (!sendDeleteLocked(connection)) return@withLock false
+            store.withCurrentDeviceSession(connection.id, connection.connId, connection.kind) { markTold(connectionId, sent) }
             true
         }
 
-    private suspend fun sendDeleteLocked(connectionId: String): Boolean {
-        val transport = transportForConnection(connectionId) ?: return false
+    private suspend fun sendDeleteLocked(connection: InstallationConnection): Boolean {
+        val transport = transportForConnection(connection.id) ?: return false
+        if (store.findById(connection.id)?.connId != connection.connId) return false
         val res = transport.send(
             TransportRequest(
                 method = "DELETE",

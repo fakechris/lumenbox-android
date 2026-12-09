@@ -3,6 +3,7 @@ package com.lumenopen.lumenbox.auth
 import com.lumenopen.lumenbox.contract.ApiEnvelopeException
 import com.lumenopen.lumenbox.contract.ApiErrorEnvelope
 import com.lumenopen.lumenbox.contract.LumenBoxJson
+import com.lumenopen.lumenbox.storage.InstallationConnection
 import com.lumenopen.lumenbox.storage.InstallationStore
 import com.lumenopen.lumenbox.storage.KeyStoreVault
 import com.lumenopen.lumenbox.transport.ApiTransport
@@ -41,6 +42,8 @@ private data class InMemoryAccessToken(
     val issuedForRefreshTokenSha256Hex: String,
 )
 
+typealias RefreshRoundTrip = suspend (String, TransportRequest) -> TransportResponse
+
 /**
  * Hardware-backed rotating token lifecycle manager (`docs/106 §4.3`, `docs/110 §4.2, §4.5`, INV-2255).
  *
@@ -61,9 +64,10 @@ class OrganisationTokenManager(
     private val store: InstallationStore,
     private val vault: KeyStoreVault,
     private val lockDirectory: File,
-    private val refreshRoundTrip: suspend (baseOrigin: String, request: TransportRequest) -> TransportResponse,
+    private val refreshRoundTrip: RefreshRoundTrip,
     private val clockMillis: () -> Long = { System.currentTimeMillis() },
     private val proactiveRefreshSkewMillis: Long = 30_000L,
+    private val sessionKind: InstallationConnection.Kind = InstallationConnection.Kind.ORGANISATION,
 ) {
     companion object {
         const val DEFAULT_ACCESS_TOKEN_TTL_SECONDS = 900L // 15 minutes
@@ -110,7 +114,12 @@ class OrganisationTokenManager(
     suspend fun validAccessToken(connectionId: String, forceRefresh: Boolean = false): String =
         validAccessToken(connectionId, forceRefresh, sessionId = null)
 
-    private suspend fun validAccessToken(connectionId: String, forceRefresh: Boolean, sessionId: String?): String {
+    private suspend fun validAccessToken(
+        connectionId: String,
+        forceRefresh: Boolean,
+        sessionId: String?,
+        refresh: RefreshRoundTrip = refreshRoundTrip,
+    ): String {
         if (!forceRefresh) {
             peekAccessTokenInMemory(connectionId)?.let { return it }
         }
@@ -133,7 +142,7 @@ class OrganisationTokenManager(
             withContext(Dispatchers.IO) {
                 val lockFile = File(lockDirectory, "refresh-$connectionId.lock")
                 CrossProcessFileLock.withLock(lockFile) {
-                    rotateUnderCrossProcessLock(connectionId, previousToken, forceRefresh, sessionId)
+                    rotateUnderCrossProcessLock(connectionId, previousToken, forceRefresh, sessionId, refresh)
                 }
             }
         }
@@ -149,17 +158,24 @@ class OrganisationTokenManager(
         connectionId: String,
         sessionId: String? = null,
         roundTrip: suspend (baseOrigin: String, request: TransportRequest, headers: Map<String, String>) -> TransportResponse,
+    ): ApiTransport = createBoundTransport(connectionId, sessionId, refreshRoundTrip, roundTrip)
+
+    internal fun createBoundTransport(
+        connectionId: String,
+        sessionId: String?,
+        refresh: RefreshRoundTrip,
+        roundTrip: suspend (String, TransportRequest, Map<String, String>) -> TransportResponse,
     ): ApiTransport = ApiTransport { request ->
         val conn = forSession(connectionId, sessionId) {
             store.findById(connectionId) ?: throw OrganisationAuthException(AuthProblem.CONNECTION_MISSING)
         }
-        val token = validAccessToken(connectionId, forceRefresh = false, sessionId = sessionId)
+        val token = validAccessToken(connectionId, forceRefresh = false, sessionId = sessionId, refresh = refresh)
         val firstResponse = executeOnce(conn.serverOriginOrRelayUrl, connectionId, sessionId, request, token, roundTrip)
         if (firstResponse.statusCode != 401) {
             return@ApiTransport firstResponse
         }
         // Note: if 401 was `access-removed`, `executeOnce` already wiped and threw ApiEnvelopeException!
-        val refreshedToken = validAccessToken(connectionId, forceRefresh = true, sessionId = sessionId)
+        val refreshedToken = validAccessToken(connectionId, forceRefresh = true, sessionId = sessionId, refresh = refresh)
         executeOnce(conn.serverOriginOrRelayUrl, connectionId, sessionId, request, refreshedToken, roundTrip)
     }
 
@@ -168,6 +184,7 @@ class OrganisationTokenManager(
         previousAccessToken: String?,
         forceRefresh: Boolean,
         sessionId: String?,
+        refresh: RefreshRoundTrip,
     ): String {
         val connection = store.findById(connectionId)
             ?: throw OrganisationAuthException(AuthProblem.CONNECTION_MISSING)
@@ -213,7 +230,7 @@ class OrganisationTokenManager(
             ).toByteArray(StandardCharsets.UTF_8)
 
             val response = kotlinx.coroutines.runBlocking {
-                refreshRoundTrip(
+                refresh(
                     connection.serverOriginOrRelayUrl,
                     TransportRequest(
                         method = "POST",
@@ -326,7 +343,7 @@ class OrganisationTokenManager(
     }
 
     private fun <T> forSession(connectionId: String, sessionId: String?, action: () -> T): T =
-        if (sessionId == null) action() else store.withCurrentOrganisationSession(connectionId, sessionId, action)
+        if (sessionId == null) action() else store.withCurrentDeviceSession(connectionId, sessionId, sessionKind, action)
 
     private fun wipeOnAccessRemoved(connectionId: String) {
         memoryTokens.remove(connectionId)

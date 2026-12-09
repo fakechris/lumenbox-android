@@ -109,6 +109,7 @@ object LumenBoxDeepLinkRouter {
         store: InstallationStore,
         target: OpenDeepLinkTarget,
     ): InstallationConnection? {
+        if (target.seq != null) return target.connId?.takeIf { target.seq >= 0 }?.let(store::findByConnId)
         target.connId?.let { cid ->
             store.findByConnId(cid)?.let { return it }
         }
