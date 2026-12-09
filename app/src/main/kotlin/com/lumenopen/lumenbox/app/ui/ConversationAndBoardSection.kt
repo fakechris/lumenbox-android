@@ -2213,7 +2213,7 @@ private fun CommittedMessageBubble(
 
 @StringRes
 private fun messageRoleLabelRes(value: MessageRole): Int = when (value) {
-    MessageRole.USER -> R.string.conversation_role_me
+    MessageRole.USER -> R.string.conversation_role_user
     MessageRole.ASSISTANT -> R.string.conversation_role_agent
     MessageRole.SYSTEM -> R.string.conversation_role_system
 }
