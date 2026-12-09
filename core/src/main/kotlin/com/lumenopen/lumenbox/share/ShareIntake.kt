@@ -282,6 +282,8 @@ enum class ShareSendProblem {
     CANNOT_START_CONVERSATION,
     /** The installation answered and would not have it. */
     REFUSED,
+    /** This phone's storage did not take the share, so nothing is in the outbox to carry. */
+    NOT_SAVED,
 }
 
 class ShareSendException(val problem: ShareSendProblem, cause: Throwable? = null) :

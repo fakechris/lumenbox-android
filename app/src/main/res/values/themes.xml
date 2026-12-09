@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The sheet another app's share opens in (INV-2276): no window of this app behind the sheet
+         and no title — what the person sees is the sheet over the app they shared from. -->
+    <style name="Theme.LumenBox.ShareIntake" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowContentOverlay">@null</item>
+        <item name="android:colorPrimaryDark">@android:color/transparent</item>
+    </style>
+</resources>

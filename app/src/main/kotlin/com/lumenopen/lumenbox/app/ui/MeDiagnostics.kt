@@ -1,8 +1,10 @@
 package com.lumenopen.lumenbox.app.ui
 
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import androidx.core.content.FileProvider
+import com.lumenopen.lumenbox.app.share.ShareReceiverActivity
 import com.lumenopen.lumenbox.me.ConnectionFailure
 import com.lumenopen.lumenbox.me.ConnectionStatus
 import com.lumenopen.lumenbox.me.ConnectionStatuses
@@ -93,6 +95,9 @@ object MeDiagnostics {
             type = "application/x-ndjson"
             putExtra(Intent.EXTRA_STREAM, uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            // Not back to this app: its own share sheet would be handed the bundle it just made,
+            // served by this app's own provider — which it refuses (INV-2276).
+            putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, arrayOf<ComponentName>(ComponentName(context, ShareReceiverActivity::class.java)))
         }
         return runCatching {
             context.startActivity(Intent.createChooser(intent, null))

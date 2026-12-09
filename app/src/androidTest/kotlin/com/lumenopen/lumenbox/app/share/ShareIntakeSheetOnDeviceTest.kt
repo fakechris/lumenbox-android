@@ -1,0 +1,213 @@
+package com.lumenopen.lumenbox.app.share
+
+import android.content.Context
+import androidx.activity.compose.setContent
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import com.lumenopen.lumenbox.app.MainActivity
+import com.lumenopen.lumenbox.app.R
+import com.lumenopen.lumenbox.conversation.LightManagementCoordinator
+import com.lumenopen.lumenbox.share.RawShare
+import com.lumenopen.lumenbox.storage.InMemoryKeyStoreVault
+import com.lumenopen.lumenbox.storage.InstallationConnection
+import com.lumenopen.lumenbox.storage.InstallationStore
+import com.lumenopen.lumenbox.transport.ApiTransport
+import com.lumenopen.lumenbox.transport.TransportResponse
+import java.io.File
+import java.nio.charset.StandardCharsets
+import java.nio.file.Files
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/**
+ * The sheet another app's share opens in (`INV-2276`), on a device: what was shared and where it
+ * may go are read through the real reader and the real coordinators — over a store of the test's
+ * own, with nothing behind it but a transport that answers once, as the installation does when
+ * this phone is online — and the send stages the share in the outbox. While the app is locked the
+ * sheet names no one and reads nothing. Nothing here reads a word of the interface in any one
+ * language beyond what the test itself put there: tags and the agent's own name.
+ */
+@RunWith(AndroidJUnit4::class)
+class ShareIntakeSheetOnDeviceTest {
+    @get:Rule
+    val composeRule = createAndroidComposeRule<MainActivity>()
+
+    private val roots = mutableListOf<File>()
+
+    @After
+    fun removeRoots() {
+        roots.forEach { it.deleteRecursively() }
+    }
+
+    /** An installation with one agent on it, as this phone has it after one read while it answered. */
+    private fun seededStore(learnedHowToStart: Boolean): InstallationStore {
+        val root = Files.createTempDirectory("lumenbox-share-sheet").toFile().also { roots += it }
+        val store = InstallationStore(InMemoryKeyStoreVault(), File(root, "store"))
+        store.addConnection(
+            InstallationConnection(
+                id = "org-share",
+                connId = "c_share",
+                kind = InstallationConnection.Kind.ORGANISATION,
+                displayName = "Share Corp",
+                serverOriginOrRelayUrl = "https://share.lumenbox.example",
+            ),
+        )
+        val transport = ApiTransport { req ->
+            val json = { text: String -> TransportResponse(200, body = text.toByteArray(StandardCharsets.UTF_8)) }
+            when {
+                req.path.startsWith("/api/v1/agents?") -> json(
+                    """{"items":[{"id":"ada","name":"Ada","title":"engineer","boxId":"box_1","boxName":"Home","teams":[],"status":"idle","isHome":false,"hasDesktop":true}]}""",
+                )
+                req.path == "/api/v1/meta" -> json(
+                    """{"api":"1.27","server":"0.4.28","installation":{"mode":"organisation"},"capabilities":["listConversations","startConversation"],"preview":[]}""",
+                )
+                else -> TransportResponse(404, body = """{"code":"api-not-found","error":"no such thing"}""".toByteArray(StandardCharsets.UTF_8))
+            }
+        }
+        val light = LightManagementCoordinator(connectionId = "org-share", store = store, transportProvider = { transport })
+        runBlocking {
+            light.refreshAgents()
+            // What the installation takes is learned while it answers — the sheet itself never asks.
+            if (learnedHowToStart) light.refreshConversationCreationSupport()
+        }
+        return store
+    }
+
+    private fun read(context: Context, store: InstallationStore): ShareStage.Ready =
+        runBlocking {
+            ShareIntakeSession.look(context, store, RawShare(subject = null, text = "https://example.com/a-report", streams = emptyList()))
+        } as ShareStage.Ready
+
+    /** The sheet on the activity, as the share activity puts it up: [locked] until [unlock] says the credential was given. */
+    private fun show(
+        stage: ShareStage,
+        locked: () -> Boolean,
+        unlock: () -> Boolean,
+        onSend: suspend (ShareChoice, String) -> Boolean,
+        onDone: () -> Unit,
+    ) {
+        composeRule.runOnUiThread {
+            composeRule.activity.setContent {
+                var unlocked by remember { mutableStateOf(false) }
+                ShareIntakeSheet(
+                    stage = stage,
+                    locked = locked() && !unlocked,
+                    onUnlock = {
+                        if (unlock()) unlocked = true
+                        false
+                    },
+                    onOpenApp = {},
+                    onSend = onSend,
+                    onDone = onDone,
+                )
+            }
+        }
+    }
+
+    private fun waitUntil(condition: () -> Boolean) {
+        composeRule.waitUntil(timeoutMillis = 20_000L) { condition() }
+    }
+
+    private fun nothingOnScreen(text: String, because: String) {
+        composeRule.waitForIdle()
+        assertEquals(because, 0, composeRule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun aTextSharedForAnAgentIsStagedWithTheLineAddedUnderIt() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val store = seededStore(learnedHowToStart = true)
+        val stage = read(context, store)
+        assertEquals(listOf("ada"), stage.targets.agents.map { it.id })
+        assertTrue("the link is the share's text", stage.draft.text.contains("https://example.com/a-report"))
+        val done = AtomicBoolean(false)
+        show(
+            stage = stage,
+            locked = { false },
+            unlock = { false },
+            onSend = { choice, message -> ShareIntakeSession.send(context, store, stage.connectionId, choice, message, stage.draft) },
+            onDone = { done.set(true) },
+        )
+
+        waitUntil { composeRule.onAllNodesWithTag("share-send").fetchSemanticsNodes().isNotEmpty() }
+        composeRule.onNodeWithTag("share-send").performScrollTo().assertIsNotEnabled()
+        composeRule.onNodeWithTag("share-target-ada").performScrollTo().performClick()
+        composeRule.onNodeWithTag("share-note").performScrollTo().performTextInput("Summarise this")
+        composeRule.onNodeWithTag("share-send").performScrollTo().assertIsEnabled().performClick()
+        waitUntil { done.get() }
+
+        // Nothing answered, so the words wait in the outbox as a conversation to open: the share, then the line.
+        val waiting = LightManagementCoordinator(connectionId = stage.connectionId, store = store, transportProvider = { null }).undeliveredConversations()
+        assertEquals(listOf(stage.draft.text.trim() + "\n\nSummarise this"), waiting.map { it.text })
+    }
+
+    @Test
+    fun aSendThatCannotBeMadeIsSaidAndTheSheetStays() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        // This phone never learned that the installation takes a new conversation.
+        val store = seededStore(learnedHowToStart = false)
+        val stage = read(context, store)
+        val done = AtomicBoolean(false)
+        show(
+            stage = stage,
+            locked = { false },
+            unlock = { false },
+            onSend = { choice, message -> ShareIntakeSession.send(context, store, stage.connectionId, choice, message, stage.draft) },
+            onDone = { done.set(true) },
+        )
+
+        waitUntil { composeRule.onAllNodesWithTag("share-send").fetchSemanticsNodes().isNotEmpty() }
+        composeRule.onNodeWithTag("share-target-ada").performScrollTo().performClick()
+        composeRule.onNodeWithTag("share-send").performScrollTo().assertIsEnabled().performClick()
+        waitUntil { composeRule.onAllNodesWithText(context.getString(R.string.share_send_problem_cannot_start_conversation)).fetchSemanticsNodes().isNotEmpty() }
+        composeRule.runOnIdle { assertFalse(done.get()) }
+
+        assertTrue(
+            "nothing is staged for a conversation that cannot be opened",
+            LightManagementCoordinator(connectionId = stage.connectionId, store = store, transportProvider = { null }).undeliveredConversations().isEmpty(),
+        )
+    }
+
+    @Test
+    fun whileTheAppIsLockedTheSheetNamesNoOneUntilTheCredentialIsGiven() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val store = seededStore(learnedHowToStart = true)
+        val stage = read(context, store)
+        val credentialGiven = AtomicBoolean(false)
+        show(stage = stage, locked = { true }, unlock = { credentialGiven.get() }, onSend = { _, _ -> false }, onDone = {})
+
+        waitUntil { composeRule.onAllNodesWithTag("share-unlock").fetchSemanticsNodes().isNotEmpty() }
+        composeRule.onNodeWithText(context.getString(R.string.share_locked)).assertIsDisplayed()
+        nothingOnScreen("Ada", "the sheet names no agent while it is locked")
+        nothingOnScreen("example.com/a-report", "and shows nothing of the share")
+
+        composeRule.onNodeWithTag("share-unlock").performClick()
+        nothingOnScreen("Ada", "a credential not given keeps the sheet locked")
+
+        credentialGiven.set(true)
+        composeRule.onNodeWithTag("share-unlock").performClick()
+        waitUntil { composeRule.onAllNodesWithText("Ada").fetchSemanticsNodes().isNotEmpty() }
+    }
+}

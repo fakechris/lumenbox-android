@@ -1,14 +1,11 @@
 package com.lumenopen.lumenbox.app
 
-import android.app.Activity
-import android.app.KeyguardManager
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.getValue
@@ -21,9 +18,9 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.lumenopen.lumenbox.me.AppLockEvent
 import com.lumenopen.lumenbox.app.security.AndroidKeyStoreVault
 import com.lumenopen.lumenbox.app.security.AndroidKeystoreStepUpSigner
+import com.lumenopen.lumenbox.app.security.LockCredentialAsker
 import com.lumenopen.lumenbox.app.security.MeAppLockController
 import com.lumenopen.lumenbox.app.security.StepUpBiometricGateway
-import com.lumenopen.lumenbox.app.security.promptAppLockUnlock
 import com.lumenopen.lumenbox.app.ui.MeAppearanceState
 import com.lumenopen.lumenbox.app.ui.MeAppLockCover
 import com.lumenopen.lumenbox.app.ui.MeTheme
@@ -39,20 +36,11 @@ import com.lumenopen.lumenbox.session.OrganisationSessionCoordinator
 import com.lumenopen.lumenbox.session.PersonalMacSessionCoordinator
 import com.lumenopen.lumenbox.storage.InstallationStore
 import java.io.File
-import kotlin.coroutines.resume
-import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.suspendCancellableCoroutine
 
 class MainActivity : ComponentActivity() {
-    /** Android 9's answer of the app lock's asking (INV-2763): the launcher's result is the answer. */
-    private val confirmCredentialLauncher =
-        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-            val continuation = pendingCredentialConfirmation
-            pendingCredentialConfirmation = null
-            continuation?.resume(result.resultCode == Activity.RESULT_OK)
-        }
-    private var pendingCredentialConfirmation: CancellableContinuation<Boolean>? = null
+    /** The app lock's asking of the lock credential (INV-2763), on this activity's behalf. */
+    private val lockCredential = LockCredentialAsker(this)
 
     private lateinit var installationStore: InstallationStore
     private lateinit var personalCoordinator: PersonalMacSessionCoordinator
@@ -216,34 +204,7 @@ class MainActivity : ComponentActivity() {
     }
 
     /** Single credential prompt path for both unlock and enabling app lock (API 28 included). */
-    private suspend fun askLockCredential(): Boolean =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            promptAppLockUnlock(this@MainActivity)
-        } else {
-            // Android 9: the system's own confirm-credential screen, answered through the launcher.
-            askThroughKeyguardManager()
-        }
-
-    /** Android 9's asking: the KeyguardManager's confirm-credential screen, launched for a result. */
-    private suspend fun askThroughKeyguardManager(): Boolean = suspendCancellableCoroutine { continuation ->
-        val keyguard = getSystemService(KeyguardManager::class.java)
-        val intent = if (keyguard?.isDeviceSecure == true) {
-            @Suppress("DEPRECATION")
-            keyguard.createConfirmDeviceCredentialIntent(
-                getString(R.string.me_app_lock_prompt_title),
-                getString(R.string.me_app_lock_prompt_subtitle),
-            )
-        } else {
-            null
-        }
-        if (intent == null) {
-            continuation.resume(false)
-            return@suspendCancellableCoroutine
-        }
-        pendingCredentialConfirmation = continuation
-        continuation.invokeOnCancellation { pendingCredentialConfirmation = null }
-        confirmCredentialLauncher.launch(intent)
-    }
+    private suspend fun askLockCredential(): Boolean = lockCredential.ask()
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)

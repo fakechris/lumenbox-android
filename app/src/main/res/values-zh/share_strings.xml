@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 别的应用分享过来时打开的面板（INV-2276）：发到哪里，以及发得怎么样。 -->
+    <string name="share_title">发给</string>
+    <string name="share_note_hint">补一句要求（可不填）</string>
+    <string name="share_send">发送</string>
+    <string name="share_pick_agent">智能体</string>
+    <string name="share_pick_conversation">已有对话</string>
+    <plurals name="share_files">
+        <item quantity="other">%1$d 个文件</item>
+    </plurals>
+    <string name="share_left_out">没有带上</string>
+    <string name="share_sent">已发给 %1$s。</string>
+    <string name="share_queued">已存下，连上后发给 %1$s。</string>
+    <string name="share_no_installation">LumenBox 还没有连接任何安装。先配对 Mac 或登录组织，再回来分享。</string>
+    <string name="share_no_targets">这台手机上还没有智能体或对话。请在联网时打开一次 LumenBox，再回来分享。</string>
+    <string name="share_open_app">打开 LumenBox</string>
+    <string name="share_quick_summarise">帮我总结</string>
+    <string name="share_quick_todos">提取待办</string>
+    <string name="share_quick_file">存进资料库</string>
+    <string name="share_locked">LumenBox 已上锁。解锁后再选发到哪里。</string>
+    <string name="share_unlock">解锁</string>
+    <string name="share_reading">正在读取分享的内容…</string>
+    <string name="share_none_here">这台手机上还没有这一类去处。</string>
+
+    <!-- 分享的东西为什么没带上，以及分享为什么没发出去。 -->
+    <string name="share_problem_file_address">%1$s 是以文件路径给出的，别的应用不能这样转交。</string>
+    <string name="share_problem_own_provider">%1$s 由 LumenBox 自己提供，别的应用不能让 LumenBox 把它读出去。</string>
+    <string name="share_problem_private_file">%1$s 打开的是 LumenBox 自己存储里的文件。</string>
+    <string name="share_problem_unsupported_address">%1$s 既不是文件也不是链接。</string>
+    <string name="share_problem_unreadable">%1$s 读不出来。</string>
+    <string name="share_problem_empty_file">%1$s 是空的。</string>
+    <string name="share_problem_too_large">%1$s 超过了 %2$s。</string>
+    <string name="share_problem_too_much_altogether">带上 %1$s 就超过了 %2$s。</string>
+    <string name="share_problem_too_many">一条消息最多带 %1$d 个文件，%2$s 排在了后面。</string>
+    <string name="share_send_problem_nothing_to_share">没有可发送的内容。</string>
+    <string name="share_send_problem_agent_required">请选择发给谁。</string>
+    <string name="share_send_problem_cannot_start_conversation">这里还不能发起新对话。请在联网时打开一次 LumenBox，或者选一个已有的对话。</string>
+    <string name="share_send_problem_refused">被拒绝了。可以再试一次，或者到 LumenBox 里发。</string>
+    <string name="share_send_problem_not_saved">这台手机没能把它存下。可以再试一次，或者到 LumenBox 里发。</string>
+</resources>
