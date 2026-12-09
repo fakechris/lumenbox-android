@@ -87,6 +87,7 @@ import com.lumenopen.lumenbox.pairing.QrScanOutcome
 import com.lumenopen.lumenbox.push.DevicePushSyncCoordinator
 import com.lumenopen.lumenbox.push.LumenBoxDeepLinkRouter
 import com.lumenopen.lumenbox.push.OpenDeepLinkTarget
+import com.lumenopen.lumenbox.push.fetchWakeNotification
 import com.lumenopen.lumenbox.relay.TransportPathMode
 import com.lumenopen.lumenbox.roster.BoxRowOpen
 import com.lumenopen.lumenbox.roster.ConversationSelection
@@ -113,6 +114,7 @@ import com.lumenopen.lumenbox.storage.InstallationStore
 import com.lumenopen.lumenbox.storage.NeedsYouProjection
 import com.lumenopen.lumenbox.storage.PersonalInstallationAlreadyExistsException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 
@@ -1154,6 +1156,7 @@ fun InstallationPane(
     val destinationStateHolder = rememberSaveableStateHolder()
     val composerAttachmentDrafts = remember(connectionId) { ConversationComposerAttachmentDrafts(connectionId) }
     var highlightedInboxId by remember(connectionId) { mutableStateOf<String?>(null) }
+    var notificationItemUnavailable by remember(connectionId) { mutableStateOf(false) }
     // INV-2762: the task whose detail stands over this pane, opened from a row of 需要你 or of 任务.
     var taskDetailWorkId by remember(connectionId) { mutableStateOf<String?>(null) }
     // Bumped after a decision made in the detail, so the task list reads what changed.
@@ -1449,10 +1452,42 @@ fun InstallationPane(
     LaunchedEffect(routedOpenTarget, connectionId) {
         val target = routedOpenTarget ?: return@LaunchedEffect
         val resolved = LumenBoxDeepLinkRouter.resolveTargetConnection(store, target)
-        if (resolved?.id == connectionId) {
-            applyFocusTab(target)
-            onConsumeRoutedOpenTarget()
-        }
+        if (resolved?.id != connectionId) return@LaunchedEffect
+        notificationItemUnavailable = false
+        val org = installation as? InstallationContext.Organisation
+        val seq = target.seq
+        if (org != null && seq != null && seq >= 0 && target.connId == resolved.connId &&
+            target.preferredTab == OpenDeepLinkTarget.FocusTab.NEEDS_YOU
+        ) {
+            // Open the inbox immediately, but do not highlight a cached or unverified approval.
+            applyFocusTab(target.copy(inboxId = null))
+            try {
+                val transport = org.coordinator.transportForOrganisation(connectionId, resolved.connId)
+                val focusedTarget = fetchWakeNotification(transport, seq)?.let {
+                    target.copy(inboxId = it.inboxId, workId = it.workId)
+                }
+                val refreshed = if (focusedTarget?.inboxId != null) inboxCoordinator.refreshInbox() else null
+                if (store.findByConnId(resolved.connId)?.id == connectionId) {
+                    refreshed?.let { inboxItems = it; onInboxRead() }
+                    if (activeDest == WorkspacePrimaryDestination.MATTERS && segment == MattersSegment.NEEDS_YOU) {
+                        val pending = refreshed.orEmpty().any { it.id == focusedTarget?.inboxId }
+                        if (focusedTarget != null && (pending || focusedTarget.workId != null)) {
+                            applyFocusTab(focusedTarget)
+                        } else {
+                            notificationItemUnavailable = true
+                        }
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: ApiEnvelopeException) {
+                if (error.envelope.isAccessRemoved) org.onAccessRemoved(org.projection.displayName)
+                notificationItemUnavailable = true
+            } catch (_: Exception) {
+                notificationItemUnavailable = true
+            }
+        } else applyFocusTab(target)
+        onConsumeRoutedOpenTarget()
     }
 
     /** The full refresh the organisation pane does when it comes up and when the person syncs again. */
@@ -1991,6 +2026,12 @@ fun InstallationPane(
                         )
                         when (segment) {
                             MattersSegment.NEEDS_YOU -> {
+                                if (notificationItemUnavailable) {
+                                    Text(
+                                        stringResource(R.string.inbox_push_item_unavailable),
+                                        style = MaterialTheme.typography.bodySmall,
+                                    )
+                                }
                                 NeedsYouInboxSection(
                                     items = inboxItems,
                                     isOnline = isOnline,
@@ -2020,7 +2061,10 @@ fun InstallationPane(
                                         }
                                     },
 
-                                    onRefreshed = onInboxRead,
+                                    onRefreshed = {
+                                        notificationItemUnavailable = false
+                                        onInboxRead()
+                                    },
                                 )
                             }
 

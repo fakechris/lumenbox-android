@@ -9,6 +9,7 @@ import com.lumenopen.lumenbox.storage.InstallationConnection
 import com.lumenopen.lumenbox.storage.InstallationStore
 import com.lumenopen.lumenbox.transport.ApiTransport
 import com.lumenopen.lumenbox.transport.TransportRequest
+import kotlinx.coroutines.CancellationException
 import java.nio.charset.StandardCharsets
 
 object LumenPushToken {
@@ -46,7 +47,11 @@ class WakeNotificationCoordinator(
     }
 
     suspend fun handleWakeMessage(wake: WakePayload): DisplayedNotification {
-        val key = "${wake.connId}:${wake.seq}"
+        val fallback = postFallback(wake)
+        return enrich(wake) ?: fallback
+    }
+
+    fun postFallback(wake: WakePayload): DisplayedNotification {
         val connection = store.findByConnId(wake.connId)
         val initialTitle = connection?.displayName ?: FALLBACK_TITLE
         val fallbackDeepLink = LumenBoxDeepLinkRouter.buildNotificationOpenUri(
@@ -54,9 +59,8 @@ class WakeNotificationCoordinator(
             seq = wake.seq,
         )
 
-        // Phase 1: Immediately post generic fallback before starting any network I/O!
         val fallback = DisplayedNotification(
-            notificationKey = key,
+            notificationKey = notificationKey(wake),
             title = initialTitle,
             body = FALLBACK_BODY,
             isGenericFallback = true,
@@ -66,30 +70,15 @@ class WakeNotificationCoordinator(
             deepLinkUri = fallbackDeepLink,
         )
         postOrUpdateNotification(fallback)
+        return fallback
+    }
 
-        val transport = connection?.let { runCatching { transportForConnection(it) }.getOrNull() }
-            ?: return fallback
+    suspend fun enrich(wake: WakePayload): DisplayedNotification? {
+        val connection = store.findByConnId(wake.connId) ?: return null
         return try {
-            // Phase 2: Pull localized notification summary from authoritative server/Mac
-            val res = transport.send(
-                TransportRequest(method = "GET", path = "/api/v1/notifications/${wake.seq}")
-            )
-            if (res.statusCode != 200) return fallback
-            // `Notification { seq, itemId, kind, title, body, at, work? }`: the item is an inbox item, or the work for `kind: work`.
-            val notification = LumenBoxJson.default.decodeFromString(
-                Notification.serializer(),
-                res.body.toString(StandardCharsets.UTF_8),
-            )
-            val summary = WakeNotification(
-                seq = notification.seq,
-                itemId = notification.itemId,
-                kind = notification.kind,
-                title = notification.title,
-                body = notification.body,
-                at = notification.at.isoInstant(),
-                workId = notification.work?.id,
-                workState = notification.work?.state,
-            )
+            val transport = transportForConnection(connection) ?: return null
+            val summary = fetchWakeNotification(transport, wake.seq) ?: return null
+            if (store.findByConnId(wake.connId)?.id != connection.id) return null
             val richDeepLink = LumenBoxDeepLinkRouter.buildNotificationOpenUri(
                 connId = wake.connId,
                 seq = wake.seq,
@@ -99,7 +88,7 @@ class WakeNotificationCoordinator(
             )
             val updated = if (connection.redactLockScreenNotifications) {
                 DisplayedNotification(
-                    notificationKey = key,
+                    notificationKey = notificationKey(wake),
                     title = connection.displayName,
                     body = FALLBACK_BODY,
                     isGenericFallback = false,
@@ -110,7 +99,7 @@ class WakeNotificationCoordinator(
                 )
             } else {
                 DisplayedNotification(
-                    notificationKey = key,
+                    notificationKey = notificationKey(wake),
                     title = summary.title,
                     body = summary.body,
                     isGenericFallback = false,
@@ -122,8 +111,10 @@ class WakeNotificationCoordinator(
             }
             postOrUpdateNotification(updated)
             updated
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (_: Exception) {
-            fallback
+            null
         }
     }
 
@@ -133,4 +124,27 @@ class WakeNotificationCoordinator(
         val seq = dataMap["seq"]?.trim()?.toLongOrNull() ?: return null
         return WakePayload(connId = connId, seq = seq)
     }
+
+    private fun notificationKey(wake: WakePayload) = "${wake.connId}:${wake.seq}"
+}
+
+suspend fun fetchWakeNotification(transport: ApiTransport, seq: Long): WakeNotification? {
+    if (seq < 0) return null
+    val response = transport.send(TransportRequest(method = "GET", path = "/api/v1/notifications/$seq"))
+    if (response.statusCode != 200) return null
+    val notification = LumenBoxJson.default.decodeFromString(
+        Notification.serializer(),
+        response.body.toString(StandardCharsets.UTF_8),
+    )
+    if (notification.seq != seq || notification.itemId.isBlank()) return null
+    return WakeNotification(
+        seq = notification.seq,
+        itemId = notification.itemId,
+        kind = notification.kind,
+        title = notification.title,
+        body = notification.body,
+        at = notification.at.isoInstant(),
+        workId = notification.work?.id,
+        workState = notification.work?.state,
+    )
 }

@@ -254,8 +254,7 @@ fun NeedsYouInboxSection(
             if (items.isEmpty()) {
                 Text(stringResource(R.string.inbox_empty), style = MaterialTheme.typography.bodyMedium)
             } else {
-                // The lit card (a link or a box row opened it) first in its group, as the flat list
-                // kept it first in the list; its way out stands above the groups.
+                // Keep the opened card above other groups so it is visible without searching the list.
                 val highlighted = items.firstOrNull { it.id == highlightedInboxId }
                 if (highlighted != null) {
                     Row(modifier = Modifier.fillMaxWidth()) {
@@ -266,7 +265,7 @@ fun NeedsYouInboxSection(
                     }
                 }
                 val groups = remember(items, highlightedInboxId) {
-                    InboxGrouping.grouped(items).map { grouped ->
+                    val groups = InboxGrouping.grouped(items).map { grouped ->
                         if (highlighted == null || grouped.items.firstOrNull { it.id == highlighted.id } == null) {
                             grouped
                         } else {
@@ -276,6 +275,7 @@ fun NeedsYouInboxSection(
                             )
                         }
                     }
+                    groups.sortedByDescending { group -> highlighted != null && group.items.firstOrNull()?.id == highlighted.id }
                 }
                 for ((index, grouped) in groups.withIndex()) {
                     key(grouped.group) {

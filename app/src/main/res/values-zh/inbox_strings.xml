@@ -8,6 +8,7 @@
     <string name="inbox_sync">同步</string>
     <string name="inbox_empty">没有事等你。</string>
     <string name="inbox_deeplink_chip">从链接打开 · %1$s</string>
+    <string name="inbox_push_item_unavailable">无法打开这条通知对应的事项，可能已处理。如果当前离线，请重新连接后刷新。</string>
     <plurals name="inbox_offline_queue">
         <item quantity="other">%1$d 条确认还没送到，连上后自动重发</item>
     </plurals>
