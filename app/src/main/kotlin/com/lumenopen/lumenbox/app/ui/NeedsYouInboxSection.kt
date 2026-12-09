@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -27,6 +28,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -597,9 +599,7 @@ private fun InboxRowActions(
                         }
                     }
                     if (ApprovalGrantScope.SESSION.wireName in item.scopes) {
-                        OutlinedButton(onClick = { onToolApproval(ToolApprovalDecision.Allow(ApprovalGrantScope.SESSION)) }, enabled = !busy) {
-                            Text(stringResource(R.string.inbox_allow_session))
-                        }
+                        RepeatApprovalButton(item, enabled = !busy, onDecision = onToolApproval)
                     }
                 }
 
@@ -762,12 +762,7 @@ internal fun ToolApprovalCard(
                 }
             }
             if (item.may("allow") && ApprovalGrantScope.SESSION.wireName in item.scopes) {
-                OutlinedButton(
-                    onClick = { onDecision(ToolApprovalDecision.Allow(ApprovalGrantScope.SESSION)) },
-                    enabled = !busy,
-                ) {
-                    Text(stringResource(R.string.inbox_allow_session))
-                }
+                RepeatApprovalButton(item, enabled = !busy, onDecision = onDecision)
             }
             if (item.may("deny")) {
                 OutlinedButton(
@@ -781,6 +776,40 @@ internal fun ToolApprovalCard(
         if (item.actions.isEmpty()) {
             Text(stringResource(R.string.inbox_handle_on_page), style = MaterialTheme.typography.bodySmall)
         }
+    }
+}
+
+@Composable
+private fun RepeatApprovalButton(
+    item: InboxDecisionItem.ToolApproval,
+    enabled: Boolean,
+    onDecision: (ToolApprovalDecision) -> Unit,
+) {
+    var confirming by remember(item.id, item.description, enabled) { mutableStateOf(false) }
+    OutlinedButton(onClick = { confirming = true }, enabled = enabled) {
+        Text(stringResource(R.string.inbox_allow_repeats))
+    }
+    if (confirming) {
+        AlertDialog(
+            onDismissRequest = { confirming = false },
+            title = { Text(stringResource(R.string.inbox_allow_repeats_title)) },
+            text = { Text(stringResource(R.string.inbox_allow_repeats_body)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (confirming) {
+                        confirming = false
+                        onDecision(ToolApprovalDecision.Allow(ApprovalGrantScope.SESSION))
+                    }
+                }) {
+                    Text(stringResource(R.string.inbox_allow_repeats_confirm))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirming = false }) {
+                    Text(stringResource(R.string.pairing_cancel))
+                }
+            },
+        )
     }
 }
 
