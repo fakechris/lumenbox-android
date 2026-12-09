@@ -14,9 +14,7 @@
     <string name="desktop_reset_zoom">Reset view</string>
     <string name="desktop_requesting_ticket">Requesting a 60-second view ticket for %1$s…</string>
     <string name="desktop_connecting">Connecting to the read-only desktop…</string>
-    <string name="desktop_agent_list_load_failed">Could not load the agent list</string>
-    <string name="desktop_watch_start_failed">Could not start watching the desktop</string>
-    <string name="desktop_watch_connect_failed">Could not connect to the read-only desktop.</string>
+    <string name="desktop_agent_list_load_failed">Could not load the agent list. Check the connection, then open this page again.</string>
     <string name="desktop_watch_stopped">You stopped watching the desktop</string>
     <string name="desktop_stream_released_background">The app went to the background; the read-only stream was released</string>
     <string name="desktop_stream_released_on_leave">You left the desktop page; the read-only stream was released</string>

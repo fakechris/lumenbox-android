@@ -14,9 +14,7 @@
     <string name="desktop_reset_zoom">重置缩放</string>
     <string name="desktop_requesting_ticket">正在为 %1$s 申请 60 秒单次只读票据…</string>
     <string name="desktop_connecting">正在连接只读桌面…</string>
-    <string name="desktop_agent_list_load_failed">读取智能体列表失败</string>
-    <string name="desktop_watch_start_failed">启动桌面观看失败</string>
-    <string name="desktop_watch_connect_failed">无法建立只读桌面连接</string>
+    <string name="desktop_agent_list_load_failed">读取智能体列表失败。请检查连接后重新打开本页。</string>
     <string name="desktop_watch_stopped">已手动停止观看桌面</string>
     <string name="desktop_stream_released_background">应用进入后台，已释放只读桌面流</string>
     <string name="desktop_stream_released_on_leave">离开桌面页面，已释放只读桌面流</string>

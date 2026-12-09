@@ -58,6 +58,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.lumenopen.lumenbox.app.R
+import com.lumenopen.lumenbox.app.words.failed
+import com.lumenopen.lumenbox.app.words.nextStep
 import com.lumenopen.lumenbox.app.words.text
 import com.lumenopen.lumenbox.contract.ApiEnvelopeException
 import com.lumenopen.lumenbox.desktop.AgentDesktopSummary
@@ -120,8 +122,6 @@ fun ReadOnlyDesktopVncSection(
 
     // Resolved here so the lambdas below (effects, coroutines, callbacks) capture ready-made strings.
     val agentListLoadFailed = stringResource(R.string.desktop_agent_list_load_failed)
-    val watchStartFailed = stringResource(R.string.desktop_watch_start_failed)
-    val watchConnectFailed = stringResource(R.string.desktop_watch_connect_failed)
 
     LaunchedEffect(connectionId, isOnline) {
         if (isOnline) {
@@ -139,8 +139,9 @@ fun ReadOnlyDesktopVncSection(
                 if (err.envelope.isAccessRemoved) {
                     onAccessRemoved()
                 } else {
-                    actionError = agentListLoadFailed +
-                        " (${err.envelope.code}): ${err.envelope.error}"
+                    // The server's code and words stay in the log (`INV-2585`): the screen says one thing to do.
+                    Log.w(TAG_DESKTOP_SECTION, "refreshing the desktop agent list failed: ${err.envelope.code} ${err.envelope.error}")
+                    actionError = agentListLoadFailed
                 }
             } catch (err: DesktopWatchException) {
                 actionError = err.problem.text(context)
@@ -162,6 +163,28 @@ fun ReadOnlyDesktopVncSection(
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
             coordinator.disconnect(DesktopWatchProblem.RELEASED_ON_PAGE_LEAVE)
+        }
+    }
+
+    // Starts watching an agent's desktop, from the button or from the card of a watch that ended
+    // (`INV-2585`). A failure is said once, by that card: how it ended, what to do next, and the way
+    // to watch again. What the server or the stream actually said stays in the log.
+    fun watch(agentId: String) {
+        actionError = null
+        scope.launch {
+            try {
+                coordinator.startWatching(agentId)
+            } catch (err: ApiEnvelopeException) {
+                if (err.envelope.isAccessRemoved) {
+                    onAccessRemoved()
+                } else {
+                    Log.w(TAG_DESKTOP_SECTION, "starting the desktop watch failed: ${err.envelope.code} ${err.envelope.error}")
+                }
+            } catch (_: DesktopWatchException) {
+                // The card of the watch that ended says it, with what to do next.
+            } catch (err: Throwable) {
+                Log.w(TAG_DESKTOP_SECTION, "starting the desktop watch failed: " + failureName(err))
+            }
         }
     }
 
@@ -231,27 +254,7 @@ fun ReadOnlyDesktopVncSection(
 
                     Button(
                         enabled = isOnline && !selectedAgentId.isNullOrBlank(),
-                        onClick = {
-                            val target = selectedAgentId ?: return@Button
-                            actionError = null
-                            scope.launch {
-                                try {
-                                    coordinator.startWatching(target)
-                                } catch (err: ApiEnvelopeException) {
-                                    if (err.envelope.isAccessRemoved) {
-                                        onAccessRemoved()
-                                    } else {
-                                        actionError = watchStartFailed +
-                                            " (${err.envelope.code}): ${err.envelope.error}"
-                                    }
-                                } catch (err: DesktopWatchException) {
-                                    actionError = err.problem.text(context)
-                                } catch (err: Throwable) {
-                                    Log.w(TAG_DESKTOP_SECTION, "starting the desktop watch failed: " + failureName(err))
-                                    actionError = watchConnectFailed
-                                }
-                            }
-                        },
+                        onClick = { selectedAgentId?.let { watch(it) } },
                     ) {
                         Text(if (isStreaming) stringResource(R.string.desktop_reconnect) else stringResource(R.string.desktop_watch_live))
                     }
@@ -318,12 +321,26 @@ fun ReadOnlyDesktopVncSection(
             }
 
             is DesktopViewerSessionState.Disconnected -> {
+                // One hint for a watch that ended: how it ended, what to do next, and the way to
+                // watch again. The raw cause stays in `detail`, for logs (`INV-2585`).
                 Card(modifier = Modifier.fillMaxWidth()) {
-                    Text(
-                        text = stringResource(R.string.desktop_watch_ended_line, st.agentId, st.reason.text()),
+                    Column(
                         modifier = Modifier.padding(14.dp),
-                        style = MaterialTheme.typography.bodySmall,
-                    )
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.desktop_watch_ended_line, st.agentId, st.reason.text()),
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        st.reason.nextStep()?.let { step ->
+                            Text(text = step, style = MaterialTheme.typography.bodySmall)
+                        }
+                        if (st.reason.failed) {
+                            OutlinedButton(enabled = isOnline, onClick = { watch(st.agentId) }) {
+                                Text(stringResource(R.string.desktop_reconnect))
+                            }
+                        }
+                    }
                 }
             }
         }

@@ -8,13 +8,15 @@ import com.lumenopen.lumenbox.session.MacSessionProblem
 import com.lumenopen.lumenbox.app.i18n.ResourceEntry
 import com.lumenopen.lumenbox.app.i18n.StringResources
 import java.nio.file.Path
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 /**
  * Every typed reason of the inbox, step-up, desktop-watch and personal-Mac areas has a sentence in
  * the resources, in English and in Simplified Chinese alike (`INV-2764`): core gives the kind, the
- * app gives the words — one key per reason, resolved through the same mapping the UI reads.
+ * app gives the words — one key per reason, resolved through the same mapping the UI reads. A
+ * desktop watch that failed also has the next step, in both languages (`INV-2585`).
  */
 class WordsCatalogTest {
     private val res: Path = com.lumenopen.lumenbox.app.i18n.RepoRoot.path.resolve("app/src/main/res")
@@ -36,6 +38,23 @@ class WordsCatalogTest {
     @Test
     fun `every desktop watch problem has its sentence in both languages`() {
         assertCovered(DesktopWatchProblem.entries) { it.res() }
+    }
+
+    @Test
+    fun `every desktop watch that failed has its next step in both languages, and only those do`() {
+        assertCovered(DesktopWatchProblem.entries.filter { it.failed }) { it.nextStepRes()!! }
+
+        val stoppedOrPutAway = DesktopWatchProblem.entries.filterNot { it.failed }
+        assertEquals(emptyList<String>(), stoppedOrPutAway.filter { it.nextStepRes() != null }.map { it.name }, "nothing failed: no next step")
+    }
+
+    @Test
+    fun `a desktop watch that was stopped or put away is not a failure`() {
+        assertEquals(
+            listOf("STOPPED_BY_USER", "RELEASED_BACKGROUND", "RELEASED_ON_PAGE_LEAVE"),
+            DesktopWatchProblem.entries.filterNot { it.failed }.map { it.name },
+            "everything else failed, and is offered the next step",
+        )
     }
 
     @Test

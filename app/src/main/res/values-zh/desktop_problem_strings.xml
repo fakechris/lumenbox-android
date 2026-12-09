@@ -10,6 +10,11 @@
     <string name="desktop_problem_stream_opener_missing">桌面画面的通道还没有准备好，请稍后再试。</string>
     <string name="desktop_watch_ended_line">%1$s · %2$s</string>
 
+    <!-- 观看桌面失败后下一步怎么做（INV-2585）。 -->
+    <string name="desktop_next_step_connection">请确认 Mac 已唤醒且可以访问，然后再观看。</string>
+    <string name="desktop_next_step_try_again">请稍后再试。</string>
+    <string name="desktop_next_step_watch_again">重新观看即可接着看。</string>
+
     <!-- 个人 Mac 的会话。 -->
     <string name="mac_problem_disconnected">与 Mac 的连接已断开，请重新连接。</string>
     <string name="mac_problem_pairing_credential_lost">这台 Mac 在配对时登录过这台手机，但凭据已不在，请重新配对。</string>
