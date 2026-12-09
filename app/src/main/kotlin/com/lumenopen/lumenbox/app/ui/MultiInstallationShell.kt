@@ -1221,6 +1221,7 @@ fun InstallationPane(
     // A process death keeps the open id but not this; the rules then hold nothing and nothing is
     // closed behind the person's back.
     var selection by remember(connectionId) { mutableStateOf<ConversationSelection?>(null) }
+    var scrollToLatestConversationId by remember(connectionId) { mutableStateOf<String?>(null) }
 
     val isOnline = installation.online
     val isPersonalMac = installation is InstallationContext.PersonalMac
@@ -1266,8 +1267,13 @@ fun InstallationPane(
      * A conversation is opened, from wherever: remembered for its `updatedAt` so what changes
      * after this is news on the roster (INV-2760), and anything it displaced is put away.
      */
-    fun openConversation(conversationIdToOpen: String, origin: ConversationSelection.Origin) {
+    fun openConversation(
+        conversationIdToOpen: String,
+        origin: ConversationSelection.Origin,
+        scrollToLatest: Boolean = false,
+    ) {
         selectedConversationId = conversationIdToOpen
+        scrollToLatestConversationId = conversationIdToOpen.takeIf { scrollToLatest }
         desktopViewerOpen = false
         directoryRequested = false
         // Opened from anywhere but a row of the needs-you box: nothing is asked for on the dock
@@ -1889,15 +1895,19 @@ fun InstallationPane(
                                     enableOrganisationStreamRecovery = !isPersonalMac,
                                     directoryRefreshRevision = if (installation is InstallationContext.PersonalMac) null else conversationDirectoryRevision,
                                     selectedConversationId = selectedConversationId,
-                                    onSelectConversationId = { conversationIdToOpen ->
+                                    onSelectConversationId = { conversationIdToOpen, scrollToLatest ->
                                         if (conversationIdToOpen == null) {
                                             // Going back clears the selection: the roster is the first screen again (INV-2760).
                                             selection = null
                                             selectedConversationId = null
+                                            scrollToLatestConversationId = null
                                         } else {
-                                            openConversation(conversationIdToOpen, ConversationSelection.Origin.LIST)
+                                            openConversation(conversationIdToOpen, ConversationSelection.Origin.LIST, scrollToLatest)
                                         }
                                     },
+                                    scrollToLatestOnOpen = selectedConversationId != null &&
+                                        selectedConversationId == scrollToLatestConversationId,
+                                    onConsumedScrollToLatest = { scrollToLatestConversationId = null },
                                     pendingQuestions = inboxItems.filterIsInstance<InboxDecisionItem.Question>(),
                                     // INV-2761: the whole inbox, so a conversation's dock can answer what waits in it.
                                     inboxItems = inboxItems,

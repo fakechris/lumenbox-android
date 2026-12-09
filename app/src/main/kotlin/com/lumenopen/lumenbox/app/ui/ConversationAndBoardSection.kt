@@ -223,7 +223,7 @@ fun ConversationsSection(
     coordinator: ConversationAndBoardCoordinator,
     lightManagementCoordinator: LightManagementCoordinator? = null,
     selectedConversationId: String?,
-    onSelectConversationId: (String?) -> Unit,
+    onSelectConversationId: (String?, Boolean) -> Unit,
     pendingQuestions: List<InboxDecisionItem.Question>,
     composerAttachmentDrafts: ConversationComposerAttachmentDrafts,
     onOpenQuestionInbox: (String?) -> Unit,
@@ -248,6 +248,8 @@ fun ConversationsSection(
     dockCardUpRequestId: Int = 0,
     onConsumeDockCardUpRequest: () -> Unit = {},
     dockCardUpInboxId: String? = null,
+    scrollToLatestOnOpen: Boolean = false,
+    onConsumedScrollToLatest: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -433,7 +435,7 @@ fun ConversationsSection(
                         if (retry) {
                             lightManagementCoordinator?.retryUndeliveredConversation(key)?.let {
                                 conversations = coordinator.readCachedConversations()
-                                onSelectConversationId(it.id)
+                                onSelectConversationId(it.id, startsInMainConversation)
                             }
                         } else {
                             lightManagementCoordinator?.deleteUndeliveredConversation(key)
@@ -456,7 +458,7 @@ fun ConversationsSection(
                 feedback = null
                 if (isOnline) directoryAttempt++ else onReconnect()
             },
-            onOpenConversation = { convId -> onSelectConversationId(convId) },
+            onOpenConversation = { convId -> onSelectConversationId(convId, false) },
             modifier = modifier,
         )
 
@@ -489,7 +491,7 @@ fun ConversationsSection(
                             conversations = coordinator.readCachedConversations()
                             showNewConversationSheet = false
                             onConsumeNewConversationRequest()
-                            onSelectConversationId(created.id)
+                            onSelectConversationId(created.id, startsInMainConversation)
                         } catch (err: ApiEnvelopeException) {
                             if (err.envelope.isAccessRemoved) {
                                 showNewConversationSheet = false
@@ -566,6 +568,8 @@ fun ConversationsSection(
         val otherConversations = conversations.filter { it.agentId == summary?.agentId && it.id != selectedConversationId }
         ImmersiveStreamingConversationScreen(
             conversationId = selectedConversationId,
+            scrollToLatestOnOpen = scrollToLatestOnOpen,
+            onConsumedScrollToLatest = onConsumedScrollToLatest,
             composerAttachmentDrafts = composerAttachmentDrafts,
             summary = summary,
             messages = messages,
@@ -596,7 +600,7 @@ fun ConversationsSection(
                     }
                 }
             },
-            onBackToList = { onSelectConversationId(null) },
+            onBackToList = { onSelectConversationId(null, false) },
             onStopTurn = {
                 scope.launch {
                     feedback = null
@@ -678,7 +682,7 @@ fun ConversationsSection(
             onInboxItemsChanged = onInboxItemsChanged,
             agentWork = agentWork,
             otherConversations = otherConversations,
-            onSelectConversation = { convId -> onSelectConversationId(convId) },
+            onSelectConversation = { convId -> onSelectConversationId(convId, false) },
             resolveDeliverablePreview = { delivId, forceRefresh ->
                 coordinator.resolveDeliverablePreview(delivId, forceRefresh = forceRefresh)
             },
@@ -929,6 +933,8 @@ internal fun ImmersiveStreamingConversationScreen(
     conversationCoordinator: ConversationAndBoardCoordinator? = null,
     onAccessRemoved: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
+    scrollToLatestOnOpen: Boolean = false,
+    onConsumedScrollToLatest: () -> Unit = {},
 ) {
     BackHandler(onBack = onBackToList)
 
@@ -1142,7 +1148,13 @@ internal fun ImmersiveStreamingConversationScreen(
         }
     }
 
-    LaunchedEffect(timelineItems.size) {
+    LaunchedEffect(scrollToLatestOnOpen, timelineItems.size) {
+        if (scrollToLatestOnOpen && timelineItems.isNotEmpty()) {
+            scrollAnchor = ChatScrollAnchorMachine.onUserJumpToBottom(scrollAnchor, timelineItems.size)
+            listState.requestScrollToItem(timelineItems.lastIndex)
+            onConsumedScrollToLatest()
+            return@LaunchedEffect
+        }
         val (nextAnchor, shouldScroll) = ChatScrollAnchorMachine.onMessageCountUpdated(
             previous = scrollAnchor,
             newMessageCount = timelineItems.size,
@@ -1482,7 +1494,7 @@ internal fun ImmersiveStreamingConversationScreen(
             } else {
                 LazyColumn(
                     state = listState,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.fillMaxSize().testTag("conversation-timeline"),
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
