@@ -56,6 +56,35 @@ with `git archive`, so the server is not built. The Mac's randomness is replaced
 stream, so the same commit gives the same file; when the server changes the link, the difference in
 the file is what `ParsedPairingOffer.parse` has to follow.
 
+## Organisation sign-in for Android release candidates
+
+Use an approved HTTPS callback on a domain the team controls, for example
+`-PlumenboxOAuthAppLink=https://return.example/oauth/callback`. This single setting supplies both
+the exact manifest App Link and the OAuth redirect, including for any additional release build type.
+Use a lowercase DNS host, HTTPS on the default port, and a canonical, case-sensitive path without
+credentials, query, or fragment. A build without the setting can still pair with a personal host,
+but cannot start organisation OAuth. For isolated development against older servers only,
+`:app:assembleDebug -PlumenboxLegacyOAuth=true` explicitly selects the old custom scheme instead.
+
+Build the signed standard APK and AAB with the existing external `LUMENBOX_RELEASE_STORE_FILE`,
+`LUMENBOX_RELEASE_STORE_PASSWORD`, `LUMENBOX_RELEASE_KEY_ALIAS`, and `LUMENBOX_RELEASE_KEY_PASSWORD`
+signing inputs and the callback setting:
+
+```bash
+./gradlew :app:assembleRelease :app:bundleRelease -PlumenboxOAuthAppLink=https://return.example/oauth/callback
+```
+
+For real acceptance, the domain must serve `/.well-known/assetlinks.json` over HTTPS without a
+redirect. List the `delegate_permission/common.handle_all_urls` relation for each distributed
+candidate's application ID and the SHA-256 certificate fingerprint of the APK **as installed**
+(the Play app-signing certificate for Play delivery, not the upload key). Register the identical
+callback in the test organisation server's `AGENTBOX_APP_REDIRECTS` and restart it. On Android 12+
+check `adb shell pm get-app-links <application-id>` for `verified` on the host; a user-selected
+default is not sufficient. On older Android versions the system handles App Link verification and
+resolution, without the app's runtime verification-state API. Complete normal DingTalk or Feishu
+test-member sign-in and confirm the browser returns to Android; a forced intent or fixture
+certificate alone does not verify the association.
+
 ## Verification
 
 ```bash

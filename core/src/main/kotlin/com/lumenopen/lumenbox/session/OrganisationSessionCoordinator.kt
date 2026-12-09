@@ -226,7 +226,7 @@ class OrganisationSessionCoordinator(
     }
 
     /**
-     * Handles `lumenbox://oauth/callback?code=...&state=...` from Custom Tabs:
+     * Handles the pending sign-in's exact return URI from Custom Tabs:
      * - Exchanges PKCE code + hardware `StepUpProof` SPKI public key;
      * - Transitions to [OrganisationOnboardingState.AskedToJoin] if awaiting admin activation;
      * - Otherwise creates/updates the isolated `ORGANISATION` installation, stores the rotating

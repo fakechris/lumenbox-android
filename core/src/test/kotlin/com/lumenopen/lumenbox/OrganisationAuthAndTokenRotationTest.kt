@@ -7,6 +7,7 @@ import com.lumenopen.lumenbox.auth.OrganisationAuthException
 import com.lumenopen.lumenbox.auth.OrganisationTokenManager
 import com.lumenopen.lumenbox.auth.PkceGenerator
 import com.lumenopen.lumenbox.auth.PkceOAuthClient
+import com.lumenopen.lumenbox.auth.matchesOAuthCallbackAddress
 import com.lumenopen.lumenbox.contract.ApiEnvelopeException
 import com.lumenopen.lumenbox.contract.LumenBoxJson
 import com.lumenopen.lumenbox.contract.OpenEnum
@@ -195,7 +196,28 @@ class OrganisationAuthAndTokenRotationTest {
     }
 
     @Test
+    fun `OAuth callback normalizes only scheme host and HTTPS default port`() {
+        val redirect = "https://return.example/oauth/callback"
+        val response = "?code=fixture&state=test"
+        assertTrue(matchesOAuthCallbackAddress("HTTPS://RETURN.EXAMPLE:443/oauth/callback$response", redirect))
+        assertTrue(matchesOAuthCallbackAddress("https://return.example:8443/oauth/callback$response", "https://return.example:8443/oauth/callback"))
+        for (other in listOf(
+            "http://return.example/oauth/callback", "https://sub.return.example/oauth/callback",
+            "https://return.example:444/oauth/callback", "https://return.example/oauth", "$redirect/",
+            "$redirect/extra", "https://return.example/oauth/%63allback", "https://return.example/oauth/./callback",
+            "https://user@return.example/oauth/callback", "lumenbox://oauth/callback",
+        )) {
+            assertFalse(matchesOAuthCallbackAddress(other + response, redirect), other)
+        }
+        for (suffix in listOf("?", "?code=other", "#", "#fragment")) {
+            assertFalse(matchesOAuthCallbackAddress(redirect + response, redirect + suffix), suffix)
+        }
+        assertFalse(matchesOAuthCallbackAddress(redirect + response + "#", redirect))
+    }
+
+    @Test
     fun `DingTalk and Feishu PKCE discovery, state mismatch defense, asked_to_join state, and authenticated SPKI exchange`() = runTest {
+        val redirect = "https://return.example/oauth/callback"
         val tmpDir = Files.createTempDirectory("lumenbox-inv2255-oauth").toFile()
         try {
             val vault = InMemoryKeyStoreVault()
@@ -242,6 +264,7 @@ class OrganisationAuthAndTokenRotationTest {
                     req.method == "POST" && req.path == "/api/v1/auth/oauth/start" -> {
                         val obj = LumenBoxJson.default.parseToJsonElement(String(req.body!!, StandardCharsets.UTF_8)).jsonObject
                         assertEquals("S256", obj["codeChallengeMethod"]?.jsonPrimitive?.contentOrNull)
+                        assertEquals(redirect, obj["redirectUri"]?.jsonPrimitive?.contentOrNull)
                         lastChallengeSent = obj["codeChallenge"]?.jsonPrimitive?.contentOrNull
                         val state = obj["state"]!!.jsonPrimitive.content
                         val provider = obj["provider"]!!.jsonPrimitive.content
@@ -255,6 +278,7 @@ class OrganisationAuthAndTokenRotationTest {
                     req.method == "POST" && req.path == "/api/v1/auth/oauth/exchange" -> {
                         val obj = LumenBoxJson.default.parseToJsonElement(String(req.body!!, StandardCharsets.UTF_8)).jsonObject
                         val verifier = obj["codeVerifier"]!!.jsonPrimitive.content
+                        assertEquals(redirect, obj["redirectUri"]?.jsonPrimitive?.contentOrNull)
                         // Verify PKCE S256 matches the challenge committed during oauth/start!
                         assertEquals(lastChallengeSent, PkceGenerator.computeS256Challenge(verifier))
                         registeredStepUpKeyId = obj["stepUpKeyId"]?.jsonPrimitive?.contentOrNull
@@ -305,6 +329,7 @@ class OrganisationAuthAndTokenRotationTest {
 
             val oauthClient = PkceOAuthClient(
                 unauthenticatedRoundTrip = { base, req -> roundTrip(base, req, req.headers) },
+                configuredRedirectUri = redirect,
             )
             val tokenManager = OrganisationTokenManager(
                 store = store,
@@ -326,7 +351,7 @@ class OrganisationAuthAndTokenRotationTest {
 
             val orphan = assertThrows(OrganisationAuthException::class.java) {
                 kotlinx.coroutines.runBlocking {
-                    coordinator.handleOAuthCallback("lumenbox://oauth/callback?state=stale&code=stale")
+                    coordinator.handleOAuthCallback("$redirect?state=stale&code=stale")
                 }
             }
             assertEquals(AuthProblem.NO_PENDING_SIGN_IN, orphan.problem)
@@ -342,12 +367,27 @@ class OrganisationAuthAndTokenRotationTest {
             assertEquals("钉钉企业自建登录", providers[0].displayName)
 
             val ready = coordinator.onboardingState.value as OrganisationOnboardingState.ProvidersReady
+            val unconfigured = PkceOAuthClient(unauthenticatedRoundTrip = { _, _ -> error("No request without a redirect") })
+            val configError = assertThrows(OrganisationAuthException::class.java) {
+                kotlinx.coroutines.runBlocking { unconfigured.startPkceAuthorization(ready.discovery, "dingtalk") }
+            }
+            assertEquals(AuthProblem.OAUTH_REDIRECT_NOT_CONFIGURED, configError.problem)
 
-            // 1. State mismatch is rejected before hitting oauth/exchange
+            // Even the matching state cannot move a sign-in to a different return address.
+            val addressTestState = coordinator.beginCustomTabsSignIn(ready.discovery, "dingtalk").substringAfter("state=")
+            val differentAddress = assertThrows(OrganisationAuthException::class.java) {
+                kotlinx.coroutines.runBlocking {
+                    coordinator.handleOAuthCallback("lumenbox://oauth/callback?code=fixture&state=$addressTestState")
+                }
+            }
+            assertEquals(AuthProblem.UNEXPECTED_OAUTH_CALLBACK_PATH, differentAddress.problem)
+            assertNull(differentAddress.argument)
+            assertNull(registeredStepUpSpki)
+
             coordinator.beginCustomTabsSignIn(ready.discovery, "dingtalk")
             val tamperedErr = assertThrows(OrganisationAuthException::class.java) {
                 kotlinx.coroutines.runBlocking {
-                    coordinator.handleOAuthCallback("lumenbox://oauth/callback?code=auth_code_1&state=forged_state")
+                    coordinator.handleOAuthCallback("$redirect?code=auth_code_1&state=forged_state")
                 }
             }
             assertEquals(AuthProblem.OAUTH_STATE_MISMATCH, tamperedErr.problem)
@@ -357,7 +397,7 @@ class OrganisationAuthAndTokenRotationTest {
             coordinator.resetOnboarding()
             val state1 = authUrl1.substringAfter("state=")
             val outcome1 = coordinator.handleOAuthCallback(
-                "lumenbox://oauth/callback?code=auth_code_pending&state=${URLEncoder.encode(state1, "UTF-8")}"
+                "$redirect?code=auth_code_pending&state=${URLEncoder.encode(state1, "UTF-8")}"
             )
             assertTrue(outcome1 is OAuthExchangeOutcome.AskedToJoin)
             // The server's sentence is passed through as it came; the app has the words when it sends none.
@@ -373,7 +413,7 @@ class OrganisationAuthAndTokenRotationTest {
             val authUrl2 = coordinator.beginCustomTabsSignIn(ready2.discovery, "feishu")
             val state2 = authUrl2.substringAfter("state=")
             val outcome2 = coordinator.handleOAuthCallback(
-                "lumenbox://oauth/callback?code=auth_code_active&state=${URLEncoder.encode(state2, "UTF-8")}",
+                "$redirect?code=auth_code_active&state=${URLEncoder.encode(state2, "UTF-8")}",
                 deviceName = "Pixel 9",
             )
             assertTrue(outcome2 is OAuthExchangeOutcome.Authenticated)

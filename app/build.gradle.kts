@@ -27,6 +27,19 @@ android {
     compileSdk = 35
 
     defaultConfig {
+        val appLink = providers.gradleProperty("lumenboxOAuthAppLink").orNull?.let { value ->
+            val uri = runCatching { URI(value) }.getOrNull()
+            require(
+                uri?.scheme == "https" && uri.host?.matches(Regex("[a-z0-9.-]+")) == true &&
+                    '.' in uri.host && uri.host.last().isLetter() && uri.rawAuthority == uri.host &&
+                    uri.rawPath.matches(Regex("/[a-zA-Z0-9._~/-]+")) && uri.normalize().rawPath == uri.rawPath &&
+                    uri.rawQuery == null && uri.rawFragment == null,
+            ) { "lumenboxOAuthAppLink must be a canonical HTTPS URL with a DNS host and exact path, without credentials, port, query or fragment." }
+            uri
+        }
+        manifestPlaceholders["organisationOAuthHost"] = appLink?.host ?: "unconfigured.invalid"
+        manifestPlaceholders["organisationOAuthPath"] = appLink?.rawPath ?: "/oauth/callback"
+        buildConfigField("String", "ORGANISATION_OAUTH_REDIRECT", "\"" + appLink?.toASCIIString().orEmpty() + "\"")
         applicationId = "com.lumenopen.lumenbox"
         minSdk = 28
         targetSdk = 35
@@ -51,6 +64,14 @@ android {
     }
 
     buildTypes {
+        debug {
+            if (providers.gradleProperty("lumenboxLegacyOAuth").orNull == "true") {
+                require(!providers.gradleProperty("lumenboxOAuthAppLink").isPresent) {
+                    "Select either the HTTPS App Link or the debug-only legacy OAuth redirect."
+                }
+                buildConfigField("String", "ORGANISATION_OAUTH_REDIRECT", "\"lumenbox://oauth/callback\"")
+            }
+        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true
@@ -111,6 +132,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     lint {

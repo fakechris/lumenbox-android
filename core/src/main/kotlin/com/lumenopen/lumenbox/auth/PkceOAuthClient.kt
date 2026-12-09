@@ -54,6 +54,7 @@ enum class AuthProblem {
     INVALID_AUTH_URL,
     /** OAuth 授权地址必须使用 HTTPS */
     AUTH_URL_NOT_HTTPS,
+    OAUTH_REDIRECT_NOT_CONFIGURED,
     /** 无效的 OAuth 回调地址 */
     INVALID_OAUTH_CALLBACK,
     /** 非预期的 OAuth 回调路径：… */
@@ -189,6 +190,31 @@ data class ParsedOAuthCallback(
     val errorDescription: String?,
 )
 
+private val oauthResponseParameters = setOf("code", "state", "error", "error_description")
+
+private data class OAuthRedirectAddress(val scheme: String, val host: String, val port: Int, val path: String)
+
+private fun oauthRedirectAddress(raw: String, allowQuery: Boolean): OAuthRedirectAddress? {
+    val uri = runCatching { URI(raw) }.getOrNull() ?: return null
+    if (uri.rawUserInfo != null || uri.rawFragment != null || (!allowQuery && uri.rawQuery != null)) return null
+    val scheme = uri.scheme?.lowercase() ?: return null
+    val host = uri.host?.lowercase() ?: return null
+    val path = uri.rawPath?.takeIf { it.startsWith('/') } ?: return null
+    val port = when (scheme) {
+        "https" -> if (uri.port == -1) 443 else uri.port.takeIf { it in 1..65535 } ?: return null
+        "lumenbox" -> if (host == "oauth" && path == "/callback" && uri.port == -1) -1 else return null
+        else -> return null
+    }
+    // java.net.URI accepts an empty port; it is not a canonical app address.
+    if (uri.rawAuthority.endsWith(':')) return null
+    return OAuthRedirectAddress(scheme, host, port, path)
+}
+
+fun matchesOAuthCallbackAddress(callbackUri: String, redirectUri: String): Boolean {
+    val expected = oauthRedirectAddress(redirectUri, allowQuery = false) ?: return false
+    return oauthRedirectAddress(callbackUri, allowQuery = true) == expected
+}
+
 /**
  * RFC 7636 OAuth 2.0 Authorization Code + PKCE (`S256`) client for DingTalk and Feishu organisation sign-in
  * (`docs/106 §4.2–4.3`, `docs/110 §4.1`, INV-2255).
@@ -220,9 +246,9 @@ object PkceGenerator {
 class PkceOAuthClient(
     private val unauthenticatedRoundTrip: suspend (baseOrigin: String, request: TransportRequest) -> TransportResponse,
     private val allowLoopbackHttpForTests: Boolean = false,
+    private val configuredRedirectUri: String? = null,
 ) {
     companion object {
-        const val DEFAULT_REDIRECT_URI = "lumenbox://oauth/callback"
         const val PKCE_SESSION_TTL_MILLIS = 10L * 60L * 1_000L
     }
 
@@ -316,9 +342,12 @@ class PkceOAuthClient(
     suspend fun startPkceAuthorization(
         discovery: OrganisationServerDiscovery,
         providerId: String,
-        redirectUri: String = DEFAULT_REDIRECT_URI,
         nowEpochMillis: Long = System.currentTimeMillis(),
     ): PendingPkceSession {
+        val redirectUri = configuredRedirectUri
+        if (redirectUri == null || oauthRedirectAddress(redirectUri, allowQuery = false) == null) {
+            throw OrganisationAuthException(AuthProblem.OAUTH_REDIRECT_NOT_CONFIGURED)
+        }
         val verifier = PkceGenerator.generateCodeVerifier()
         val challenge = PkceGenerator.computeS256Challenge(verifier)
         val state = PkceGenerator.generateStateNonce()
@@ -375,25 +404,25 @@ class PkceOAuthClient(
         )
     }
 
-    fun parseCallbackUri(callbackUriString: String): ParsedOAuthCallback {
-        val uri = try {
-            URI(callbackUriString.trim())
-        } catch (e: Exception) {
-            throw OrganisationAuthException(AuthProblem.INVALID_OAUTH_CALLBACK, cause = e)
-        }
-        if (uri.scheme != "lumenbox" || uri.host != "oauth" || uri.path != "/callback") {
-            throw OrganisationAuthException(AuthProblem.UNEXPECTED_OAUTH_CALLBACK_PATH, argument = callbackUriString)
+    fun parseCallbackUri(callbackUriString: String, redirectUri: String): ParsedOAuthCallback {
+        val uri = runCatching { URI(callbackUriString) }.getOrNull()
+            ?: throw OrganisationAuthException(AuthProblem.INVALID_OAUTH_CALLBACK)
+        if (!matchesOAuthCallbackAddress(callbackUriString, redirectUri)) {
+            throw OrganisationAuthException(AuthProblem.UNEXPECTED_OAUTH_CALLBACK_PATH)
         }
         val params = LinkedHashMap<String, String>()
         val rawQuery = uri.rawQuery.orEmpty()
         for (part in rawQuery.split("&")) {
             if (part.isEmpty()) continue
             val idx = part.indexOf('=')
-            if (idx <= 0) continue
+            if (idx <= 0) throw OrganisationAuthException(AuthProblem.INVALID_OAUTH_CALLBACK)
             val k = URLDecoder.decode(part.substring(0, idx), StandardCharsets.UTF_8.name())
             val v = URLDecoder.decode(part.substring(idx + 1), StandardCharsets.UTF_8.name())
-            params.putIfAbsent(k, v)
+            if (k !in oauthResponseParameters || params.putIfAbsent(k, v) != null) {
+                throw OrganisationAuthException(AuthProblem.INVALID_OAUTH_CALLBACK)
+            }
         }
+        if ("code" in params && "error" in params) throw OrganisationAuthException(AuthProblem.INVALID_OAUTH_CALLBACK)
         return ParsedOAuthCallback(
             code = params["code"],
             state = params["state"],
@@ -419,14 +448,13 @@ class PkceOAuthClient(
         if (nowEpochMillis > pending.expiresAtEpochMillis) {
             throw OrganisationAuthException(AuthProblem.PKCE_EXPIRED)
         }
-        val callback = parseCallbackUri(callbackUriString)
-        if (!callback.error.isNullOrBlank()) {
-            val detail = callback.errorDescription?.takeIf { it.isNotBlank() } ?: callback.error
-            throw OrganisationAuthException(AuthProblem.OAUTH_DENIED, argument = detail)
-        }
+        val callback = parseCallbackUri(callbackUriString, pending.redirectUri)
         val gotState = callback.state
         if (gotState.isNullOrBlank() || !constantTimeEquals(pending.state, gotState)) {
             throw OrganisationAuthException(AuthProblem.OAUTH_STATE_MISMATCH)
+        }
+        if (!callback.error.isNullOrBlank()) {
+            throw OrganisationAuthException(AuthProblem.OAUTH_DENIED)
         }
         val code = callback.code?.takeIf { it.isNotBlank() }
             ?: throw OrganisationAuthException(AuthProblem.OAUTH_MISSING_CODE)

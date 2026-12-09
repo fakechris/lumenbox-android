@@ -30,6 +30,7 @@ import com.lumenopen.lumenbox.app.ui.MeTheme
 import com.lumenopen.lumenbox.app.ui.MultiInstallationShell
 import com.lumenopen.lumenbox.auth.OrganisationTokenManager
 import com.lumenopen.lumenbox.auth.PkceOAuthClient
+import com.lumenopen.lumenbox.auth.matchesOAuthCallbackAddress
 import com.lumenopen.lumenbox.push.DevicePushSyncCoordinator
 import com.lumenopen.lumenbox.push.LumenBoxDeepLinkRouter
 import com.lumenopen.lumenbox.push.OpenDeepLinkTarget
@@ -89,6 +90,7 @@ class MainActivity : ComponentActivity() {
         )
 
         val oauthClient = PkceOAuthClient(
+            configuredRedirectUri = BuildConfig.ORGANISATION_OAUTH_REDIRECT,
             unauthenticatedRoundTrip = { baseOrigin, req ->
                 val headers = LinkedHashMap(req.headers)
                 req.idempotencyKey?.let { headers["Idempotency-Key"] = it }
@@ -257,6 +259,12 @@ class MainActivity : ComponentActivity() {
 
     private fun routeIncomingDeepLink(intent: Intent?) {
         val data = intent?.data ?: return
+        if (intent.action == Intent.ACTION_VIEW &&
+            matchesOAuthCallbackAddress(data.toString(), BuildConfig.ORGANISATION_OAUTH_REDIRECT)
+        ) {
+            if (organisationOAuthLinkIsVerified(this)) pendingOAuthCallbackUri = data.toString()
+            return
+        }
         if (!data.scheme.equals("lumenbox", ignoreCase = true)) return
         when (data.host?.lowercase()) {
             "pair" -> {
@@ -269,9 +277,6 @@ class MainActivity : ComponentActivity() {
                 }
             }
             "org" -> pendingOrganisationUri = data.toString()
-            "oauth" -> if (data.path == "/callback") {
-                pendingOAuthCallbackUri = data.toString()
-            }
             "open" -> {
                 LumenBoxDeepLinkRouter.parseOpenUri(data.toString())?.let { target ->
                     pendingOpenTarget = target
