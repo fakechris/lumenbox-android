@@ -1,0 +1,190 @@
+package com.lumenopen.lumenbox.inbox
+
+import com.lumenopen.lumenbox.contract.ApiEnvelopeException
+import com.lumenopen.lumenbox.contract.InboxDecisionItem
+import com.lumenopen.lumenbox.contract.LumenBoxJson
+import com.lumenopen.lumenbox.generated.models.InboxPage
+import com.lumenopen.lumenbox.secretItem
+import com.lumenopen.lumenbox.security.JcaP256StepUpSigner
+import com.lumenopen.lumenbox.storage.InMemoryKeyStoreVault
+import com.lumenopen.lumenbox.storage.InstallationConnection
+import com.lumenopen.lumenbox.storage.InstallationStore
+import com.lumenopen.lumenbox.transport.ApiTransport
+import com.lumenopen.lumenbox.transport.TransportRequest
+import com.lumenopen.lumenbox.transport.TransportResponse
+import kotlinx.coroutines.test.runTest
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import java.io.File
+import java.nio.charset.StandardCharsets
+import java.nio.file.Files
+
+/**
+ * A planted value the server no longer asks for (`INV-2584`): the answer comes back `api-not-found`,
+ * and the card must not stay on this phone as something that can still be submitted — while all that
+ * makes it a secret here still holds: nothing of it is kept, what was typed is wiped, and the server's
+ * own error still comes back to be shown. Every other refusal leaves the card where it is.
+ */
+class PlantedValueGoneTest {
+    private class Host(val saved: MutableList<com.lumenopen.lumenbox.generated.models.InboxItem>) {
+        val store = InstallationStore(InMemoryKeyStoreVault(), File(Files.createTempDirectory("lumenbox-planted-gone").toFile(), "store"))
+        var answerStatus = 404
+        var answerBody = """{"code":"api-not-found","error":"That request is no longer here."}"""
+        val requests = mutableListOf<TransportRequest>()
+        val transport = ApiTransport { req ->
+            requests += req
+            when {
+                req.path.startsWith("/api/v1/inbox?") -> {
+                    val body = LumenBoxJson.default.encodeToString(InboxPage.serializer(), InboxPage(items = saved.toList()))
+                    TransportResponse(200, mapOf("etag" to "\"etag-1\""), body.toByteArray(StandardCharsets.UTF_8))
+                }
+                req.path.endsWith("/answer") -> TransportResponse(answerStatus, emptyMap(), answerBody.toByteArray(StandardCharsets.UTF_8))
+                else -> TransportResponse(404, emptyMap(), """{"code":"api-not-found","error":"no such thing"}""".toByteArray(StandardCharsets.UTF_8))
+            }
+        }
+    }
+
+    private fun coordinator(host: Host): NeedsYouInboxCoordinator {
+        host.store.addConnection(
+            InstallationConnection(
+                id = "org-a",
+                connId = "c_a",
+                kind = InstallationConnection.Kind.ORGANISATION,
+                displayName = "Roster Corp",
+                serverOriginOrRelayUrl = "https://a.lumenbox.example",
+            ),
+        )
+        // Saving a secret always carries a proof over the value itself, so the request needs a
+        // real signer to get as far as the server's answer.
+        val (signer, _) = JcaP256StepUpSigner.generate("key_test_secret_gone")
+        return NeedsYouInboxCoordinator(
+            connectionId = "org-a",
+            store = host.store,
+            transportProvider = { host.transport },
+            stepUpAuthenticator = { challenge, _ -> signer.sign(challenge) },
+            deviceIdProvider = { "dev_phone" },
+        )
+    }
+
+    private suspend fun NeedsYouInboxCoordinator.secretCard(): InboxDecisionItem.SecretPrompt =
+        readCachedItems().single() as InboxDecisionItem.SecretPrompt
+
+    /** The number the shell shows over this installation; it follows what the cache holds. */
+    private fun Host.needsYouCount(): Int = store.listConnections().single { it.id == "org-a" }.needsYouCount
+
+    @Test
+    fun `a secret the server no longer has does not stay as something to submit`() = runTest {
+        val host = Host(mutableListOf(secretItem()))
+        val coordinator = coordinator(host)
+        assertEquals(listOf("secret:GITHUB_TOKEN"), coordinator.refreshInbox().map { it.id })
+
+        val typed = "ghp_synthetic_not_a_real_token".toCharArray()
+        val gone = assertThrows(ApiEnvelopeException::class.java) {
+            kotlinx.coroutines.runBlocking { coordinator.submitSecretDirectToVault(coordinator.secretCard(), typed) }
+        }
+        // The server's own word still comes back, to be shown as it is.
+        assertEquals("api-not-found", gone.envelope.code)
+        assertTrue(typed.all { it == '\u0000' }, "what was typed is wiped, failed or not")
+        assertEquals(
+            emptyList<String>(),
+            coordinator.readCachedItems().map { it.id },
+            "the card is gone: it is not left here as something that can still be submitted",
+        )
+        assertEquals(0, host.store.openOfflineStore("org-a").pendingOutboundCount(), "a secret is never queued, and this failure is not retried")
+        // The count the shell shows follows the cache.
+        assertEquals(0, host.needsYouCount())
+    }
+
+    @Test
+    fun `a secret refused for another reason is left to be answered again`() = runTest {
+        val host = Host(mutableListOf(secretItem()))
+        val coordinator = coordinator(host)
+        coordinator.refreshInbox()
+        // The proof over the value is refused (`403 step-up-invalid`): refused, not gone.
+        host.answerStatus = 403
+        host.answerBody = """{"code":"step-up-invalid","error":"The step-up proof does not hold."}"""
+
+        val typed = "ghp_synthetic_not_a_real_token".toCharArray()
+        val refused = assertThrows(ApiEnvelopeException::class.java) {
+            kotlinx.coroutines.runBlocking { coordinator.submitSecretDirectToVault(coordinator.secretCard(), typed) }
+        }
+        assertEquals("step-up-invalid", refused.envelope.code)
+        assertTrue(typed.all { it == '\u0000' })
+        assertEquals(
+            listOf("secret:GITHUB_TOKEN"),
+            coordinator.readCachedItems().map { it.id },
+            "refused is not gone: the card stays, and can be answered again",
+        )
+        assertEquals(1, host.needsYouCount(), "and the shell still counts it")
+    }
+
+    @Test
+    fun `a 404 that does not say the request is gone keeps the card`() = runTest {
+        val host = Host(mutableListOf(secretItem()))
+        val coordinator = coordinator(host)
+        coordinator.refreshInbox()
+        // `api-not-found` is the only thing the contract answers 404 with here. A 404 saying
+        // something else is not the server's word for gone — it may be something in front of it,
+        // speaking of a route — and the request may well still be there.
+        host.answerBody = """{"code":"no-route","error":"No route matches that request."}"""
+
+        val typed = "ghp_synthetic_not_a_real_token".toCharArray()
+        val refused = assertThrows(ApiEnvelopeException::class.java) {
+            kotlinx.coroutines.runBlocking { coordinator.submitSecretDirectToVault(coordinator.secretCard(), typed) }
+        }
+        assertEquals("no-route", refused.envelope.code)
+        assertTrue(typed.all { it == '\u0000' }, "what was typed is wiped, failed or not")
+        assertEquals(
+            listOf("secret:GITHUB_TOKEN"),
+            coordinator.readCachedItems().map { it.id },
+            "a 404 is not gone by itself: the card stays, and can be answered again",
+        )
+        assertEquals(1, host.needsYouCount(), "and the shell still counts it")
+        assertEquals(0, host.store.openOfflineStore("org-a").pendingOutboundCount(), "a secret is never queued")
+    }
+
+    @Test
+    fun `a 404 with no error to read keeps the card`() = runTest {
+        val host = Host(mutableListOf(secretItem()))
+        val coordinator = coordinator(host)
+        coordinator.refreshInbox()
+        // What a reverse proxy says for a path it does not know: no error of the server's in it.
+        host.answerBody = "<html><body>404 page not found</body></html>"
+
+        val typed = "ghp_synthetic_not_a_real_token".toCharArray()
+        val refused = assertThrows(IllegalStateException::class.java) {
+            kotlinx.coroutines.runBlocking { coordinator.submitSecretDirectToVault(coordinator.secretCard(), typed) }
+        }
+        assertEquals("Inbox operation failed with HTTP 404", refused.message)
+        assertTrue(typed.all { it == '\u0000' }, "what was typed is wiped, failed or not")
+        assertEquals(
+            listOf("secret:GITHUB_TOKEN"),
+            coordinator.readCachedItems().map { it.id },
+            "the failure still comes back, and the card stays",
+        )
+    }
+
+    @Test
+    fun `the word for gone on another status keeps the card`() = runTest {
+        val host = Host(mutableListOf(secretItem()))
+        val coordinator = coordinator(host)
+        coordinator.refreshInbox()
+        // The contract answers 404 with this code and nothing else; a card is taken away on that
+        // and only on that.
+        host.answerStatus = 410
+
+        val typed = "ghp_synthetic_not_a_real_token".toCharArray()
+        val refused = assertThrows(ApiEnvelopeException::class.java) {
+            kotlinx.coroutines.runBlocking { coordinator.submitSecretDirectToVault(coordinator.secretCard(), typed) }
+        }
+        assertEquals("api-not-found", refused.envelope.code)
+        assertTrue(typed.all { it == '\u0000' }, "what was typed is wiped, failed or not")
+        assertEquals(
+            listOf("secret:GITHUB_TOKEN"),
+            coordinator.readCachedItems().map { it.id },
+            "not the status the contract answers gone with: the card stays",
+        )
+    }
+}

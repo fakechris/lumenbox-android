@@ -421,6 +421,11 @@ class NeedsYouInboxCoordinator(
                     idempotencyKey = UUID.randomUUID().toString(),
                 )
             )
+            // `api-not-found` is the contract's whole 404 here: no such request, or none this
+            // credential may read. Either way its card comes off this phone — not left as something
+            // that can be submitted again, and refused again. The server's error still comes back.
+            val gone = res.statusCode == 404 && ApiErrorEnvelope.inBody(res.body)?.code == "api-not-found"
+            if (gone) removeItemFromCache(item.id)
             throwIfError(res.statusCode, res.body)
             InboxCache.remove(store.openOfflineStore(connectionId), item.id)
             store.updateNeedsYouCount(connectionId, readCachedItems().size)

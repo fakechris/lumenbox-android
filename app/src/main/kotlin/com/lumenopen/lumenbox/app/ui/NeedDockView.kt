@@ -145,6 +145,9 @@ internal fun ConversationNeedDock(
     onSeeInNeedsYou: (String) -> Unit,
     onRequestKeyboardDown: () -> Unit,
     onAccessRemoved: (() -> Unit)? = null,
+    // INV-2584: the sentence of a failure about a card that is gone from the cache. The dock leaves
+    // with its card, so the page says it instead — a card that left after "save" must not look saved.
+    onCardGoneFeedback: (String) -> Unit = {},
     answerDraft: String? = null,
     onAnswerDraftChange: ((String) -> Unit)? = null,
     onAnswerTypingChange: ((Boolean) -> Unit)? = null,
@@ -166,10 +169,18 @@ internal fun ConversationNeedDock(
         busyItemId = itemId
         feedback = null
         showEnrollScreenLockCta = false
+        var settled: List<InboxDecisionItem>? = null
         scope.launch {
             try {
-                block()
-                onItemsChanged(coordinator.readCachedItems())
+                // Made or failed, the list shown is what the cache holds once the attempt is over.
+                runInboxDecision(
+                    readCached = { coordinator.readCachedItems() },
+                    onSettled = { cached ->
+                        settled = cached
+                        onItemsChanged(cached)
+                    },
+                    attempt = block,
+                )
             } catch (_: StepUpCancelledException) {
                 feedback = cancelledText
             } catch (err: StepUpScreenLockRequiredException) {
@@ -197,6 +208,9 @@ internal fun ConversationNeedDock(
                 feedback = failedText
             } finally {
                 busyItemId = null
+                // A failure about a card that left the cache goes to the page (`INV-2584`): the dock
+                // is about to leave with the card.
+                settled?.let { cached -> sentenceForAGoneCard(itemId, cached, feedback)?.let(onCardGoneFeedback) }
             }
         }
     }

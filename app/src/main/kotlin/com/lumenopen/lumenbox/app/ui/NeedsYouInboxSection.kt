@@ -135,8 +135,8 @@ fun NeedsYouInboxSection(
         showEnrollScreenLockCta = false
         scope.launch {
             try {
-                block()
-                onItemsChanged(coordinator.readCachedItems())
+                // Made or failed, the list shown is what the cache holds once the attempt is over.
+                runInboxDecision(readCached = { coordinator.readCachedItems() }, onSettled = onItemsChanged, attempt = block)
             } catch (_: StepUpCancelledException) {
                 actionFeedback = stepUpCancelledFeedback
             } catch (err: StepUpScreenLockRequiredException) {
@@ -365,7 +365,9 @@ fun NeedsYouInboxSection(
         )
     }
 
-    activeSecretPrompt?.let { prompt ->
+    // A secret is asked for only while its card is in the list (`INV-2584`): one the server stopped
+    // asking for is taken out by the attempt that found out, and the sheet closes on it.
+    activeSecretPrompt?.takeIf { prompt -> stillAsked(prompt.id, items) }?.let { prompt ->
         AskSecretSecureDialog(
             item = prompt,
             busy = busyItemId == prompt.id,
