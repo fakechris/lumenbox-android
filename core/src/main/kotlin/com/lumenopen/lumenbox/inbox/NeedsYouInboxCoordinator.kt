@@ -18,6 +18,7 @@ import com.lumenopen.lumenbox.storage.InstallationStore
 import com.lumenopen.lumenbox.storage.OutboundActionDraft
 import com.lumenopen.lumenbox.transport.ApiTransport
 import com.lumenopen.lumenbox.transport.TransportRequest
+import com.lumenopen.lumenbox.transport.TransportResponse
 import java.nio.ByteBuffer
 import java.nio.CharBuffer
 import java.nio.charset.StandardCharsets
@@ -461,12 +462,24 @@ class NeedsYouInboxCoordinator(
             if (res.statusCode in 200..299 || res.statusCode == 409) {
                 offline.acknowledgeOutboundAction(pending.clientMessageId)
                 flushed += 1
+            } else if (res.saysRequestGone()) {
+                // The server no longer has this request: it is not left to hold back the ones queued
+                // after it (`INV-2898`). It was not sent, so it is not counted as flushed.
+                offline.acknowledgeOutboundAction(pending.clientMessageId)
             } else {
                 break
             }
         }
         return flushed
     }
+
+    /**
+     * Whether the server says it no longer has the request: `404 api-not-found`, the contract's whole
+     * 404 here. Nothing else is taken for it — a 404 that says something else may come from something
+     * in front of the server, and the request may well still be there.
+     */
+    private fun TransportResponse.saysRequestGone(): Boolean =
+        statusCode == 404 && ApiErrorEnvelope.inBody(body)?.code == "api-not-found"
 
     private suspend fun proofFor(
         item: InboxDecisionItem?,
@@ -530,6 +543,12 @@ class NeedsYouInboxCoordinator(
         if (refusal != null) {
             offline.acknowledgeOutboundAction(clientMessageId)
             throw WorkDecisionRefusedException(refusal.error, res.statusCode)
+        }
+        // The server no longer has this request: the action is not left to be sent again, and its
+        // card not left as something to be decided again (`INV-2898`). The server's error still comes back.
+        if (res.saysRequestGone()) {
+            offline.acknowledgeOutboundAction(clientMessageId)
+            removeItemFromCache(itemIdToRemove)
         }
         throwIfError(res.statusCode, res.body)
         offline.acknowledgeOutboundAction(clientMessageId)
