@@ -71,7 +71,17 @@ private data class StagedPromptBundle(
     val uploads: List<StagedUploadSpec> = emptyList(),
     val uploadProblem: PendingUploadProblem? = null,
     val messagePostAttempted: Boolean? = null,
+    val sendClientMessageId: String? = null,
 ) {
+    // Older drafts with every attachment uploaded may already have posted.
+    val mayHavePosted get() = messagePostAttempted ?: uploads.all { it.uploadedAttachmentId != null }
+
+    fun delivery(): PendingMessageDelivery = when (val problem = uploadProblem) {
+        PendingUploadProblem.DELIVERY_UNCONFIRMED -> PendingMessageDelivery.Unconfirmed
+        null -> if (mayHavePosted) PendingMessageDelivery.Unconfirmed else PendingMessageDelivery.Queued
+        else -> PendingMessageDelivery.Failed(problem)
+    }
+
     fun pendingMessage() = CommittedMessage(
         id = "pending:$clientMessageId",
         conversationId = conversationId,
@@ -84,6 +94,7 @@ private data class StagedPromptBundle(
         },
         pendingSend = true,
         kind = "person",
+        pendingDelivery = delivery(),
     )
 }
 
@@ -293,16 +304,16 @@ class ConversationAndBoardCoordinator(
     fun readCachedMessages(conversationId: String): List<CommittedMessage> {
         val offline = openStoreOrNull() ?: return emptyList()
         val cached = offline.getJson(MESSAGES_TABLE, conversationId, ListSerializer(CommittedMessage.serializer())).orEmpty()
-        return withPendingUploadProblems(offline, cached)
+        return withPendingDelivery(offline, cached)
     }
 
-    private fun withPendingUploadProblems(
+    private fun withPendingDelivery(
         offline: ConnectionOfflineStore,
         messages: List<CommittedMessage>,
     ): List<CommittedMessage> = messages.map { message ->
         val key = message.clientMessageId
         if (!message.pendingSend || key == null) message else message.copy(
-            pendingUploadProblem = offline.getJson(STAGED_BUNDLES_TABLE, key, StagedPromptBundle.serializer())?.uploadProblem,
+            pendingDelivery = offline.getJson(STAGED_BUNDLES_TABLE, key, StagedPromptBundle.serializer())?.delivery(),
         )
     }
 
@@ -1157,8 +1168,7 @@ class ConversationAndBoardCoordinator(
                 currentBundle = currentBundle.copy(uploadProblem = null)
                 if (!offline.putJsonIfPresent(STAGED_BUNDLES_TABLE, key, StagedPromptBundle.serializer(), currentBundle)) continue
             }
-            // Old partial bundles could not have posted a message; old fully uploaded ones might have.
-            val wasPosted = currentBundle.messagePostAttempted ?: currentBundle.uploads.all { it.uploadedAttachmentId != null }
+            val wasPosted = currentBundle.mayHavePosted
             currentBundle = currentBundle.copy(messagePostAttempted = wasPosted)
             var uploadFailed = false
 
@@ -1232,10 +1242,14 @@ class ConversationAndBoardCoordinator(
                 val attachmentIds = currentBundle.uploads.mapNotNull { it.uploadedAttachmentId }
                 val reqBytes = LumenBoxJson.default.encodeToString(
                     SendMessage.serializer(),
-                    SendMessage(clientMessageId = currentBundle.clientMessageId, text = currentBundle.text, attachmentIds = attachmentIds.takeIf { it.isNotEmpty() }),
+                    SendMessage(
+                        clientMessageId = currentBundle.sendClientMessageId ?: key,
+                        text = currentBundle.text,
+                        attachmentIds = attachmentIds.takeIf { it.isNotEmpty() },
+                    ),
                 ).toByteArray(StandardCharsets.UTF_8)
 
-                if (attachmentIds.isNotEmpty()) {
+                if (!wasPosted) {
                     currentBundle = currentBundle.copy(messagePostAttempted = true)
                     if (!offline.putJsonIfPresent(STAGED_BUNDLES_TABLE, key, StagedPromptBundle.serializer(), currentBundle)) continue
                 }
@@ -1259,6 +1273,22 @@ class ConversationAndBoardCoordinator(
                     throwIfError(msgRes.statusCode, msgRes.body)
                 }
                 val errorCode = if (msgRes.statusCode >= 400) ApiErrorEnvelope.inBody(msgRes.body)?.code else null
+                if (msgRes.statusCode == 409 && errorCode == "model-not-configured") {
+                    val next = if (wasPosted) {
+                        currentBundle.copy(uploadProblem = PendingUploadProblem.DELIVERY_UNCONFIRMED)
+                    } else {
+                        // The host caches even refusals under both IDs. Change them only for a known first rejection.
+                        currentBundle.copy(
+                            sendClientMessageId = "cmsg_${UUID.randomUUID()}",
+                            sendIdempotencyKey = UUID.randomUUID().toString(),
+                            uploadProblem = PendingUploadProblem.MODEL_NOT_CONFIGURED,
+                            messagePostAttempted = false,
+                        )
+                    }
+                    offline.putJsonIfPresent(STAGED_BUNDLES_TABLE, key, StagedPromptBundle.serializer(), next)
+                    blockedConversations.add(currentBundle.conversationId)
+                    continue
+                }
                 if (attachmentIds.isNotEmpty() && msgRes.statusCode == 400 && errorCode == "upload-unknown") {
                     val problem = when {
                         wasPosted -> PendingUploadProblem.DELIVERY_UNCONFIRMED
@@ -1603,7 +1633,7 @@ class ConversationAndBoardCoordinator(
             mergeCachedMessages(cached.orEmpty(), incoming)
         }
         reconcileLiveTurnText(conversationId, ordered)
-        return withPendingUploadProblems(offline, ordered)
+        return withPendingDelivery(offline, ordered)
     }
 
     private fun mergeCachedMessages(

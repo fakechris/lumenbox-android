@@ -18,6 +18,8 @@ import com.lumenopen.lumenbox.push.PushGatewayRegisterRequest
 import com.lumenopen.lumenbox.push.PushNotificationLevel
 import com.lumenopen.lumenbox.push.QuietHoursPreference
 import com.lumenopen.lumenbox.push.WakeNotificationCoordinator
+import com.lumenopen.lumenbox.push.fetchWakeNotification
+import kotlinx.serialization.json.jsonPrimitive
 import com.lumenopen.lumenbox.storage.InMemoryKeyStoreVault
 import com.lumenopen.lumenbox.storage.InstallationConnection
 import com.lumenopen.lumenbox.storage.InstallationStore
@@ -37,6 +39,67 @@ import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 
 class PushWakeAndDeepLinkTest {
+
+    @Test
+    fun `FCM registration follows the stock gateway contract and updates the same device when its token rotates`() = runTest {
+        val tmpDir = Files.createTempDirectory("fcm-registration").toFile()
+        try {
+            val store = InstallationStore(InMemoryKeyStoreVault(), tmpDir)
+            val requests = mutableListOf<TransportRequest>()
+            val capability = "LumenPushToken[7kP9mQvR2xW8nL4jF6tB1z]"
+            val client = PushGatewayClient(
+                store = store,
+                appId = "com.lumenopen.lumenbox.gms",
+                gatewayOriginOverride = "https://isolated-gateway.example",
+                unauthenticatedRoundTrip = { origin, request ->
+                    assertEquals("https://isolated-gateway.example", origin)
+                    assertEquals("POST", request.method)
+                    assertEquals("/v1/devices/register", request.path)
+                    requests += request
+                    TransportResponse(200, emptyMap(), """{"token":"$capability"}""".encodeToByteArray())
+                },
+            )
+            suspend fun register(token: String) = client.registerNativePushToken(NativePushRegistrationToken(PushChannelKind.FCM, token))
+            assertEquals(capability, register("first-native-token"))
+            assertEquals(capability, register("first-native-token"))
+            assertEquals(capability, register("rotated-native-token"))
+            assertEquals(capability, store.readCachedPushCapabilityToken())
+
+            val wire = requests.map {
+                LumenBoxJson.default.parseToJsonElement(it.body!!.decodeToString()).jsonObject
+            }
+            assertEquals(2, wire.size)
+            assertEquals(listOf("first-native-token", "rotated-native-token"), wire.map { it.getValue("pushToken").jsonPrimitive.content })
+            assertEquals(wire.first()["deviceId"], wire.last()["deviceId"])
+            for (body in wire) {
+                assertEquals(setOf("appId", "deviceId", "platform", "provider", "pushToken"), body.keys)
+                assertEquals("fcm", body.getValue("provider").jsonPrimitive.content)
+                assertEquals("android", body.getValue("platform").jsonPrimitive.content)
+                assertEquals("com.lumenopen.lumenbox.gms", body.getValue("appId").jsonPrimitive.content)
+            }
+        } finally {
+            tmpDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `a tap before enrichment looks up its own sequence and rejects a different approval sequence`() = runTest {
+        val link = LumenBoxDeepLinkRouter.buildNotificationOpenUri(connId = "c_org_test", seq = 901)
+        val target = requireNotNull(LumenBoxDeepLinkRouter.parseOpenUri(link))
+        assertNull(target.inboxId)
+        assertEquals("c_org_test", target.connId)
+        fun reply(seq: Long, status: Int = 200) = ApiTransport { req ->
+            assertEquals("/api/v1/notifications/901", req.path)
+            TransportResponse(
+                status, emptyMap(),
+                """{"seq":$seq,"kind":"approval","itemId":"apr_exact","title":"Review","body":"Test","at":"2026-11-28T10:00:00Z"}""".encodeToByteArray(),
+            )
+        }
+        val seq = requireNotNull(target.seq)
+        assertEquals("apr_exact", fetchWakeNotification(reply(seq), seq)?.inboxId)
+        assertNull(fetchWakeNotification(reply(seq + 1), seq))
+        assertNull(fetchWakeNotification(reply(seq, 404), seq))
+    }
 
     @Test
     fun `PushGatewayClient exchanges FCM or domestic vendor token for LumenPushToken capability, honours AGENTBOX_PUSH_GATEWAY_URL, and syncs PUT and DELETE self push`() = runTest {
@@ -213,7 +276,9 @@ class PushWakeAndDeepLinkTest {
             )
 
             val postedTimeline = mutableListOf<DisplayedNotification>()
+            val fallbackBody = "有一条事项需要你处理"
             var networkReachable = true
+            var beforeReply: (InstallationConnection) -> Unit = {}
 
             val coordinator = WakeNotificationCoordinator(
                 store = store,
@@ -227,6 +292,7 @@ class PushWakeAndDeepLinkTest {
                         )
                         assertEquals("GET", req.method)
                         assertEquals("/api/v1/notifications/901", req.path)
+                        beforeReply(conn)
                         TransportResponse(
                             statusCode = 200,
                             headers = mapOf("content-type" to "application/json"),
@@ -243,6 +309,7 @@ class PushWakeAndDeepLinkTest {
                         )
                     }
                 },
+                fallbackBody = fallbackBody,
                 postOrUpdateNotification = { postedTimeline.add(it) },
             )
 
@@ -251,7 +318,7 @@ class PushWakeAndDeepLinkTest {
             val finalOpen = coordinator.handleWakeMessage(wake1)
             assertEquals(2, postedTimeline.size)
             assertTrue(postedTimeline[0].isGenericFallback)
-            assertEquals(WakeNotificationCoordinator.FALLBACK_BODY, postedTimeline[0].body)
+            assertEquals(fallbackBody, postedTimeline[0].body)
             assertFalse(finalOpen.isGenericFallback)
             assertEquals("Approve deploy to prod", finalOpen.title)
             assertEquals("Agent coder wants to run kubectl apply", finalOpen.body)
@@ -265,7 +332,8 @@ class PushWakeAndDeepLinkTest {
             assertEquals(2, postedTimeline.size)
             assertTrue(finalRedacted.redactOnLockScreen)
             assertEquals("Strict Bank Org", finalRedacted.title)
-            assertEquals(WakeNotificationCoordinator.FALLBACK_BODY, finalRedacted.body)
+            assertEquals(fallbackBody, finalRedacted.body)
+            assertEquals(fallbackBody, finalRedacted.publicLockScreenBody)
             assertFalse(finalRedacted.body.contains("kubectl"))
             // Deep-link still routes straight to the decision once unlocked!
             assertTrue(finalRedacted.deepLinkUri!!.contains("apr_prod_99"), finalRedacted.deepLinkUri)
@@ -277,7 +345,23 @@ class PushWakeAndDeepLinkTest {
             assertEquals(1, postedTimeline.size)
             assertTrue(finalOffline.isGenericFallback)
             assertEquals("Open Org", finalOffline.title)
-            assertEquals(WakeNotificationCoordinator.FALLBACK_BODY, finalOffline.body)
+            assertEquals(fallbackBody, finalOffline.body)
+
+            postedTimeline.clear()
+            networkReachable = true
+            beforeReply = { store.updateLockScreenRedaction(it.id, redact = true) }
+            val nowPrivate = coordinator.handleWakeMessage(wake1)
+            assertFalse(postedTimeline.first().redactOnLockScreen)
+            assertTrue(nowPrivate.redactOnLockScreen)
+            assertEquals(fallbackBody, nowPrivate.body)
+            assertEquals(fallbackBody, nowPrivate.publicLockScreenBody)
+            assertFalse(nowPrivate.isGenericFallback)
+
+            postedTimeline.clear()
+            beforeReply = { store.wipeConnection(it.id) }
+            assertTrue(coordinator.handleWakeMessage(wake1).isGenericFallback)
+            assertEquals(1, postedTimeline.size)
+            assertEquals(fallbackBody, postedTimeline.single().body)
         } finally {
             tmpDir.deleteRecursively()
         }

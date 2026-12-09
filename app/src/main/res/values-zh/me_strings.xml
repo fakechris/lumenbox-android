@@ -94,4 +94,7 @@
 
     <!-- 第七部分 · 账号：退出组织的登录（个人 Mac 的那一步是解除配对）。 -->
     <string name="me_org_sign_out">退出登录</string>
+    <string name="me_org_member">当前登录：%1$s</string>
+    <string name="me_org_member_loading">正在确认当前登录的账号…</string>
+    <string name="me_org_member_unavailable">暂时无法获取账号名称。</string>
 </resources>

@@ -3,6 +3,7 @@
     <string name="management_new_title">发起新对话</string>
     <string name="management_send_to_agent">给智能体发消息</string>
     <string name="management_send_to_agent_hint">选择一位智能体，消息将发到它的主对话。</string>
+    <string name="management_main_conversation_audience">组织内其他有权访问此智能体的人可能看到你的消息。</string>
     <string name="management_send_now">发送消息</string>
     <string name="management_queue_message">加入待发队列</string>
     <string name="management_first_message_required">请输入要发送的消息。</string>

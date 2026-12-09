@@ -2,9 +2,12 @@ package com.lumenopen.lumenbox.storage
 
 import com.lumenopen.lumenbox.contract.LumenBoxJson
 import com.lumenopen.lumenbox.relay.X25519Keypair
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import java.io.File
@@ -111,6 +114,7 @@ class InstallationStore(
     private val openOfflineStores = HashMap<String, ConnectionOfflineStore>()
     private val _projections = MutableStateFlow<List<NeedsYouProjection>>(emptyList())
     val projections: StateFlow<List<NeedsYouProjection>> = _projections.asStateFlow()
+    private val organisationSessions = MutableStateFlow<Map<String, String>>(emptyMap())
 
     private val _activeInstallationId = MutableStateFlow<String?>(null)
     val activeInstallationId: StateFlow<String?> = _activeInstallationId.asStateFlow()
@@ -154,8 +158,28 @@ class InstallationStore(
 
     fun findById(id: String): InstallationConnection? = synchronized(lock) { connections[id] }
 
+    fun observeOrganisationSession(id: String) =
+        organisationSessions.map { it[id] }.distinctUntilChanged()
+
+    internal fun <T> withCurrentDeviceSession(
+        id: String,
+        sessionId: String,
+        kind: InstallationConnection.Kind,
+        action: () -> T,
+    ): T =
+        synchronized(lock) {
+            val connection = connections[id]
+            if (connection?.kind != kind || connection.connId != sessionId) {
+                throw CancellationException()
+            }
+            action()
+        }
+
     fun findByConnId(connId: String): InstallationConnection? =
         synchronized(lock) { connections.values.firstOrNull { it.connId == connId } }
+
+    internal fun <T> withConnectionByConnId(connId: String, action: (InstallationConnection?) -> T): T =
+        synchronized(lock) { action(connections.values.firstOrNull { it.connId == connId }) }
 
     fun listConnections(): List<InstallationConnection> =
         synchronized(lock) { connections.values.sortedBy { it.id } }
@@ -304,6 +328,9 @@ class InstallationStore(
         }
 
     private fun refreshFlowsLocked() {
+        organisationSessions.value = connections.values
+            .filter { it.kind == InstallationConnection.Kind.ORGANISATION }
+            .associate { it.id to it.connId }
         _projections.value = buildProjectionsLocked()
     }
 

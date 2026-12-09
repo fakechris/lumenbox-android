@@ -16,7 +16,7 @@
     <string name="shell_installation_kind_organisation">Organisation</string>
 
     <!-- Banners across the whole shell. -->
-    <string name="shell_banner_deep_link_not_signed_in">You opened a link from a DingTalk or Feishu card, but this phone has not signed in to that server yet.</string>
+    <string name="shell_banner_deep_link_not_signed_in">This link belongs to an installation that is not connected on this phone.</string>
     <string name="shell_banner_access_removed">Your access to %1$s changed or the device was removed. The organisation\'s credentials and offline cache on this phone were erased automatically.</string>
     <string name="shell_close">Close</string>
 

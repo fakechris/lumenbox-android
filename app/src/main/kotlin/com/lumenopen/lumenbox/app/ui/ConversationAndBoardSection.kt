@@ -82,12 +82,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -121,6 +126,7 @@ import com.lumenopen.lumenbox.conversation.WorkFilter
 import com.lumenopen.lumenbox.conversation.WorkList
 import com.lumenopen.lumenbox.contract.ApiEnvelopeException
 import com.lumenopen.lumenbox.conversation.ConversationBoardException
+import com.lumenopen.lumenbox.conversation.PendingMessageDelivery
 import com.lumenopen.lumenbox.conversation.PendingUploadProblem
 import com.lumenopen.lumenbox.conversation.LightManagementException
 import com.lumenopen.lumenbox.contract.InboxDecisionItem
@@ -223,7 +229,7 @@ fun ConversationsSection(
     coordinator: ConversationAndBoardCoordinator,
     lightManagementCoordinator: LightManagementCoordinator? = null,
     selectedConversationId: String?,
-    onSelectConversationId: (String?) -> Unit,
+    onSelectConversationId: (String?, Boolean) -> Unit,
     pendingQuestions: List<InboxDecisionItem.Question>,
     composerAttachmentDrafts: ConversationComposerAttachmentDrafts,
     onOpenQuestionInbox: (String?) -> Unit,
@@ -238,6 +244,7 @@ fun ConversationsSection(
     onAccessRemoved: (() -> Unit)? = null,
     onReconnect: () -> Unit,
     modifier: Modifier = Modifier,
+    isOrganisation: Boolean = false,
     enableOrganisationStreamRecovery: Boolean = false,
     directoryRefreshRevision: Int? = null,
     // INV-2760: the roster opens the same new-conversation flow with an agent already chosen.
@@ -248,6 +255,8 @@ fun ConversationsSection(
     dockCardUpRequestId: Int = 0,
     onConsumeDockCardUpRequest: () -> Unit = {},
     dockCardUpInboxId: String? = null,
+    scrollToLatestOnOpen: Boolean = false,
+    onConsumedScrollToLatest: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -433,7 +442,7 @@ fun ConversationsSection(
                         if (retry) {
                             lightManagementCoordinator?.retryUndeliveredConversation(key)?.let {
                                 conversations = coordinator.readCachedConversations()
-                                onSelectConversationId(it.id)
+                                onSelectConversationId(it.id, startsInMainConversation)
                             }
                         } else {
                             lightManagementCoordinator?.deleteUndeliveredConversation(key)
@@ -456,7 +465,7 @@ fun ConversationsSection(
                 feedback = null
                 if (isOnline) directoryAttempt++ else onReconnect()
             },
-            onOpenConversation = { convId -> onSelectConversationId(convId) },
+            onOpenConversation = { convId -> onSelectConversationId(convId, false) },
             modifier = modifier,
         )
 
@@ -469,6 +478,7 @@ fun ConversationsSection(
                 errorMessage = createConversationError,
                 preselectedAgentId = newConversationForAgentId,
                 startsInMainConversation = startsInMainConversation,
+                isOrganisation = isOrganisation,
                 onDismiss = {
                     showNewConversationSheet = false
                     onConsumeNewConversationRequest()
@@ -489,7 +499,7 @@ fun ConversationsSection(
                             conversations = coordinator.readCachedConversations()
                             showNewConversationSheet = false
                             onConsumeNewConversationRequest()
-                            onSelectConversationId(created.id)
+                            onSelectConversationId(created.id, startsInMainConversation)
                         } catch (err: ApiEnvelopeException) {
                             if (err.envelope.isAccessRemoved) {
                                 showNewConversationSheet = false
@@ -566,8 +576,11 @@ fun ConversationsSection(
         val otherConversations = conversations.filter { it.agentId == summary?.agentId && it.id != selectedConversationId }
         ImmersiveStreamingConversationScreen(
             conversationId = selectedConversationId,
+            scrollToLatestOnOpen = scrollToLatestOnOpen,
+            onConsumedScrollToLatest = onConsumedScrollToLatest,
             composerAttachmentDrafts = composerAttachmentDrafts,
             summary = summary,
+            isOrganisation = isOrganisation,
             messages = messages,
             pendingQuestions = pendingQuestions,
             liveTurn = activeLiveTurn,
@@ -596,7 +609,7 @@ fun ConversationsSection(
                     }
                 }
             },
-            onBackToList = { onSelectConversationId(null) },
+            onBackToList = { onSelectConversationId(null, false) },
             onStopTurn = {
                 scope.launch {
                     feedback = null
@@ -678,7 +691,7 @@ fun ConversationsSection(
             onInboxItemsChanged = onInboxItemsChanged,
             agentWork = agentWork,
             otherConversations = otherConversations,
-            onSelectConversation = { convId -> onSelectConversationId(convId) },
+            onSelectConversation = { convId -> onSelectConversationId(convId, false) },
             resolveDeliverablePreview = { delivId, forceRefresh ->
                 coordinator.resolveDeliverablePreview(delivId, forceRefresh = forceRefresh)
             },
@@ -929,6 +942,9 @@ internal fun ImmersiveStreamingConversationScreen(
     conversationCoordinator: ConversationAndBoardCoordinator? = null,
     onAccessRemoved: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
+    scrollToLatestOnOpen: Boolean = false,
+    onConsumedScrollToLatest: () -> Unit = {},
+    isOrganisation: Boolean = false,
 ) {
     BackHandler(onBack = onBackToList)
 
@@ -950,6 +966,7 @@ internal fun ImmersiveStreamingConversationScreen(
     val listState = rememberLazyListState()
     val focusManager = LocalFocusManager.current
     val density = LocalDensity.current
+    val showingOfflineHistory = load == ConversationLoad.Offline && messages.isNotEmpty()
 
     // INV-2761: the need dock above the composer, the bar of this agent's unfinished work at the
     // top, a task's detail and a deliverable's preview — all opened from inside the conversation.
@@ -1119,6 +1136,15 @@ internal fun ImmersiveStreamingConversationScreen(
     var scrollAnchor by remember(conversationId) {
         mutableStateOf(ChatScrollAnchorState(isPinnedToBottom = true, lastObservedMessageCount = timelineItems.size))
     }
+    var followLatestAfterOpen by remember(conversationId) { mutableStateOf(false) }
+    val timelineUserScroll = remember(conversationId) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (source == NestedScrollSource.UserInput && available.y != 0f) followLatestAfterOpen = false
+                return Offset.Zero
+            }
+        }
+    }
 
     val isViewportAtBottom by remember {
         derivedStateOf {
@@ -1142,7 +1168,14 @@ internal fun ImmersiveStreamingConversationScreen(
         }
     }
 
-    LaunchedEffect(timelineItems.size) {
+    LaunchedEffect(scrollToLatestOnOpen, timelineItems.size) {
+        if (scrollToLatestOnOpen && timelineItems.isNotEmpty()) {
+            scrollAnchor = ChatScrollAnchorMachine.onUserJumpToBottom(scrollAnchor, timelineItems.size)
+            followLatestAfterOpen = true
+            listState.requestScrollToItem(timelineItems.lastIndex)
+            onConsumedScrollToLatest()
+            return@LaunchedEffect
+        }
         val (nextAnchor, shouldScroll) = ChatScrollAnchorMachine.onMessageCountUpdated(
             previous = scrollAnchor,
             newMessageCount = timelineItems.size,
@@ -1150,6 +1183,28 @@ internal fun ImmersiveStreamingConversationScreen(
         scrollAnchor = nextAnchor
         if (shouldScroll && timelineItems.isNotEmpty() && !isSearchOpen) {
             listState.animateScrollToItem(timelineItems.lastIndex)
+        }
+    }
+
+    LaunchedEffect(followLatestAfterOpen, isSearchOpen) {
+        if (isSearchOpen) followLatestAfterOpen = false
+        if (!followLatestAfterOpen) return@LaunchedEffect
+        // The keyboard and work bar can resize the viewport after the initial jump.
+        snapshotFlow {
+            val layout = listState.layoutInfo
+            val tail = layout.visibleItemsInfo.lastOrNull()
+            if (tail != null && listState.canScrollForward) {
+                val lastIndex = layout.totalItemsCount - 1
+                val offset = if (tail.index == lastIndex) {
+                    (tail.size + layout.afterContentPadding - layout.viewportEndOffset).coerceAtLeast(0)
+                } else 0
+                Triple(lastIndex, offset, layout.viewportSize.height)
+            } else null
+        }.collect { pending ->
+            if (followLatestAfterOpen && pending != null) {
+                val (index, offset) = pending
+                listState.requestScrollToItem(index, offset)
+            }
         }
     }
 
@@ -1344,8 +1399,7 @@ internal fun ImmersiveStreamingConversationScreen(
                     }
                 }
 
-                // Honest offline cut-off banner (replaces fake spinning indicator on disconnect / Mac sleep)
-                AnimatedVisibility(visible = workingState.showOfflineBanner) {
+                AnimatedVisibility(visible = showingOfflineHistory) {
                     Surface(
                         color = MaterialTheme.colorScheme.tertiaryContainer,
                         shape = MaterialTheme.shapes.small,
@@ -1456,7 +1510,7 @@ internal fun ImmersiveStreamingConversationScreen(
             }
         }
 
-        ConversationLoadStatus(load, onRetry)
+        if (!showingOfflineHistory) ConversationLoadStatus(load, onRetry)
         // 2. Virtualized LazyColumn Message Stream + Floating "Jump to Bottom" Pill
         val highlightedMessageId = searchMatches.getOrNull(matchCursor)?.messageId
         Box(
@@ -1482,7 +1536,7 @@ internal fun ImmersiveStreamingConversationScreen(
             } else {
                 LazyColumn(
                     state = listState,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.fillMaxSize().nestedScroll(timelineUserScroll).testTag("conversation-timeline"),
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
@@ -1737,6 +1791,9 @@ internal fun ImmersiveStreamingConversationScreen(
                     )
                 }
 
+                if (isOrganisation && summary?.kind == "main") {
+                    MainConversationAudienceNotice()
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1745,12 +1802,7 @@ internal fun ImmersiveStreamingConversationScreen(
                     OutlinedTextField(
                         value = inputDraft,
                         onValueChange = { inputDraft = it },
-                        placeholder = {
-                            Text(
-                                if (isHostReachable) stringResource(R.string.conversation_message_hint)
-                                else stringResource(R.string.conversation_offline_hint)
-                            )
-                        },
+                        placeholder = { Text(stringResource(R.string.conversation_message_hint)) },
                         maxLines = if (dockLayout.composerOneLine) 1 else 5,
                         modifier = Modifier.weight(1f),
                     )
@@ -1845,13 +1897,11 @@ private fun HonestWorkingSubtitleRow(
             )
         }
 
-        HonestWorkingPhase.OFFLINE -> {
-            Text(
-                text = stringResource(R.string.conversation_offline_cache, agentLabel),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
+        HonestWorkingPhase.OFFLINE -> Text(
+            text = agentLabel,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
 
         HonestWorkingPhase.IDLE_ONLINE -> {
             Text(
@@ -2056,18 +2106,8 @@ private fun CommittedMessageBubble(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                if (message.pendingSend && onUndeliveredAction != null) {
-                    UndeliveredActions(
-                        canRetry = isHostReachable && message.pendingUploadProblem?.canRetry != false,
-                        label = when (message.pendingUploadProblem) {
-                            PendingUploadProblem.SANDBOX_NOT_RUNNING -> R.string.conversation_upload_sandbox_not_running
-                            PendingUploadProblem.UPLOADS_REJECTED -> R.string.conversation_uploads_rejected
-                            PendingUploadProblem.SOURCE_MISSING -> R.string.conversation_upload_source_missing
-                            PendingUploadProblem.DELIVERY_UNCONFIRMED -> R.string.conversation_upload_delivery_unconfirmed
-                            null -> R.string.conversation_not_delivered
-                        },
-                        onAction = onUndeliveredAction,
-                    )
+                if (message.pendingSend) {
+                    PendingMessageNotice(message.pendingDelivery, isHostReachable, onUndeliveredAction)
                 }
 
                 // Single-line collapsed pill for thinking + tool runs (noise reduction)
@@ -2163,20 +2203,52 @@ private fun CommittedMessageBubble(
 
 @StringRes
 private fun messageRoleLabelRes(value: MessageRole): Int = when (value) {
-    MessageRole.USER -> R.string.conversation_role_me
+    MessageRole.USER -> R.string.conversation_role_user
     MessageRole.ASSISTANT -> R.string.conversation_role_agent
     MessageRole.SYSTEM -> R.string.conversation_role_system
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
+private fun PendingMessageNotice(
+    delivery: PendingMessageDelivery?,
+    isHostReachable: Boolean,
+    onAction: ((Boolean) -> Unit)?,
+) {
+    val failure = (delivery as? PendingMessageDelivery.Failed)?.problem
+    val label = when (failure) {
+        PendingUploadProblem.SANDBOX_NOT_RUNNING -> R.string.conversation_upload_sandbox_not_running
+        PendingUploadProblem.MODEL_NOT_CONFIGURED -> R.string.conversation_model_not_configured
+        PendingUploadProblem.UPLOADS_REJECTED -> R.string.conversation_uploads_rejected
+        PendingUploadProblem.SOURCE_MISSING -> R.string.conversation_upload_source_missing
+        PendingUploadProblem.DELIVERY_UNCONFIRMED, null ->
+            if (delivery == PendingMessageDelivery.Queued) R.string.conversation_message_queued
+            else R.string.conversation_delivery_unconfirmed
+    }
+    Column {
+        Text(
+            stringResource(label),
+            color = if (failure != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (delivery != null && onAction != null) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (isHostReachable && failure?.canRetry == true) {
+                    TextButton(onClick = { onAction(true) }) { Text(stringResource(R.string.organisation_discovery_retry)) }
+                }
+                TextButton(onClick = { onAction(false) }) { Text(stringResource(R.string.conversation_remove_from_queue)) }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
 private fun UndeliveredActions(
     canRetry: Boolean,
-    @StringRes label: Int = R.string.conversation_not_delivered,
     onAction: (Boolean) -> Unit,
 ) {
     Column {
-        Text(stringResource(label), color = MaterialTheme.colorScheme.error)
+        Text(stringResource(R.string.conversation_not_delivered), color = MaterialTheme.colorScheme.error)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             TextButton(enabled = canRetry, onClick = { onAction(true) }) { Text(stringResource(R.string.organisation_discovery_retry)) }
             TextButton(onClick = { onAction(false) }) { Text(stringResource(R.string.conversation_delete)) }

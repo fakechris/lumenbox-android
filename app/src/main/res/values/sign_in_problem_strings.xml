@@ -11,7 +11,9 @@
     <string name="sign_in_authorization_url_invalid">The server returned an invalid authorization address</string>
     <string name="sign_in_authorization_url_not_https">The OAuth authorization address must use HTTPS</string>
     <string name="sign_in_oauth_callback_invalid">Invalid OAuth callback address</string>
-    <string name="sign_in_oauth_callback_unexpected">Unexpected OAuth callback path: %1$s</string>
+    <string name="sign_in_oauth_callback_unexpected">The sign-in returned to an unexpected address. Try signing in again.</string>
+    <string name="sign_in_oauth_link_unconfigured">This build is not configured for organisation sign-in. Ask your administrator for an organisation-enabled build.</string>
+    <string name="sign_in_oauth_link_unverified">Android hasn’t verified the sign-in link. Check your connection, then try again. If it still fails, contact your administrator.</string>
     <string name="sign_in_request_failed_http">The request failed (HTTP %1$d)</string>
     <string name="sign_in_connection_missing">This organisation\'s connection is gone, or was wiped remotely. Sign in again.</string>
     <string name="sign_in_missing_refresh_token">This device\'s refresh credential is missing. Sign in again.</string>

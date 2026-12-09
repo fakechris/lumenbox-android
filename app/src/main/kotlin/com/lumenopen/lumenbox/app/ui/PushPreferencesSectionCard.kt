@@ -26,8 +26,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import com.lumenopen.lumenbox.app.AppPushProvider
 import com.lumenopen.lumenbox.app.R
-import com.lumenopen.lumenbox.push.ConnectionPushPreferences
 import com.lumenopen.lumenbox.push.DevicePushSyncCoordinator
 import com.lumenopen.lumenbox.push.PushNotificationLevel
 import com.lumenopen.lumenbox.storage.InstallationStore
@@ -49,6 +49,7 @@ fun PushPreferencesSectionCard(
     revision: Int = 0,
     onLevelSaved: () -> Unit = {},
     modifier: Modifier = Modifier,
+    includesNativeChannel: Boolean = AppPushProvider.includesNativeChannel,
 ) {
     if (pushSyncCoordinator == null) return
     val scope = rememberCoroutineScope()
@@ -60,9 +61,13 @@ fun PushPreferencesSectionCard(
     }
     var syncNotice by remember(connectionId) { mutableStateOf<String?>(null) }
     val syncedToApi = stringResource(R.string.push_synced_api)
-    val savedLocally = stringResource(R.string.push_saved_local)
-    val syncedWithToken = stringResource(R.string.push_sync_success)
-    val noNativeToken = stringResource(R.string.push_sync_no_token)
+    val savedLocally = stringResource(
+        if (includesNativeChannel) R.string.push_saved_local else R.string.push_preferences_saved_on_phone,
+    )
+    val manualSyncSuccess = if (includesNativeChannel) stringResource(R.string.push_sync_success) else syncedToApi
+    val manualSyncFailure = stringResource(
+        if (includesNativeChannel) R.string.push_sync_no_token else R.string.push_background_unavailable,
+    )
 
     Card(
         modifier = modifier
@@ -82,9 +87,16 @@ fun PushPreferencesSectionCard(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Text(stringResource(R.string.push_wake_only_title), style = MaterialTheme.typography.titleMedium)
             Text(
-                stringResource(R.string.push_wake_only_description),
+                stringResource(
+                    if (includesNativeChannel) R.string.push_wake_only_title else R.string.push_background_unavailable,
+                ),
+                style = MaterialTheme.typography.titleMedium,
+            )
+            Text(
+                stringResource(
+                    if (includesNativeChannel) R.string.push_wake_only_description else R.string.push_background_check_app,
+                ),
                 style = MaterialTheme.typography.bodySmall,
             )
 
@@ -151,9 +163,9 @@ fun PushPreferencesSectionCard(
                             val ok = runCatching { pushSyncCoordinator.syncConnectionPush(connectionId) }
                                 .getOrDefault(false)
                             syncNotice = if (ok) {
-                                syncedWithToken
+                                manualSyncSuccess
                             } else {
-                                noNativeToken
+                                manualSyncFailure
                             }
                         }
                     },
