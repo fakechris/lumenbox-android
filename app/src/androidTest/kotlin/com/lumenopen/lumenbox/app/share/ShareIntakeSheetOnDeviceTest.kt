@@ -32,6 +32,8 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.lumenopen.lumenbox.app.MainActivity
 import com.lumenopen.lumenbox.app.R
+import com.lumenopen.lumenbox.app.ui.MeAppearanceState
+import com.lumenopen.lumenbox.app.ui.MeTheme
 import com.lumenopen.lumenbox.conversation.ConversationAndBoardCoordinator
 import com.lumenopen.lumenbox.conversation.ConversationSummary
 import com.lumenopen.lumenbox.conversation.LightManagementCoordinator
@@ -409,20 +411,30 @@ class ShareIntakeSheetOnDeviceTest {
 
     @Test
     fun aSheetMadeAgainKeepsWhatWasPickedAndWritten() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
         val store = seededStore(learnedHowToStart = true, withConversations = true)
-        val stage = read(InstrumentationRegistry.getInstrumentation().targetContext, store)
-        val madeAgain = SheetMadeAgain { onSend, onDone ->
-            ShareIntakeSheet(stage = stage, locked = false, onUnlock = { false }, onOpenApp = {}, onSend = onSend, onDone = onDone)
+        val stage = read(context, store)
+        // The sheet as the share activity puts it up. The phone is turned under it — the activity is
+        // made again, as turning does — and the sheet is put up over the activity that is there then.
+        // It has to be that way round: what the sheet holds is kept by the system, as the state of
+        // the view the sheet is drawn in, and only the activity's own being made again brings it back.
+        fun putUp() {
+            composeRule.activity.setContent {
+                MeTheme(MeAppearanceState(context.applicationContext)) {
+                    ShareIntakeSheet(stage = stage, locked = false, onUnlock = { false }, onOpenApp = {}, onSend = { _, _ -> false }, onDone = {})
+                }
+            }
         }
-        madeAgain.putUp(onSend = { _, _ -> false }, onDone = {})
+        composeRule.runOnUiThread { putUp() }
         await("the places are listed") { tagged("share-target-ada") }
 
         click("share-target-ada")
         composeRule.onNodeWithTag("share-note").performTextInput("for tomorrow")
 
-        madeAgain.again()
+        composeRule.activityRule.scenario.recreate()
+        composeRule.runOnUiThread { putUp() }
 
-        await("the sheet is up again with its places") { tagged("share-target-ada") }
+        await("the sheet is up again, over the activity made again") { tagged("share-target-ada") }
         composeRule.onNodeWithTag("share-target-ada").assertIsSelected()
         composeRule.onNodeWithTag("share-note").assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("for tomorrow")))
     }
