@@ -1799,13 +1799,23 @@ class ConversationStreamingSyncAndUploadTest {
     }
 
     @Test
-    fun `automatic decision replay does not send entries with unknown or superseded sessions`() = runTest {
+    fun `old and unknown sessions cannot send or block current session decisions on reconnect`() = runTest {
         val tmpDir = Files.createTempDirectory("lumenbox-org-reconnect-session").toFile()
         try {
             val store = InstallationStore(InMemoryKeyStoreVault(), tmpDir)
             val conn = connection("org", InstallationConnection.Kind.ORGANISATION, "https://events.lumenbox.example")
             store.addConnection(conn)
-            val transport = ApiTransport { req -> error("Unexpected request: ${req.path}") }
+            val delivered = mutableListOf<TransportRequest>()
+            val transport = ApiTransport { req ->
+                when {
+                    req.method == "POST" -> {
+                        delivered += req
+                        TransportResponse(200)
+                    }
+                    req.path.startsWith("/api/v1/inbox") -> ok(InboxPage.serializer(), InboxPage(items = emptyList()))
+                    else -> error("Unexpected request: ${req.path}")
+                }
+            }
             val inbox = NeedsYouInboxCoordinator(conn.id, store, { transport }, organisationSessionId = conn.connId)
             val outbox = store.openOfflineStore(conn.id)
             for ((index, owner) in listOf(null, "previous-session", conn.connId).withIndex()) {
@@ -1821,14 +1831,21 @@ class ConversationStreamingSyncAndUploadTest {
                     ),
                 )
             }
-            assertNull(inbox.replayDecisionsAfterReconnect())
-            assertEquals(3, outbox.pendingOutboundCount())
+            assertTrue(inbox.replayDecisionsAfterReconnect()!!.items.isEmpty())
+            assertEquals(listOf("idem-2"), delivered.map { it.idempotencyKey })
+            assertEquals(listOf("dec-0", "dec-1"), outbox.pendingOutboundActions().map { it.clientMessageId })
+
             outbox.acknowledgeOutboundAction("dec-0")
-            assertNull(inbox.replayDecisionsAfterReconnect())
-            assertEquals(2, outbox.pendingOutboundCount())
+            outbox.enqueueOutboundAction(
+                OutboundActionDraft("idem-manual", "dec-manual", "tool_approval", "/api/v1/approvals/appr_manual",
+                    """{"decision":"deny"}""", 2, organisationSessionId = conn.connId),
+            )
+            assertEquals(1, inbox.flushPendingDecisions())
+            assertEquals(listOf("idem-2", "idem-manual"), delivered.map { it.idempotencyKey })
+
             store.addConnection(conn.copy(connId = "replacement-session"))
             assertNull(inbox.replayDecisionsAfterReconnect())
-            assertEquals(2, outbox.pendingOutboundCount())
+            assertEquals(listOf("dec-1"), outbox.pendingOutboundActions().map { it.clientMessageId })
         } finally {
             tmpDir.deleteRecursively()
         }

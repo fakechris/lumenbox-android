@@ -491,7 +491,7 @@ class NeedsYouInboxCoordinator(
         return offline.decisionOutboxMutex.withLock { flushPendingDecisions(offline, transport) }
     }
 
-    /** Recover only decisions recorded for this signed-in device session, without skipping the head. */
+    /** Recover only decisions recorded for this signed-in device session, in their queued order. */
     suspend fun replayDecisionsAfterReconnect(): ReconnectedInbox? {
         val sessionId = organisationSessionId ?: return null
         val session = store.findById(connectionId)?.takeIf { it.connId == sessionId } ?: return null
@@ -523,7 +523,7 @@ class NeedsYouInboxCoordinator(
         for (pending in offline.pendingOutboundActions()) {
             if ((requireSession || pending.organisationSessionId != null) &&
                 pending.organisationSessionId != organisationSessionId
-            ) break
+            ) continue
             val res = runCatching {
                 transport.send(
                     TransportRequest(
