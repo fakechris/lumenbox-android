@@ -395,7 +395,7 @@ class LightManagementCoordinator(
             ?: return@withLock
         offline.deleteRow(PENDING_CREATE_CONV_TABLE, key)
         ConversationAndBoardCoordinator.discardLegacyPendingMessages(offline, record.localPlaceholderConversationId)
-        clearLegacyPlaceholder(offline, record)
+        clearLegacyPlaceholder(offline, record.localPlaceholderConversationId)
     }
 
     suspend fun retryUndeliveredConversation(key: String): ConversationSummary? = mutex.withLock {
@@ -727,7 +727,7 @@ class LightManagementCoordinator(
             .sortedWith(compareBy<CommittedMessage> { it.createdAt }.thenBy { it.id })
         if (messages.isNotEmpty()) offline.putJson(MESSAGES_TABLE, serverSummary.id, messagesSerializer, messages)
         upsertConversationInCache(offline, serverSummary)
-        clearLegacyPlaceholder(offline, record)
+        clearLegacyPlaceholder(offline, record.localPlaceholderConversationId)
 
         offline.deleteRow(PENDING_CREATE_CONV_TABLE, record.clientConversationKey)
         return serverSummary
@@ -735,12 +735,22 @@ class LightManagementCoordinator(
 
     private fun clearLegacyPlaceholder(
         offline: com.lumenopen.lumenbox.storage.ConnectionOfflineStore,
-        record: PendingCreateConversationRecord,
+        localPlaceholderConversationId: String,
     ) {
-        if (offline.get(MESSAGES_TABLE, record.localPlaceholderConversationId) != null) {
-            offline.deleteRow(MESSAGES_TABLE, record.localPlaceholderConversationId)
+        if (offline.get(MESSAGES_TABLE, localPlaceholderConversationId) != null) {
+            offline.deleteRow(MESSAGES_TABLE, localPlaceholderConversationId)
         }
-        removeConversationFromCache(offline, record.localPlaceholderConversationId)
+        removeConversationFromCache(offline, localPlaceholderConversationId)
+    }
+
+    /**
+     * Takes back what was made to wait under a conversation's local name (`INV-2276`): the
+     * conversation will not be opened after all, and nothing else would move it to a real one.
+     */
+    suspend fun takeBackWhatWaitsUnder(localPlaceholderConversationId: String) = mutex.withLock {
+        val offline = store.openOfflineStore(connectionId)
+        ConversationAndBoardCoordinator.discardLegacyPendingMessages(offline, localPlaceholderConversationId)
+        clearLegacyPlaceholder(offline, localPlaceholderConversationId)
     }
 
     // ---- 4. Routines Light Management (`GET /api/v1/routines`, `PATCH /api/v1/routines/{id}`) ----

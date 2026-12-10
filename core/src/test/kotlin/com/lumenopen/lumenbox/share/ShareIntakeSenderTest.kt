@@ -17,6 +17,8 @@ import java.io.File
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.time.OffsetDateTime
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.concurrent.thread
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
@@ -255,5 +257,98 @@ class ShareIntakeSenderTest {
             problemOf { Coordinators(plain, online = false).sender.send(ShareTarget.Agent("ada"), "Hello") },
         )
         assertTrue(plain.starts.isEmpty())
+    }
+
+    @Test
+    fun `an opening that went through, with files the installation will not take, waits and is said to`() = runTest {
+        val host = host()
+        val c = Coordinators(host, online = true)
+        c.light.refreshConversationCreationSupport()
+        host.refuseMessages = true
+
+        val outcome = c.sender.send(ShareTarget.Agent("ada", "Ada"), "Summarise this", listOf(file("report.pdf")))
+
+        assertEquals("main-for-ada", outcome.conversationId)
+        assertEquals(ShareSendState.WAITING_FOR_CONNECTION, outcome.state, "the files did not go: that is what is said")
+        assertEquals(listOf("Summarise this"), host.starts, "the opening went")
+        assertEquals(1, host.uploads.size)
+        assertTrue(c.chat.readCachedMessages("main-for-ada").single { it.pendingSend }.attachments.isNotEmpty(), "the files wait in the conversation")
+    }
+
+    @Test
+    fun `the outbox opens the conversation while the share is still putting its files in, and the files still follow`() = runTest {
+        val host = host()
+        Coordinators(host, online = true).light.refreshConversationCreationSupport()
+        // The outbox worker has coordinators of its own, as OutboundSyncWorker makes them: nothing is
+        // shared with the share's.
+        val worker = Coordinators(host, online = true)
+        val ranInBetween = AtomicBoolean(false)
+        val share = ShareIntakeSender(
+            conversations = ConversationAndBoardCoordinator("org-a", host.store, { null }),
+            lightManagement = LightManagementCoordinator("org-a", host.store, {
+                // The worker runs while the share is busy with its opening: it opens the conversation
+                // and moves whatever waits under its local name.
+                if (!ranInBetween.getAndSet(true)) {
+                    thread(name = "lumenbox-outbox-worker") { runBlocking { worker.light.flushPendingConversationCreations() } }.join()
+                }
+                null
+            }),
+        )
+
+        share.send(ShareTarget.Agent("ada", "Ada"), "", listOf(file("report.pdf")), blankText = "1 file")
+
+        assertTrue(ranInBetween.get(), "the worker did run in between")
+        assertEquals(listOf("1 file"), host.starts, "the opening went")
+        // The worker's order again: the openings first, then the queue.
+        worker.light.flushPendingConversationCreations()
+        worker.chat.flushPendingConversationsQueue()
+        assertEquals(1, host.uploads.size, "the files follow the opening, whoever opened the conversation")
+        assertEquals(listOf(listOf("att_0")), host.messages.map { it.attachmentIds })
+        assertTrue(worker.chat.readCachedMessages("main-for-ada").none { it.pendingSend }, "nothing is left waiting")
+    }
+
+    @Test
+    fun `files this phone could not put away leave no opening behind`() = runTest {
+        val host = host()
+        Coordinators(host, online = true).light.refreshConversationCreationSupport()
+        // The storage refuses as the files are put away — here before a byte of them is written.
+        val refusing = ConversationAndBoardCoordinator("org-a", host.store, { null }, clock = { error("no space left on this phone") })
+        val quiet = Coordinators(host, online = false)
+        val share = ShareIntakeSender(refusing, quiet.light)
+
+        assertThrows(IllegalStateException::class.java) {
+            kotlinx.coroutines.runBlocking { share.send(ShareTarget.Agent("ada", "Ada"), "", listOf(file("report.pdf")), blankText = "1 file") }
+        }
+
+        assertTrue(quiet.light.undeliveredConversations().isEmpty(), "an opening with nothing behind it is not left to be carried")
+        assertEquals(0, refusing.pendingPromptCount(), "and nothing waits under a name that will not be a conversation")
+
+        // A second try is then the first: one opening, with its files behind it.
+        val again = quiet.sender.send(ShareTarget.Agent("ada", "Ada"), "", listOf(file("report.pdf")), blankText = "1 file")
+        assertEquals(1, quiet.light.undeliveredConversations().size)
+        assertEquals(1, quiet.chat.readCachedMessages(again.conversationId).size)
+    }
+
+    @Test
+    fun `an opening the installation will not take takes its files back`() = runTest {
+        val host = host()
+        val answered = Coordinators(host, online = true)
+        answered.light.refreshConversationCreationSupport()
+        host.refuseStart = true
+
+        assertEquals(ShareSendProblem.REFUSED, problemOf { answered.sender.send(ShareTarget.Agent("ada", "Ada"), "Summarise this", listOf(file("report.pdf"))) })
+
+        assertEquals(0, answered.chat.pendingPromptCount(), "nothing waits for a conversation that will not be opened")
+        assertTrue(host.uploads.isEmpty(), "and nothing of the files was sent")
+
+        // An installation that does not open conversations at all.
+        val plain = host(supportsStart = false)
+        Coordinators(plain, online = true).light.refreshConversationCreationSupport()
+        val quiet = Coordinators(plain, online = false)
+        assertEquals(
+            ShareSendProblem.CANNOT_START_CONVERSATION,
+            problemOf { quiet.sender.send(ShareTarget.Agent("ada", "Ada"), "Hello", listOf(file("report.pdf"))) },
+        )
+        assertEquals(0, quiet.chat.pendingPromptCount(), "nothing waits for a conversation that cannot be opened")
     }
 }

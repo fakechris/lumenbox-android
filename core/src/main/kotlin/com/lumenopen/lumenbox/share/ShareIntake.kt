@@ -364,6 +364,18 @@ class ShareIntakeSender(
         val opening = message.ifEmpty { blankText.trim() }
         if (opening.isEmpty()) throw ShareSendException(ShareSendProblem.NOTHING_TO_SHARE)
         val clientKey = "cconv_${UUID.randomUUID()}"
+        val waiting = "$LEGACY_CONVERSATION_PREFIX$clientKey"
+        // The files go under the conversation's local name before there is anything that could open
+        // the conversation. So whatever opens it, and whenever — this call, or the outbox's worker in
+        // the middle of it — finds them there and moves them along; and should they not go in at all,
+        // nothing has been saved yet: no opening is left behind without them.
+        val staged = if (attachments.isEmpty()) {
+            null
+        } else {
+            sendInto(waiting, "", attachments)
+            // The message as it waits under the local name, to know it again where it goes.
+            conversations.readCachedMessages(waiting).lastOrNull { it.pendingSend }
+        }
         val opened = try {
             lightManagement.createConversation(
                 primaryAgentId = agent.agentId,
@@ -372,19 +384,24 @@ class ShareIntakeSender(
                 explicitClientConversationKey = clientKey,
             )
         } catch (_: ConversationCreationUndelivered) {
-            // Nothing answered. The opening words wait their turn; the files wait behind them, on the
-            // conversation's local name, and follow when it is made.
-            val waiting = "$LEGACY_CONVERSATION_PREFIX$clientKey"
-            if (attachments.isNotEmpty()) sendInto(waiting, "", attachments)
+            // Nothing answered — or the outbox answered first, and the conversation is open already.
+            // The opening words wait their turn; the files wait under the local name, and follow.
             return ShareSendOutcome(waiting, ShareSendState.WAITING_FOR_CONNECTION)
         } catch (err: ConversationCreationUnavailable) {
+            staged?.let { lightManagement.takeBackWhatWaitsUnder(waiting) }
             throw ShareSendException(ShareSendProblem.CANNOT_START_CONVERSATION, err)
         } catch (err: ApiEnvelopeException) {
+            staged?.let { lightManagement.takeBackWhatWaitsUnder(waiting) }
             throw ShareSendException(ShareSendProblem.REFUSED, err)
         } catch (err: com.lumenopen.lumenbox.conversation.LightManagementException) {
+            staged?.let { lightManagement.takeBackWhatWaitsUnder(waiting) }
             throw ShareSendException(ShareSendProblem.REFUSED, err)
         }
-        if (attachments.isEmpty()) return ShareSendOutcome(opened.id, ShareSendState.SENT)
-        return sendInto(opened.id, "", attachments)
+        if (staged == null) return ShareSendOutcome(opened.id, ShareSendState.SENT)
+        // The opening made the conversation, and the files moved to it with it. They go now, as any
+        // message does; whether they went is read off the message itself.
+        conversations.flushPendingConversationsQueue()
+        val went = conversations.readCachedMessages(opened.id).none { it.clientMessageId == staged.clientMessageId && it.pendingSend }
+        return ShareSendOutcome(opened.id, if (went) ShareSendState.SENT else ShareSendState.WAITING_FOR_CONNECTION)
     }
 }
