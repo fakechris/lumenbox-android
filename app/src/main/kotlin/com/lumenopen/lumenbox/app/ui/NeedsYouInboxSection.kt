@@ -86,7 +86,14 @@ import com.lumenopen.lumenbox.security.StepUpAuthenticationException
 import com.lumenopen.lumenbox.security.StepUpCancelledException
 import com.lumenopen.lumenbox.security.StepUpScreenLockRequiredException
 import java.time.OffsetDateTime
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+
+private class InboxFeedback(
+    val message: String,
+    val failedItemId: String? = null,
+    val showEnrollScreenLock: Boolean = false,
+)
 
 /**
  * The 「事 › 需要你」 section (`docs/106 §4.2`, `docs/110 §1, §4.4`; INV-2256, grouped since INV-2762):
@@ -128,9 +135,8 @@ fun NeedsYouInboxSection(
     val actionFailedFeedback = stringResource(R.string.inbox_action_failed)
     val syncFailedFeedback = stringResource(R.string.inbox_problem_sync_failed)
     var activeSecretPrompt by remember { mutableStateOf<InboxDecisionItem.SecretPrompt?>(null) }
-    var actionFeedback by remember { mutableStateOf<String?>(null) }
+    var actionFeedback by remember(coordinator) { mutableStateOf<InboxFeedback?>(null) }
     var approvalConfirmed by remember { mutableStateOf(false) }
-    var showEnrollScreenLockCta by remember { mutableStateOf(false) }
     var busyItemId by remember { mutableStateOf<String?>(null) }
     // The two decisions that ask a question first (INV-2762): the row opens the dialog, the
     // answer goes to the same work decision the detail makes.
@@ -141,7 +147,6 @@ fun NeedsYouInboxSection(
         busyItemId = itemId
         actionFeedback = null
         approvalConfirmed = false
-        showEnrollScreenLockCta = false
         scope.launch {
             try {
                 // Made or failed, the list shown is what the cache holds once the attempt is over.
@@ -156,26 +161,28 @@ fun NeedsYouInboxSection(
                     attempt = block,
                 )
             } catch (_: StepUpCancelledException) {
-                actionFeedback = stepUpCancelledFeedback
+                actionFeedback = InboxFeedback(stepUpCancelledFeedback)
             } catch (err: StepUpScreenLockRequiredException) {
-                actionFeedback = err.problem.text(context)
-                showEnrollScreenLockCta = true
+                actionFeedback = InboxFeedback(err.problem.text(context), showEnrollScreenLock = true)
             } catch (err: InboxRefusedException) {
-                actionFeedback = err.reason.text(context)
+                actionFeedback = InboxFeedback(err.reason.text(context))
             } catch (err: WorkDecisionRefusedException) {
                 // A decision about work the server refused (INV-2762): its own sentence, as it came.
-                actionFeedback = err.reason
+                actionFeedback = InboxFeedback(err.reason)
             } catch (err: StepUpAuthenticationException) {
-                actionFeedback = err.problem.text(context)
+                actionFeedback = InboxFeedback(err.problem.text(context))
             } catch (err: ApiEnvelopeException) {
                 if (err.envelope.isAccessRemoved) {
                     onAccessRemoved?.invoke()
                 } else {
-                    actionFeedback = context.getString(R.string.inbox_submit_failed, err.envelope.code, err.envelope.error)
+                    actionFeedback = InboxFeedback(
+                        context.getString(R.string.inbox_submit_failed, err.envelope.code, err.envelope.error),
+                    )
                 }
             } catch (err: Throwable) {
+                if (err is CancellationException) throw err
                 Log.w(TAG_INBOX_SECTION, "inbox decision failed: " + failureName(err))
-                actionFeedback = actionFailedFeedback
+                actionFeedback = InboxFeedback(actionFailedFeedback, failedItemId = itemId)
             } finally {
                 busyItemId = null
             }
@@ -199,17 +206,27 @@ fun NeedsYouInboxSection(
                 if (isOnline) {
                     OutlinedButton(
                         onClick = {
+                            val feedbackAtStart = actionFeedback
                             scope.launch {
                                 runCatching {
                                     coordinator.flushPendingDecisions()
-                                    onItemsChanged(coordinator.refreshInbox())
+                                    val refreshed = coordinator.refreshInbox()
+                                    onItemsChanged(refreshed)
+                                    if (actionFeedback === feedbackAtStart &&
+                                        feedbackAtStart?.failedItemId?.let { id -> refreshed.none { it.id == id } } == true
+                                    ) {
+                                        actionFeedback = null
+                                    }
                                     onRefreshed()
                                 }.onFailure { err ->
+                                    if (err is CancellationException) throw err
                                     if (err is ApiEnvelopeException && err.envelope.isAccessRemoved) {
                                         onAccessRemoved?.invoke()
                                     } else {
                                         Log.w(TAG_INBOX_SECTION, "syncing the inbox failed: " + failureName(err))
-                                        actionFeedback = syncFailedFeedback
+                                        if (actionFeedback === feedbackAtStart) {
+                                            actionFeedback = InboxFeedback(syncFailedFeedback)
+                                        }
                                     }
                                 }
                             }
@@ -227,7 +244,7 @@ fun NeedsYouInboxSection(
                 )
             }
 
-            actionFeedback?.let { msg ->
+            actionFeedback?.let { feedback ->
                 Card(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
                     modifier = Modifier.fillMaxWidth(),
@@ -237,11 +254,11 @@ fun NeedsYouInboxSection(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Text(
-                            text = msg,
+                            text = feedback.message,
                             color = MaterialTheme.colorScheme.onErrorContainer,
                             style = MaterialTheme.typography.bodySmall,
                         )
-                        if (showEnrollScreenLockCta) {
+                        if (feedback.showEnrollScreenLock) {
                             OutlinedButton(
                                 onClick = {
                                     runCatching {

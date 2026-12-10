@@ -29,6 +29,7 @@ import com.lumenopen.lumenbox.generated.models.ApprovalDecision
 import com.lumenopen.lumenbox.generated.models.DecisionAck
 import com.lumenopen.lumenbox.generated.models.InboxApproval
 import com.lumenopen.lumenbox.generated.models.InboxItem
+import com.lumenopen.lumenbox.generated.models.InboxPage
 import com.lumenopen.lumenbox.inbox.NeedsYouInboxCoordinator
 import com.lumenopen.lumenbox.inbox.ToolApprovalDecision
 import com.lumenopen.lumenbox.storage.InMemoryKeyStoreVault
@@ -36,6 +37,7 @@ import com.lumenopen.lumenbox.storage.InstallationConnection
 import com.lumenopen.lumenbox.storage.InstallationStore
 import com.lumenopen.lumenbox.transport.ApiTransport
 import com.lumenopen.lumenbox.transport.TransportResponse
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -43,6 +45,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
+import java.io.IOException
 import java.time.OffsetDateTime
 import java.util.concurrent.CopyOnWriteArrayList
 
@@ -57,23 +60,13 @@ class ApprovalConsentOnDeviceTest {
     @Test
     fun inboxExplainsScopeBeforeSendingARepeatApproval() {
         val posts = CopyOnWriteArrayList<ApprovalDecision>()
-        val store = InstallationStore(InMemoryKeyStoreVault(), files.newFolder())
-        store.addConnection(
-            InstallationConnection(
-                id = "test-org",
-                connId = "test-device",
-                kind = InstallationConnection.Kind.ORGANISATION,
-                displayName = "Test",
-                serverOriginOrRelayUrl = "https://approval.example.invalid",
-            ),
-        )
         val transport = ApiTransport { request ->
             check(request.method == "POST" && request.path == "/api/v1/approvals/test")
             posts += LumenBoxJson.default.decodeFromString(ApprovalDecision.serializer(), request.body!!.decodeToString())
             val ack = DecisionAck(id = "test", outcome = "allowed", at = OffsetDateTime.now())
             TransportResponse(200, emptyMap(), LumenBoxJson.default.encodeToString(DecisionAck.serializer(), ack).encodeToByteArray())
         }
-        val coordinator = NeedsYouInboxCoordinator("test-org", store, transportProvider = { transport })
+        val coordinator = NeedsYouInboxCoordinator("test-org", inboxStore(), transportProvider = { transport })
         val approval = approval()
         render {
             NeedsYouInboxSection(listOf(approval), isOnline = true, coordinator = coordinator, onItemsChanged = {})
@@ -91,6 +84,49 @@ class ApprovalConsentOnDeviceTest {
         confirmRepeatApproval().performClick()
         compose.waitUntil(timeoutMillis = 5_000) { posts.isNotEmpty() }
         assertEquals(listOf(ApprovalDecision(decision = "allow", scope = "session")), posts.toList())
+    }
+
+    @Test
+    fun inboxSyncRemovesAnOldActionFailureOnlyWhenTheDecisionIsNoLongerPending() {
+        val host = renderDecisionSyncInbox()
+        text("Refuse", "拒绝").performClick()
+        feedback(R.string.inbox_action_failed).assertIsDisplayed()
+
+        text("Sync", "同步").performClick()
+        feedback(R.string.inbox_action_failed).assertIsDisplayed()
+        compose.onNodeWithTag("inbox-row-approval:test").assertIsDisplayed()
+
+        host.deliverDecision = true
+        text("Sync", "同步").performClick()
+        feedback(R.string.inbox_action_failed).assertDoesNotExist()
+        compose.onNodeWithTag("inbox-row-approval:test").assertDoesNotExist()
+        assertEquals(1, host.delivered)
+    }
+
+    @Test
+    fun inboxSyncStillShowsAFailedRefresh() {
+        val host = renderDecisionSyncInbox()
+        text("Refuse", "拒绝").performClick()
+        feedback(R.string.inbox_action_failed).assertIsDisplayed()
+
+        host.failRefresh = true
+        text("Sync", "同步").performClick()
+        feedback(R.string.inbox_problem_sync_failed).assertIsDisplayed()
+        compose.onNodeWithTag("inbox-row-approval:test").assertIsDisplayed()
+    }
+
+    @Test
+    fun inboxSyncDoesNotHideAnExplicitServerRefusal() {
+        val host = renderDecisionSyncInbox()
+        host.refuseDecision = true
+        text("Refuse", "拒绝").performClick()
+        val refusal = compose.onNodeWithText("Fixture refusal", substring = true)
+        refusal.assertIsDisplayed()
+
+        host.pending = false
+        text("Sync", "同步").performClick()
+        compose.onNodeWithTag("inbox-row-approval:test").assertDoesNotExist()
+        refusal.assertIsDisplayed()
     }
 
     @Test
@@ -190,6 +226,69 @@ class ApprovalConsentOnDeviceTest {
     private fun render(content: @Composable () -> Unit) {
         compose.runOnUiThread {
             compose.activity.setContent { MaterialTheme { content() } }
+        }
+    }
+
+    private fun inboxStore() = InstallationStore(InMemoryKeyStoreVault(), files.newFolder()).also {
+        it.addConnection(
+            InstallationConnection(
+                id = "test-org",
+                connId = "test-device",
+                kind = InstallationConnection.Kind.ORGANISATION,
+                displayName = "Test",
+                serverOriginOrRelayUrl = "https://approval.example.invalid",
+            ),
+        )
+    }
+
+    private fun feedback(resource: Int) = compose.onNodeWithText(compose.activity.getString(resource))
+
+    private fun renderDecisionSyncInbox(): DecisionSyncHost {
+        val approval = approval()
+        val host = DecisionSyncHost(approval)
+        val coordinator = NeedsYouInboxCoordinator("test-org", inboxStore(), transportProvider = { host.transport })
+        val items = mutableStateOf(runBlocking { coordinator.refreshInbox() })
+        render {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                NeedsYouInboxSection(
+                    items.value,
+                    isOnline = true,
+                    coordinator = coordinator,
+                    onItemsChanged = { items.value = it },
+                )
+            }
+        }
+        return host
+    }
+
+    private class DecisionSyncHost(approval: InboxDecisionItem.ToolApproval) {
+        @Volatile var pending = true
+        @Volatile var deliverDecision = false
+        @Volatile var failRefresh = false
+        @Volatile var refuseDecision = false
+        @Volatile var delivered = 0
+
+        val transport = ApiTransport { request ->
+            when (request.method) {
+                "GET" -> {
+                    if (failRefresh) throw IOException("Fixture refresh offline")
+                    val page = InboxPage(items = if (pending) listOf(approval.wire) else emptyList())
+                    TransportResponse(200, emptyMap(), LumenBoxJson.default.encodeToString(InboxPage.serializer(), page).encodeToByteArray())
+                }
+                "POST" -> {
+                    check(request.path == "/api/v1/approvals/test")
+                    check(LumenBoxJson.default.decodeFromString(ApprovalDecision.serializer(), request.body!!.decodeToString()).decision == "deny")
+                    if (refuseDecision) {
+                        TransportResponse(403, emptyMap(), """{"code":"fixture-refused","error":"Fixture refusal"}""".encodeToByteArray())
+                    } else {
+                        if (!deliverDecision) throw IOException("Fixture decision offline")
+                        pending = false
+                        delivered += 1
+                        TransportResponse(200, emptyMap(), ByteArray(0))
+                    }
+                }
+                else -> error("Unexpected request: ${request.method}")
+            }
         }
     }
 
