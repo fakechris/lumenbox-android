@@ -55,6 +55,7 @@ import java.time.Instant
 import java.time.OffsetDateTime
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import javax.net.ssl.SSLException
 import javax.net.ssl.SSLHandshakeException
 
 @Serializable
@@ -242,6 +243,10 @@ class ConversationAndBoardCoordinator(
 
         private fun isRetryableHttpStatus(statusCode: Int): Boolean =
             statusCode == 408 || statusCode == 429 || statusCode in 500..599
+
+        // Android reports a socket closed before the TLS handshake finishes this way.
+        private fun SSLException.isEarlyHandshakeEof(): Boolean =
+            this is SSLHandshakeException && cause is EOFException
 
         internal fun migrateLegacyPendingMessages(
             offline: ConnectionOfflineStore,
@@ -851,8 +856,8 @@ class ConversationAndBoardCoordinator(
                 if (err.envelope.isAccessRemoved || !isRetryableHttpStatus(err.statusCode)) throw err
             } catch (err: HttpStatusException) {
                 if (!isRetryableHttpStatus(err.statusCode)) throw err
-            } catch (err: javax.net.ssl.SSLException) {
-                throw err
+            } catch (err: SSLException) {
+                if (!err.isEarlyHandshakeEof()) throw err
             } catch (_: java.io.IOException) {
                 Unit
             }
@@ -963,9 +968,8 @@ class ConversationAndBoardCoordinator(
                 if (err.envelope.isAccessRemoved || !isRetryableHttpStatus(err.statusCode)) throw err
             } catch (err: HttpStatusException) {
                 if (!isRetryableHttpStatus(err.statusCode)) throw err
-            } catch (err: javax.net.ssl.SSLException) {
-                // Android reports a socket closed before the TLS handshake finishes this way.
-                if (err !is SSLHandshakeException || err.cause !is EOFException) throw err
+            } catch (err: SSLException) {
+                if (!err.isEarlyHandshakeEof()) throw err
             } catch (_: java.io.IOException) {
                 Unit
             }
