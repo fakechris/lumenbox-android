@@ -42,13 +42,14 @@ class WakeNotificationCoordinator(
     private val store: InstallationStore,
     private val transportForConnection: suspend (InstallationConnection) -> ApiTransport?,
     private val fallbackBody: String = FALLBACK_BODY,
-    private val postOrUpdateNotification: (DisplayedNotification) -> Unit,
     /**
      * Says whether the inbox item a wake names may be answered from its notification (`INV-2276`).
-     * Asked once the notice is up: the answer may read the inbox.
+     * Asked once the notice is up: the answer may read the inbox. It stands before
+     * [postOrUpdateNotification], so that a call's trailing lambda is still the posting one.
      */
     private val quickActionFor: suspend (InstallationConnection, ApiTransport, String) -> NotificationQuickAction? =
         { _, _, _ -> null },
+    private val postOrUpdateNotification: (DisplayedNotification) -> Unit,
 ) {
     companion object {
         const val FALLBACK_TITLE = "LumenBox"

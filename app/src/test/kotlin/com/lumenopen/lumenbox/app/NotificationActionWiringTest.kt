@@ -96,4 +96,14 @@ class NotificationActionWiringTest {
         assertEquals(listOf("ALLOW_ONCE=true", "LATER=false"), added)
         assertTrue(service.contains("val label = if (answers) R.string.inbox_allow_once else R.string.notification_action_later"), "allow once is the inbox's own words")
     }
+
+    @Test
+    fun `the posting lambda stays the coordinator's last parameter`() {
+        // The FCM paths hand it as a trailing lambda (see LumenBoxFcmService), and that source set is
+        // compiled by CI alone: were another parameter to come after it, the lambda would go there.
+        val coordinator = read("core/src/main/kotlin/com/lumenopen/lumenbox/push/WakeNotificationCoordinator.kt")
+        val parameters = coordinator.substringAfter("class WakeNotificationCoordinator(").substringBefore("\n) {")
+        val last = parameters.lineSequence().map { it.trim() }.last { it.isNotEmpty() && !it.startsWith("/*") && !it.startsWith("*") }
+        assertTrue(last.startsWith("private val postOrUpdateNotification:"), "the last parameter is: $last")
+    }
 }
