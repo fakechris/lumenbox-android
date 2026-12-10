@@ -902,9 +902,11 @@ class ConversationAndBoardCoordinator(
                     ConversationStreamEffect.NONE -> Unit
                     ConversationStreamEffect.MESSAGES_CHANGED -> refreshConversationMessages(conversationId)
                     ConversationStreamEffect.TURN_ENDED -> {
+                        val endedDraft = _liveTurns.value[conversationId]
                         refreshConversationMessages(conversationId)
-                        val current = _liveTurns.value[conversationId]
-                        if (current != null && !current.isRunning) clearLiveTurn(conversationId)
+                        if (endedDraft != null && _liveTurns.value[conversationId] === endedDraft) {
+                            clearLiveTurn(conversationId)
+                        }
                     }
                 }
                 onDraftUpdated(_liveTurns.value[conversationId])
@@ -1020,7 +1022,15 @@ class ConversationAndBoardCoordinator(
                     startTurn(conversationId, turn.turnId)
                 }
                 "ended", "failed" -> {
-                    if (!isCurrentTurnEvent(conversationId, turn.turnId)) return ConversationStreamEffect.NONE
+                    if (!isCurrentTurnEvent(conversationId, turn.turnId)) {
+                        val stoppedDraft = _liveTurns.value[conversationId]
+                        // A Stop acknowledgement can settle the UI before this terminal frame is delivered.
+                        if (turnEventStates.value[conversationId] == TurnEventState.Idle &&
+                            stoppedDraft != null && !stoppedDraft.isRunning &&
+                            (turn.turnId == null || stoppedDraft.turnId == turn.turnId)
+                        ) return ConversationStreamEffect.TURN_ENDED
+                        return ConversationStreamEffect.NONE
+                    }
                     turnIdForEvent(conversationId, turn.turnId)
                     recordTurnState(conversationId, TurnEventState.Idle)
                     _liveTurns.value[conversationId]?.let { current ->

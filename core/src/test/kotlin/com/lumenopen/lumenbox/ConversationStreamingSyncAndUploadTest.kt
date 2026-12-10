@@ -2371,9 +2371,13 @@ class ConversationStreamingSyncAndUploadTest {
             store.addConnection(connection("personal-stop", InstallationConnection.Kind.PERSONAL_MAC, "https://relay.example"))
             var acknowledgement = CompletableDeferred<TransportResponse>()
             val stopResponse = ok(TurnStop.serializer(), TurnStop(conversationId = "c1", stopped = true, at = at(5)))
+            val savedReply = agentMessage("m_done", "c1", "complete reply", 6)
+            var committed = emptyList<Message>()
+            val endAfterStop = CompletableDeferred<Unit>()
+            var streamWithDraft = false
             val transport = ApiTransport { req ->
                 when (req.path.substringBefore('?')) {
-                    "/api/v1/conversations/c1/messages" -> ok(MessagePage.serializer(), MessagePage(items = emptyList()))
+                    "/api/v1/conversations/c1/messages" -> ok(MessagePage.serializer(), MessagePage(items = committed))
                     "/api/v1/conversations/c1/stop" -> {
                         assertEquals("POST", req.method)
                         acknowledgement.await()
@@ -2383,7 +2387,15 @@ class ConversationStreamingSyncAndUploadTest {
             }
             val connector = LiveSseConnector { _, _, _ ->
                 kotlinx.coroutines.flow.flow {
-                    emit(SseFrame(data = """{"kind":"turn_snapshot","turnSnapshot":{"activeTurnId":"first"}}"""))
+                    if (streamWithDraft) {
+                        emit(SseFrame(data = """{"kind":"turn_snapshot","turnSnapshot":{"activeTurnId":"last"}}"""))
+                        emit(SseFrame(data = """{"kind":"text","text":{"delta":"complete reply","turnId":"last"}}"""))
+                        endAfterStop.await()
+                        emit(SseFrame(data = """{"kind":"turn","turn":{"state":"ended","turnId":"last"}}"""))
+                        awaitCancellation()
+                    } else {
+                        emit(SseFrame(data = """{"kind":"turn_snapshot","turnSnapshot":{"activeTurnId":"first"}}"""))
+                    }
                 }
             }
             val coordinator = ConversationAndBoardCoordinator(
@@ -2428,6 +2440,21 @@ class ConversationStreamingSyncAndUploadTest {
             legacyStop.join()
             assertEquals(true, running.first(), "two legacy turns without IDs are still distinct")
             assertEquals(true, coordinator.liveTurns.value["c1"]?.isRunning)
+
+            streamWithDraft = true
+            val stream = launch { coordinator.collectConversationStream("c1") }
+            runCurrent()
+            assertEquals(savedReply.text, coordinator.liveTurns.value["c1"]?.responseText)
+            acknowledgement = CompletableDeferred(ok(TurnStop.serializer(), TurnStop(conversationId = "c1", stopped = false, at = at(7))))
+            coordinator.stopConversationTurn("c1") // Host already finished; its terminal frame is still in flight.
+            assertEquals(false, running.first())
+            assertEquals(false, coordinator.liveTurns.value["c1"]?.isRunning)
+            committed = listOf(savedReply)
+            endAfterStop.complete(Unit)
+            runCurrent()
+            assertEquals(listOf(savedReply.id), coordinator.readCachedMessages("c1").map { it.id })
+            assertNull(coordinator.liveTurns.value["c1"], "the final saved reply must replace the stopped-state draft")
+            stream.cancelAndJoin()
         } finally {
             tmpDir.deleteRecursively()
         }
