@@ -48,12 +48,15 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
+import java.io.EOFException
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import java.time.Instant
 import java.time.OffsetDateTime
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import javax.net.ssl.SSLException
+import javax.net.ssl.SSLHandshakeException
 
 @Serializable
 private data class StagedUploadSpec(
@@ -240,6 +243,10 @@ class ConversationAndBoardCoordinator(
 
         private fun isRetryableHttpStatus(statusCode: Int): Boolean =
             statusCode == 408 || statusCode == 429 || statusCode in 500..599
+
+        // Android reports a socket closed before the TLS handshake finishes this way.
+        private fun SSLException.isEarlyHandshakeEof(): Boolean =
+            this is SSLHandshakeException && cause is EOFException
 
         internal fun migrateLegacyPendingMessages(
             offline: ConnectionOfflineStore,
@@ -817,7 +824,7 @@ class ConversationAndBoardCoordinator(
 
     suspend fun collectOrganisationGlobalEventsStreamWithRecovery(
         onDurableEvent: (SseFrame) -> Unit = {},
-        onDurableCatchUp: () -> Unit = {},
+        onDurableCatchUp: suspend () -> Unit = {},
         onConversationDirectoryChanged: () -> Unit = {},
     ) {
         var retryAttempt = 0
@@ -849,8 +856,8 @@ class ConversationAndBoardCoordinator(
                 if (err.envelope.isAccessRemoved || !isRetryableHttpStatus(err.statusCode)) throw err
             } catch (err: HttpStatusException) {
                 if (!isRetryableHttpStatus(err.statusCode)) throw err
-            } catch (err: javax.net.ssl.SSLException) {
-                throw err
+            } catch (err: SSLException) {
+                if (!err.isEarlyHandshakeEof()) throw err
             } catch (_: java.io.IOException) {
                 Unit
             }
@@ -961,8 +968,8 @@ class ConversationAndBoardCoordinator(
                 if (err.envelope.isAccessRemoved || !isRetryableHttpStatus(err.statusCode)) throw err
             } catch (err: HttpStatusException) {
                 if (!isRetryableHttpStatus(err.statusCode)) throw err
-            } catch (err: javax.net.ssl.SSLException) {
-                throw err
+            } catch (err: SSLException) {
+                if (!err.isEarlyHandshakeEof()) throw err
             } catch (_: java.io.IOException) {
                 Unit
             }

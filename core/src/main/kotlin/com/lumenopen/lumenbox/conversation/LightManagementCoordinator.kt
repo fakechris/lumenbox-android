@@ -42,6 +42,12 @@ data class SlashSkillSummary(
 private data class AgentSkillSnapshot(val languageTag: String, val skills: List<SlashSkillSummary>)
 
 @Serializable
+private data class HeldBoxList(val items: List<HeldBox>)
+
+@Serializable
+private data class HeldBox(val id: String)
+
+@Serializable
 data class RoutineItemSummary(
     val id: String,
     val name: String,
@@ -451,6 +457,7 @@ class LightManagementCoordinator(
                     // found out when a ticket is asked for — as the desktop viewer reads it.
                     hasDesktop = it.hasDesktop ?: true,
                     teams = it.teams,
+                    boxId = it.boxId,
                 )
             }
             cursor = page.nextCursor?.takeIf { it.isNotBlank() } ?: break
@@ -463,6 +470,15 @@ class LightManagementCoordinator(
             agents,
         )
         return agents
+    }
+
+    /** The organisation's caller-held boxes, not all boxes the caller can enter. Not cached. */
+    suspend fun readHeldBoxIds(): Set<String> {
+        val transport = transportProvider() ?: return emptySet()
+        val res = transport.send(TransportRequest("GET", "/api/v1/boxes", headers = mapOf("Accept" to "application/json")))
+        throwIfError(res.statusCode, res.body)
+        val page = LumenBoxJson.default.decodeFromString(HeldBoxList.serializer(), res.body.toString(StandardCharsets.UTF_8))
+        return page.items.mapNotNullTo(mutableSetOf()) { it.id.takeIf(String::isNotBlank) }
     }
 
     // ---- 2. Starter Templates & Slash Skills (`GET /api/v1/templates`, `GET /api/v1/skills`) ----

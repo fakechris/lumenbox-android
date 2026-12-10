@@ -36,6 +36,8 @@ data class PendingOutboundAction(
     val payloadJson: String,
     val enqueuedAtEpochMillis: Long,
     val sequence: Long,
+    val organisationSessionId: String? = null,
+    val inboxItemId: String? = null,
 )
 
 data class OutboundActionDraft(
@@ -45,6 +47,8 @@ data class OutboundActionDraft(
     val path: String,
     val payloadJson: String,
     val enqueuedAtEpochMillis: Long,
+    val organisationSessionId: String? = null,
+    val inboxItemId: String? = null,
 )
 
 @Serializable
@@ -56,6 +60,8 @@ private data class OutboundActionRecord(
     val payloadJson: String,
     val enqueuedAtEpochMillis: Long,
     val sequence: Long,
+    val organisationSessionId: String? = null,
+    val inboxItemId: String? = null,
 )
 
 /**
@@ -76,6 +82,7 @@ class ConnectionOfflineStore private constructor(
     private val dbKey: ByteArray,
 ) {
     internal val conversationOutboxMutex = Mutex()
+    internal val decisionOutboxMutex = Mutex()
     private val lock = Any()
     private var activeSubmission: ConversationSubmission? = null
     private val random = SecureRandom()
@@ -248,6 +255,8 @@ class ConnectionOfflineStore private constructor(
             payloadJson = draft.payloadJson,
             enqueuedAtEpochMillis = draft.enqueuedAtEpochMillis,
             sequence = sequence,
+            organisationSessionId = draft.organisationSessionId,
+            inboxItemId = draft.inboxItemId,
         )
         val record = action.toRecord()
         val next = HashMap(rows)
@@ -430,6 +439,8 @@ class ConnectionOfflineStore private constructor(
         payloadJson = payloadJson,
         enqueuedAtEpochMillis = enqueuedAtEpochMillis,
         sequence = sequence,
+        organisationSessionId = organisationSessionId,
+        inboxItemId = inboxItemId,
     )
 
     private fun decodeOutboundAction(raw: ByteArray): PendingOutboundAction {
@@ -445,6 +456,8 @@ class ConnectionOfflineStore private constructor(
             payloadJson = record.payloadJson,
             enqueuedAtEpochMillis = record.enqueuedAtEpochMillis,
             sequence = record.sequence,
+            organisationSessionId = record.organisationSessionId,
+            inboxItemId = record.inboxItemId,
         )
     }
 }
