@@ -4,6 +4,7 @@ import androidx.activity.compose.setContent
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.lumenopen.lumenbox.app.ui.ConversationComposerAttachmentDrafts
 import com.lumenopen.lumenbox.app.ui.ConversationsSection
@@ -29,7 +30,7 @@ class ConversationCompletionOnDeviceTest {
     val compose = createAndroidComposeRule<MainActivity>()
 
     @Test
-    fun completionOverridesStaleSummaryWithoutStoppingTheNextTurn() {
+    fun stopAndCompletionOverrideStaleSummaryWithoutStoppingTheNextTurn() {
         val directory = File(compose.activity.cacheDir, UUID.randomUUID().toString())
         val installationId = "completion-test"
         val store = InstallationStore(InMemoryKeyStoreVault(), directory)
@@ -42,11 +43,17 @@ class ConversationCompletionOnDeviceTest {
         ))
         val frames = Channel<SseFrame>(Channel.UNLIMITED)
         var replies = "[]"
+        var stopRequests = 0
         val transport = ApiTransport { request ->
             val json = when (request.path.substringBefore('?')) {
                 "/api/v1/changes" -> """{"items":[],"durableSeq":0,"hasMore":false,"reset":false}"""
                 "/api/v1/conversations" -> """{"items":[{"id":"c1","agentId":"a1","agentName":"Ada","kind":"main","title":"Chat","running":true,"canWrite":true}]}"""
                 "/api/v1/conversations/c1/messages" -> """{"items":$replies}"""
+                "/api/v1/conversations/c1/stop" -> {
+                    check(request.method == "POST")
+                    stopRequests += 1
+                    """{"conversationId":"c1","stopped":true,"at":"2026-01-01T00:00:00Z"}"""
+                }
                 else -> """{"items":[]}"""
             }
             TransportResponse(statusCode = 200, body = json.toByteArray())
@@ -108,6 +115,22 @@ class ConversationCompletionOnDeviceTest {
             compose.onNodeWithText(firstReply).assertIsDisplayed()
             compose.onNodeWithText(secondReply).assertIsDisplayed()
             stop.assertDoesNotExist()
+
+            compose.runOnIdle {
+                send("""{"kind":"turn_snapshot","turnSnapshot":{"activeTurnId":"stop-before-draft"}}""")
+            }
+            stop.assertIsDisplayed()
+            compose.runOnIdle { check(coordinator.liveTurns.value["c1"] == null) }
+            stop.performClick()
+            stop.assertDoesNotExist()
+            compose.runOnIdle { check(stopRequests == 1) }
+
+            compose.runOnIdle {
+                turn("started", "after-stop")
+                send("""{"kind":"text","text":{"turnId":"after-stop","delta":"Reply after stop."}}""")
+            }
+            compose.onNodeWithText("Reply after stop.").assertIsDisplayed()
+            stop.assertIsDisplayed()
         } finally {
             compose.runOnUiThread { compose.activity.setContent {} }
             frames.close()

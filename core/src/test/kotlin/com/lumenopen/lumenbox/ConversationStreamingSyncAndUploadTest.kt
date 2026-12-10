@@ -2364,6 +2364,76 @@ class ConversationStreamingSyncAndUploadTest {
     }
 
     @Test
+    fun `successful stop settles a disconnected turn but not a successor`() = runTest {
+        val tmpDir = Files.createTempDirectory("lumenbox-turn-stop").toFile()
+        try {
+            val store = InstallationStore(InMemoryKeyStoreVault(), File(tmpDir, "store"))
+            store.addConnection(connection("personal-stop", InstallationConnection.Kind.PERSONAL_MAC, "https://relay.example"))
+            var acknowledgement = CompletableDeferred<TransportResponse>()
+            val stopResponse = ok(TurnStop.serializer(), TurnStop(conversationId = "c1", stopped = true, at = at(5)))
+            val transport = ApiTransport { req ->
+                when (req.path.substringBefore('?')) {
+                    "/api/v1/conversations/c1/messages" -> ok(MessagePage.serializer(), MessagePage(items = emptyList()))
+                    "/api/v1/conversations/c1/stop" -> {
+                        assertEquals("POST", req.method)
+                        acknowledgement.await()
+                    }
+                    else -> error("Unexpected request: ${req.path}")
+                }
+            }
+            val connector = LiveSseConnector { _, _, _ ->
+                kotlinx.coroutines.flow.flow {
+                    emit(SseFrame(data = """{"kind":"turn_snapshot","turnSnapshot":{"activeTurnId":"first"}}"""))
+                }
+            }
+            val coordinator = ConversationAndBoardCoordinator(
+                connectionId = "personal-stop",
+                store = store,
+                transportProvider = { transport },
+                sseConnectorProvider = { connector },
+            )
+            fun apply(data: String) = coordinator.applyConversationStreamFrame("c1", SseFrame(data = data))
+            val running = coordinator.observeTurnRunning("c1")
+            coordinator.collectConversationStream("c1") // Ends after the snapshot, before any draft or terminal event.
+            assertEquals(true, running.first())
+            assertNull(coordinator.liveTurns.value["c1"])
+
+            val stop = launch(start = CoroutineStart.UNDISPATCHED) { coordinator.stopConversationTurn("c1") }
+            assertEquals(true, running.first(), "the pending request must not clear the turn")
+            acknowledgement.complete(stopResponse)
+            stop.join()
+            assertEquals(false, running.first(), "the acknowledgement settles the turn without a terminal frame")
+            apply("""{"kind":"text","text":{"delta":"late","turnId":"first"}}""")
+            assertNull(coordinator.liveTurns.value["c1"])
+
+            apply("""{"kind":"turn","turn":{"state":"started","turnId":"second"}}""")
+            acknowledgement = CompletableDeferred()
+            val delayedStop = launch(start = CoroutineStart.UNDISPATCHED) { coordinator.stopConversationTurn("c1") }
+            apply("""{"kind":"turn","turn":{"state":"started","turnId":"third"}}""")
+            apply("""{"kind":"text","text":{"delta":"new reply","turnId":"third"}}""")
+            acknowledgement.complete(stopResponse)
+            delayedStop.join()
+            assertEquals(true, running.first(), "a delayed acknowledgement cannot clear the newer turn")
+            assertEquals("new reply", coordinator.liveTurns.value["c1"]?.responseText)
+            assertEquals(true, coordinator.liveTurns.value["c1"]?.isRunning)
+            apply("""{"kind":"turn","turn":{"state":"ended","turnId":"third"}}""")
+            assertEquals(false, running.first())
+
+            apply("""{"kind":"turn","turn":{"state":"started"}}""")
+            acknowledgement = CompletableDeferred()
+            val legacyStop = launch(start = CoroutineStart.UNDISPATCHED) { coordinator.stopConversationTurn("c1") }
+            apply("""{"kind":"turn","turn":{"state":"ended"}}""")
+            apply("""{"kind":"turn","turn":{"state":"started"}}""")
+            acknowledgement.complete(stopResponse)
+            legacyStop.join()
+            assertEquals(true, running.first(), "two legacy turns without IDs are still distinct")
+            assertEquals(true, coordinator.liveTurns.value["c1"]?.isRunning)
+        } finally {
+            tmpDir.deleteRecursively()
+        }
+    }
+
+    @Test
     fun `turn snapshots preserve matching partials and fence stale buffered events`() = runTest {
         val tmpDir = Files.createTempDirectory("lumenbox-turn-snapshot").toFile()
         try {
