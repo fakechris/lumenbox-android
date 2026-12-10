@@ -62,6 +62,7 @@ import java.nio.file.Files
 import java.time.OffsetDateTime
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * 「事」 on a device (`INV-2762`): 需要你 grouped into the Mac's five groups, with a row read-only
@@ -605,14 +606,52 @@ class MattersOnDeviceTest {
 
     @Test
     fun declinedReplayReplacesPendingWithFailure() {
-        val online = AtomicBoolean(false)
+        val status = AtomicInteger(0)
+        val delivered = AtomicBoolean(false)
         val reconnect = mutableStateOf<ReconnectedInbox?>(null)
-        val coordinator = showEnterpriseApproval(reconnect, stillPending = { true }) {
-            if (!online.get()) throw ConnectException("Fixture is offline")
-            TransportResponse(403)
+        val coordinator = showEnterpriseApproval(reconnect, stillPending = { !delivered.get() }) {
+            val code = status.get()
+            if (code == 0) throw ConnectException("Fixture is offline")
+            if (code == 200) delivered.set(true)
+            TransportResponse(code)
         }
         val activity = composeRule.activity
         val queued = composeRule.onNodeWithText(activity.getString(R.string.inbox_decision_queued))
+        composeRule.onNodeWithText(activity.getString(R.string.inbox_refuse)).performClick()
+        queued.assertIsDisplayed()
+
+        status.set(403)
+        val rejected = checkNotNull(runBlocking { coordinator.replayDecisionsAfterReconnect() })
+        composeRule.runOnIdle { reconnect.value = rejected }
+        val failure = composeRule.onNodeWithText(activity.getString(R.string.inbox_action_failed))
+        failure.assertIsDisplayed()
+        queued.assertDoesNotExist()
+        composeRule.onNodeWithText(activity.getString(R.string.inbox_approval_confirmed)).assertDoesNotExist()
+
+        status.set(200)
+        val refreshed = checkNotNull(runBlocking { coordinator.replayDecisionsAfterReconnect() })
+        composeRule.runOnIdle { reconnect.value = refreshed }
+        composeRule.onNodeWithText(activity.getString(R.string.inbox_empty)).assertIsDisplayed()
+        failure.assertDoesNotExist()
+    }
+
+    @Test
+    fun sendingAnEarlierDecisionDoesNotHideTheLatestRefusalBeingRejected() {
+        val online = AtomicBoolean(false)
+        val received = CopyOnWriteArrayList<String>()
+        val reconnect = mutableStateOf<ReconnectedInbox?>(null)
+        val coordinator = showEnterpriseApproval(reconnect, stillPending = { received.isEmpty() }) { request ->
+            if (!online.get()) throw ConnectException("Fixture is offline")
+            val decision = LumenBoxJson.default.decodeFromString(
+                ApprovalDecision.serializer(), checkNotNull(request.body).toString(StandardCharsets.UTF_8),
+            )
+            received += decision.decision
+            TransportResponse(if (decision.decision == "allow") 200 else 409)
+        }
+        val activity = composeRule.activity
+        val queued = composeRule.onNodeWithText(activity.getString(R.string.inbox_decision_queued))
+        composeRule.onNodeWithText(activity.getString(R.string.inbox_allow_once)).performClick()
+        queued.assertIsDisplayed()
         composeRule.onNodeWithText(activity.getString(R.string.inbox_refuse)).performClick()
         queued.assertIsDisplayed()
 
@@ -621,7 +660,7 @@ class MattersOnDeviceTest {
         composeRule.runOnIdle { reconnect.value = refreshed }
         composeRule.onNodeWithText(activity.getString(R.string.inbox_action_failed)).assertIsDisplayed()
         queued.assertDoesNotExist()
-        composeRule.onNodeWithText(activity.getString(R.string.inbox_approval_confirmed)).assertDoesNotExist()
+        assertEquals(listOf("allow", "deny"), received.toList())
     }
 
     @Test
@@ -657,9 +696,9 @@ class MattersOnDeviceTest {
             title = "Review fixture",
             detail = "",
             decision = true,
-            actions = listOf("deny"),
+            actions = listOf("allow", "deny"),
             stepUpRequired = false,
-            approval = InboxApproval(id = "fixture", description = "Review a sample", scopes = emptyList(), requestedAt = OffsetDateTime.now()),
+            approval = InboxApproval(id = "fixture", description = "Review a sample", scopes = listOf("once"), requestedAt = OffsetDateTime.now()),
         )
         val transport = ApiTransport { request ->
             if (request.method == "POST") {

@@ -63,13 +63,17 @@ enum class WorkResolutionKind(val wireName: String) {
 }
 
 class ReconnectedInbox(
-    val items: List<InboxDecisionItem>,
-    val deliveredItemIds: Set<String>,
-    val rejectedItemIds: Set<String> = emptySet(),
-)
+    val items: List<InboxDecisionItem>?,
+    private val deliveredDecisions: Map<String, String>,
+    val rejectedDecisionIds: Set<String>,
+) {
+    val deliveredDecisionIds: Set<String> get() = deliveredDecisions.keys
+    val deliveredItemIds: Set<String> get() = deliveredDecisions.values.toSet()
+}
 
 /** The current enterprise session's decision was saved before its network send was interrupted. */
-class InboxDecisionQueuedException(cause: IOException) : IOException("Decision waiting to send", cause)
+class InboxDecisionQueuedException(val clientMessageId: String, cause: IOException) :
+    IOException("Decision waiting to send", cause)
 
 /**
  * Why the phone refuses to answer an inbox item here (`INV-2764`): one case per sentence the app
@@ -495,10 +499,10 @@ class NeedsYouInboxCoordinator(
     }
 
     /** Replays pending non-secret decisions queued while offline using their original `Idempotency-Key`. */
-    suspend fun flushPendingDecisions(onRejected: (String) -> Unit = {}): Int {
+    suspend fun flushPendingDecisions(onReplayResult: (String, String, Boolean) -> Unit = { _, _, _ -> }): Int {
         val transport = transportProvider() ?: return 0
         val offline = openDecisionStore()
-        return offline.decisionOutboxMutex.withLock { flushPendingDecisions(offline, transport, onRejected = onRejected) }
+        return offline.decisionOutboxMutex.withLock { flushPendingDecisions(offline, transport, onReplayResult = onReplayResult) }
     }
 
     /** Recover only decisions recorded for this signed-in device session, in their queued order. */
@@ -507,22 +511,19 @@ class NeedsYouInboxCoordinator(
         val session = store.findById(connectionId)?.takeIf { it.connId == sessionId } ?: return null
         val transport = transportProvider() ?: return null
         val offline = openDecisionStore()
-        val delivered = mutableSetOf<String>()
+        val delivered = mutableMapOf<String, String>()
         val rejected = mutableSetOf<String>()
         val flushed = offline.decisionOutboxMutex.withLock {
-            flushPendingDecisions(
-                offline, transport, requireSession = true,
-                onDelivered = { delivered.add(it) },
-                onRejected = { rejected.add(it) },
-            )
+            flushPendingDecisions(offline, transport, requireSession = true) { decisionId, itemId, accepted ->
+                if (accepted) delivered[decisionId] = itemId else rejected.add(decisionId)
+            }
         }
         if (flushed == 0 && rejected.isEmpty()) return null
-        val refreshed = if (flushed == 0) {
-            store.withCurrentDeviceSession(connectionId, sessionId, session.kind) { InboxCache.views(offline) }
-        } else {
-            refreshInbox(transport, session = session)
+        val refreshed = if (flushed == 0) null else refreshInbox(transport, session = session)
+        val stillPending = refreshed.orEmpty().mapTo(mutableSetOf()) { it.id }
+        return store.withCurrentDeviceSession(connectionId, sessionId, session.kind) {
+            ReconnectedInbox(refreshed, delivered.filterValues { it !in stillPending }, rejected)
         }
-        return ReconnectedInbox(refreshed, delivered - refreshed.map { it.id }.toSet(), rejected)
     }
 
     private fun openDecisionStore(): ConnectionOfflineStore {
@@ -536,8 +537,7 @@ class NeedsYouInboxCoordinator(
         offline: ConnectionOfflineStore,
         transport: ApiTransport,
         requireSession: Boolean = false,
-        onDelivered: (String) -> Unit = {},
-        onRejected: (String) -> Unit = {},
+        onReplayResult: (decisionId: String, itemId: String, accepted: Boolean) -> Unit,
     ): Int {
         var flushed = 0
         for (pending in offline.pendingOutboundActions()) {
@@ -563,12 +563,14 @@ class NeedsYouInboxCoordinator(
                 null
             } ?: break
             if (res.statusCode in 400..499 && res.statusCode != 408 && res.statusCode != 425 && res.statusCode != 429) {
-                pending.inboxItemId?.let(onRejected)
+                pending.inboxItemId?.let { onReplayResult(pending.clientMessageId, it, false) }
             }
             if (res.statusCode in 200..299 || res.statusCode == 409) {
                 offline.acknowledgeOutboundAction(pending.clientMessageId)
                 flushed += 1
-                if (res.statusCode in 200..299) pending.inboxItemId?.let(onDelivered)
+                if (res.statusCode in 200..299) {
+                    pending.inboxItemId?.let { onReplayResult(pending.clientMessageId, it, true) }
+                }
             } else {
                 break
             }
@@ -651,7 +653,7 @@ class NeedsYouInboxCoordinator(
             val networkInterrupted = err is SocketException || err is SocketTimeoutException ||
                 err is UnknownHostException || err is EOFException ||
                 (err is SSLHandshakeException && err.cause is EOFException)
-            if (organisationSessionId != null && networkInterrupted) throw InboxDecisionQueuedException(err)
+            if (organisationSessionId != null && networkInterrupted) throw InboxDecisionQueuedException(clientMessageId, err)
             throw err
         }
         // A decision the server refuses (`decision-refused`) is refused for good: it is not left to be

@@ -96,6 +96,7 @@ private class InboxFeedback(
     val itemId: String? = null,
     val showEnrollScreenLock: Boolean = false,
     val queued: Boolean = false,
+    val clientMessageId: String? = null,
     val reconnectReadAtDecisionStart: ReconnectedInbox? = null,
 )
 
@@ -154,9 +155,15 @@ fun NeedsYouInboxSection(
         val read = reconnectInboxRead ?: return@LaunchedEffect
         if (read !== feedback.reconnectReadAtDecisionStart) {
             when {
-                feedback.itemId in read.deliveredItemIds -> actionFeedback = null
-                feedback.queued && feedback.itemId in read.rejectedItemIds ->
-                    actionFeedback = InboxFeedback(actionFailedFeedback)
+                feedback.clientMessageId in read.deliveredDecisionIds -> actionFeedback = null
+                feedback.clientMessageId == null && feedback.itemId in read.deliveredItemIds -> actionFeedback = null
+                feedback.queued && feedback.clientMessageId in read.rejectedDecisionIds ->
+                    actionFeedback = InboxFeedback(
+                        actionFailedFeedback,
+                        itemId = feedback.itemId,
+                        clientMessageId = feedback.clientMessageId,
+                        reconnectReadAtDecisionStart = read,
+                    )
             }
         }
     }
@@ -179,11 +186,12 @@ fun NeedsYouInboxSection(
                     },
                     attempt = block,
                 )
-            } catch (_: InboxDecisionQueuedException) {
+            } catch (err: InboxDecisionQueuedException) {
                 actionFeedback = InboxFeedback(
                     decisionQueuedFeedback,
                     itemId = itemId,
                     queued = true,
+                    clientMessageId = err.clientMessageId,
                     reconnectReadAtDecisionStart = reconnectReadAtStart,
                 )
             } catch (_: StepUpCancelledException) {
@@ -239,16 +247,24 @@ fun NeedsYouInboxSection(
                             val feedbackAtStart = actionFeedback
                             scope.launch {
                                 runCatching {
-                                    val rejected = mutableSetOf<String>()
-                                    coordinator.flushPendingDecisions { rejected.add(it) }
+                                    var replayAccepted: Boolean? = null
+                                    coordinator.flushPendingDecisions { decisionId, _, accepted ->
+                                        if (decisionId == feedbackAtStart?.clientMessageId) replayAccepted = accepted
+                                    }
                                     val refreshed = coordinator.refreshInbox()
                                     onItemsChanged(refreshed)
                                     if (actionFeedback === feedbackAtStart && feedbackAtStart != null) {
                                         val id = feedbackAtStart.itemId
                                         when {
-                                            feedbackAtStart.queued && id in rejected ->
-                                                actionFeedback = InboxFeedback(actionFailedFeedback)
-                                            id != null && refreshed.none { it.id == id } -> actionFeedback = null
+                                            feedbackAtStart.queued && replayAccepted == false ->
+                                                actionFeedback = InboxFeedback(
+                                                    actionFailedFeedback,
+                                                    itemId = id,
+                                                    clientMessageId = feedbackAtStart.clientMessageId,
+                                                    reconnectReadAtDecisionStart = feedbackAtStart.reconnectReadAtDecisionStart,
+                                                )
+                                            (feedbackAtStart.clientMessageId == null || replayAccepted == true) &&
+                                                id != null && refreshed.none { it.id == id } -> actionFeedback = null
                                         }
                                     }
                                     onRefreshed()

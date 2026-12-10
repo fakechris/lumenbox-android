@@ -1765,7 +1765,7 @@ class ConversationStreamingSyncAndUploadTest {
                 coordinator.collectOrganisationGlobalEventsStreamWithRecovery(onDurableCatchUp = {
                     inbox.replayDecisionsAfterReconnect()?.let {
                         assertEquals(setOf(item.id), it.deliveredItemIds)
-                        assertTrue(it.items.isEmpty())
+                        assertEquals(emptyList<InboxDecisionItem>(), it.items)
                         reads += 1
                     }
                 })
@@ -1831,7 +1831,7 @@ class ConversationStreamingSyncAndUploadTest {
                     ),
                 )
             }
-            assertTrue(inbox.replayDecisionsAfterReconnect()!!.items.isEmpty())
+            assertEquals(emptyList<InboxDecisionItem>(), inbox.replayDecisionsAfterReconnect()!!.items)
             assertEquals(listOf("idem-2"), delivered.map { it.idempotencyKey })
             assertEquals(listOf("dec-0", "dec-1"), outbox.pendingOutboundActions().map { it.clientMessageId })
 

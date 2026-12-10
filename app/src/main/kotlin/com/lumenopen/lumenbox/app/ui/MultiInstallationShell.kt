@@ -1602,10 +1602,8 @@ fun InstallationPane(
                         onDurableCatchUp = {
                             val refreshed = inboxCoordinator.replayDecisionsAfterReconnect()
                             inboxItems = refreshed?.items ?: inboxCoordinator.readCachedItems()
-                            if (refreshed != null) {
-                                reconnectInboxRead = refreshed
-                                onInboxRead()
-                            }
+                            if (refreshed != null) reconnectInboxRead = refreshed
+                            if (refreshed?.items != null) onInboxRead()
                         },
                         onConversationDirectoryChanged = { conversationDirectoryRevision += 1 },
                     )
