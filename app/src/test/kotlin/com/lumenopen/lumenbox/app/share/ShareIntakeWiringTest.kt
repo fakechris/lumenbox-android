@@ -86,6 +86,9 @@ class ShareIntakeWiringTest {
         assertFalse(sheet.contains("createConfirmDeviceCredentialIntent"), "Android 9's screen is started by the asker alone here too")
     }
 
+    /** The part of the sheet's source that is the sheet with somewhere to send. */
+    private fun paneOf(sheet: String): String = between(sheet, "private fun ReadyPane(", "    SharePreview(ready.draft)")
+
     /** What [source] says from [from] up to [until], both of which must be written. */
     private fun between(source: String, from: String, until: String): String {
         assertTrue(source.contains(from) && source.contains(until), "both `$from` and `$until` are written")
@@ -109,7 +112,7 @@ class ShareIntakeWiringTest {
         assertTrue(receiver.contains("locked = appLock.snapshot.covered"), "the sheet is covered exactly while the lock covers the app")
         val starting = between(receiver, "override fun onStart()", "override fun onStop()")
         assertTrue(starting.indexOf("started = true") < starting.indexOf("\n        super.onStart()"), "started is set first: an Android 9 result delivered during ON_START finds the sheet started")
-        assertTrue(starting.contains("AppLockEvent.OPENED") && starting.contains("AppLockEvent.CAME_BACK"), "covered from the first start; a start after the background asks again")
+        assertTrue(starting.contains("appLock.onEvent(AppLockEvent.OPENED)"), "covered on every start: the first, and each return from the background, which asks again")
         val stopping = between(receiver, "override fun onStop()", "    /**\n     * Asks the phone's credential")
         assertTrue(stopping.contains("started = false") && stopping.contains("appLock.onEvent(AppLockEvent.WENT_TO_BACKGROUND)"), "leaving covers the sheet at once")
         val asking = read("$main/share/ShareReceiverActivity.kt").substringAfter("internal suspend fun unlockWith(")
@@ -123,6 +126,15 @@ class ShareIntakeWiringTest {
         assertTrue(reader.contains("text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()"), "styled text is no `String`: asked for as one, nothing comes back")
         assertTrue(reader.contains("subject = intent.getCharSequenceExtra(Intent.EXTRA_SUBJECT)?.toString()"), "the title likewise")
         assertFalse(reader.contains("getStringExtra(Intent.EXTRA_"), "nothing is asked for as a `String`")
+    }
+
+    @Test
+    fun `the reader hands the room on to the file it opens`() {
+        val reader = read("$main/share/ShareIntakeReader.kt")
+        assertTrue(
+            reader.contains("): StreamRead = readOpenedBy(stream, limits, room, over) { resolver.openInputStream(Uri.parse(stream.uri)) }"),
+            "the room it was told is the room the file is read within, and the address is the file's own",
+        )
     }
 
     @Test
@@ -145,10 +157,13 @@ class ShareIntakeWiringTest {
         val sheet = read("$main/share/ShareIntakeSheet.kt")
         val kept = between(sheet, "    val sendStarted = rememberSaveable { mutableStateOf(false) }", "    ModalBottomSheet(")
         assertTrue(kept.contains("if (remember { sendStarted.value }) LaunchedEffect(Unit) { onDone() }"), "a sheet that comes back with a send started closes — read once, at its making, so one whose send starts now stays")
+        assertTrue(sheet.contains("ReadyPane(stage, onSend, onDone) { sendStarted.value = true }"), "and the send marks it as it starts")
         val send = between(sheet, "            onSendStarted()\n", "        enabled = form.canSend(")
         assertTrue(send.contains("withContext(NonCancellable) {"), "though the sheet goes away under it")
+        assertEquals(2, Regex("withContext\\(Dispatchers\\.Main\\.immediate\\) \\{").findAll(send).count(), "and what it says, how it went or how it did not, is said on the main thread whatever thread the send came back on")
         assertTrue(send.contains("val waiting = onSend(choice, form.message(ready.draft.text))"), "the share's text with the note under it")
-        assertTrue(send.contains("                        onDone()"), "and it says how it went before it leaves")
+        assertTrue(send.contains("                            ).show()\n                            onDone()"), "and it says how it went before it leaves")
+        assertTrue(between(sheet, "private fun ReadyPane(", "    SharePreview(ready.draft)").contains("        onDispose { showing.set(false) }\n"), "and the sheet knows when it is gone, to say it out loud instead")
         assertTrue(send.contains("if (showing.get()) {"), "what could not be sent is shown in the sheet while it is there")
         assertTrue(send.contains("Toast.makeText(context, err.problem.text(context), Toast.LENGTH_LONG).show()"), "and said out loud once it is not")
     }

@@ -5,8 +5,6 @@ import androidx.activity.compose.setContent
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
@@ -457,36 +455,40 @@ class ShareIntakeSheetOnDeviceTest {
 
     /**
      * A sheet put up so that it can be made again with what the system kept of it — as when the
-     * phone is turned under it — without the activity itself being made again: the sheet is made
-     * anew in the same view, with what it kept handed to it. [again] is that making again.
+     * phone is turned under it — without the activity itself being made again: the sheet is taken
+     * down, and put up anew in the same view with what it kept handed to it. No `key` is changed in
+     * doing so: what is kept is kept under the keys the sheet's parts had, and a changed `key` would
+     * change them.
      */
     private inner class SheetMadeAgain(private val sheet: @Composable (onSend: suspend (ShareChoice, String) -> Boolean, onDone: () -> Unit) -> Unit) {
         private var kept: Map<String, List<Any?>>? = null
         private var registry: SaveableStateRegistry? = null
-        private var times by mutableIntStateOf(0)
-
+        private var up by mutableStateOf(false)
         private var onSend: suspend (ShareChoice, String) -> Boolean = { _, _ -> false }
         private var onDone: () -> Unit = {}
 
         @Composable
-        private fun show() {
-            key(times) {
-                val made = remember { SaveableStateRegistry(kept.orEmpty()) { true }.also { registry = it } }
-                CompositionLocalProvider(LocalSaveableStateRegistry provides made) { sheet(onSend, onDone) }
-            }
+        private fun showing() {
+            val made = remember(kept) { SaveableStateRegistry(kept.orEmpty()) { true }.also { registry = it } }
+            if (up) CompositionLocalProvider(LocalSaveableStateRegistry provides made) { sheet(onSend, onDone) }
         }
 
         fun putUp(onSend: suspend (ShareChoice, String) -> Boolean, onDone: () -> Unit) {
             this.onSend = onSend
             this.onDone = onDone
-            composeRule.runOnUiThread { composeRule.activity.setContent { show() } }
+            composeRule.runOnUiThread {
+                composeRule.activity.setContent { showing() }
+                up = true
+            }
         }
 
         fun again() {
             composeRule.runOnUiThread {
                 kept = requireNotNull(registry).performSave()
-                times += 1
+                up = false
             }
+            composeRule.waitForIdle()
+            composeRule.runOnUiThread { up = true }
         }
     }
 }

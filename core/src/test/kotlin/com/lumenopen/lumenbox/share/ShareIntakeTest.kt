@@ -285,5 +285,10 @@ class ShareIntakeTest {
             "https://example.com/a.html\nhttps://example.com/a",
             ShareIntake.composeText(null, "https://example.com/a.html", listOf("https://example.com/a")),
         )
+        // A letter written right before it makes it the tail of another address, which does not say it.
+        assertEquals(
+            "xhttps://example.com/a\nhttps://example.com/a",
+            ShareIntake.composeText(null, "xhttps://example.com/a", listOf("https://example.com/a")),
+        )
     }
 }

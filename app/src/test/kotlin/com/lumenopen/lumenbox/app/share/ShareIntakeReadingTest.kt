@@ -73,4 +73,19 @@ class ShareIntakeReadingTest {
         assertEquals(11, twice.read, "one byte past what one file may be, and no further")
         assertEquals(ShareRejectionProblem.TOO_LARGE, (read.single() as StreamRead.Failed).problem)
     }
+
+    @Test
+    fun `a file is read within the room it is given, and one that will not open is unreadable`() {
+        val limits = ShareLimits(maxFileBytes = 10, maxTotalBytes = 25)
+        val file = SharedStream(uri = "content://elsewhere.example/five.bin")
+
+        val read = ShareIntakeReader.readOpenedBy(file, limits, room = 4, over = ShareRejectionProblem.TOO_MUCH_ALTOGETHER) { "five!".toByteArray().inputStream() }
+
+        assertEquals(StreamRead.Failed(file, ShareRejectionProblem.TOO_MUCH_ALTOGETHER), read, "the room it was given, not the one file's")
+        assertEquals(
+            StreamRead.Failed(file, ShareRejectionProblem.UNREADABLE),
+            ShareIntakeReader.readOpenedBy(file, limits, 4, ShareRejectionProblem.TOO_MUCH_ALTOGETHER) { throw java.io.FileNotFoundException("gone") },
+        )
+        assertEquals(StreamRead.Failed(file, ShareRejectionProblem.UNREADABLE), ShareIntakeReader.readOpenedBy(file, limits, 4, ShareRejectionProblem.TOO_MUCH_ALTOGETHER) { null }, "an opening that answered nothing")
+    }
 }

@@ -56,6 +56,7 @@ import com.lumenopen.lumenbox.share.ShareRejection
 import com.lumenopen.lumenbox.share.ShareSendException
 import com.lumenopen.lumenbox.share.ShareSendProblem
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -252,23 +253,28 @@ private fun ReadyPane(
             scope.launch {
                 // One step, to its end: though the sheet goes away under it — the phone turned, the
                 // sheet dismissed — what was pressed for is finished and said out loud, and is never
-                // left half in the outbox. The scope's own thread is the main one, toast and
-                // leaving included, whatever thread the send came back on.
+                // left half in the outbox.
                 withContext(NonCancellable) {
                     try {
                         val waiting = onSend(choice, form.message(ready.draft.text))
-                        Toast.makeText(
-                            context,
-                            context.getString(if (waiting) R.string.share_queued else R.string.share_sent, choice.name),
-                            Toast.LENGTH_LONG,
-                        ).show()
-                        onDone()
+                        // A toast, and the leaving it announces, belong to the main thread whatever
+                        // thread the send came back on.
+                        withContext(Dispatchers.Main.immediate) {
+                            Toast.makeText(
+                                context,
+                                context.getString(if (waiting) R.string.share_queued else R.string.share_sent, choice.name),
+                                Toast.LENGTH_LONG,
+                            ).show()
+                            onDone()
+                        }
                     } catch (err: ShareSendException) {
-                        if (showing.get()) {
-                            problem = err.problem
-                        } else {
-                            // Nobody is left to show it in the sheet: it is said out loud.
-                            Toast.makeText(context, err.problem.text(context), Toast.LENGTH_LONG).show()
+                        withContext(Dispatchers.Main.immediate) {
+                            if (showing.get()) {
+                                problem = err.problem
+                            } else {
+                                // Nobody is left to show it in the sheet: it is said out loud.
+                                Toast.makeText(context, err.problem.text(context), Toast.LENGTH_LONG).show()
+                            }
                         }
                     } finally {
                         sending = false

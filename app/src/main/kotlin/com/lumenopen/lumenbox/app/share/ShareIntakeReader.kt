@@ -108,8 +108,20 @@ internal object ShareIntakeReader {
         limits: ShareLimits,
         room: Long = limits.maxFileBytes,
         over: ShareRejectionProblem = ShareRejectionProblem.TOO_LARGE,
+    ): StreamRead = readOpenedBy(stream, limits, room, over) { resolver.openInputStream(Uri.parse(stream.uri)) }
+
+    /**
+     * [open]'s stream read within [room]. A file that would not open — whose opening threw, as
+     * one that answered nothing — is unreadable.
+     */
+    internal fun readOpenedBy(
+        stream: SharedStream,
+        limits: ShareLimits,
+        room: Long,
+        over: ShareRejectionProblem,
+        open: () -> InputStream?,
     ): StreamRead = try {
-        readOpened(stream, limits, resolver.openInputStream(Uri.parse(stream.uri)), room, over)
+        readOpened(stream, limits, open(), room, over)
     } catch (_: Exception) {
         StreamRead.Failed(stream, ShareRejectionProblem.UNREADABLE)
     }

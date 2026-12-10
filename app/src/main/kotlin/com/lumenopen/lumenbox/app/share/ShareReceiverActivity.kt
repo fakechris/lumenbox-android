@@ -55,7 +55,6 @@ class ShareReceiverActivity : ComponentActivity() {
 
     /** The app lock, driven by this activity's own going and coming as the main activity drives its own. */
     private val appLock: MeAppLockController by lazy { MeAppLockController(applicationContext) }
-    private var startedOnce = false
     private var started = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -82,16 +81,10 @@ class ShareReceiverActivity : ComponentActivity() {
         // ON_START sees the sheet as started.
         started = true
         super.onStart()
-        // Covered from the first start, before anything of the share is read; a start after the
-        // background is a coming back, and the sheet is covered then, to be asked again.
-        appLock.onEvent(
-            if (startedOnce) {
-                AppLockEvent.CAME_BACK
-            } else {
-                startedOnce = true
-                AppLockEvent.OPENED
-            },
-        )
+        // Covered on every start: the first one, before anything of the share is read, and each
+        // return from the background — which asks again, since the sheet is uncovered only on the
+        // sheet's own side of that asking.
+        appLock.onEvent(AppLockEvent.OPENED)
     }
 
     override fun onStop() {
