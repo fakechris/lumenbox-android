@@ -13,6 +13,7 @@ import com.lumenopen.lumenbox.generated.models.WorkDecision
 import com.lumenopen.lumenbox.security.StepUpAuthenticationException
 import com.lumenopen.lumenbox.security.StepUpChallenge
 import com.lumenopen.lumenbox.security.StepUpProblem
+import com.lumenopen.lumenbox.storage.ConnectionOfflineStore
 import com.lumenopen.lumenbox.storage.InstallationConnection
 import com.lumenopen.lumenbox.storage.InstallationStore
 import com.lumenopen.lumenbox.storage.OutboundActionDraft
@@ -25,6 +26,8 @@ import java.time.Instant
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
 import java.util.UUID
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.withLock
 
 sealed interface ToolApprovalDecision {
     /** Mobile device credentials strictly grant only [ApprovalGrantScope.ONCE] or [ApprovalGrantScope.SESSION]. */
@@ -52,6 +55,11 @@ enum class WorkResolutionKind(val wireName: String) {
     /** Stop it and drop it. */
     STOP("stop"),
 }
+
+class ReconnectedInbox(
+    val items: List<InboxDecisionItem>,
+    val deliveredItemIds: Set<String>,
+)
 
 /**
  * Why the phone refuses to answer an inbox item here (`INV-2764`): one case per sentence the app
@@ -135,6 +143,7 @@ class NeedsYouInboxCoordinator(
     private val clockEpochSeconds: () -> Long = { System.currentTimeMillis() / 1_000L },
     /** This device's credential id, the `deviceId` of its sign-in: the first line the step-up text binds. */
     private val deviceIdProvider: () -> String? = { null },
+    private val organisationSessionId: String? = null,
 ) {
     companion object {
         private const val INBOX_ETAG_TABLE = "inboxSnapshot"
@@ -478,9 +487,43 @@ class NeedsYouInboxCoordinator(
     /** Replays pending non-secret decisions queued while offline using their original `Idempotency-Key`. */
     suspend fun flushPendingDecisions(): Int {
         val transport = transportProvider() ?: return 0
-        val offline = store.openOfflineStore(connectionId)
+        val offline = openDecisionStore()
+        return offline.decisionOutboxMutex.withLock { flushPendingDecisions(offline, transport) }
+    }
+
+    /** Recover only decisions recorded for this signed-in device session, without skipping the head. */
+    suspend fun replayDecisionsAfterReconnect(): ReconnectedInbox? {
+        val sessionId = organisationSessionId ?: return null
+        val session = store.findById(connectionId)?.takeIf { it.connId == sessionId } ?: return null
+        val transport = transportProvider() ?: return null
+        val offline = openDecisionStore()
+        val delivered = mutableSetOf<String>()
+        val flushed = offline.decisionOutboxMutex.withLock {
+            flushPendingDecisions(offline, transport, requireSession = true) { delivered.add(it) }
+        }
+        if (flushed == 0) return null
+        val refreshed = refreshInbox(transport, session = session)
+        return ReconnectedInbox(refreshed, delivered - refreshed.map { it.id }.toSet())
+    }
+
+    private fun openDecisionStore(): ConnectionOfflineStore {
+        val sessionId = organisationSessionId ?: return store.openOfflineStore(connectionId)
+        return store.withCurrentDeviceSession(connectionId, sessionId, InstallationConnection.Kind.ORGANISATION) {
+            store.openOfflineStore(connectionId)
+        }
+    }
+
+    private suspend fun flushPendingDecisions(
+        offline: ConnectionOfflineStore,
+        transport: ApiTransport,
+        requireSession: Boolean = false,
+        onDelivered: (String) -> Unit = {},
+    ): Int {
         var flushed = 0
         for (pending in offline.pendingOutboundActions()) {
+            if ((requireSession || pending.organisationSessionId != null) &&
+                pending.organisationSessionId != organisationSessionId
+            ) break
             val res = runCatching {
                 transport.send(
                     TransportRequest(
@@ -494,10 +537,15 @@ class NeedsYouInboxCoordinator(
                         idempotencyKey = pending.idempotencyKey,
                     )
                 )
-            }.getOrNull() ?: break
+            }.getOrElse { err ->
+                if (err is CancellationException) throw err
+                if (err is ApiEnvelopeException && err.envelope.isAccessRemoved) throw err
+                null
+            } ?: break
             if (res.statusCode in 200..299 || res.statusCode == 409) {
                 offline.acknowledgeOutboundAction(pending.clientMessageId)
                 flushed += 1
+                if (res.statusCode in 200..299) pending.inboxItemId?.let(onDelivered)
             } else {
                 break
             }
@@ -532,7 +580,19 @@ class NeedsYouInboxCoordinator(
         path: String,
         payloadJson: String,
     ): Boolean {
-        val offline = store.openOfflineStore(connectionId)
+        val offline = openDecisionStore()
+        return offline.decisionOutboxMutex.withLock {
+            sendDurableAction(offline, itemIdToRemove, kind, path, payloadJson)
+        }
+    }
+
+    private suspend fun sendDurableAction(
+        offline: ConnectionOfflineStore,
+        itemIdToRemove: String,
+        kind: String,
+        path: String,
+        payloadJson: String,
+    ): Boolean {
         val idempotencyKey = UUID.randomUUID().toString()
         val clientMessageId = "dec_${UUID.randomUUID()}"
         offline.enqueueOutboundAction(
@@ -543,6 +603,8 @@ class NeedsYouInboxCoordinator(
                 path = path,
                 payloadJson = payloadJson,
                 enqueuedAtEpochMillis = clockEpochSeconds() * 1_000L,
+                organisationSessionId = organisationSessionId,
+                inboxItemId = itemIdToRemove.takeIf { organisationSessionId != null && it.isNotBlank() },
             )
         )
 

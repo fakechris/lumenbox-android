@@ -5,6 +5,7 @@ import com.lumenopen.lumenbox.conversation.ConversationNotFoundException
 
 import com.lumenopen.lumenbox.contract.LumenBoxJson
 import com.lumenopen.lumenbox.contract.HttpStatusException
+import com.lumenopen.lumenbox.contract.InboxDecisionItem
 import com.lumenopen.lumenbox.contract.OpenEnum
 import com.lumenopen.lumenbox.conversation.AgentWork
 import com.lumenopen.lumenbox.conversation.AttachmentMediaKind
@@ -22,6 +23,7 @@ import com.lumenopen.lumenbox.conversation.VirtualizedChatTimelineItem
 import com.lumenopen.lumenbox.conversation.toDomain
 import com.lumenopen.lumenbox.conversation.WorkStateKind
 import com.lumenopen.lumenbox.generated.models.CardAction
+import com.lumenopen.lumenbox.generated.models.ApprovalDecision
 import com.lumenopen.lumenbox.generated.models.ChangeRecord
 import com.lumenopen.lumenbox.generated.models.Changes
 import com.lumenopen.lumenbox.generated.models.Conversation
@@ -42,6 +44,7 @@ import com.lumenopen.lumenbox.generated.models.WorkPage
 import com.lumenopen.lumenbox.generated.models.Agent
 import com.lumenopen.lumenbox.generated.models.Work
 import com.lumenopen.lumenbox.inbox.NeedsYouInboxCoordinator
+import com.lumenopen.lumenbox.inbox.ToolApprovalDecision
 import com.lumenopen.lumenbox.relay.DuplexRelayStream
 import com.lumenopen.lumenbox.relay.HostMuxHandlers
 import com.lumenopen.lumenbox.relay.NoiseCipherState
@@ -54,6 +57,7 @@ import com.lumenopen.lumenbox.relay.VirtualStreamRequest
 import com.lumenopen.lumenbox.storage.InMemoryKeyStoreVault
 import com.lumenopen.lumenbox.storage.InstallationConnection
 import com.lumenopen.lumenbox.storage.InstallationStore
+import com.lumenopen.lumenbox.storage.OutboundActionDraft
 import com.lumenopen.lumenbox.transport.ApiTransport
 import com.lumenopen.lumenbox.transport.EncryptedRelayTransport
 import com.lumenopen.lumenbox.transport.TransportRequest
@@ -1699,6 +1703,132 @@ class ConversationStreamingSyncAndUploadTest {
             runCurrent()
             assertTrue(streamCancelled)
             assertEquals(3, streamAttempt, "cancellation prevents another reconnect")
+        } finally {
+            tmpDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `organisation event recovery delivers the recorded refusal once and refreshes the inbox`() = runTest {
+        val tmpDir = Files.createTempDirectory("lumenbox-org-reconnect-decision").toFile()
+        try {
+            val store = InstallationStore(InMemoryKeyStoreVault(), tmpDir)
+            val conn = connection("org", InstallationConnection.Kind.ORGANISATION, "https://events.lumenbox.example")
+            store.addConnection(conn)
+            val item = approvalItem(id = "approval:inb_1", title = "Review fixture")
+            val approval = InboxDecisionItem.from(item) as InboxDecisionItem.ToolApproval
+            var online = true
+            val delivered = mutableListOf<TransportRequest>()
+            val transport = ApiTransport { req ->
+                if (!online) throw IOException("test network unavailable")
+                when {
+                    req.path.startsWith("/api/v1/changes?since=") -> ok(
+                        Changes.serializer(),
+                        Changes(items = emptyList(), durableSeq = 1, hasMore = false, reset = false),
+                    )
+                    req.path.startsWith("/api/v1/inbox") -> ok(
+                        InboxPage.serializer(),
+                        InboxPage(items = if (delivered.isEmpty()) listOf(item) else emptyList()),
+                    )
+                    req.method == "POST" -> {
+                        delivered += req
+                        TransportResponse(200)
+                    }
+                    else -> error("Unexpected request: ${req.path}")
+                }
+            }
+            val inbox = NeedsYouInboxCoordinator(conn.id, store, { transport }, organisationSessionId = conn.connId)
+            assertEquals(listOf(item.id), inbox.refreshInbox().map { it.id })
+            online = false
+            val failure = runCatching { inbox.submitToolApproval(approval, ToolApprovalDecision.Deny("Harmless refusal")) }
+            assertTrue(failure.exceptionOrNull() is IOException)
+            val outbox = store.openOfflineStore(conn.id)
+            val queued = outbox.pendingOutboundActions().single()
+            assertEquals(conn.connId, queued.organisationSessionId)
+            var streamAttempts = 0
+            val coordinator = ConversationAndBoardCoordinator(
+                connectionId = conn.id,
+                store = store,
+                transportProvider = { transport },
+                sseConnectorProvider = {
+                    LiveSseConnector { _, _, _ ->
+                        kotlinx.coroutines.flow.flow {
+                            streamAttempts += 1
+                            if (streamAttempts <= 2) throw IOException("test stream dropped")
+                            awaitCancellation()
+                        }
+                    }
+                },
+            )
+            var reads = 0
+            val job = launch {
+                coordinator.collectOrganisationGlobalEventsStreamWithRecovery(onDurableCatchUp = {
+                    inbox.replayDecisionsAfterReconnect()?.let {
+                        assertEquals(setOf(item.id), it.deliveredItemIds)
+                        assertTrue(it.items.isEmpty())
+                        reads += 1
+                    }
+                })
+            }
+            runCurrent()
+            testScheduler.advanceTimeBy(1_000)
+            runCurrent()
+            assertTrue(delivered.isEmpty())
+            assertEquals(queued, outbox.pendingOutboundActions().single())
+
+            online = true
+            testScheduler.advanceTimeBy(6_000)
+            runCurrent()
+            val sent = delivered.single()
+            assertEquals(queued.path, sent.path)
+            assertEquals(queued.idempotencyKey, sent.idempotencyKey)
+            val body = sent.body!!.toString(StandardCharsets.UTF_8)
+            assertEquals(queued.payloadJson, body)
+            val decision = json.decodeFromString(ApprovalDecision.serializer(), body)
+            assertEquals("deny", decision.decision)
+            assertNull(decision.scope)
+            assertNull(decision.stepUp)
+            assertEquals(0, outbox.pendingOutboundCount())
+            assertEquals(0, store.findById(conn.id)?.needsYouCount)
+            assertEquals(1, reads)
+            assertEquals(3, streamAttempts)
+            job.cancelAndJoin()
+        } finally {
+            tmpDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `automatic decision replay does not send entries with unknown or superseded sessions`() = runTest {
+        val tmpDir = Files.createTempDirectory("lumenbox-org-reconnect-session").toFile()
+        try {
+            val store = InstallationStore(InMemoryKeyStoreVault(), tmpDir)
+            val conn = connection("org", InstallationConnection.Kind.ORGANISATION, "https://events.lumenbox.example")
+            store.addConnection(conn)
+            val transport = ApiTransport { req -> error("Unexpected request: ${req.path}") }
+            val inbox = NeedsYouInboxCoordinator(conn.id, store, { transport }, organisationSessionId = conn.connId)
+            val outbox = store.openOfflineStore(conn.id)
+            for ((index, owner) in listOf(null, "previous-session", conn.connId).withIndex()) {
+                outbox.enqueueOutboundAction(
+                    OutboundActionDraft(
+                        idempotencyKey = "idem-$index",
+                        clientMessageId = "dec-$index",
+                        kind = "tool_approval",
+                        path = "/api/v1/approvals/appr_$index",
+                        payloadJson = """{"decision":"deny"}""",
+                        enqueuedAtEpochMillis = 1,
+                        organisationSessionId = owner,
+                    ),
+                )
+            }
+            assertNull(inbox.replayDecisionsAfterReconnect())
+            assertEquals(3, outbox.pendingOutboundCount())
+            outbox.acknowledgeOutboundAction("dec-0")
+            assertNull(inbox.replayDecisionsAfterReconnect())
+            assertEquals(2, outbox.pendingOutboundCount())
+            store.addConnection(conn.copy(connId = "replacement-session"))
+            assertNull(inbox.replayDecisionsAfterReconnect())
+            assertEquals(2, outbox.pendingOutboundCount())
         } finally {
             tmpDir.deleteRecursively()
         }

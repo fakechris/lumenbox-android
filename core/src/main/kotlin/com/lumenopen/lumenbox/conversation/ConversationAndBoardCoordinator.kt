@@ -824,7 +824,7 @@ class ConversationAndBoardCoordinator(
 
     suspend fun collectOrganisationGlobalEventsStreamWithRecovery(
         onDurableEvent: (SseFrame) -> Unit = {},
-        onDurableCatchUp: () -> Unit = {},
+        onDurableCatchUp: suspend () -> Unit = {},
         onConversationDirectoryChanged: () -> Unit = {},
     ) {
         var retryAttempt = 0

@@ -79,6 +79,7 @@ import com.lumenopen.lumenbox.inbox.InboxKind
 import com.lumenopen.lumenbox.inbox.InboxLanding
 import com.lumenopen.lumenbox.inbox.InboxRefusedException
 import com.lumenopen.lumenbox.inbox.NeedsYouInboxCoordinator
+import com.lumenopen.lumenbox.inbox.ReconnectedInbox
 import com.lumenopen.lumenbox.inbox.ToolApprovalDecision
 import com.lumenopen.lumenbox.inbox.WorkDecisionRefusedException
 import com.lumenopen.lumenbox.inbox.WorkResolutionKind
@@ -93,6 +94,7 @@ private class InboxFeedback(
     val message: String,
     val failedItemId: String? = null,
     val showEnrollScreenLock: Boolean = false,
+    val reconnectReadAtDecisionStart: ReconnectedInbox? = null,
 )
 
 /**
@@ -128,6 +130,7 @@ fun NeedsYouInboxSection(
     // INV-2760: this inbox was read again from the installation — the box over every installation
     // reads the others with it. Only a read calls it; answering a card does not.
     onRefreshed: () -> Unit = {},
+    reconnectInboxRead: ReconnectedInbox? = null,
 ) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -143,7 +146,18 @@ fun NeedsYouInboxSection(
     var putOffRequest by remember { mutableStateOf<InboxDecisionItem?>(null) }
     var stopRequest by remember { mutableStateOf<InboxDecisionItem?>(null) }
 
+    LaunchedEffect(reconnectInboxRead, actionFeedback) {
+        val feedback = actionFeedback ?: return@LaunchedEffect
+        val read = reconnectInboxRead ?: return@LaunchedEffect
+        if (read !== feedback.reconnectReadAtDecisionStart &&
+            feedback.failedItemId in read.deliveredItemIds
+        ) {
+            actionFeedback = null
+        }
+    }
+
     fun executeDecision(itemId: String, block: suspend () -> Unit) {
+        val reconnectReadAtStart = reconnectInboxRead
         busyItemId = itemId
         actionFeedback = null
         approvalConfirmed = false
@@ -182,7 +196,11 @@ fun NeedsYouInboxSection(
             } catch (err: Throwable) {
                 if (err is CancellationException) throw err
                 Log.w(TAG_INBOX_SECTION, "inbox decision failed: " + failureName(err))
-                actionFeedback = InboxFeedback(actionFailedFeedback, failedItemId = itemId)
+                actionFeedback = InboxFeedback(
+                    actionFailedFeedback,
+                    failedItemId = itemId,
+                    reconnectReadAtDecisionStart = reconnectReadAtStart,
+                )
             } finally {
                 busyItemId = null
             }
