@@ -13,6 +13,7 @@ import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
+import com.lumenopen.lumenbox.app.security.MeAppLockController
 import com.lumenopen.lumenbox.contract.WakePayload
 import com.lumenopen.lumenbox.push.PushNotificationLevel
 import com.lumenopen.lumenbox.push.WakeNotificationCoordinator
@@ -82,6 +83,9 @@ class FcmWakeWorker(context: Context, parameters: WorkerParameters) : CoroutineW
                 store,
                 transportForConnection = { transports.forConnection(it) },
                 fallbackBody = applicationContext.getString(R.string.push_item_pending),
+                quickActionFor = { connection, transport, itemId ->
+                    NotificationQuickActions.forWake(store, connection, transport, itemId, appLockOn = MeAppLockController.lockIsOn(applicationContext))
+                },
             ) { displayed ->
                 if (preferences.readPreferences(connection.id).level != PushNotificationLevel.OFF) {
                     LumenBoxMessagingBridge.postSystemNotification(applicationContext, displayed, onlyIfAlreadyPosted = true)

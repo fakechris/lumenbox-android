@@ -162,6 +162,15 @@ class NeedsYouInboxCoordinator(
     fun readCachedItems(): List<InboxDecisionItem> = readCachedItemsOf(store, connectionId)
 
     /**
+     * The cache as it can be read, or null when it cannot be — for a screen deciding what to show
+     * once an attempt to answer is over (`INV-2584`). [readCachedItems] reads an installation whose
+     * cache will not open as nothing cached, which is right for a box over every installation and
+     * wrong here: that would take every card off the screen because the store did not answer.
+     */
+    fun readCachedItemsOrNull(): List<InboxDecisionItem>? =
+        runCatching { InboxCache.views(store.openOfflineStore(connectionId)) }.getOrNull()
+
+    /**
      * Reads `GET /api/v1/inbox`, every page up to [MAX_INBOX_PAGES], sending `If-None-Match` when an
      * `ETag` is cached (`docs/106 §4.1`). What is kept is the items as the server sent them.
      */
@@ -180,34 +189,57 @@ class NeedsYouInboxCoordinator(
             headers["If-None-Match"] = etag
         }
 
-        val res = transport.send(TransportRequest(method = "GET", path = "/api/v1/inbox?limit=$INBOX_PAGE", headers = headers))
-        if (res.statusCode == 304) return inSession {
-            val cached = readCachedItems()
-            store.updateNeedsYouCount(connectionId, cached.size)
-            cached
-        }
-        throwIfError(res.statusCode, res.body)
+        var etag: String? = null
+        val answered = InboxCache.reading(
+            connectionId,
+            cache = { items, dropped ->
+                inSession {
+                    InboxCache.write(offline, items)
+                    // An `ETag` names what the server sent, and is kept after what it names: a tag
+                    // ahead of what is cached would have the server answer `304` for content this
+                    // phone never got. When a card the server sent was dropped here — it was taken
+                    // out while this read was out — what is cached is not what the tag names, and the
+                    // tag must go: kept, the next read would be answered `304` for a list this phone
+                    // is not showing.
+                    if (dropped == 0) {
+                        etag?.takeIf { it.isNotBlank() }?.let { offline.putText(INBOX_ETAG_TABLE, INBOX_ETAG_ROW, it) }
+                    } else {
+                        offline.deleteRow(INBOX_ETAG_TABLE, INBOX_ETAG_ROW)
+                    }
+                }
+            },
+        ) {
+            val res = transport.send(TransportRequest(method = "GET", path = "/api/v1/inbox?limit=$INBOX_PAGE", headers = headers))
+            // `304`: the server has what is cached, and nothing new goes in.
+            if (res.statusCode == 304) return@reading null
+            throwIfError(res.statusCode, res.body)
+            etag = res.headers["etag"]
 
-        val items = decode(InboxPage.serializer(), res.body).items.toMutableList()
-        var cursor = decode(InboxPage.serializer(), res.body).nextCursor
-        var pages = 1
-        while (cursor != null && pages < MAX_INBOX_PAGES) {
-            pages += 1
-            val next = transport.send(
-                TransportRequest(method = "GET", path = "/api/v1/inbox?limit=$INBOX_PAGE&cursor=${urlEncode(cursor)}", headers = mapOf("Accept" to "application/json"))
-            )
-            throwIfError(next.statusCode, next.body)
-            val page = decode(InboxPage.serializer(), next.body)
-            items += page.items
-            cursor = page.nextCursor
+            val items = decode(InboxPage.serializer(), res.body).items.toMutableList()
+            var cursor = decode(InboxPage.serializer(), res.body).nextCursor
+            var pages = 1
+            while (cursor != null && pages < MAX_INBOX_PAGES) {
+                pages += 1
+                val next = transport.send(
+                    TransportRequest(method = "GET", path = "/api/v1/inbox?limit=$INBOX_PAGE&cursor=${urlEncode(cursor)}", headers = mapOf("Accept" to "application/json"))
+                )
+                throwIfError(next.statusCode, next.body)
+                val page = decode(InboxPage.serializer(), next.body)
+                items += page.items
+                cursor = page.nextCursor
+            }
+            items
         }
-
-        inSession {
-            res.headers["etag"]?.takeIf { it.isNotBlank() }?.let { offline.putText(INBOX_ETAG_TABLE, INBOX_ETAG_ROW, it) }
-            InboxCache.write(offline, items)
-            store.updateNeedsYouCount(connectionId, items.size)
+        // `304`: what is cached is what the server has.
+        if (answered == null) {
+            return inSession {
+                val cached = readCachedItems()
+                store.updateNeedsYouCount(connectionId, cached.size)
+                cached
+            }
         }
-        return items.map { InboxDecisionItem.from(it) }
+        inSession { store.updateNeedsYouCount(connectionId, answered.size) }
+        return answered.map { InboxDecisionItem.from(it) }
     }
 
     /**
@@ -428,6 +460,11 @@ class NeedsYouInboxCoordinator(
                     idempotencyKey = UUID.randomUUID().toString(),
                 )
             )
+            // `api-not-found` is the contract's whole 404 here: no such request, or none this
+            // credential may read. Either way its card comes off this phone — not left as something
+            // that can be submitted again, and refused again. The server's error still comes back.
+            val gone = res.statusCode == 404 && ApiErrorEnvelope.inBody(res.body)?.code == "api-not-found"
+            if (gone) takeCardOutKeepingTheRefusal(item.id, res.statusCode, res.body)
             throwIfError(res.statusCode, res.body)
             InboxCache.remove(store.openOfflineStore(connectionId), item.id)
             store.updateNeedsYouCount(connectionId, readCachedItems().size)
@@ -541,6 +578,26 @@ class NeedsYouInboxCoordinator(
         val offline = runCatching { store.openOfflineStore(connectionId) }.getOrNull() ?: return
         val remaining = InboxCache.remove(offline, itemId)
         store.updateNeedsYouCount(connectionId, remaining.size)
+    }
+
+    /**
+     * Takes out a card the server says is gone. Should the cache refuse — it cannot be written just
+     * then — the server's refusal is still what the caller gets, with the cache's own failure on it:
+     * a failure of this phone's storage does not stand in for the server's word. The card stays
+     * until the next refresh reads the server again.
+     */
+    private fun takeCardOutKeepingTheRefusal(itemId: String, statusCode: Int, body: ByteArray) {
+        try {
+            removeItemFromCache(itemId)
+        } catch (cleanup: Exception) {
+            try {
+                throwIfError(statusCode, body)
+            } catch (refusal: ApiEnvelopeException) {
+                refusal.addSuppressed(cleanup)
+                throw refusal
+            }
+            throw cleanup
+        }
     }
 
     private fun <T> encode(serializer: kotlinx.serialization.KSerializer<T>, value: T): String =

@@ -72,6 +72,12 @@
             android:name=".LumenBoxMessagingService"
             android:exported="false" />
 
+        <!-- A notification's "Allow once" and "Later" (INV-2276): reached only through a PendingIntent
+             this app made, sent on its behalf by the notification manager. -->
+        <receiver
+            android:name=".NotificationActionReceiver"
+            android:exported="false" />
+
         <!-- The diagnostics bundle's way to the system's share panel (INV-2763): the app's cache
              directory only, and only to be read, never listed. -->
         <provider

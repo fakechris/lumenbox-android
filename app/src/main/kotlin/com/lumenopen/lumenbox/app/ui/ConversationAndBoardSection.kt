@@ -573,6 +573,9 @@ fun ConversationsSection(
             }
         }
         val activeLiveTurn = liveTurnsMap[selectedConversationId]
+        val streamTurnRunning by remember(coordinator, selectedConversationId) {
+            coordinator.observeTurnRunning(selectedConversationId)
+        }.collectAsState(initial = null)
         val otherConversations = conversations.filter { it.agentId == summary?.agentId && it.id != selectedConversationId }
         ImmersiveStreamingConversationScreen(
             conversationId = selectedConversationId,
@@ -584,6 +587,7 @@ fun ConversationsSection(
             messages = messages,
             pendingQuestions = pendingQuestions,
             liveTurn = activeLiveTurn,
+            streamTurnRunning = streamTurnRunning,
             agents = agents,
             templates = templates,
             skills = skills,
@@ -945,6 +949,7 @@ internal fun ImmersiveStreamingConversationScreen(
     scrollToLatestOnOpen: Boolean = false,
     onConsumedScrollToLatest: () -> Unit = {},
     isOrganisation: Boolean = false,
+    streamTurnRunning: Boolean? = null,
 ) {
     BackHandler(onBack = onBackToList)
 
@@ -1059,6 +1064,8 @@ internal fun ImmersiveStreamingConversationScreen(
         composerAttachmentDrafts.forConversation(conversationId)
     }
     var localPickerError by remember(conversationId) { mutableStateOf<String?>(null) }
+    // The sentence of a failure about a card the dock left with (INV-2584): the page's to show.
+    var goneCardFeedback by remember(conversationId) { mutableStateOf<String?>(null) }
     val microphoneNeededMessage = stringResource(R.string.conversation_microphone_needed)
 
     // In-conversation keyword search state
@@ -1084,7 +1091,7 @@ internal fun ImmersiveStreamingConversationScreen(
     }
 
     // Honest working-state machine (gated on isHostReachable && isTurnRunning + 2.5s completion hold)
-    val isTurnRunning = (liveTurn?.isRunning == true) || (summary?.running == true)
+    val isTurnRunning = liveTurn?.isRunning ?: streamTurnRunning ?: (summary?.running == true)
     var workingState by remember(conversationId) {
         mutableStateOf(
             HonestWorkingStateMachine.transition(
@@ -1492,8 +1499,8 @@ internal fun ImmersiveStreamingConversationScreen(
             )
         }
 
-        // Error feedback banner if any
-        val errText = feedback ?: localPickerError ?: previewError
+        // Error feedback banner if any. What was said about a card that left comes first (`INV-2584`).
+        val errText = conversationPageError(goneCardFeedback, feedback, localPickerError, previewError)
         if (!errText.isNullOrBlank()) {
             Card(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
@@ -1631,6 +1638,9 @@ internal fun ImmersiveStreamingConversationScreen(
                 onSeeInNeedsYou = { itemId -> onOpenQuestionInbox(itemId) },
                 onRequestKeyboardDown = { focusManager.clearFocus() },
                 onAccessRemoved = onAccessRemoved,
+                // The page's own error line: the dock is about to leave with its card (INV-2584). It
+                // stays until this conversation is left, as the dock's would have while it was there.
+                onCardGoneFeedback = { goneCardFeedback = it },
                 answerDraft = if (dockAnswerItemId == dockItem?.id) dockAnswerDraft else "",
                 onAnswerDraftChange = { text ->
                     dockAnswerItemId = dockItem?.id
