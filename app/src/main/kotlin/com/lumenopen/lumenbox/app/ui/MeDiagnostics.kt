@@ -102,7 +102,9 @@ object MeDiagnostics {
      * The system's share panel for one of this app's files. Not back to this app: its own share
      * sheet would be handed the bundle it just made, served by this app's own provider — which it
      * refuses (`INV-2276`). The ask to leave it out stands on the chooser, where the system reads
-     * it: `Intent.createChooser` does not carry it over from the send intent inside.
+     * it: `Intent.createChooser` does not carry it over from the send intent inside. And it is an
+     * array, as the system reads it (`ChooserActivity`: `getParcelableArrayExtra`): put as a list,
+     * it is not seen.
      */
     internal fun shareChooser(context: Context, uri: Uri): Intent = Intent.createChooser(
         Intent(Intent.ACTION_SEND).apply {
@@ -112,7 +114,7 @@ object MeDiagnostics {
         },
         null,
     ).apply {
-        putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, arrayListOf(ComponentName(context, ShareReceiverActivity::class.java)))
+        putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, arrayOf(ComponentName(context, ShareReceiverActivity::class.java)))
     }
 
     /** What every installation's level is read with, off the coordinator the shell carries. */

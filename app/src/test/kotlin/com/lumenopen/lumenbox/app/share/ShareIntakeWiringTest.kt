@@ -106,13 +106,16 @@ class ShareIntakeWiringTest {
     fun `the diagnostics share does not offer this app's own sheet`() {
         val diagnostics = read("$main/ui/MeDiagnostics.kt")
         // The ask stands on the chooser the system opens, where it is read — the system does not
-        // carry it over from the send intent wrapped inside.
+        // carry it over from the send intent wrapped inside. And it is read as an array of
+        // components (`ChooserActivity`: `getParcelableArrayExtra`): put there as a list, it is not seen.
         // The chooser's own block comes after the send intent it wraps: that is where the ask must be.
         val onTheChooser = diagnostics.substringAfter("        null,\n    ).apply {")
+        val ask = onTheChooser.trim().substringBefore('\n')
         assertTrue(
-            onTheChooser.trim().substringBefore('\n').contains("putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, arrayListOf(ComponentName(context, ShareReceiverActivity::class.java)))"),
-            "the chooser is told to leave this app's own sheet out",
+            ask.contains("putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, arrayOf(ComponentName(context, ShareReceiverActivity::class.java)))"),
+            "the chooser is told to leave this app's own sheet out, as the array the system reads",
         )
+        assertFalse(ask.contains("arrayListOf("), "not as a list: the system's chooser reads an array, and of a list it sees nothing")
         assertFalse(diagnostics.substringBefore("        null,\n    ).apply {").contains("EXCLUDE_COMPONENTS"), "not on the send intent alone: nothing reads it there")
     }
 }

@@ -19,19 +19,24 @@ import org.junit.runner.RunWith
  * The system's share panel, as the diagnostics bundle is handed to it (`INV-2763`), on a device:
  * this app's own share sheet is asked to be left out of it (`INV-2276`), and the ask stands where
  * the system reads it — on the chooser, which `Intent.createChooser` does not take over from the
- * send intent wrapped inside.
+ * send intent wrapped inside — and as an array: the system's chooser reads it with
+ * `getParcelableArrayExtra` (`ChooserActivity`), and of a list it sees nothing.
  */
 @RunWith(AndroidJUnit4::class)
 class MeDiagnosticsShareOnDeviceTest {
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
 
+    /** What the system's chooser reads: an array. Put as a list, nothing is read. */
     @Suppress("DEPRECATION")
-    private fun Intent.leftOut(): List<ComponentName>? =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            getParcelableArrayListExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, ComponentName::class.java)
-        } else {
-            getParcelableArrayListExtra(Intent.EXTRA_EXCLUDE_COMPONENTS)
-        }
+    private fun Intent.leftOut(): List<ComponentName>? {
+        val read: Array<*>? =
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                getParcelableArrayExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, ComponentName::class.java)
+            } else {
+                getParcelableArrayExtra(Intent.EXTRA_EXCLUDE_COMPONENTS)
+            }
+        return read?.map { it as ComponentName }
+    }
 
     @Suppress("DEPRECATION")
     private fun Intent.sent(): Intent? =
@@ -56,9 +61,13 @@ class MeDiagnosticsShareOnDeviceTest {
             assertEquals("and is still offered the file", uri, send.file())
             assertNull("nothing is left on the send intent, where nothing reads it", send.leftOut())
 
-            // Where the ask stood before, to no effect: the chooser is not given what the send intent carries.
-            val asBefore = Intent.createChooser(Intent(Intent.ACTION_SEND).apply { putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, arrayListOf(own)) }, null)
-            assertNull("the chooser does not take it over", asBefore.leftOut())
+            // Where the ask stood at first, to no effect: on the send intent, which the chooser is not given.
+            val onTheSendIntent = Intent.createChooser(Intent(Intent.ACTION_SEND).apply { putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, arrayOf(own)) }, null)
+            assertNull("the chooser does not take it over", onTheSendIntent.leftOut())
+
+            // And how it was put at first, to no effect either: as a list. The system's chooser reads an array.
+            val asAList = Intent(Intent.ACTION_CHOOSER).apply { putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, arrayListOf(own)) }
+            assertNull("of a list the system's chooser sees nothing", asAList.leftOut())
         } finally {
             file.delete()
         }
