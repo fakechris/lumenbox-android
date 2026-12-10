@@ -72,6 +72,7 @@ import com.lumenopen.lumenbox.contract.ApprovalGrantScope
 import com.lumenopen.lumenbox.contract.InboxDecisionItem
 import com.lumenopen.lumenbox.inbox.InboxAction
 import com.lumenopen.lumenbox.inbox.InboxActions
+import com.lumenopen.lumenbox.inbox.InboxDecisionQueuedException
 import com.lumenopen.lumenbox.inbox.InboxGroup
 import com.lumenopen.lumenbox.inbox.InboxGrouped
 import com.lumenopen.lumenbox.inbox.InboxGrouping
@@ -92,8 +93,9 @@ import kotlinx.coroutines.launch
 
 private class InboxFeedback(
     val message: String,
-    val failedItemId: String? = null,
+    val itemId: String? = null,
     val showEnrollScreenLock: Boolean = false,
+    val queued: Boolean = false,
     val reconnectReadAtDecisionStart: ReconnectedInbox? = null,
 )
 
@@ -136,6 +138,7 @@ fun NeedsYouInboxSection(
     val context = LocalContext.current
     val stepUpCancelledFeedback = stringResource(R.string.inbox_step_up_cancelled)
     val actionFailedFeedback = stringResource(R.string.inbox_action_failed)
+    val decisionQueuedFeedback = stringResource(R.string.inbox_decision_queued)
     val syncFailedFeedback = stringResource(R.string.inbox_problem_sync_failed)
     var activeSecretPrompt by remember { mutableStateOf<InboxDecisionItem.SecretPrompt?>(null) }
     var actionFeedback by remember(coordinator) { mutableStateOf<InboxFeedback?>(null) }
@@ -149,10 +152,12 @@ fun NeedsYouInboxSection(
     LaunchedEffect(reconnectInboxRead, actionFeedback) {
         val feedback = actionFeedback ?: return@LaunchedEffect
         val read = reconnectInboxRead ?: return@LaunchedEffect
-        if (read !== feedback.reconnectReadAtDecisionStart &&
-            feedback.failedItemId in read.deliveredItemIds
-        ) {
-            actionFeedback = null
+        if (read !== feedback.reconnectReadAtDecisionStart) {
+            when {
+                feedback.itemId in read.deliveredItemIds -> actionFeedback = null
+                feedback.queued && feedback.itemId in read.rejectedItemIds ->
+                    actionFeedback = InboxFeedback(actionFailedFeedback)
+            }
         }
     }
 
@@ -173,6 +178,13 @@ fun NeedsYouInboxSection(
                         onItemsChanged(cached)
                     },
                     attempt = block,
+                )
+            } catch (_: InboxDecisionQueuedException) {
+                actionFeedback = InboxFeedback(
+                    decisionQueuedFeedback,
+                    itemId = itemId,
+                    queued = true,
+                    reconnectReadAtDecisionStart = reconnectReadAtStart,
                 )
             } catch (_: StepUpCancelledException) {
                 actionFeedback = InboxFeedback(stepUpCancelledFeedback)
@@ -198,7 +210,7 @@ fun NeedsYouInboxSection(
                 Log.w(TAG_INBOX_SECTION, "inbox decision failed: " + failureName(err))
                 actionFeedback = InboxFeedback(
                     actionFailedFeedback,
-                    failedItemId = itemId,
+                    itemId = itemId,
                     reconnectReadAtDecisionStart = reconnectReadAtStart,
                 )
             } finally {
@@ -227,13 +239,17 @@ fun NeedsYouInboxSection(
                             val feedbackAtStart = actionFeedback
                             scope.launch {
                                 runCatching {
-                                    coordinator.flushPendingDecisions()
+                                    val rejected = mutableSetOf<String>()
+                                    coordinator.flushPendingDecisions { rejected.add(it) }
                                     val refreshed = coordinator.refreshInbox()
                                     onItemsChanged(refreshed)
-                                    if (actionFeedback === feedbackAtStart &&
-                                        feedbackAtStart?.failedItemId?.let { id -> refreshed.none { it.id == id } } == true
-                                    ) {
-                                        actionFeedback = null
+                                    if (actionFeedback === feedbackAtStart && feedbackAtStart != null) {
+                                        val id = feedbackAtStart.itemId
+                                        when {
+                                            feedbackAtStart.queued && id in rejected ->
+                                                actionFeedback = InboxFeedback(actionFailedFeedback)
+                                            id != null && refreshed.none { it.id == id } -> actionFeedback = null
+                                        }
                                     }
                                     onRefreshed()
                                 }.onFailure { err ->
@@ -262,7 +278,15 @@ fun NeedsYouInboxSection(
                 )
             }
 
-            actionFeedback?.let { feedback ->
+            actionFeedback?.takeIf { it.queued }?.let { feedback ->
+                Text(
+                    feedback.message,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+
+            actionFeedback?.takeUnless { it.queued }?.let { feedback ->
                 Card(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
                     modifier = Modifier.fillMaxWidth(),
