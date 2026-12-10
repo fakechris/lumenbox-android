@@ -93,11 +93,65 @@ internal fun ShareIntakeSheet(
     onSend: suspend (ShareChoice, String) -> Boolean,
     onDone: () -> Unit,
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     // Set as the send starts. A sheet that comes back with it set — made again under its send —
     // closes: that send runs to its end and says how it went, and the same share is not sent
-    // twice. One whose send starts now stays, of course, until that send says how it went.
+    // twice. One whose send starts in it stays, of course, until that send says how it went.
     val sendStarted = rememberSaveable { mutableStateOf(false) }
-    if (remember { sendStarted.value }) LaunchedEffect(Unit) { onDone() }
+    val startedHere = remember { AtomicBoolean(false) }
+    LaunchedEffect(Unit) {
+        if (sendStarted.value && !startedHere.get()) onDone()
+    }
+    // What was picked and written, whether a send is going and what it said are the sheet's, not
+    // the pane's. The pane with somewhere to send is gone while the app lock covers the sheet, and
+    // made anew when the sheet is uncovered: it comes back to all of it as it was — and still
+    // under a send that has not ended, which is not started a second time.
+    var kept by rememberSaveable(stateSaver = shareIntakeFormSaver) { mutableStateOf<ShareIntakeForm?>(null) }
+    val sending = remember { mutableStateOf(false) }
+    var problem by remember { mutableStateOf<ShareSendProblem?>(null) }
+    // Whether the sheet is still there to tell it in. A send is one step and goes to its end
+    // though the sheet goes away under it; what came of it is then said out loud instead.
+    val showing = remember { AtomicBoolean(true) }
+    DisposableEffect(Unit) {
+        onDispose { showing.set(false) }
+    }
+    val startSend: (ShareStage.Ready, ShareChoice, String) -> Unit = { ready, choice, message ->
+        sending.value = true
+        startedHere.set(true)
+        sendStarted.value = true
+        scope.launch {
+            // One step, to its end: though the sheet goes away under it — the phone turned, the
+            // sheet dismissed — what was pressed for is finished and said out loud, and is never
+            // left half in the outbox.
+            withContext(NonCancellable) {
+                try {
+                    val waiting = onSend(choice, message)
+                    // A toast, and the leaving it announces, belong to the main thread whatever
+                    // thread the send came back on.
+                    withContext(Dispatchers.Main.immediate) {
+                        Toast.makeText(
+                            context,
+                            context.getString(if (waiting) R.string.share_queued else R.string.share_sent, choice.name),
+                            Toast.LENGTH_LONG,
+                        ).show()
+                        onDone()
+                    }
+                } catch (err: ShareSendException) {
+                    withContext(Dispatchers.Main.immediate) {
+                        // Kept for the pane, there or when it comes back. Nobody is left to show it
+                        // in — the sheet is gone: it is said out loud.
+                        problem = err.problem
+                        if (!showing.get()) {
+                            Toast.makeText(context, err.problem.text(context), Toast.LENGTH_LONG).show()
+                        }
+                    }
+                } finally {
+                    sending.value = false
+                }
+            }
+        }
+    }
     ModalBottomSheet(
         onDismissRequest = onDone,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -114,7 +168,7 @@ internal fun ShareIntakeSheet(
                 locked -> LockedPane(onUnlock)
                 stage === ShareStage.Looking -> LookingPane()
                 stage === ShareStage.NotConnected -> NotConnectedPane(onOpenApp)
-                stage is ShareStage.Ready -> ReadyPane(stage, onSend, onDone) { sendStarted.value = true }
+                stage is ShareStage.Ready -> ReadyPane(stage, kept, sending.value, problem, onKept = { kept = it }, onProblem = { problem = it }) { choice, message -> startSend(stage, choice, message) }
             }
         }
     }
@@ -161,28 +215,25 @@ private fun NotConnectedPane(onOpenApp: () -> Unit) {
     }
 }
 
+/**
+ * The sheet with somewhere to send. What was picked and written, whether a send is going and what
+ * a send said are handed in — they are the sheet's, and outlast this pane, which is gone while the
+ * app lock covers the sheet.
+ */
 @Composable
 private fun ReadyPane(
     ready: ShareStage.Ready,
-    onSend: suspend (ShareChoice, String) -> Boolean,
-    onDone: () -> Unit,
-    onSendStarted: () -> Unit,
+    kept: ShareIntakeForm?,
+    sending: Boolean,
+    problem: ShareSendProblem?,
+    onKept: (ShareIntakeForm) -> Unit,
+    onProblem: (ShareSendProblem?) -> Unit,
+    onSend: (ShareChoice, String) -> Unit,
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    // What was picked and written is kept over the sheet's being made again — the phone turned
-    // under it — and the place picked is taken from the places as they are then: one that is no
-    // longer there is picked no more, the words stay.
-    var kept by rememberSaveable(stateSaver = shareIntakeFormSaver) { mutableStateOf(ShareIntakeForm()) }
-    val form = kept.withChoicesFrom(ready.targets)
-    var sending by remember { mutableStateOf(false) }
-    var problem by remember { mutableStateOf<ShareSendProblem?>(null) }
-    // Whether the sheet is still there to tell it in. A send is one step and goes to its end
-    // though the sheet goes away under it; what came of it is then said out loud instead.
-    val showing = remember { AtomicBoolean(true) }
-    DisposableEffect(Unit) {
-        onDispose { showing.set(false) }
-    }
+    // The place picked is taken from the places as they are now: one that is no longer there is
+    // picked no more, the words stay.
+    val form = kept?.withChoicesFrom(ready.targets) ?: ShareIntakeForm()
     SharePreview(ready.draft)
     when {
         // Nowhere on this phone a share could go, whatever was shared.
@@ -201,8 +252,8 @@ private fun ReadyPane(
             FilterChip(
                 selected = form.kind == kind,
                 onClick = {
-                    problem = null
-                    kept = form.ofKind(kind)
+                    onProblem(null)
+                    onKept(form.ofKind(kind))
                 },
                 label = {
                     Text(stringResource(if (kind == ShareKind.AGENT) R.string.share_pick_agent else R.string.share_pick_conversation))
@@ -212,12 +263,12 @@ private fun ReadyPane(
         }
     }
     ShareChoices(ready.targets.of(form.kind), form.chosen) { choice ->
-        problem = null
-        kept = form.choose(choice)
+        onProblem(null)
+        onKept(form.choose(choice))
     }
     OutlinedTextField(
         value = form.note,
-        onValueChange = { kept = form.copy(note = it) },
+        onValueChange = { onKept(form.copy(note = it)) },
         modifier = Modifier
             .fillMaxWidth()
             .testTag("share-note"),
@@ -227,15 +278,15 @@ private fun ReadyPane(
     )
     Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         AssistChip(
-            onClick = { kept = form.quickNote(context.getString(R.string.share_quick_summarise)) },
+            onClick = { onKept(form.quickNote(context.getString(R.string.share_quick_summarise))) },
             label = { Text(stringResource(R.string.share_quick_summarise)) },
         )
         AssistChip(
-            onClick = { kept = form.quickNote(context.getString(R.string.share_quick_todos)) },
+            onClick = { onKept(form.quickNote(context.getString(R.string.share_quick_todos))) },
             label = { Text(stringResource(R.string.share_quick_todos)) },
         )
         AssistChip(
-            onClick = { kept = form.quickNote(context.getString(R.string.share_quick_file)) },
+            onClick = { onKept(form.quickNote(context.getString(R.string.share_quick_file))) },
             label = { Text(stringResource(R.string.share_quick_file)) },
         )
     }
@@ -248,39 +299,7 @@ private fun ReadyPane(
     Button(
         onClick = {
             val choice = form.chosen ?: return@Button
-            sending = true
-            onSendStarted()
-            scope.launch {
-                // One step, to its end: though the sheet goes away under it — the phone turned, the
-                // sheet dismissed — what was pressed for is finished and said out loud, and is never
-                // left half in the outbox.
-                withContext(NonCancellable) {
-                    try {
-                        val waiting = onSend(choice, form.message(ready.draft.text))
-                        // A toast, and the leaving it announces, belong to the main thread whatever
-                        // thread the send came back on.
-                        withContext(Dispatchers.Main.immediate) {
-                            Toast.makeText(
-                                context,
-                                context.getString(if (waiting) R.string.share_queued else R.string.share_sent, choice.name),
-                                Toast.LENGTH_LONG,
-                            ).show()
-                            onDone()
-                        }
-                    } catch (err: ShareSendException) {
-                        withContext(Dispatchers.Main.immediate) {
-                            if (showing.get()) {
-                                problem = err.problem
-                            } else {
-                                // Nobody is left to show it in the sheet: it is said out loud.
-                                Toast.makeText(context, err.problem.text(context), Toast.LENGTH_LONG).show()
-                            }
-                        }
-                    } finally {
-                        sending = false
-                    }
-                }
-            }
+            onSend(choice, form.message(ready.draft.text))
         },
         enabled = form.canSend(ready.draft.isEmpty) && !sending,
         modifier = Modifier

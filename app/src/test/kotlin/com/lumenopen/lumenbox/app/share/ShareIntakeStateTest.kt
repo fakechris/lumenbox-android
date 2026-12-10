@@ -168,5 +168,11 @@ class ShareIntakeStateTest {
 
         assertEquals(listOf("AGENT", "AGENT", "ada", "Summarise this"), held)
         assertEquals(form, shareIntakeFormSaver.restore(held!!)?.withChoicesFrom(places))
+
+        val nothing = with(scope) {
+            with(shareIntakeFormSaver) { save(null) }
+        }
+        assertNull(nothing, "nothing kept yet hands the system nothing — and nothing kept comes back")
+        assertNull(shareIntakeFormSaver.restore(emptyList<Any>()), "nor does an empty list bring a form back")
     }
 }

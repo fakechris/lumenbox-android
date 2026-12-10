@@ -93,10 +93,13 @@ internal fun shareIntakeFormOfKept(kept: List<String>): ShareIntakeForm? = runCa
 internal fun ShareIntakeForm.withChoicesFrom(targets: ShareTargets): ShareIntakeForm =
     copy(chosen = chosen?.let { picked -> targets.of(picked.kind).firstOrNull { it.id == picked.id } })
 
-/** Keeps the form over the sheet's being made again, as a list of words the system can hold. */
-internal val shareIntakeFormSaver = listSaver<ShareIntakeForm, Any>(
-    save = { it.asKept() },
-    restore = { kept -> runCatching { shareIntakeFormOfKept(kept.map { it as String }) }.getOrNull() },
+/**
+ * Keeps the form over the sheet's being made again, as a list of words the system can hold — no
+ * list at all when nothing was kept yet, which comes back as nothing kept.
+ */
+internal val shareIntakeFormSaver = listSaver<ShareIntakeForm?, Any>(
+    save = { form -> form?.asKept() ?: emptyList() },
+    restore = { kept -> if (kept.isEmpty()) null else runCatching { shareIntakeFormOfKept(kept.map { it as String }) }.getOrNull() },
 )
 
 /** Who and where a share can go: what this phone has of the installation, read off its cache. */
