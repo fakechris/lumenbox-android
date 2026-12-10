@@ -32,22 +32,27 @@ class DesktopWatchRetryTest {
                 serverOriginOrRelayUrl = "https://retry.lumenbox.example",
             ),
         )
-        // Every ticket request is answered with a view ticket.
+        // Each ticket request is answered with a view ticket of its own.
+        var ticketsAsked = 0
         val transport = ApiTransport {
+            ticketsAsked += 1
+            val ticket = "tk_view_$ticketsAsked"
             TransportResponse(
                 200,
                 mapOf("content-type" to "application/json"),
-                TICKET.toByteArray(StandardCharsets.UTF_8),
+                viewTicket(ticket).toByteArray(StandardCharsets.UTF_8),
             )
         }
         var streamsOpened = 0
+        val ticketsOpenedWith = mutableListOf<String>()
         val coordinator = ReadOnlyDesktopSessionCoordinator(
             connectionId = "org-retry",
             store = store,
             transportProvider = { transport },
             streamOpenerProvider = {
-                DesktopBinaryStreamOpener {
+                DesktopBinaryStreamOpener { issued ->
                     streamsOpened += 1
+                    ticketsOpenedWith += issued.ticket
                     // What a connection that times out says: kept apart for the log, never for the screen.
                     throw IOException("connect timed out after 8000 ms")
                 }
@@ -68,9 +73,12 @@ class DesktopWatchRetryTest {
         val second = failedStart()
         assertEquals(DesktopWatchProblem.STREAM_CONNECT_FAILED, second.reason)
         assertEquals(2, streamsOpened, "the second start gets as far as opening the stream again")
+        assertEquals(2, ticketsAsked, "and asks for its ticket again: a view ticket is for one use, and lives a minute")
+        assertEquals(listOf("tk_view_1", "tk_view_2"), ticketsOpenedWith, "opening the stream with the ticket asked for then, not the one from before")
     }
 
     private companion object {
-        val TICKET = """{"ticket":"tk_view","path":"/desktop/1/websockify?ticket=tk_view","relayPath":"/vnc-ro/1/websockify?ticket=tk_view","mode":"view","expiresInSeconds":60,"expiresAt":"2026-11-28T10:01:00Z"}"""
+        fun viewTicket(ticket: String) =
+            """{"ticket":"$ticket","path":"/desktop/1/websockify?ticket=$ticket","relayPath":"/vnc-ro/1/websockify?ticket=$ticket","mode":"view","expiresInSeconds":60,"expiresAt":"2026-11-28T10:01:00Z"}"""
     }
 }
