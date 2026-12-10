@@ -6,6 +6,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.ComposeTimeoutException
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -15,6 +17,8 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -285,59 +289,136 @@ class ShareIntakeSheetOnDeviceTest {
         composeRule.onNodeWithText("Ada").assertDoesNotExist()
     }
 
-    @Test
-    fun beforeAShareGoesToAnOrganisationsMainConversationTheSheetSaysWhoMayReadIt() {
+    /** Whether a control of the sheet is there yet. */
+    private fun tagged(tag: String): Boolean = composeRule.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()
+
+    /** Every text on the sheet and on what is under it, as the interface holds them. */
+    private fun textsOnScreen(): List<String> =
+        runCatching {
+            composeRule.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.Text)).fetchSemanticsNodes()
+                .flatMap { node -> node.config.getOrNull(SemanticsProperties.Text)?.map { it.text } ?: emptyList() }
+        }.getOrElse { listOf("the texts could not be read: $it") }
+
+    /**
+     * Waits for [condition] to be so. When it is not so after 20 s the failure says what was on the
+     * sheet: the sheet stays up and says why when a send could not be made, which is what a wait for
+     * the send's end runs into — and that is more to go on than that the time ran out.
+     */
+    private fun await(what: String, condition: () -> Boolean) {
+        try {
+            composeRule.waitUntil(timeoutMillis = 20_000L) { condition() }
+        } catch (ranOut: ComposeTimeoutException) {
+            throw AssertionError("$what did not happen in 20 s; on screen: ${textsOnScreen()}", ranOut)
+        }
+    }
+
+    /** What a test of the file share holds on to: the installation the file is queued in, and whether the sheet's send ended. */
+    private class FileShare(val store: InstallationStore, val sent: AtomicBoolean)
+
+    /**
+     * Puts the sheet up as the share activity does, over an organisation that has one agent, the
+     * agent's main conversation and a personal one, with a file alone on it — nothing in the file
+     * but its own fixture words. What is shared goes through the real send: it is queued on this
+     * phone, for the outbox to carry.
+     */
+    private fun showAFileShare(): FileShare {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val store = seededStore(learnedHowToStart = true, withConversations = true)
         val draft = ShareDraft(text = "", attachments = listOf(fixtureFile()), rejections = emptyList())
         val looked = read(context, store)
-        // The share is a file here, with nothing else in it.
         val stage = ShareStage.Ready(looked.connectionId, looked.targets, draft)
         val sent = AtomicBoolean(false)
-        val send: suspend (ShareChoice, String) -> Boolean = { choice, message -> ShareIntakeSession.send(context, store, stage.connectionId, choice, message, draft) }
-        val show = {
-            sent.set(false)
-            show(stage, locked = { false }, unlock = { false }, onSend = send, onDone = { sent.set(true) })
-        }
+        show(
+            stage = stage,
+            locked = { false },
+            unlock = { false },
+            onSend = { choice, message -> ShareIntakeSession.send(context, store, stage.connectionId, choice, message, draft) },
+            onDone = { sent.set(true) },
+        )
+        return FileShare(store, sent)
+    }
 
-        // The agent's entrance: its conversation on the installation is its main one.
-        show()
-        waitUntil { composeRule.onAllNodesWithTag("share-target-ada").fetchSemanticsNodes().isNotEmpty() }
+    /**
+     * Both ways into an organisation's main conversation — the agent, whose conversation on the
+     * installation is its main one, and that conversation picked as itself — say first who may read
+     * it, as the composer does (`INV-2901`); and it is said before anything is queued. A personal
+     * conversation of the same organisation is the contrast: nothing is said of it, and a file sent
+     * there goes there and nowhere else.
+     */
+    @Test
+    fun forAnAgentOfAnOrganisationAndForItsMainConversationTheSheetSaysWhoMayReadItBeforeAnythingIsQueued() {
+        val share = showAFileShare()
+        val store = share.store
+
+        // The agent's entrance.
+        await("the agent to be listed") { tagged("share-target-ada") }
         audienceNotice().assertDoesNotExist()
+        click("share-target-ada")
+        audienceNotice().assertIsDisplayed()
+
+        // The conversation's entrance: the same conversation, picked as itself.
+        click("share-choose-conversation")
+        await("the conversations to be listed") { tagged("share-target-main-for-ada") }
+        audienceNotice().assertDoesNotExist()
+        click("share-target-main-for-ada")
+        audienceNotice().assertIsDisplayed()
+        assertEquals("the notice is up before anything is queued", 0, filesWaitingIn(store, "main-for-ada"))
+
+        // For contrast, a personal conversation of the same installation.
+        click("share-choose-agent")
+        click("share-choose-conversation")
+        audienceNotice().assertDoesNotExist()
+        click("share-target-conv_personal")
+        audienceNotice().assertDoesNotExist()
+        assertEquals("and nothing is queued yet", 0, filesWaitingIn(store, "main-for-ada"))
+
+        click("share-send")
+        await("the send to end") { share.sent.get() }
+        assertEquals("the file went to the personal conversation", 1, filesWaitingIn(store, "conv_personal"))
+        assertEquals("and nowhere else", 0, filesWaitingIn(store, "main-for-ada"))
+    }
+
+    /** What the agent's entrance says is true of where it goes: a file shared for the agent is queued in the agent's main conversation. */
+    @Test
+    fun aFileSharedForAnAgentOfAnOrganisationIsQueuedInTheMainConversationTheNoticeWasAbout() {
+        val share = showAFileShare()
+        val store = share.store
+
+        await("the agent to be listed") { tagged("share-target-ada") }
         assertEquals("nothing is waiting to be sent yet", 0, filesWaitingIn(store, "main-for-ada"))
         click("share-target-ada")
         audienceNotice().assertIsDisplayed()
         assertEquals("the notice is up before anything is queued", 0, filesWaitingIn(store, "main-for-ada"))
-        click("share-send")
-        waitUntil { sent.get() }
-        assertEquals("the file went to the agent's main conversation", 1, filesWaitingIn(store, "main-for-ada"))
 
-        // The conversation's entrance: the same conversation, picked as itself.
-        show()
-        waitUntil { composeRule.onAllNodesWithTag("share-choose-conversation").fetchSemanticsNodes().isNotEmpty() }
+        click("share-send")
+        await("the send to end") { share.sent.get() }
+        assertEquals("the file went to the agent's main conversation", 1, filesWaitingIn(store, "main-for-ada"))
+        assertEquals("and nowhere else", 0, filesWaitingIn(store, "conv_personal"))
+    }
+
+    /** What the conversation's entrance says is true of where it goes: a file shared into the main conversation is queued there. */
+    @Test
+    fun aFileSharedIntoAMainConversationOfAnOrganisationIsQueuedThereAfterTheNotice() {
+        val share = showAFileShare()
+        val store = share.store
+
+        await("the agent to be listed") { tagged("share-target-ada") }
         click("share-choose-conversation")
-        waitUntil { composeRule.onAllNodesWithTag("share-target-main-for-ada").fetchSemanticsNodes().isNotEmpty() }
-        audienceNotice().assertDoesNotExist()
+        await("the conversations to be listed") { tagged("share-target-main-for-ada") }
+        assertEquals("nothing is waiting to be sent yet", 0, filesWaitingIn(store, "main-for-ada"))
         click("share-target-main-for-ada")
         audienceNotice().assertIsDisplayed()
-        assertEquals("still nothing is queued", 1, filesWaitingIn(store, "main-for-ada"))
-        click("share-send")
-        waitUntil { sent.get() }
-        assertEquals("and went there too", 2, filesWaitingIn(store, "main-for-ada"))
+        assertEquals("the notice is up before anything is queued", 0, filesWaitingIn(store, "main-for-ada"))
 
-        // For contrast, a personal conversation of the same installation.
-        show()
-        waitUntil { composeRule.onAllNodesWithTag("share-choose-conversation").fetchSemanticsNodes().isNotEmpty() }
-        click("share-choose-conversation")
-        waitUntil { composeRule.onAllNodesWithTag("share-target-conv_personal").fetchSemanticsNodes().isNotEmpty() }
-        click("share-target-conv_personal")
-        audienceNotice().assertDoesNotExist()
         click("share-send")
-        waitUntil { sent.get() }
-        assertEquals("it went to the personal conversation", 1, filesWaitingIn(store, "conv_personal"))
-        assertEquals("and nowhere else", 2, filesWaitingIn(store, "main-for-ada"))
+        await("the send to end") { share.sent.get() }
+        assertEquals("the file went to the main conversation", 1, filesWaitingIn(store, "main-for-ada"))
+        assertEquals("and nowhere else", 0, filesWaitingIn(store, "conv_personal"))
+    }
 
-        // For contrast, a personal Mac: there is nobody else to say it of.
+    /** For contrast, a personal Mac: nobody else has access to the agent, so there is nobody to say may read it. */
+    @Test
+    fun onAPersonalMacTheSheetSaysNothingOfWhoElseMayReadTheAgentsMainConversation() {
         val ownMac = ShareStage.Ready(
             "org-share",
             ShareTargets.of(
@@ -346,11 +427,17 @@ class ShareIntakeSheetOnDeviceTest {
                 startsInMainConversation = true,
                 isOrganisation = false,
             ),
-            draft,
+            ShareDraft(text = "", attachments = listOf(fixtureFile()), rejections = emptyList()),
         )
         show(stage = ownMac, locked = { false }, unlock = { false }, onSend = { _, _ -> false }, onDone = {})
-        waitUntil { composeRule.onAllNodesWithTag("share-target-ada").fetchSemanticsNodes().isNotEmpty() }
+
+        await("the agent to be listed") { tagged("share-target-ada") }
         click("share-target-ada")
+        audienceNotice().assertDoesNotExist()
+
+        click("share-choose-conversation")
+        await("the conversation to be listed") { tagged("share-target-main-for-ada") }
+        click("share-target-main-for-ada")
         audienceNotice().assertDoesNotExist()
     }
 }
