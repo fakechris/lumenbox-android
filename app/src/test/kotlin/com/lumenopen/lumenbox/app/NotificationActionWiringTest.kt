@@ -98,6 +98,21 @@ class NotificationActionWiringTest {
     }
 
     @Test
+    fun `the buttons go onto a notice that still stands, and do not put back one that was put off`() {
+        val service = read("$app/LumenBoxMessagingService.kt")
+        assertTrue(
+            service.contains("LumenBoxMessagingBridge.postSystemNotification(appCtx, displayed, onlyIfAlreadyPosted = displayed.quickAction != null)"),
+            "they are an update to a notice that is there: one put off meanwhile stays off",
+        )
+        val actions = read("$app/NotificationQuickActions.kt")
+        assertTrue(actions.contains("InboxCache.views(store.openOfflineStore(action.connectionId))"), "the card is looked for in a cache that opened")
+        assertTrue(
+            actions.contains("return if (store.findById(action.connectionId) == null) Outcome.CARD_GONE else Outcome.NOT_DONE"),
+            "one that will not open has not said the card is gone",
+        )
+    }
+
+    @Test
     fun `the posting lambda stays the coordinator's last parameter`() {
         // The FCM paths hand it as a trailing lambda (see LumenBoxFcmService), and that source set is
         // compiled by CI alone: were another parameter to come after it, the lambda would go there.

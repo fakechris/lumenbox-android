@@ -8,6 +8,7 @@ import com.lumenopen.lumenbox.inbox.NeedsYouInboxCoordinator
 import com.lumenopen.lumenbox.push.NotificationQuickAction
 import com.lumenopen.lumenbox.storage.InMemoryKeyStoreVault
 import com.lumenopen.lumenbox.storage.InstallationConnection
+import com.lumenopen.lumenbox.storage.KeyStoreVault
 import com.lumenopen.lumenbox.storage.InstallationStore
 import com.lumenopen.lumenbox.transport.ApiTransport
 import com.lumenopen.lumenbox.transport.TransportResponse
@@ -140,6 +141,46 @@ class NotificationQuickActionsTest {
         assertEquals(NotificationQuickActions.Outcome.NEEDS_THE_APP, NotificationQuickActions.allowOnce(store, action, appLockOn = true) { error("nothing to send") })
         assertEquals(emptyList<String>(), queued(), "the app asks for its credential first")
         assertEquals(listOf("approval:ap-1"), cards(), "and the card stays to be answered there")
+    }
+
+    /** A vault that answers until it is told not to, as a phone's key store does when it will not open. */
+    private class VaultThatStops : KeyStoreVault {
+        private val inner = InMemoryKeyStoreVault()
+        var refusing = false
+
+        override fun write(namespace: String, key: String, value: ByteArray) = inner.write(namespace, key, value)
+
+        override fun read(namespace: String, key: String): ByteArray? {
+            check(!refusing) { "the key store would not open" }
+            return inner.read(namespace, key)
+        }
+
+        override fun deleteNamespace(namespace: String) = inner.deleteNamespace(namespace)
+    }
+
+    @Test
+    fun `a cache that will not open has not said the card is gone`() = runBlocking {
+        val vault = VaultThatStops()
+        val root = Files.createTempDirectory("lumenbox-quick-action").toFile()
+        try {
+            val store = InstallationStore(vault, File(root, "store"))
+            store.addConnection(connection)
+            NeedsYouInboxCoordinator(connectionId = "org-q", store = store, transportProvider = { inboxOf(approval(stepUpRequired = false)) }).refreshInbox()
+            // The card is there, and the storage then will not open to say so.
+            vault.refusing = true
+
+            assertEquals(NotificationQuickActions.Outcome.NOT_DONE, NotificationQuickActions.allowOnce(store, action) { error("nothing to send") })
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `an installation that is no longer on this phone has nothing left to answer`() = runBlocking {
+        cached(approval(stepUpRequired = false))
+        store.wipeConnection("org-q")
+
+        assertEquals(NotificationQuickActions.Outcome.CARD_GONE, NotificationQuickActions.allowOnce(store, action) { error("nothing to send") })
     }
 
     @Test

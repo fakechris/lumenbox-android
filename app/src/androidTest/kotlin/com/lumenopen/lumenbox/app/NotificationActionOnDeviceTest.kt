@@ -96,6 +96,31 @@ class NotificationActionOnDeviceTest {
     }
 
     @Test
+    fun buttonsDoNotBringBackANoticeThatWasPutOff() {
+        val manager = manager()
+        val plain = notice("test_quick:5")
+        val withButtons = plain.copy(quickAction = NotificationQuickAction(connectionId = "org-none", itemId = "approval:ap-1"))
+        try {
+            assertTrue(LumenBoxMessagingBridge.postSystemNotification(context, plain))
+            await { manager.find(plain.notificationKey) != null }
+            // Put off while the card was being read.
+            manager.cancel(plain.notificationKey, 1000)
+            await { manager.find(plain.notificationKey) == null }
+
+            assertTrue("nothing is put back", !LumenBoxMessagingBridge.postSystemNotification(context, withButtons, onlyIfAlreadyPosted = true))
+            assertTrue("the notice stays off", manager.find(plain.notificationKey) == null)
+
+            // And where it still stands, the buttons go onto it.
+            assertTrue(LumenBoxMessagingBridge.postSystemNotification(context, plain))
+            await { manager.find(plain.notificationKey) != null }
+            assertTrue(LumenBoxMessagingBridge.postSystemNotification(context, withButtons, onlyIfAlreadyPosted = true))
+            await { manager.find(plain.notificationKey)?.notification?.actions?.size == 2 }
+        } finally {
+            manager.cancel(plain.notificationKey, 1000)
+        }
+    }
+
+    @Test
     fun laterTakesTheNoticeDown() {
         val manager = manager()
         val posted = notice("test_quick:3", NotificationQuickAction(connectionId = "org-none", itemId = "approval:ap-1"))

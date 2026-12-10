@@ -291,7 +291,7 @@ class LumenBoxMessagingService : Service() {
                 )
             },
             postOrUpdateNotification = { displayed ->
-                LumenBoxMessagingBridge.postSystemNotification(appCtx, displayed)
+                LumenBoxMessagingBridge.postSystemNotification(appCtx, displayed, onlyIfAlreadyPosted = displayed.quickAction != null)
             },
             quickActionFor = { connection, transport, itemId ->
                 NotificationQuickActions.forWake(store, connection, transport, itemId, appLockOn = MeAppLockController.lockIsOn(appCtx))

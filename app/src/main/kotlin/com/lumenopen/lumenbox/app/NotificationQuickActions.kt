@@ -8,6 +8,7 @@ import com.lumenopen.lumenbox.app.security.MeAppLockController
 import com.lumenopen.lumenbox.app.sync.OutboundSyncWorker
 import com.lumenopen.lumenbox.contract.ApprovalGrantScope
 import com.lumenopen.lumenbox.contract.InboxDecisionItem
+import com.lumenopen.lumenbox.inbox.InboxCache
 import com.lumenopen.lumenbox.inbox.NeedsYouInboxCoordinator
 import com.lumenopen.lumenbox.inbox.ToolApprovalDecision
 import com.lumenopen.lumenbox.push.NotificationQuickAction
@@ -91,7 +92,14 @@ internal object NotificationQuickActions {
         // The app's credential, and on an older system the phone's, are the app's to ask for.
         if (phoneLocked) return Outcome.PHONE_LOCKED
         if (appLockOn) return Outcome.NEEDS_THE_APP
-        val card = cardOf(store, action.connectionId, action.itemId)
+        // The cache must open for its word to count: one that will not has not said the card is gone.
+        // An installation no longer on this phone has nothing left to answer.
+        val cached = try {
+            InboxCache.views(store.openOfflineStore(action.connectionId))
+        } catch (err: Exception) {
+            return if (store.findById(action.connectionId) == null) Outcome.CARD_GONE else Outcome.NOT_DONE
+        }
+        val card = cached.firstOrNull { it.id == action.itemId }
         val approval = card as? InboxDecisionItem.ToolApproval ?: return Outcome.CARD_GONE
         if (NotificationQuickAction.forCard(action.connectionId, card) == null) return Outcome.NEEDS_THE_APP
         // No transport and no authenticator: a proof can never be made here, and none is needed.
