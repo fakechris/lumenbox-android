@@ -26,6 +26,8 @@ data class DisplayedNotification(
     val publicLockScreenTitle: String = WakeNotificationCoordinator.FALLBACK_TITLE,
     val publicLockScreenBody: String = WakeNotificationCoordinator.FALLBACK_BODY,
     val deepLinkUri: String? = null,
+    /** What the notice offers to do where it is seen (`INV-2276`); null when it only opens the app. */
+    val quickAction: NotificationQuickAction? = null,
 )
 
 /**
@@ -41,6 +43,12 @@ class WakeNotificationCoordinator(
     private val transportForConnection: suspend (InstallationConnection) -> ApiTransport?,
     private val fallbackBody: String = FALLBACK_BODY,
     private val postOrUpdateNotification: (DisplayedNotification) -> Unit,
+    /**
+     * Says whether the inbox item a wake names may be answered from its notification (`INV-2276`).
+     * Asked once the notice is up: the answer may read the inbox.
+     */
+    private val quickActionFor: suspend (InstallationConnection, ApiTransport, String) -> NotificationQuickAction? =
+        { _, _, _ -> null },
 ) {
     companion object {
         const val FALLBACK_TITLE = "LumenBox"
@@ -86,7 +94,7 @@ class WakeNotificationCoordinator(
                 workId = summary.workId,
             )
             // Re-read after the fetch and hold the setting stable until the notification is posted.
-            store.withConnectionByConnId(wake.connId) { current ->
+            val notice = store.withConnectionByConnId(wake.connId) { current ->
                 if (current?.id != connection.id) return@withConnectionByConnId null
                 val redact = current.redactLockScreenNotifications
                 val updated = DisplayedNotification(
@@ -101,12 +109,37 @@ class WakeNotificationCoordinator(
                 )
                 postOrUpdateNotification(updated)
                 updated
-            }
+            } ?: return null
+            offerQuickAction(notice, connection, transport, summary.inboxId)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
             null
         }
+    }
+
+    /**
+     * Puts the buttons on a notice once it is known whether its card may be answered where the
+     * person sees it (`INV-2276`). Asked after the notice is up and outside the store's lock: the
+     * answer may read the inbox, and nobody waits for that to see what the wake said. Nothing
+     * offered, or nothing answered, leaves the notice as it stands.
+     */
+    private suspend fun offerQuickAction(
+        notice: DisplayedNotification,
+        connection: InstallationConnection,
+        transport: ApiTransport,
+        itemId: String?,
+    ): DisplayedNotification {
+        val quickAction = try {
+            itemId?.let { quickActionFor(connection, transport, it) }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        } ?: return notice
+        val withButtons = notice.copy(quickAction = quickAction)
+        postOrUpdateNotification(withButtons)
+        return withButtons
     }
 
     /** Parses a raw zero-content `{ connId, seq }` map or JSON data message from FCM or domestic vendor push. */
