@@ -1065,6 +1065,12 @@ class ConversationAndBoardCoordinator(
      *
      * If offline or interrupted mid-upload/mid-POST, [flushPendingConversationsQueue] (or WorkManager)
      * resumes without re-uploading completed attachments or duplicating the conversation turn.
+     *
+     * Putting it in is all or nothing (`INV-2276`): should the phone fail to take any part of it —
+     * a file, the message waiting for them, the message among its conversation's — what it did take
+     * is taken back in the same breath, and nothing is left waiting. A share's files wait under a
+     * local name that only an opening record carries, so one left behind would never go and never
+     * be seen; and for any message, a try after a failure is the first, not a second beside it.
      */
     suspend fun sendMessageWithAttachments(
         conversationId: String,
@@ -1083,33 +1089,39 @@ class ConversationAndBoardCoordinator(
         val sendIdempotencyKey = UUID.randomUUID().toString()
         val nowIso = clock().toString()
 
-        val uploadSpecs = attachments.map { att ->
-            val blobKey = "${clientMessageId}_${att.localId}"
-            offline.put(STAGED_BLOBS_TABLE, blobKey, att.bytes)
-            StagedUploadSpec(
-                localId = att.localId,
-                fileName = att.fileName,
-                mimeType = att.mimeType,
-                kind = att.kind.wireName,
-                sizeBytes = att.bytes.size.toLong(),
-                uploadIdempotencyKey = UUID.randomUUID().toString(),
-                uploadedAttachmentId = null,
+        val staged = try {
+            val uploadSpecs = attachments.map { att ->
+                val blobKey = "${clientMessageId}_${att.localId}"
+                offline.put(STAGED_BLOBS_TABLE, blobKey, att.bytes)
+                StagedUploadSpec(
+                    localId = att.localId,
+                    fileName = att.fileName,
+                    mimeType = att.mimeType,
+                    kind = att.kind.wireName,
+                    sizeBytes = att.bytes.size.toLong(),
+                    uploadIdempotencyKey = UUID.randomUUID().toString(),
+                    uploadedAttachmentId = null,
+                )
+            }
+            val bundle = StagedPromptBundle(
+                clientMessageId = clientMessageId,
+                sendIdempotencyKey = sendIdempotencyKey,
+                conversationId = conversationId,
+                text = trimmedText,
+                createdAt = nowIso,
+                uploads = uploadSpecs,
+                messagePostAttempted = false,
             )
+            offline.putJson(STAGED_BUNDLES_TABLE, clientMessageId, StagedPromptBundle.serializer(), bundle)
+            mergeMessagesIntoCache(offline, conversationId, listOf(bundle.pendingMessage()))
+            bundle
+        } catch (err: Throwable) {
+            // Best effort, on a phone that is already refusing: what cannot be taken back does not
+            // hide what went wrong.
+            runCatching { offline.deleteRow(STAGED_BUNDLES_TABLE, clientMessageId) }
+            attachments.forEach { runCatching { offline.deleteRow(STAGED_BLOBS_TABLE, "${clientMessageId}_${it.localId}") } }
+            throw err
         }
-
-        val bundle = StagedPromptBundle(
-            clientMessageId = clientMessageId,
-            sendIdempotencyKey = sendIdempotencyKey,
-            conversationId = conversationId,
-            text = trimmedText,
-            createdAt = nowIso,
-            uploads = uploadSpecs,
-            messagePostAttempted = false,
-        )
-        offline.putJson(STAGED_BUNDLES_TABLE, clientMessageId, StagedPromptBundle.serializer(), bundle)
-
-        val optimisticMessage = bundle.pendingMessage()
-        mergeMessagesIntoCache(offline, conversationId, listOf(optimisticMessage))
 
         // A message waiting under a conversation's local name is not the queue's to send — the queue
         // skips those, and they follow when the conversation is made. So the outbox's lock is not
@@ -1117,7 +1129,7 @@ class ConversationAndBoardCoordinator(
         // them in (`INV-2276`).
         if (!conversationId.startsWith(LEGACY_CONVERSATION_PREFIX)) flushPendingConversationsQueue()
         return readCachedMessages(conversationId).firstOrNull { it.clientMessageId == clientMessageId }
-            ?: optimisticMessage
+            ?: staged.pendingMessage()
     }
 
     /**

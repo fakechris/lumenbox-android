@@ -144,28 +144,60 @@ class ShareIntakeWiringTest {
         assertTrue(looking.contains("ShareIntakeReader.read(resolver, stream, limits, room, over)"), "and the reader is told the room")
     }
 
+    /** The sheet's own part: from where it is made to where it is chosen between its panes. */
+    private fun sheetOf(sheet: String): String = between(sheet, "internal fun ShareIntakeSheet(", "            when {\n                locked -> LockedPane(onUnlock)")
+
     @Test
     fun `what was picked and written is kept over the sheet's being made again`() {
-        val pane = between(read("$main/share/ShareIntakeSheet.kt"), "private fun ReadyPane(", "    SharePreview(ready.draft)")
-        assertTrue(pane.contains("rememberSaveable(stateSaver = shareIntakeFormSaver)"), "kept by what the system keeps")
-        assertTrue(pane.contains("val form = kept.withChoicesFrom(ready.targets)"), "the place picked is taken from the places as they are then")
-        assertTrue(pane.contains("var sending by remember {"), "the send is not brought back as under way")
+        val sheet = read("$main/share/ShareIntakeSheet.kt")
+        assertTrue(sheetOf(sheet).contains("var kept by rememberSaveable(stateSaver = shareIntakeFormSaver)"), "kept by what the system keeps")
+        assertTrue(sheetOf(sheet).contains("val sending = remember { mutableStateOf(false) }"), "the send is not brought back as under way")
+        assertTrue(paneOf(sheet).contains("val form = kept?.withChoicesFrom(ready.targets) ?: ShareIntakeForm()"), "the place picked is taken from the places as they are then")
+    }
+
+    @Test
+    fun `what was picked, and a send that is going, are the sheet's and not the pane's, so that covering the sheet takes neither away`() {
+        val sheet = read("$main/share/ShareIntakeSheet.kt")
+        val mine = sheetOf(sheet)
+        val pane = between(sheet, "private fun ReadyPane(", "/** What is going")
+
+        // The pane with somewhere to send is gone while the app lock covers the sheet, and is made
+        // anew when the sheet is uncovered: nothing it keeps alone would come back.
+        assertTrue(mine.contains("var problem by remember { mutableStateOf<ShareSendProblem?>(null) }"), "what a send said when it went wrong is kept there too")
+        assertFalse(pane.contains("rememberSaveable"), "nothing the covering could take away is kept in the pane")
+        assertFalse(pane.contains("rememberCoroutineScope"), "and the send does not run in a scope the pane takes with it as it goes")
+        assertTrue(pane.contains("enabled = form.canSend(ready.draft.isEmpty) && !sending"), "a send is not started under one that is going — not in a pane made anew either")
+        assertTrue(
+            sheet.contains(
+                "stage is ShareStage.Ready -> ReadyPane(stage, kept, sending.value, problem, onKept = { kept = it }, onProblem = { problem = it }) { choice, message -> startSend(stage, choice, message) }",
+            ),
+            "the pane is given all of it, as it is when it comes back",
+        )
     }
 
     @Test
     fun `a send is one step to its end, and a sheet made again under it closes`() {
         val sheet = read("$main/share/ShareIntakeSheet.kt")
-        val kept = between(sheet, "    val sendStarted = rememberSaveable { mutableStateOf(false) }", "    ModalBottomSheet(")
-        assertTrue(kept.contains("if (remember { sendStarted.value }) LaunchedEffect(Unit) { onDone() }"), "a sheet that comes back with a send started closes — read once, at its making, so one whose send starts now stays")
-        assertTrue(sheet.contains("ReadyPane(stage, onSend, onDone) { sendStarted.value = true }"), "and the send marks it as it starts")
-        val send = between(sheet, "            onSendStarted()\n", "        enabled = form.canSend(")
-        assertTrue(send.contains("withContext(NonCancellable) {"), "though the sheet goes away under it")
-        assertEquals(2, Regex("withContext\\(Dispatchers\\.Main\\.immediate\\) \\{").findAll(send).count(), "and what it says, how it went or how it did not, is said on the main thread whatever thread the send came back on")
-        assertTrue(send.contains("val waiting = onSend(choice, form.message(ready.draft.text))"), "the share's text with the note under it")
-        assertTrue(send.contains("                            ).show()\n                            onDone()"), "and it says how it went before it leaves")
-        assertTrue(between(sheet, "private fun ReadyPane(", "    SharePreview(ready.draft)").contains("        onDispose { showing.set(false) }\n"), "and the sheet knows when it is gone, to say it out loud instead")
-        assertTrue(send.contains("if (showing.get()) {"), "what could not be sent is shown in the sheet while it is there")
-        assertTrue(send.contains("Toast.makeText(context, err.problem.text(context), Toast.LENGTH_LONG).show()"), "and said out loud once it is not")
+        val mine = sheetOf(sheet)
+        assertTrue(mine.contains("val startedHere = remember { AtomicBoolean(false) }"), "whether the send that is going was started in this sheet")
+        assertTrue(
+            mine.contains("if (sendStarted.value && !startedHere.get()) onDone()"),
+            "a sheet that comes back with a send started — by the sheet there was before — closes; one whose send starts in it stays",
+        )
+        val start = between(mine, "    val startSend: ", "\n    ModalBottomSheet(")
+        assertEquals(
+            listOf("sending.value = true", "startedHere.set(true)", "sendStarted.value = true"),
+            Regex("""(sending\.value = true|startedHere\.set\(true\)|sendStarted\.value = true)""").findAll(start).map { it.value }.toList(),
+            "the send is under way, and known as started here, before it is known as started at all",
+        )
+        assertTrue(start.contains("withContext(NonCancellable) {"), "though the sheet goes away under it")
+        assertEquals(2, Regex("withContext\\(Dispatchers\\.Main\\.immediate\\) \\{").findAll(start).count(), "and what it says, how it went or how it did not, is said on the main thread whatever thread the send came back on")
+        assertTrue(start.contains("val waiting = onSend(choice, message)"), "the share's text with the note under it")
+        assertTrue(start.contains(").show()\n                        onDone()"), "and it says how it went before it leaves")
+        assertTrue(mine.contains("        onDispose { showing.set(false) }\n"), "and the sheet knows when it is gone, to say it out loud instead")
+        assertTrue(start.contains("problem = err.problem\n                        if (!showing.get())"), "what could not be sent is kept for the pane to show — there, or when it comes back")
+        assertTrue(start.contains("Toast.makeText(context, err.problem.text(context), Toast.LENGTH_LONG).show()"), "and said out loud once there is no sheet to show it in")
+        assertTrue(start.contains("} finally {\n                    sending.value = false\n"), "and it is not under way any more once it is said")
     }
 
     @Test

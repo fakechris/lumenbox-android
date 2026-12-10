@@ -465,6 +465,91 @@ class ShareIntakeSheetOnDeviceTest {
         assertEquals("sent once", 1, sends.get())
     }
 
+    @Test
+    fun aSheetTheLockCoveredAndUncoveredKeepsWhatWasPickedAndWritten() {
+        val store = seededStore(learnedHowToStart = true)
+        val stage = read(InstrumentationRegistry.getInstrumentation().targetContext, store)
+        val underTheLock = SheetUnderTheLock { locked, onSend, onDone ->
+            ShareIntakeSheet(stage = stage, locked = locked, onUnlock = { false }, onOpenApp = {}, onSend = onSend, onDone = onDone)
+        }
+        underTheLock.putUp(onSend = { _, _ -> false }, onDone = {})
+        await("the places are listed") { tagged("share-target-ada") }
+
+        click("share-target-ada")
+        composeRule.onNodeWithTag("share-note").performTextInput("for tomorrow")
+
+        // The person leaves the app with the app lock on — it covers the sheet — and comes back and gives the credential.
+        underTheLock.cover()
+        await("the sheet is covered") { tagged("share-unlock") }
+        underTheLock.uncover()
+        await("the sheet is uncovered, with the places again") { tagged("share-target-ada") }
+
+        composeRule.onNodeWithTag("share-target-ada").assertIsSelected()
+        composeRule.onNodeWithTag("share-note").assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("for tomorrow")))
+    }
+
+    @Test
+    fun aSheetTheLockCoveredUnderItsSendAndUncoveredIsStillUnderItAndSendsOnce() {
+        val store = seededStore(learnedHowToStart = true)
+        val stage = read(InstrumentationRegistry.getInstrumentation().targetContext, store)
+        val sends = AtomicInteger(0)
+        val dones = AtomicInteger(0)
+        // The send is under way and not back yet — it waits for the outbox, say.
+        val answer = CompletableDeferred<Unit>()
+        val underTheLock = SheetUnderTheLock { locked, onSend, onDone ->
+            ShareIntakeSheet(stage = stage, locked = locked, onUnlock = { false }, onOpenApp = {}, onSend = onSend, onDone = onDone)
+        }
+        underTheLock.putUp(onSend = { _, _ -> sends.incrementAndGet(); answer.await(); true }, onDone = { dones.incrementAndGet() })
+        await("the places are listed") { tagged("share-target-ada") }
+
+        click("share-target-ada")
+        click("share-send")
+        await("the send is under way") { sends.get() == 1 }
+
+        // The person leaves the app under that send — the lock covers the sheet — and comes back and gives the credential.
+        underTheLock.cover()
+        await("the sheet is covered") { tagged("share-unlock") }
+        underTheLock.uncover()
+        await("the sheet is uncovered, with the places again") { tagged("share-target-ada") }
+
+        // The place is picked again, as a person may in a pane made anew; a second send is not on offer while the first is going.
+        click("share-target-ada")
+        composeRule.onNodeWithTag("share-send").assertIsNotEnabled()
+        assertEquals("and nothing more was sent", 1, sends.get())
+
+        answer.complete(Unit)
+        await("the send says it went") { dones.get() >= 1 }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("share-send").assertIsEnabled()
+        assertEquals("sent once", 1, sends.get())
+    }
+
+    /**
+     * A sheet put up so that the app lock can cover it and uncover it while it stays up — as when
+     * the person leaves the app from under it, and comes back and gives the credential. The pane
+     * with somewhere to send is gone while it is covered, and made anew when it is not.
+     */
+    private inner class SheetUnderTheLock(private val sheet: @Composable (locked: Boolean, onSend: suspend (ShareChoice, String) -> Boolean, onDone: () -> Unit) -> Unit) {
+        private var locked by mutableStateOf(false)
+        private var onSend: suspend (ShareChoice, String) -> Boolean = { _, _ -> false }
+        private var onDone: () -> Unit = {}
+
+        @Composable
+        private fun showing() {
+            sheet(locked, onSend, onDone)
+        }
+
+        fun putUp(onSend: suspend (ShareChoice, String) -> Boolean, onDone: () -> Unit) {
+            this.onSend = onSend
+            this.onDone = onDone
+            composeRule.runOnUiThread { composeRule.activity.setContent { showing() } }
+        }
+
+        fun cover() = composeRule.runOnUiThread { locked = true }
+
+        fun uncover() = composeRule.runOnUiThread { locked = false }
+    }
+
     /**
      * A sheet put up so that it can be made again with what the system kept of it — as when the
      * phone is turned under it — without the activity itself being made again: the sheet is taken

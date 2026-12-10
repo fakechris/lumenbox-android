@@ -26,6 +26,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -332,6 +333,29 @@ class ShareIntakeSenderTest {
         val again = quiet.sender.send(ShareTarget.Agent("ada", "Ada"), "", listOf(file("report.pdf")), blankText = "1 file")
         assertEquals(1, quiet.light.undeliveredConversations().size)
         assertEquals(1, quiet.chat.readCachedMessages(again.conversationId).size)
+    }
+
+    @Test
+    fun `files whose message could not be written among its conversation's are taken back, and a second try is the first`() = runTest {
+        val host = host()
+        val quiet = Coordinators(host, online = false)
+        val offline = host.store.openOfflineStore("org-a")
+        // The files go in, and the message waiting for them; writing that message among the
+        // conversation's own is what fails — as it does when the phone has no room left at that point.
+        offline.putText("conversationMessages", "conv_1", "not a list of messages")
+
+        assertThrows(SerializationException::class.java) {
+            runBlocking { quiet.chat.sendMessageWithAttachments("conv_1", "Look at this", listOf(file("one.pdf"), file("two.pdf"))) }
+        }
+
+        assertEquals(0, quiet.chat.pendingPromptCount(), "no message is left waiting")
+        assertTrue(offline.rowKeys("stagedUploadBlobs").isEmpty(), "and no file is left staged")
+
+        // Room is made, and the person tries again: that try is the first.
+        offline.deleteRow("conversationMessages", "conv_1")
+        quiet.sender.send(ShareTarget.Conversation("conv_1"), "Look at this", listOf(file("one.pdf")))
+        assertEquals(1, quiet.chat.pendingPromptCount(), "one message waits, not the failed one beside it")
+        assertEquals(listOf("one.pdf"), quiet.chat.readCachedMessages("conv_1").single().attachments.map { it.name })
     }
 
     @Test
