@@ -86,12 +86,33 @@ class ShareIntakeWiringTest {
         assertTrue(sheet.contains("if (unlocked && stage === ShareStage.Looking)"), "nothing is read while it is locked")
         assertTrue(sheet.contains("locked = !unlocked"), "and the sheet stays locked until the credential is given")
         assertTrue(sheet.contains("MeAppLockController(applicationContext).lockEnabled"), "the sheet is locked when the app is")
+        val handed = sheet.substringAfter("onUnlock = {").substringBefore("        },\n        onOpenApp")
+        assertTrue(handed.contains("val given = unlock()") && handed.contains("if (given) unlocked = true"), "and unlocked once the credential is given — the sheet's own button hands back whether it was")
+    }
+
+    @Test
+    fun `the sheet says who may read a share before the send, in the words the composer uses`() {
+        val sheet = read("$main/share/ShareIntakeSheet.kt")
+        val said = sheet.indexOf("if (form.chosen?.seenByOtherMembers == true) MainConversationAudienceNotice()")
+        assertTrue(said > 0, "a place where other members may read the share is said to be one")
+        assertTrue(said < sheet.indexOf(".testTag(\"share-send\")"), "and said before the send")
+        assertTrue(read("$main/ui/LightManagementSection.kt").contains("R.string.management_main_conversation_audience"), "the notice is the composer's own")
+        val session = read("$main/share/ShareReceiverActivity.kt")
+        assertTrue(session.contains("startsInMainConversation = light(store, connection.id).conversationStartMode() == ConversationStartMode.SEND_TO_AGENT"))
+        assertTrue(session.contains("isOrganisation = connection.kind == InstallationConnection.Kind.ORGANISATION"))
     }
 
     @Test
     fun `the diagnostics share does not offer this app's own sheet`() {
         val diagnostics = read("$main/ui/MeDiagnostics.kt")
-        assertTrue(diagnostics.contains("Intent.EXTRA_EXCLUDE_COMPONENTS"))
-        assertTrue(diagnostics.contains("ShareReceiverActivity::class.java"))
+        // The ask stands on the chooser the system opens, where it is read — the system does not
+        // carry it over from the send intent wrapped inside.
+        // The chooser's own block comes after the send intent it wraps: that is where the ask must be.
+        val onTheChooser = diagnostics.substringAfter("        null,\n    ).apply {")
+        assertTrue(
+            onTheChooser.trim().substringBefore('\n').contains("putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, arrayListOf(ComponentName(context, ShareReceiverActivity::class.java)))"),
+            "the chooser is told to leave this app's own sheet out",
+        )
+        assertFalse(diagnostics.substringBefore("        null,\n    ).apply {").contains("EXCLUDE_COMPONENTS"), "not on the send intent alone: nothing reads it there")
     }
 }

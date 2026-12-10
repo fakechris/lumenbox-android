@@ -3,6 +3,7 @@ package com.lumenopen.lumenbox.app.share
 import com.lumenopen.lumenbox.conversation.ConversationSummary
 import com.lumenopen.lumenbox.desktop.AgentDesktopSummary
 import com.lumenopen.lumenbox.share.ShareTarget
+import java.time.Instant
 
 /** Which of the two kinds of place a share goes to. */
 internal enum class ShareKind { AGENT, CONVERSATION }
@@ -11,14 +12,21 @@ internal enum class ShareKind { AGENT, CONVERSATION }
 internal sealed interface ShareChoice {
     val id: String
     val name: String
+
+    /**
+     * Whether the share goes to an agent's main conversation of an organisation, where the other
+     * members with access to that agent may read it (`INV-2901`). The sheet says so before the send.
+     */
+    val seenByOtherMembers: Boolean
+
     val kind: ShareKind get() = when (this) {
         is Agent -> ShareKind.AGENT
         is Conversation -> ShareKind.CONVERSATION
     }
 
-    data class Agent(override val id: String, override val name: String) : ShareChoice
+    data class Agent(override val id: String, override val name: String, override val seenByOtherMembers: Boolean = false) : ShareChoice
 
-    data class Conversation(override val id: String, override val name: String) : ShareChoice
+    data class Conversation(override val id: String, override val name: String, override val seenByOtherMembers: Boolean = false) : ShareChoice
 }
 
 internal fun ShareChoice.target(): ShareTarget = when (this) {
@@ -68,13 +76,37 @@ internal data class ShareTargets(
     val isEmpty: Boolean get() = agents.isEmpty() && conversations.isEmpty()
 
     companion object {
-        fun of(agents: List<AgentDesktopSummary>, conversations: List<ConversationSummary>): ShareTargets = ShareTargets(
-            agents = agents.map { ShareChoice.Agent(id = it.id, name = it.name) },
-            // Only conversations this credential may write in, the one that changed last first.
-            conversations = conversations
-                .filter { it.canWrite }
-                .sortedByDescending { it.updatedAt.orEmpty() }
-                .map { ShareChoice.Conversation(id = it.id, name = it.title.ifBlank { it.agentName ?: it.id }) },
-        )
+        /**
+         * [startsInMainConversation]: a conversation opened here for an agent is that agent's main
+         * one, as the installation does it. [isOrganisation]: of an organisation, where others have
+         * access to an agent; on a personal Mac there is nobody else.
+         */
+        fun of(
+            agents: List<AgentDesktopSummary>,
+            conversations: List<ConversationSummary>,
+            startsInMainConversation: Boolean = false,
+            isOrganisation: Boolean = false,
+        ): ShareTargets {
+            // Only conversations this credential may write in.
+            val writable = conversations.filter { it.canWrite }
+            // Where a share goes for an agent: the `main` conversation of that agent this phone may
+            // write in, when it knows of one — as the sender picks it — and a new one otherwise.
+            val main = writable.filter { it.kind == "main" }
+            return ShareTargets(
+                agents = agents.map { agent ->
+                    ShareChoice.Agent(
+                        id = agent.id,
+                        name = agent.name,
+                        seenByOtherMembers = isOrganisation && (main.any { it.agentId == agent.id } || startsInMainConversation),
+                    )
+                },
+                // The one that changed last first, by when it changed; the undated ones last.
+                conversations = writable
+                    .sortedByDescending { runCatching { Instant.parse(it.updatedAt.orEmpty()) }.getOrDefault(Instant.MIN) }
+                    .map {
+                        ShareChoice.Conversation(id = it.id, name = it.title.ifBlank { it.agentName ?: it.id }, seenByOtherMembers = isOrganisation && it.kind == "main")
+                    },
+            )
+        }
     }
 }

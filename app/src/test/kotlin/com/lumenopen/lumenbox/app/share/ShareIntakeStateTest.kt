@@ -93,6 +93,39 @@ class ShareIntakeStateTest {
     }
 
     @Test
+    fun `conversations are ordered by when they changed, not by how that time is written`() {
+        val wholeSecond = ConversationSummary(id = "conv_whole", title = "Whole second", agentId = "ada", updatedAt = "2026-12-09T11:00:00Z")
+        val halfLater = ConversationSummary(id = "conv_half", title = "Half a second later", agentId = "ada", updatedAt = "2026-12-09T11:00:00.500Z")
+        val undated = ConversationSummary(id = "conv_none", title = "Never dated", agentId = "ada")
+
+        val targets = ShareTargets.of(agents = emptyList(), conversations = listOf(wholeSecond, undated, halfLater))
+
+        assertEquals(listOf("conv_half", "conv_whole", "conv_none"), targets.conversations.map { it.id }, "the later one first, the undated one last")
+    }
+
+    @Test
+    fun `a place is marked where other members may read the share, as the sender will send to it`() {
+        val ada = AgentDesktopSummary(id = "ada", name = "Ada")
+        val grace = AgentDesktopSummary(id = "grace", name = "Grace")
+        val main = ConversationSummary(id = "main-for-ada", title = "Ada", agentId = "ada", kind = "main", canWrite = true)
+        val personal = ConversationSummary(id = "conv_personal", title = "Personal", agentId = "ada", kind = "other", canWrite = true)
+
+        val organisation = ShareTargets.of(agents = listOf(ada, grace), conversations = listOf(main, personal), isOrganisation = true)
+
+        assertTrue(organisation.agents.single { it.id == "ada" }.seenByOtherMembers, "an agent whose main conversation this phone knows")
+        assertFalse(organisation.agents.single { it.id == "grace" }.seenByOtherMembers, "an agent with none: a new conversation is opened, and is not said to be its main one")
+        assertTrue(organisation.conversations.single { it.id == "main-for-ada" }.seenByOtherMembers, "the conversation itself, picked directly")
+        assertFalse(organisation.conversations.single { it.id == "conv_personal" }.seenByOtherMembers, "a personal conversation")
+
+        val startingInMain = ShareTargets.of(agents = listOf(grace), conversations = emptyList(), startsInMainConversation = true, isOrganisation = true)
+        assertTrue(startingInMain.agents.single().seenByOtherMembers, "where a new conversation is the agent's main one")
+
+        val ownMac = ShareTargets.of(agents = listOf(ada), conversations = listOf(main), startsInMainConversation = true, isOrganisation = false)
+        assertFalse(ownMac.agents.single().seenByOtherMembers, "nobody else on a personal Mac")
+        assertFalse(ownMac.conversations.single().seenByOtherMembers)
+    }
+
+    @Test
     fun `a phone with no agent and no conversation on it has nowhere to send`() {
         val empty = ShareTargets.of(agents = emptyList(), conversations = listOf(ConversationSummary(id = "conv_locked", title = "Locked", agentId = "ada", canWrite = false)))
         assertTrue(empty.isEmpty)

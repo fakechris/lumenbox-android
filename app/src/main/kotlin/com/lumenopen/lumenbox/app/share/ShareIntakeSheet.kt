@@ -45,6 +45,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.lumenopen.lumenbox.app.R
+import com.lumenopen.lumenbox.app.ui.MainConversationAudienceNotice
 import com.lumenopen.lumenbox.app.words.text
 import com.lumenopen.lumenbox.share.ShareDraft
 import com.lumenopen.lumenbox.share.ShareLimits
@@ -219,6 +220,9 @@ private fun ReadyPane(
     problem?.let { refused ->
         Text(refused.text(context), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
     }
+    // Said where the place was picked and before the send, as the composer says it (`INV-2901`): an
+    // organisation's main conversation is read by the other members with access to the agent.
+    if (form.chosen?.seenByOtherMembers == true) MainConversationAudienceNotice()
     Button(
         onClick = {
             val choice = form.chosen ?: return@Button

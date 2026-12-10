@@ -23,6 +23,7 @@ import com.lumenopen.lumenbox.app.sync.OutboundSyncWorker
 import com.lumenopen.lumenbox.app.ui.MeAppearanceState
 import com.lumenopen.lumenbox.app.ui.MeTheme
 import com.lumenopen.lumenbox.conversation.ConversationAndBoardCoordinator
+import com.lumenopen.lumenbox.conversation.ConversationStartMode
 import com.lumenopen.lumenbox.conversation.LightManagementCoordinator
 import com.lumenopen.lumenbox.share.RawShare
 import com.lumenopen.lumenbox.share.ShareDraft
@@ -32,6 +33,7 @@ import com.lumenopen.lumenbox.share.ShareLimits
 import com.lumenopen.lumenbox.share.ShareSendException
 import com.lumenopen.lumenbox.share.ShareSendProblem
 import com.lumenopen.lumenbox.share.ShareSendState
+import com.lumenopen.lumenbox.storage.InstallationConnection
 import com.lumenopen.lumenbox.storage.InstallationStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -76,7 +78,7 @@ class ShareReceiverActivity : ComponentActivity() {
  * into this phone's outbox, and the sheet closes over the app that shared.
  */
 @Composable
-private fun ShareReceiver(raw: RawShare, locked: Boolean, unlock: suspend () -> Boolean, onDone: () -> Unit) {
+internal fun ShareReceiver(raw: RawShare, locked: Boolean, unlock: suspend () -> Boolean, onDone: () -> Unit) {
     val context = LocalContext.current
     var unlocked by rememberSaveable { mutableStateOf(!locked) }
     var stage by remember { mutableStateOf<ShareStage>(ShareStage.Looking) }
@@ -95,7 +97,11 @@ private fun ShareReceiver(raw: RawShare, locked: Boolean, unlock: suspend () -> 
     ShareIntakeSheet(
         stage = stage,
         locked = !unlocked,
-        onUnlock = unlock,
+        onUnlock = {
+            val given = unlock()
+            if (given) unlocked = true
+            given
+        },
         onOpenApp = {
             context.startActivity(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             onDone()
@@ -148,6 +154,8 @@ internal object ShareIntakeSession {
             targets = ShareTargets.of(
                 agents = light(store, connection.id).readCachedAgents(),
                 conversations = chat(store, connection.id).readCachedConversations(),
+                startsInMainConversation = light(store, connection.id).conversationStartMode() == ConversationStartMode.SEND_TO_AGENT,
+                isOrganisation = connection.kind == InstallationConnection.Kind.ORGANISATION,
             ),
             draft = draft,
         )

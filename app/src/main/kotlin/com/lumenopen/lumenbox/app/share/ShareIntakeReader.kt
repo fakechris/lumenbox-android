@@ -97,13 +97,21 @@ internal object ShareIntakeReader {
 
     /** The file's bytes, or why not. Nothing past the per-file limit is read. */
     fun read(resolver: ContentResolver, stream: SharedStream, limits: ShareLimits): StreamRead = try {
-        val bytes = resolver.openInputStream(Uri.parse(stream.uri))?.use { input -> readUpTo(input, limits.maxFileBytes) }
-        when {
-            bytes == null -> StreamRead.Failed(stream, ShareRejectionProblem.TOO_LARGE)
-            else -> StreamRead.Read(stream, bytes)
-        }
+        readOpened(stream, limits, resolver.openInputStream(Uri.parse(stream.uri)))
     } catch (_: Exception) {
         StreamRead.Failed(stream, ShareRejectionProblem.UNREADABLE)
+    }
+
+    /**
+     * What came of an opened file: its bytes, or why not. A file that would not open is unreadable —
+     * nothing of it was read; one that holds more than the per-file limit is too large, and nothing
+     * past the limit is read.
+     */
+    internal fun readOpened(stream: SharedStream, limits: ShareLimits, input: InputStream?): StreamRead {
+        if (input == null) return StreamRead.Failed(stream, ShareRejectionProblem.UNREADABLE)
+        return input.use { readUpTo(it, limits.maxFileBytes) }
+            ?.let { StreamRead.Read(stream, it) }
+            ?: StreamRead.Failed(stream, ShareRejectionProblem.TOO_LARGE)
     }
 
     /** The stream's bytes; null when it holds more than [cap], at which point nothing more is read. */
