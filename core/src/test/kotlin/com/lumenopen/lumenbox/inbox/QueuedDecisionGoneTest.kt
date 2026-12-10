@@ -58,8 +58,10 @@ class QueuedDecisionGoneTest {
                     )
                 } else {
                     // A decision about an item: the item's id is in the path, as the request writes it.
-                    val (_, answer) = answers.entries.first { req.path.contains(URLEncoder.encode(it.key, "UTF-8")) }
+                    val (item, answer) = answers.entries.first { req.path.contains(URLEncoder.encode(it.key, "UTF-8")) }
                     beforeAnswering?.invoke()
+                    // Taken as it is on the server: an item decided there is no longer listed.
+                    if (answer.first in 200..299) saved.removeAll { it.id == item }
                     TransportResponse(answer.first, emptyMap(), answer.second.toByteArray(StandardCharsets.UTF_8))
                 }
             }
@@ -152,6 +154,40 @@ class QueuedDecisionGoneTest {
         host.goOnline()
         assertEquals(1, coordinator.flushPendingDecisions(), "the second decision is sent")
         assertEquals(0, host.queued(), "and nothing is left in the queue")
+    }
+
+    @Test
+    fun `after an enterprise session reconnects, a queued decision the server no longer has does not hold back the ones queued after it`() = runTest {
+        val host = Host(mutableListOf(secretItem(id = "secret:A"), secretItem(id = "secret:B")))
+        host.store.addConnection(
+            InstallationConnection(
+                id = "org-a",
+                connId = "c_a",
+                kind = InstallationConnection.Kind.ORGANISATION,
+                displayName = "Roster Corp",
+                serverOriginOrRelayUrl = "https://a.lumenbox.example",
+            ),
+        )
+        // Signed in with the session its decisions are recorded for, as the app replays them after a reconnect (`INV-2939`).
+        val coordinator = NeedsYouInboxCoordinator(connectionId = "org-a", store = host.store, transportProvider = { host.transport }, organisationSessionId = "c_a")
+        host.goOnline()
+        assertEquals(listOf("secret:A", "secret:B"), coordinator.refreshInbox().map { it.id })
+
+        // Offline: both decisions wait in the queue. Back online: the first was answered elsewhere
+        // while this phone was away.
+        host.transport = null
+        coordinator.readCachedItems().forEach { coordinator.dismissItem(it) }
+        val outbox = host.store.openOfflineStore("org-a")
+        val goneFirst = outbox.pendingOutboundActions().first { it.path.contains(URLEncoder.encode("secret:A", "UTF-8")) }
+        assertEquals(2, outbox.pendingOutboundCount())
+        host.answer("secret:A", 404, """{"code":"api-not-found","error":"That request is no longer here."}""")
+        host.answer("secret:B", 200, "{}")
+        host.goOnline()
+
+        val replayed = requireNotNull(coordinator.replayDecisionsAfterReconnect())
+        assertEquals(setOf(goneFirst.clientMessageId), replayed.rejectedDecisionIds, "the one the server no longer has is said to be refused, by the decision's own id")
+        assertEquals(setOf("secret:B"), replayed.deliveredItemIds, "and the one queued after it is delivered all the same")
+        assertEquals(0, outbox.pendingOutboundCount(), "nothing is left in the queue")
     }
 
     @Test
