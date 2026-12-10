@@ -533,10 +533,12 @@ class ConversationAndBoardCoordinator(
     }
 
     private suspend fun refreshInboxSnapshot(offline: ConnectionOfflineStore, transport: ApiTransport): List<InboxDecisionItem> {
-        val page = fetch(transport, "/api/v1/inbox?limit=$INBOX_PAGE", InboxPage.serializer()) ?: return readCachedInboxItems()
-        InboxCache.write(offline, page.items)
-        store.updateNeedsYouCount(connectionId, page.items.size)
-        return page.items.map { InboxDecisionItem.from(it) }
+        // Through `reading`: a card taken out of the cache while this was out is not put back (`INV-2584`).
+        val items = InboxCache.reading(offline) {
+            fetch(transport, "/api/v1/inbox?limit=$INBOX_PAGE", InboxPage.serializer())?.items
+        } ?: return readCachedInboxItems()
+        store.updateNeedsYouCount(connectionId, items.size)
+        return items.map { InboxDecisionItem.from(it) }
     }
 
     // ---- 2. Conversations & Committed Messages ----
