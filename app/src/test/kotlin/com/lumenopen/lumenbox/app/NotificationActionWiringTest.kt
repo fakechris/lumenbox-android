@@ -59,7 +59,10 @@ class NotificationActionWiringTest {
         assertTrue(actions.contains("if (appLockOn) return Outcome.NEEDS_THE_APP"))
         assertTrue(actions.contains("if (appLockOn) return null"), "as the wake did")
         val lock = read("$app/security/MeAppLockController.kt")
-        assertTrue(lock.contains("putBoolean(ENABLED_KEY, true)") && lock.contains("getBoolean(ENABLED_KEY, false)"), "the switch is read from where the Me tab writes it")
+        val written = "prefs.edit().putBoolean(ENABLED_KEY, true).apply()"
+        val readWhereWritten = "context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getBoolean(ENABLED_KEY, false)"
+        assertTrue(lock.contains(written), "where the Me tab's switch writes it")
+        assertTrue(lock.substringAfter("fun lockIsOn(context: Context): Boolean =").trim().substringBefore('\n').contains(readWhereWritten), "and what the notice asks reads it from there")
     }
 
     @Test
