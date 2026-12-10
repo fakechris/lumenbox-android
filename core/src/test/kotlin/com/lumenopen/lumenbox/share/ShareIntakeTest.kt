@@ -259,4 +259,31 @@ class ShareIntakeTest {
         assertTrue(ShareDraft("  ", emptyList(), emptyList()).isEmpty)
         assertFalse(ShareDraft("", draft.attachments, emptyList()).isEmpty)
     }
+
+    @Test
+    fun `a link is not left out because a longer one is said, nor said twice because the text has it`() {
+        // Two addresses of which one is the start of the other: each is a link of its own.
+        assertEquals(
+            "https://example.com/report/12\nhttps://example.com/report/1",
+            ShareIntake.composeText(null, null, listOf("https://example.com/report/12", "https://example.com/report/1")),
+            "the second is not dropped for starting like the first",
+        )
+
+        // The text says the address as one of its own, however the sentence holds it.
+        for (body in listOf(
+            "See https://example.com/a",
+            "See https://example.com/a.",
+            "(https://example.com/a)",
+            "看https://example.com/a这个",
+            "https://example.com/a, then tell me",
+        )) {
+            assertEquals(body, ShareIntake.composeText(null, body, listOf("https://example.com/a")), "already said in: $body")
+        }
+
+        // The text says a longer address, of which this is only the start: this one is still said.
+        assertEquals(
+            "https://example.com/a.html\nhttps://example.com/a",
+            ShareIntake.composeText(null, "https://example.com/a.html", listOf("https://example.com/a")),
+        )
+    }
 }

@@ -1,5 +1,6 @@
 package com.lumenopen.lumenbox.app.share
 
+import androidx.compose.runtime.saveable.listSaver
 import com.lumenopen.lumenbox.conversation.ConversationSummary
 import com.lumenopen.lumenbox.desktop.AgentDesktopSummary
 import com.lumenopen.lumenbox.share.ShareTarget
@@ -62,6 +63,41 @@ internal data class ShareIntakeForm(
 
     fun canSend(nothingToShare: Boolean): Boolean = chosen != null && !nothingToShare
 }
+
+/**
+ * What is kept of the form over the sheet's being made again — the phone turned under it: which
+ * kind of place was looked at, which place was picked and of which kind, and what was written.
+ * The place is kept by its id alone; [withChoicesFrom] takes it from the places as they are then.
+ */
+internal fun ShareIntakeForm.asKept(): List<String> = listOf(kind.name, chosen?.kind?.name.orEmpty(), chosen?.id.orEmpty(), note)
+
+/** The form as it was kept, its place known only by its kind and id until [withChoicesFrom] finds it. */
+internal fun shareIntakeFormOfKept(kept: List<String>): ShareIntakeForm? = runCatching {
+    val kind = ShareKind.valueOf(kept[0])
+    val place = kept[1].takeIf { it.isNotEmpty() }?.let { ShareKind.valueOf(it) }
+    ShareIntakeForm(
+        kind = kind,
+        chosen = when (place) {
+            null -> null
+            ShareKind.AGENT -> ShareChoice.Agent(id = kept[2], name = "")
+            ShareKind.CONVERSATION -> ShareChoice.Conversation(id = kept[2], name = "")
+        },
+        note = kept[3],
+    )
+}.getOrNull()
+
+/**
+ * The form with its place picked from [targets] as they are: nothing picked when the one that was
+ * is no longer there, and what was written kept either way.
+ */
+internal fun ShareIntakeForm.withChoicesFrom(targets: ShareTargets): ShareIntakeForm =
+    copy(chosen = chosen?.let { picked -> targets.of(picked.kind).firstOrNull { it.id == picked.id } })
+
+/** Keeps the form over the sheet's being made again, as a list of words the system can hold. */
+internal val shareIntakeFormSaver = listSaver<ShareIntakeForm, Any>(
+    save = { it.asKept() },
+    restore = { kept -> runCatching { shareIntakeFormOfKept(kept.map { it as String }) }.getOrNull() },
+)
 
 /** Who and where a share can go: what this phone has of the installation, read off its cache. */
 internal data class ShareTargets(

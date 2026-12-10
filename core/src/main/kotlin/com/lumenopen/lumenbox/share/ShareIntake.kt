@@ -1,6 +1,7 @@
 package com.lumenopen.lumenbox.share
 
 import com.lumenopen.lumenbox.contract.ApiEnvelopeException
+import com.lumenopen.lumenbox.conversation.CommittedMessage
 import com.lumenopen.lumenbox.conversation.ConversationAndBoardCoordinator
 import com.lumenopen.lumenbox.conversation.ConversationCreationUndelivered
 import com.lumenopen.lumenbox.conversation.ConversationCreationUnavailable
@@ -10,6 +11,8 @@ import com.lumenopen.lumenbox.conversation.LightManagementCoordinator
 import com.lumenopen.lumenbox.conversation.LocalUploadAttachment
 import java.time.Instant
 import java.util.UUID
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 
 /*
  * Another app hands something over — text, a link, pictures, a file — for an agent to take care of
@@ -140,6 +143,26 @@ object ShareIntake {
     }
 
     /**
+     * Reads what the plan keeps, one after the other, each within what is left of the whole
+     * share's room: nothing is read of a file the share has no room left for, where reading all
+     * of them first would hold far more than may go on. The reader is told how many bytes it has
+     * the room for and what to say when the file holds more than that — too large where one file's
+     * own limit is what it passed, one of too many where it is what the share has left.
+     */
+    fun readWithin(
+        plan: ShareIntakePlan,
+        limits: ShareLimits,
+        readOne: (stream: SharedStream, room: Long, over: ShareRejectionProblem) -> StreamRead,
+    ): List<StreamRead> {
+        var left = limits.maxTotalBytes
+        return plan.toRead.map { stream ->
+            val room = minOf(limits.maxFileBytes, left)
+            val over = if (room == limits.maxFileBytes) ShareRejectionProblem.TOO_LARGE else ShareRejectionProblem.TOO_MUCH_ALTOGETHER
+            readOne(stream, room, over).also { if (it is StreamRead.Read) left -= it.bytes.size }
+        }
+    }
+
+    /**
      * Puts the share together from what was read. What was not read, or was empty, or turned out
      * larger than its address said, is left out and said — in the order it came.
      */
@@ -204,10 +227,51 @@ object ShareIntake {
         if (title.isNotEmpty() && (body.isEmpty() || !body.contains(title))) lines += title
         if (body.isNotEmpty()) lines += body
         for (link in links) {
-            if (lines.none { it.contains(link) }) lines += link
+            if (lines.none { saysAddress(it, link) }) lines += link
         }
         return lines.joinToString("\n")
     }
+
+    /** The marks an address may be made of after its letters and digits. */
+    private const val ADDRESS_MARKS = "_-~/?&=#%@+([{"
+
+    /** The sentence's own marks, which may also be the start of more of an address. */
+    private const val SENTENCE_MARKS = ".,;:!?"
+
+    /**
+     * Whether [text] says [address] as an address of its own, and not only the start of a longer
+     * one. An address ends where the writing round it shows it does: `https://example.com/a` is
+     * said by `See https://example.com/a.`, by `(https://example.com/a)` and by
+     * `看https://example.com/a这个`, and is not said by `https://example.com/a.html` nor by
+     * `https://example.com/a2`. A letter or a digit written right before it makes it the tail of
+     * another address, which is not saying it either.
+     */
+    fun saysAddress(text: String, address: String): Boolean {
+        var at = text.indexOf(address)
+        while (at >= 0) {
+            val before = text.getOrNull(at - 1)
+            if (before?.isLetterOrDigitInAnAddress() != true && !addressGoesOn(text, at + address.length, at)) return true
+            at = text.indexOf(address, at + 1)
+        }
+        return false
+    }
+
+    /** Whether what is written from [from] goes on being part of the address that began at [start]. */
+    private fun addressGoesOn(text: String, from: Int, start: Int): Boolean {
+        val written = text.getOrNull(from) ?: return false
+        if (written in SENTENCE_MARKS) {
+            val next = text.getOrNull(from + 1) ?: return false
+            return next.isLetterOrDigitInAnAddress() || next in ADDRESS_MARKS
+        }
+        if (written == ')') {
+            // The address's own closing, when it opened one; else the sentence's.
+            val soFar = text.substring(start, from)
+            return soFar.count { it == '(' } >= soFar.count { it == ')' } + 1
+        }
+        return written.isLetterOrDigitInAnAddress() || written in ADDRESS_MARKS
+    }
+
+    private fun Char.isLetterOrDigitInAnAddress(): Boolean = this in 'a'..'z' || this in 'A'..'Z' || this in '0'..'9'
 
     /**
      * The name an upload is given: what the other app called it, with what a name may not hold taken
@@ -365,6 +429,45 @@ class ShareIntakeSender(
         if (opening.isEmpty()) throw ShareSendException(ShareSendProblem.NOTHING_TO_SHARE)
         val clientKey = "cconv_${UUID.randomUUID()}"
         val waiting = "$LEGACY_CONVERSATION_PREFIX$clientKey"
+        // One step, to its end, whatever happens to the caller while it goes. The files wait under
+        // the local name until the opening's own record says what carries them — and only the
+        // outbox's worker moves them after that. Should the sheet be made again or dismissed under
+        // this, the files must not be left waiting with no record to carry them: so the caller's
+        // stopping stops nothing here, and what could not be put in is taken back in the same step.
+        return when (val put = withContext(NonCancellable) { putFilesAndOpening(agent, opening, attachments, clientKey, waiting) }) {
+            Put.Waiting -> ShareSendOutcome(waiting, ShareSendState.WAITING_FOR_CONNECTION)
+            is Put.Opened -> {
+                val staged = put.staged
+                if (staged == null) {
+                    ShareSendOutcome(put.conversation.id, ShareSendState.SENT)
+                } else {
+                    // The opening made the conversation, and the files moved to it with it. They go now,
+                    // as any message does; whether they went is read off the message itself.
+                    conversations.flushPendingConversationsQueue()
+                    val went = conversations.readCachedMessages(put.conversation.id)
+                        .none { it.clientMessageId == staged.clientMessageId && it.pendingSend }
+                    ShareSendOutcome(put.conversation.id, if (went) ShareSendState.SENT else ShareSendState.WAITING_FOR_CONNECTION)
+                }
+            }
+        }
+    }
+
+    /** How the files and the opening were put in the outbox. */
+    private sealed interface Put {
+        /** Nothing answers: the opening waits its turn, and the files wait behind it. */
+        data object Waiting : Put
+
+        /** The conversation is open and the files moved to it; [staged] names the message they wait as. */
+        class Opened(val conversation: ConversationSummary, val staged: CommittedMessage?) : Put
+    }
+
+    private suspend fun putFilesAndOpening(
+        agent: ShareTarget.Agent,
+        opening: String,
+        attachments: List<LocalUploadAttachment>,
+        clientKey: String,
+        waiting: String,
+    ): Put {
         // The files go under the conversation's local name before there is anything that could open
         // the conversation. So whatever opens it, and whenever — this call, or the outbox's worker in
         // the middle of it — finds them there and moves them along; and should they not go in at all,
@@ -386,7 +489,7 @@ class ShareIntakeSender(
         } catch (_: ConversationCreationUndelivered) {
             // Nothing answered — or the outbox answered first, and the conversation is open already.
             // The opening words wait their turn; the files wait under the local name, and follow.
-            return ShareSendOutcome(waiting, ShareSendState.WAITING_FOR_CONNECTION)
+            return Put.Waiting
         } catch (err: ConversationCreationUnavailable) {
             staged?.let { lightManagement.takeBackWhatWaitsUnder(waiting) }
             throw ShareSendException(ShareSendProblem.CANNOT_START_CONVERSATION, err)
@@ -397,11 +500,6 @@ class ShareIntakeSender(
             staged?.let { lightManagement.takeBackWhatWaitsUnder(waiting) }
             throw ShareSendException(ShareSendProblem.REFUSED, err)
         }
-        if (staged == null) return ShareSendOutcome(opened.id, ShareSendState.SENT)
-        // The opening made the conversation, and the files moved to it with it. They go now, as any
-        // message does; whether they went is read off the message itself.
-        conversations.flushPendingConversationsQueue()
-        val went = conversations.readCachedMessages(opened.id).none { it.clientMessageId == staged.clientMessageId && it.pendingSend }
-        return ShareSendOutcome(opened.id, if (went) ShareSendState.SENT else ShareSendState.WAITING_FOR_CONNECTION)
+        return Put.Opened(opened, staged)
     }
 }

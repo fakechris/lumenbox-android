@@ -1111,7 +1111,11 @@ class ConversationAndBoardCoordinator(
         val optimisticMessage = bundle.pendingMessage()
         mergeMessagesIntoCache(offline, conversationId, listOf(optimisticMessage))
 
-        flushPendingConversationsQueue()
+        // A message waiting under a conversation's local name is not the queue's to send — the queue
+        // skips those, and they follow when the conversation is made. So the outbox's lock is not
+        // waited for here, which the worker may be holding a while: putting them in is only putting
+        // them in (`INV-2276`).
+        if (!conversationId.startsWith(LEGACY_CONVERSATION_PREFIX)) flushPendingConversationsQueue()
         return readCachedMessages(conversationId).firstOrNull { it.clientMessageId == clientMessageId }
             ?: optimisticMessage
     }

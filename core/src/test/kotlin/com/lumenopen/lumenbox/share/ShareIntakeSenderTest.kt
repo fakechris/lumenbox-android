@@ -2,6 +2,7 @@ package com.lumenopen.lumenbox.share
 
 import com.lumenopen.lumenbox.contract.LumenBoxJson
 import com.lumenopen.lumenbox.conversation.ConversationAndBoardCoordinator
+import com.lumenopen.lumenbox.conversation.LEGACY_CONVERSATION_PREFIX
 import com.lumenopen.lumenbox.conversation.LightManagementCoordinator
 import com.lumenopen.lumenbox.conversation.LocalUploadAttachment
 import com.lumenopen.lumenbox.generated.models.MessageSent
@@ -19,7 +20,11 @@ import java.nio.file.Files
 import java.time.OffsetDateTime
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
@@ -350,5 +355,56 @@ class ShareIntakeSenderTest {
             problemOf { quiet.sender.send(ShareTarget.Agent("ada", "Ada"), "Hello", listOf(file("report.pdf"))) },
         )
         assertEquals(0, quiet.chat.pendingPromptCount(), "nothing waits for a conversation that cannot be opened")
+    }
+
+    @Test
+    fun `files put under a conversation's local name do not wait for the outbox`() = runTest {
+        val host = host()
+        val c = Coordinators(host, online = false)
+        // The outbox's worker holds the queue's lock, as it does while it carries what waits there.
+        val outbox = host.store.openOfflineStore("org-a")
+        outbox.conversationOutboxMutex.lock()
+        try {
+            val putting = launch { c.chat.sendMessageWithAttachments("local_conv_cconv_soon", "", listOf(file("report.pdf"))) }
+            runCurrent()
+
+            assertTrue(putting.isCompleted, "nothing waited for the outbox: what waits under a local name is not the queue's to send")
+            assertEquals(1, c.chat.pendingPromptCount())
+        } finally {
+            outbox.conversationOutboxMutex.unlock()
+        }
+    }
+
+    @Test
+    fun `a share whose sheet goes away while its opening waits its turn is left whole in the outbox, not half`() = runTest {
+        val host = host()
+        Coordinators(host, online = true).light.refreshConversationCreationSupport()
+        // An opening is being replayed on this coordinator and answers slowly: it holds the
+        // coordinator's turn for as long as it is not answered.
+        val answering = AtomicBoolean(false)
+        val answer = CompletableDeferred<Unit>()
+        val slow = ApiTransport { req -> answer.await(); host.transport.send(req) }
+        val light = LightManagementCoordinator("org-a", host.store, { if (answering.get()) slow else null })
+        val chat = ConversationAndBoardCoordinator("org-a", host.store, { null })
+        runCatching { light.createConversation(primaryAgentId = "linus", primaryAgentName = "Linus", initialText = "Hello") }
+        answering.set(true)
+        val replay = launch { light.retryUndeliveredConversation(light.undeliveredConversations().single().key) }
+        runCurrent()
+
+        val sending = launch { ShareIntakeSender(chat, light).send(ShareTarget.Agent("ada", "Ada"), "", listOf(file("report.pdf")), blankText = "1 file") }
+        answering.set(false)
+        runCurrent()
+        assertEquals(1, chat.pendingPromptCount(), "the files are in under the local name; the opening waits for its turn")
+
+        // The sheet goes away now — the phone was turned, the sheet dismissed.
+        sending.cancel()
+        runCurrent()
+        answer.complete(Unit)
+        joinAll(replay, sending)
+        runCurrent()
+
+        val waiting = light.undeliveredConversations()
+        assertEquals(1, waiting.size, "what waits under a local name has an opening to carry it")
+        assertEquals(1, chat.readCachedMessages("${LEGACY_CONVERSATION_PREFIX}${waiting.single().key}").sumOf { it.attachments.size }, "behind its own opening")
     }
 }

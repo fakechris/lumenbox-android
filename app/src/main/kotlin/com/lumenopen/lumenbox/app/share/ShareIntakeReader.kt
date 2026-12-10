@@ -41,8 +41,10 @@ internal object ShareIntakeReader {
         // `*/*` says nothing: what a thing is, is asked of its own address then.
         val type = intent.type?.takeIf { it.isNotEmpty() && !it.contains('*') }
         return RawShare(
-            subject = intent.getStringExtra(Intent.EXTRA_SUBJECT),
-            text = intent.getStringExtra(Intent.EXTRA_TEXT),
+            // Styled — as a browser or a mail app hands text over — it is no `String`, and asked
+            // for one, nothing comes back: it is asked for as it may come.
+            subject = intent.getCharSequenceExtra(Intent.EXTRA_SUBJECT)?.toString(),
+            text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString(),
             streams = addresses.map { SharedStream(uri = it, mimeType = type) },
         )
     }
@@ -95,32 +97,52 @@ internal object ShareIntakeReader {
         }
     }.getOrNull()
 
-    /** The file's bytes, or why not. Nothing past the per-file limit is read. */
-    fun read(resolver: ContentResolver, stream: SharedStream, limits: ShareLimits): StreamRead = try {
-        readOpened(stream, limits, resolver.openInputStream(Uri.parse(stream.uri)))
+    /**
+     * The file's bytes, or why not. Nothing past [room] is read — one byte more, to know there
+     * is more — and a file that holds more than that is said to be [over]: too large where what
+     * one file may be is what it passed, one of too many where it is what the share has left.
+     */
+    fun read(
+        resolver: ContentResolver,
+        stream: SharedStream,
+        limits: ShareLimits,
+        room: Long = limits.maxFileBytes,
+        over: ShareRejectionProblem = ShareRejectionProblem.TOO_LARGE,
+    ): StreamRead = try {
+        readOpened(stream, limits, resolver.openInputStream(Uri.parse(stream.uri)), room, over)
     } catch (_: Exception) {
         StreamRead.Failed(stream, ShareRejectionProblem.UNREADABLE)
     }
 
     /**
      * What came of an opened file: its bytes, or why not. A file that would not open is unreadable —
-     * nothing of it was read; one that holds more than the per-file limit is too large, and nothing
-     * past the limit is read.
+     * nothing of it was read; one that holds more than [room] is [over], and nothing past the room
+     * is read.
      */
-    internal fun readOpened(stream: SharedStream, limits: ShareLimits, input: InputStream?): StreamRead {
+    internal fun readOpened(
+        stream: SharedStream,
+        limits: ShareLimits,
+        input: InputStream?,
+        room: Long = limits.maxFileBytes,
+        over: ShareRejectionProblem = ShareRejectionProblem.TOO_LARGE,
+    ): StreamRead {
         if (input == null) return StreamRead.Failed(stream, ShareRejectionProblem.UNREADABLE)
-        return input.use { readUpTo(it, limits.maxFileBytes) }
+        return input.use { readUpTo(it, room) }
             ?.let { StreamRead.Read(stream, it) }
-            ?: StreamRead.Failed(stream, ShareRejectionProblem.TOO_LARGE)
+            ?: StreamRead.Failed(stream, over)
     }
 
-    /** The stream's bytes; null when it holds more than [cap], at which point nothing more is read. */
+    /**
+     * The stream's bytes; null when it holds more than [cap]. Of what is over the cap one byte is
+     * read, to know there is more, and no further: what comes after is not this app's to hold.
+     */
     private fun readUpTo(input: InputStream, cap: Long): ByteArray? {
         val output = ByteArrayOutputStream()
         val chunk = ByteArray(64 * 1024)
         var total = 0L
         while (true) {
-            val read = input.read(chunk)
+            val wanted = minOf(chunk.size.toLong(), cap - total + 1).toInt()
+            val read = input.read(chunk, 0, wanted)
             if (read < 0) break
             total += read
             if (total > cap) return null

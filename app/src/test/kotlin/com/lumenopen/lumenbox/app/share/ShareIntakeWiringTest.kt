@@ -82,12 +82,75 @@ class ShareIntakeWiringTest {
 
         val sheet = read("$main/share/ShareReceiverActivity.kt")
         assertTrue(sheet.contains("LockCredentialAsker(this)"), "made as the activity is built, as a launcher must be")
-        assertTrue(sheet.contains("lockCredential.ask()"))
-        assertTrue(sheet.contains("if (unlocked && stage === ShareStage.Looking)"), "nothing is read while it is locked")
-        assertTrue(sheet.contains("locked = !unlocked"), "and the sheet stays locked until the credential is given")
-        assertTrue(sheet.contains("MeAppLockController(applicationContext).lockEnabled"), "the sheet is locked when the app is")
-        val handed = sheet.substringAfter("onUnlock = {").substringBefore("        },\n        onOpenApp")
-        assertTrue(handed.contains("val given = unlock()") && handed.contains("if (given) unlocked = true"), "and unlocked once the credential is given — the sheet's own button hands back whether it was")
+        assertTrue(sheet.contains("lockCredential::ask"), "the sheet's asking is the asker's own")
+        assertFalse(sheet.contains("createConfirmDeviceCredentialIntent"), "Android 9's screen is started by the asker alone here too")
+    }
+
+    /** What [source] says from [from] up to [until], both of which must be written. */
+    private fun between(source: String, from: String, until: String): String {
+        assertTrue(source.contains(from) && source.contains(until), "both `$from` and `$until` are written")
+        return source.substringAfter(from).substringBefore(until)
+    }
+
+    @Test
+    fun `nothing is read while the sheet is covered`() {
+        val sheet = read("$main/share/ShareReceiverActivity.kt")
+        assertTrue(sheet.contains("if (!locked && stage === ShareStage.Looking)"), "nothing is read while it is covered")
+        assertTrue(sheet.contains("        locked = locked,\n"), "and the sheet is covered exactly as long as the activity says it is")
+    }
+
+    @Test
+    fun `the sheet is covered as the app is covered, from the start, on leaving, and asking again on return`() {
+        val receiver = between(read("$main/share/ShareReceiverActivity.kt"), "class ShareReceiverActivity", "internal suspend fun unlockWith(")
+        assertTrue(
+            receiver.contains("private val appLock: MeAppLockController by lazy { MeAppLockController(applicationContext) }"),
+            "the app's own lock, switched where the app is covered",
+        )
+        assertTrue(receiver.contains("locked = appLock.snapshot.covered"), "the sheet is covered exactly while the lock covers the app")
+        val starting = between(receiver, "override fun onStart()", "override fun onStop()")
+        assertTrue(starting.indexOf("started = true") < starting.indexOf("\n        super.onStart()"), "started is set first: an Android 9 result delivered during ON_START finds the sheet started")
+        assertTrue(starting.contains("AppLockEvent.OPENED") && starting.contains("AppLockEvent.CAME_BACK"), "covered from the first start; a start after the background asks again")
+        val stopping = between(receiver, "override fun onStop()", "    /**\n     * Asks the phone's credential")
+        assertTrue(stopping.contains("started = false") && stopping.contains("appLock.onEvent(AppLockEvent.WENT_TO_BACKGROUND)"), "leaving covers the sheet at once")
+        val asking = read("$main/share/ShareReceiverActivity.kt").substringAfter("internal suspend fun unlockWith(")
+        assertTrue(asking.contains("if (!credential()) return false"), "a credential not given keeps it covered")
+        assertTrue(asking.contains("if (started) appLock.unlock()"), "and only a success while the sheet is started uncovers: one that lands after it stopped uncovers nothing")
+    }
+
+    @Test
+    fun `text is asked for as it may come, styled or not`() {
+        val reader = read("$main/share/ShareIntakeReader.kt")
+        assertTrue(reader.contains("text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()"), "styled text is no `String`: asked for as one, nothing comes back")
+        assertTrue(reader.contains("subject = intent.getCharSequenceExtra(Intent.EXTRA_SUBJECT)?.toString()"), "the title likewise")
+        assertFalse(reader.contains("getStringExtra(Intent.EXTRA_"), "nothing is asked for as a `String`")
+    }
+
+    @Test
+    fun `files are read one after the other, each within the room the share has left`() {
+        val looking = between(read("$main/share/ShareReceiverActivity.kt"), "val draft = ShareIntake.assemble(", "        ShareStage.Ready(")
+        assertTrue(looking.contains("ShareIntake.readWithin(plan, limits) { stream, room, over ->"), "not all of them before any is left out")
+        assertTrue(looking.contains("ShareIntakeReader.read(resolver, stream, limits, room, over)"), "and the reader is told the room")
+    }
+
+    @Test
+    fun `what was picked and written is kept over the sheet's being made again`() {
+        val pane = between(read("$main/share/ShareIntakeSheet.kt"), "private fun ReadyPane(", "    SharePreview(ready.draft)")
+        assertTrue(pane.contains("rememberSaveable(stateSaver = shareIntakeFormSaver)"), "kept by what the system keeps")
+        assertTrue(pane.contains("val form = kept.withChoicesFrom(ready.targets)"), "the place picked is taken from the places as they are then")
+        assertTrue(pane.contains("var sending by remember {"), "the send is not brought back as under way")
+    }
+
+    @Test
+    fun `a send is one step to its end, and a sheet made again under it closes`() {
+        val sheet = read("$main/share/ShareIntakeSheet.kt")
+        val kept = between(sheet, "    val sendStarted = rememberSaveable { mutableStateOf(false) }", "    ModalBottomSheet(")
+        assertTrue(kept.contains("if (remember { sendStarted.value }) LaunchedEffect(Unit) { onDone() }"), "a sheet that comes back with a send started closes — read once, at its making, so one whose send starts now stays")
+        val send = between(sheet, "            onSendStarted()\n", "        enabled = form.canSend(")
+        assertTrue(send.contains("withContext(NonCancellable) {"), "though the sheet goes away under it")
+        assertTrue(send.contains("val waiting = onSend(choice, form.message(ready.draft.text))"), "the share's text with the note under it")
+        assertTrue(send.contains("                        onDone()"), "and it says how it went before it leaves")
+        assertTrue(send.contains("if (showing.get()) {"), "what could not be sent is shown in the sheet while it is there")
+        assertTrue(send.contains("Toast.makeText(context, err.problem.text(context), Toast.LENGTH_LONG).show()"), "and said out loud once it is not")
     }
 
     @Test

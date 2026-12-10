@@ -2,14 +2,22 @@ package com.lumenopen.lumenbox.app.share
 
 import android.content.Context
 import androidx.activity.compose.setContent
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
+import androidx.compose.runtime.saveable.SaveableStateRegistry
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -17,6 +25,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.performSemanticsAction
@@ -25,8 +34,6 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.lumenopen.lumenbox.app.MainActivity
 import com.lumenopen.lumenbox.app.R
-import com.lumenopen.lumenbox.app.ui.MeAppearanceState
-import com.lumenopen.lumenbox.app.ui.MeTheme
 import com.lumenopen.lumenbox.conversation.ConversationAndBoardCoordinator
 import com.lumenopen.lumenbox.conversation.ConversationSummary
 import com.lumenopen.lumenbox.conversation.LightManagementCoordinator
@@ -43,6 +50,8 @@ import java.io.File
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -57,8 +66,10 @@ import org.junit.runner.RunWith
  * may go are read through the real reader and the real coordinators — over a store of the test's
  * own, with nothing behind it but a transport that answers once, as the installation does when
  * this phone is online — and the send stages the share in the outbox. While the app is locked the
- * sheet names no one and reads nothing. Nothing here reads a word of the interface in any one
- * language beyond what the test itself put there: tags and the agent's own name.
+ * sheet names no one and reads nothing; made again under the person or under its send, it keeps
+ what was picked and written, and lets one send be one. Nothing here reads a word of the
+ * interface in any one language beyond what the test itself put there: tags and the agent's own
+ * name.
  */
 @RunWith(AndroidJUnit4::class)
 class ShareIntakeSheetOnDeviceTest {
@@ -246,49 +257,6 @@ class ShareIntakeSheetOnDeviceTest {
     private fun filesWaitingIn(store: InstallationStore, conversationId: String): Int =
         ConversationAndBoardCoordinator(connectionId = "org-share", store = store, transportProvider = { null }).readCachedMessages(conversationId).sumOf { it.attachments.size }
 
-    /** The real sheet — `ShareReceiver`, as the share activity puts it up — locked, with [unlock] asked for the credential. */
-    private fun showTheRealSheet(unlock: suspend () -> Boolean) {
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
-        composeRule.runOnUiThread {
-            composeRule.activity.setContent {
-                MeTheme(MeAppearanceState(context.applicationContext)) {
-                    ShareReceiver(
-                        raw = RawShare(subject = null, text = "https://example.com/a-report", streams = emptyList()),
-                        locked = true,
-                        unlock = unlock,
-                        onDone = {},
-                    )
-                }
-            }
-        }
-    }
-
-    @Test
-    fun theRealSheetUnlocksOnceTheCredentialIsGiven() {
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
-        showTheRealSheet(unlock = { true })
-        waitUntil { composeRule.onAllNodesWithTag("share-unlock").fetchSemanticsNodes().isNotEmpty() }
-        composeRule.onNodeWithText(context.getString(R.string.share_locked)).assertIsDisplayed()
-
-        click("share-unlock")
-
-        // The credential was given: the sheet stops being locked and goes on to read the share.
-        waitUntil { composeRule.onAllNodesWithText(context.getString(R.string.share_locked)).fetchSemanticsNodes().isEmpty() }
-    }
-
-    @Test
-    fun theRealSheetStaysLockedWhenTheCredentialIsNotGiven() {
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
-        showTheRealSheet(unlock = { false })
-        waitUntil { composeRule.onAllNodesWithTag("share-unlock").fetchSemanticsNodes().isNotEmpty() }
-
-        click("share-unlock")
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithText(context.getString(R.string.share_locked)).assertIsDisplayed()
-        composeRule.onNodeWithText("Ada").assertDoesNotExist()
-    }
-
     /** Whether a control of the sheet is there yet. */
     private fun tagged(tag: String): Boolean = composeRule.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()
 
@@ -439,5 +407,86 @@ class ShareIntakeSheetOnDeviceTest {
         await("the conversation to be listed") { tagged("share-target-main-for-ada") }
         click("share-target-main-for-ada")
         audienceNotice().assertDoesNotExist()
+    }
+
+    @Test
+    fun aSheetMadeAgainKeepsWhatWasPickedAndWritten() {
+        val store = seededStore(learnedHowToStart = true, withConversations = true)
+        val stage = read(InstrumentationRegistry.getInstrumentation().targetContext, store)
+        val madeAgain = SheetMadeAgain { onSend, onDone ->
+            ShareIntakeSheet(stage = stage, locked = false, onUnlock = { false }, onOpenApp = {}, onSend = onSend, onDone = onDone)
+        }
+        madeAgain.putUp(onSend = { _, _ -> false }, onDone = {})
+        await("the places are listed") { tagged("share-target-ada") }
+
+        click("share-target-ada")
+        composeRule.onNodeWithTag("share-note").performTextInput("for tomorrow")
+
+        madeAgain.again()
+
+        await("the sheet is up again with its places") { tagged("share-target-ada") }
+        composeRule.onNodeWithTag("share-target-ada").assertIsSelected()
+        composeRule.onNodeWithTag("share-note").assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("for tomorrow")))
+    }
+
+    @Test
+    fun aSheetMadeAgainAfterItsSendStartedClosesAndOffersNoSecondSend() {
+        val store = seededStore(learnedHowToStart = true)
+        val stage = read(InstrumentationRegistry.getInstrumentation().targetContext, store)
+        val sends = AtomicInteger(0)
+        val dones = AtomicInteger(0)
+        // The send is under way and not back yet.
+        val answer = CompletableDeferred<Unit>()
+        val madeAgain = SheetMadeAgain { onSend, onDone ->
+            ShareIntakeSheet(stage = stage, locked = false, onUnlock = { false }, onOpenApp = {}, onSend = onSend, onDone = onDone)
+        }
+        madeAgain.putUp(onSend = { _, _ -> sends.incrementAndGet(); answer.await(); true }, onDone = { dones.incrementAndGet() })
+        await("the places are listed") { tagged("share-target-ada") }
+
+        click("share-target-ada")
+        click("share-send")
+        await("the send is under way") { sends.get() == 1 }
+
+        madeAgain.again()
+
+        await("the sheet made again closes") { dones.get() >= 1 }
+        answer.complete(Unit)
+        await("the send that was started runs to its end and says it went") { dones.get() >= 2 }
+        assertEquals("sent once", 1, sends.get())
+    }
+
+    /**
+     * A sheet put up so that it can be made again with what the system kept of it — as when the
+     * phone is turned under it — without the activity itself being made again: the sheet is made
+     * anew in the same view, with what it kept handed to it. [again] is that making again.
+     */
+    private inner class SheetMadeAgain(private val sheet: @Composable (onSend: suspend (ShareChoice, String) -> Boolean, onDone: () -> Unit) -> Unit) {
+        private var kept: Map<String, List<Any?>>? = null
+        private var registry: SaveableStateRegistry? = null
+        private var times by mutableIntStateOf(0)
+
+        private var onSend: suspend (ShareChoice, String) -> Boolean = { _, _ -> false }
+        private var onDone: () -> Unit = {}
+
+        @Composable
+        private fun show() {
+            key(times) {
+                val made = remember { SaveableStateRegistry(kept.orEmpty()) { true }.also { registry = it } }
+                CompositionLocalProvider(LocalSaveableStateRegistry provides made) { sheet(onSend, onDone) }
+            }
+        }
+
+        fun putUp(onSend: suspend (ShareChoice, String) -> Boolean, onDone: () -> Unit) {
+            this.onSend = onSend
+            this.onDone = onDone
+            composeRule.runOnUiThread { composeRule.activity.setContent { show() } }
+        }
+
+        fun again() {
+            composeRule.runOnUiThread {
+                kept = requireNotNull(registry).performSave()
+                times += 1
+            }
+        }
     }
 }

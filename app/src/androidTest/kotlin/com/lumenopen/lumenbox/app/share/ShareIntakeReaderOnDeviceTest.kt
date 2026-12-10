@@ -3,6 +3,7 @@ package com.lumenopen.lumenbox.app.share
 import android.content.ClipData
 import android.content.Intent
 import android.net.Uri
+import android.text.SpannableString
 import androidx.core.content.FileProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -94,5 +95,17 @@ class ShareIntakeReaderOnDeviceTest {
         } finally {
             file.delete()
         }
+    }
+
+    @Test
+    fun textThatComesStyledIsReadWithItsWordsAlone() {
+        // Styled, as a browser or a mail app may hand text over: a `CharSequence` that is no `String`.
+        val styled = Intent(Intent.ACTION_SEND).setType("text/plain")
+            .putExtra(Intent.EXTRA_SUBJECT, SpannableString("A page"))
+            .putExtra(Intent.EXTRA_TEXT, SpannableString("Look at this"))
+
+        val share = ShareIntakeReader.read(styled) ?: error("a SEND intent is a share")
+        assertEquals("A page", share.subject)
+        assertEquals("Look at this", share.text)
     }
 }

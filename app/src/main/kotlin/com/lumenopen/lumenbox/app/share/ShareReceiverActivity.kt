@@ -11,7 +11,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import com.lumenopen.lumenbox.app.AppInstallationStore
@@ -25,6 +24,7 @@ import com.lumenopen.lumenbox.app.ui.MeTheme
 import com.lumenopen.lumenbox.conversation.ConversationAndBoardCoordinator
 import com.lumenopen.lumenbox.conversation.ConversationStartMode
 import com.lumenopen.lumenbox.conversation.LightManagementCoordinator
+import com.lumenopen.lumenbox.me.AppLockEvent
 import com.lumenopen.lumenbox.share.RawShare
 import com.lumenopen.lumenbox.share.ShareDraft
 import com.lumenopen.lumenbox.share.ShareIntake
@@ -45,11 +45,18 @@ private const val TAG = "ShareReceiver"
  * What another app's share opens (`INV-2276`): [ShareIntakeSheet] over the app the person shared
  * from, and nothing of this one behind it. An intent that is not a share closes it at once. With
  * the app lock on, the sheet asks for the phone's credential before it reads a byte of the share
- * or names an agent.
+ * or names an agent — and again each time it comes back from the background, as the app itself
+ * does (`INV-2763`): a sheet left unlocked would name agents and send without a credential to
+ * whoever came back to it.
  */
 class ShareReceiverActivity : ComponentActivity() {
     /** Made as the activity is built, as a launcher must be. */
     private val lockCredential = LockCredentialAsker(this)
+
+    /** The app lock, driven by this activity's own going and coming as the main activity drives its own. */
+    private val appLock: MeAppLockController by lazy { MeAppLockController(applicationContext) }
+    private var startedOnce = false
+    private var started = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -58,32 +65,68 @@ class ShareReceiverActivity : ComponentActivity() {
             finish()
             return
         }
-        val locked = MeAppLockController(applicationContext).lockEnabled
         setContent {
             MeTheme(MeAppearanceState(applicationContext)) {
                 ShareReceiver(
                     raw = raw,
-                    locked = locked,
-                    unlock = { lockCredential.ask() },
+                    locked = appLock.snapshot.covered,
+                    unlock = { unlockWith() },
                     onDone = { finish() },
                 )
             }
         }
     }
+
+    override fun onStart() {
+        // Set before super.onStart() so an API 28 confirm-credential result delivered during
+        // ON_START sees the sheet as started.
+        started = true
+        super.onStart()
+        // Covered from the first start, before anything of the share is read; a start after the
+        // background is a coming back, and the sheet is covered then, to be asked again.
+        appLock.onEvent(
+            if (startedOnce) {
+                AppLockEvent.CAME_BACK
+            } else {
+                startedOnce = true
+                AppLockEvent.OPENED
+            },
+        )
+    }
+
+    override fun onStop() {
+        started = false
+        appLock.onEvent(AppLockEvent.WENT_TO_BACKGROUND)
+        super.onStop()
+    }
+
+    /**
+     * Asks the phone's credential and uncovers the sheet on a success that lands while the sheet is
+     * at the front. A success that lands after the sheet stopped uncovers nothing: the sheet stays
+     * covered, and asks again on return — the app's own rule (`MainActivity`). [credential] is the
+     * system's asking; a test answers in its place.
+     */
+    internal suspend fun unlockWith(credential: suspend () -> Boolean = lockCredential::ask): Boolean {
+        if (!credential()) return false
+        if (started) appLock.unlock()
+        return !appLock.snapshot.covered
+    }
 }
 
 /**
- * The sheet's life with the share: nothing is read while the app is locked; once it is not, the
- * share is read and judged, and this phone's own caches say where it may go. What is sent goes
- * into this phone's outbox, and the sheet closes over the app that shared.
+ * The sheet's life with the share: nothing is read while the app is locked ([locked], as the
+ * activity holds it); once it is not, the share is read and judged, and this phone's own caches
+ * say where it may go. What is sent goes into this phone's outbox, and the sheet closes over the
+ * app that shared.
  */
 @Composable
 internal fun ShareReceiver(raw: RawShare, locked: Boolean, unlock: suspend () -> Boolean, onDone: () -> Unit) {
     val context = LocalContext.current
-    var unlocked by rememberSaveable { mutableStateOf(!locked) }
     var stage by remember { mutableStateOf<ShareStage>(ShareStage.Looking) }
-    LaunchedEffect(unlocked) {
-        if (unlocked && stage === ShareStage.Looking) {
+    // Uncovered after being covered — the sheet went to the background and came back — the share
+    // is not read again: it was read, and what it is does not change under a cover.
+    LaunchedEffect(locked) {
+        if (!locked && stage === ShareStage.Looking) {
             stage = try {
                 ShareIntakeSession.look(context.applicationContext, AppInstallationStore.get(context.applicationContext), raw)
             } catch (err: CancellationException) {
@@ -96,12 +139,8 @@ internal fun ShareReceiver(raw: RawShare, locked: Boolean, unlock: suspend () ->
     }
     ShareIntakeSheet(
         stage = stage,
-        locked = !unlocked,
-        onUnlock = {
-            val given = unlock()
-            if (given) unlocked = true
-            given
-        },
+        locked = locked,
+        onUnlock = unlock,
         onOpenApp = {
             context.startActivity(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             onDone()
@@ -146,7 +185,11 @@ internal object ShareIntakeSession {
         )
         val draft = ShareIntake.assemble(
             plan,
-            plan.toRead.map { ShareIntakeReader.read(resolver, it, limits) },
+            // One file after the other, each within what the share has room for left: ten files of
+            // the largest size a file may be are not all held in memory to have seven refused.
+            ShareIntake.readWithin(plan, limits) { stream, room, over ->
+                ShareIntakeReader.read(resolver, stream, limits, room, over)
+            },
             limits,
         )
         ShareStage.Ready(

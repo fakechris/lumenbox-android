@@ -3,6 +3,7 @@ package com.lumenopen.lumenbox.app.share
 import com.lumenopen.lumenbox.conversation.ConversationSummary
 import com.lumenopen.lumenbox.desktop.AgentDesktopSummary
 import com.lumenopen.lumenbox.share.ShareTarget
+import androidx.compose.runtime.saveable.SaverScope
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -130,5 +131,42 @@ class ShareIntakeStateTest {
         val empty = ShareTargets.of(agents = emptyList(), conversations = listOf(ConversationSummary(id = "conv_locked", title = "Locked", agentId = "ada", canWrite = false)))
         assertTrue(empty.isEmpty)
         assertTrue(empty.of(ShareKind.CONVERSATION).isEmpty())
+    }
+
+    @Test
+    fun `what was picked and written comes back from what was kept of it`() {
+        val places = ShareTargets.of(
+            agents = listOf(AgentDesktopSummary(id = "ada", name = "Ada")),
+            conversations = listOf(ConversationSummary(id = "conv_release", title = "Release", agentId = "ada")),
+        )
+        val form = ShareIntakeForm(kind = ShareKind.CONVERSATION, chosen = places.conversations.single(), note = "for tomorrow")
+
+        assertEquals(listOf("CONVERSATION", "CONVERSATION", "conv_release", "for tomorrow"), form.asKept())
+        assertEquals(form, shareIntakeFormOfKept(form.asKept())?.withChoicesFrom(places), "the place comes back from the places, with all the sheet knows of it")
+        assertEquals(ShareIntakeForm(), shareIntakeFormOfKept(ShareIntakeForm().asKept())?.withChoicesFrom(places), "nothing picked and nothing written comes back as that")
+        assertNull(shareIntakeFormOfKept(listOf("NOWHERE")), "what cannot be read brings nothing back")
+    }
+
+    @Test
+    fun `a place that is no longer there is not picked again, and what was written stays`() {
+        val was = ShareIntakeForm(kind = ShareKind.CONVERSATION, chosen = ShareChoice.Conversation("conv_gone", "Gone"), note = "for tomorrow")
+        val now = ShareTargets.of(agents = listOf(AgentDesktopSummary(id = "ada", name = "Ada")), conversations = emptyList())
+
+        assertEquals(ShareIntakeForm(kind = ShareKind.CONVERSATION, chosen = null, note = "for tomorrow"), was.withChoicesFrom(now))
+        assertNull(ShareIntakeForm(chosen = ada).withChoicesFrom(ShareTargets.of(agents = emptyList(), conversations = emptyList())).chosen, "an agent gone too")
+    }
+
+    @Test
+    fun `the saver hands the system a list of words, and makes the form back from it`() {
+        val scope = SaverScope { true }
+        val form = ShareIntakeForm(chosen = ada, note = "Summarise this")
+        val places = ShareTargets.of(agents = listOf(AgentDesktopSummary(id = "ada", name = "Ada")), conversations = emptyList())
+
+        val held = with(scope) {
+            with(shareIntakeFormSaver) { save(form) }
+        }
+
+        assertEquals(listOf("AGENT", "AGENT", "ada", "Summarise this"), held)
+        assertEquals(form, shareIntakeFormSaver.restore(held!!)?.withChoicesFrom(places))
     }
 }

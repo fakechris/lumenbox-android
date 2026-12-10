@@ -1,7 +1,10 @@
 package com.lumenopen.lumenbox.app.share
 
+import com.lumenopen.lumenbox.share.ShareIntake
+import com.lumenopen.lumenbox.share.ShareIntakePlan
 import com.lumenopen.lumenbox.share.ShareLimits
 import com.lumenopen.lumenbox.share.ShareRejectionProblem
+import com.lumenopen.lumenbox.share.ShareStep
 import com.lumenopen.lumenbox.share.SharedStream
 import com.lumenopen.lumenbox.share.StreamRead
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -9,7 +12,9 @@ import org.junit.jupiter.api.Test
 
 /**
  * What is said of a file that could not be read for a share (`INV-2276`): a file that would not
- * open is unreadable, one past the limit is too large — the two are not said the same way.
+ * open is unreadable, one past the limit is too large — the two are not said the same way. And
+ * a file is read only within what the share has room for left: ten of the largest size are not
+ * all held in memory to have seven of them refused.
  */
 class ShareIntakeReadingTest {
     private val stream = SharedStream(uri = "content://elsewhere.example/notes.txt", mimeType = "text/plain")
@@ -28,5 +33,44 @@ class ShareIntakeReadingTest {
         assertEquals(ShareRejectionProblem.TOO_LARGE, problemOf(bytes = "five!"))
         val read = ShareIntakeReader.readOpened(stream, limits, "four".toByteArray().inputStream()) as StreamRead.Read
         assertEquals("four", read.bytes.toString(Charsets.UTF_8))
+    }
+
+    /** A file of known bytes that counts what was read of it. */
+    private class Counting(bytes: ByteArray) : java.io.ByteArrayInputStream(bytes) {
+        var read = 0
+
+        override fun read(buffer: ByteArray, offset: Int, length: Int): Int =
+            super.read(buffer, offset, length).also { if (it > 0) read += it }
+    }
+
+    @Test
+    fun `a file is read only within what is left of the whole share's room`() {
+        val limits = ShareLimits(maxFileBytes = 10, maxTotalBytes = 25)
+        val sizes = listOf(10, 10, 10, 3)
+        val files = sizes.indices.map { at -> SharedStream(uri = "content://elsewhere.example/file-$at.bin") }
+        val opened = sizes.map { size -> Counting(ByteArray(size)) }
+        val plan = ShareIntakePlan("", files.map { ShareStep.Keep(it) })
+
+        val reads = ShareIntake.readWithin(plan, limits) { file, room, over ->
+            ShareIntakeReader.readOpened(file, limits, opened[files.indexOf(file)], room, over)
+        }
+        val draft = ShareIntake.assemble(plan, reads, limits)
+
+        assertEquals(listOf(10, 10, 6, 3), opened.map { it.read }, "the third is one byte past what is left, and no further")
+        assertEquals(listOf(10, 10, 3), draft.attachments.map { it.bytes.size }, "the first two, and the one that still fits after")
+        assertEquals(listOf(ShareRejectionProblem.TOO_MUCH_ALTOGETHER), draft.rejections.map { it.problem }, "said as the share's, not the file's")
+    }
+
+    @Test
+    fun `a file past what one file may be is too large, wherever in the share it comes`() {
+        val limits = ShareLimits(maxFileBytes = 10, maxTotalBytes = 25)
+        val twice = Counting(ByteArray(20))
+        val file = SharedStream(uri = "content://elsewhere.example/big.bin")
+        val plan = ShareIntakePlan("", listOf(ShareStep.Keep(file)))
+
+        val read = ShareIntake.readWithin(plan, limits) { _, room, over -> ShareIntakeReader.readOpened(file, limits, twice, room, over) }
+
+        assertEquals(11, twice.read, "one byte past what one file may be, and no further")
+        assertEquals(ShareRejectionProblem.TOO_LARGE, (read.single() as StreamRead.Failed).problem)
     }
 }
