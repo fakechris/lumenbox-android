@@ -62,6 +62,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -2386,8 +2387,12 @@ class ConversationStreamingSyncAndUploadTest {
                 },
             )
             fun apply(data: String) = coordinator.applyConversationStreamFrame("c1", SseFrame(event = "message", data = data))
+            val running = coordinator.observeTurnRunning("c1")
 
+            assertNull(running.first())
             apply("""{"kind":"turn_snapshot","turnSnapshot":{"activeTurnId":"turn-one"}}""")
+            assertNull(coordinator.liveTurns.value["c1"])
+            assertEquals(true, running.first(), "an active snapshot is enough before any text or steps")
             apply("""{"kind":"text","text":{"delta":"partial","turnId":"turn-one"}}""")
             assertEquals("turn-one", coordinator.liveTurns.value["c1"]?.turnId)
             apply("""{"kind":"text","text":{"delta":" +legacy"}}""")
@@ -2400,6 +2405,8 @@ class ConversationStreamingSyncAndUploadTest {
 
             apply("""{"kind":"turn_snapshot","turnSnapshot":{"activeTurnId":"turn-two"}}""")
             assertNull(coordinator.liveTurns.value["c1"], "a new active turn replaces the old partial")
+            apply("""{"kind":"turn","turn":{"state":"ended","turnId":"turn-one"}}""")
+            assertEquals(true, running.first(), "a tagged completion for the old turn cannot clear an active snapshot")
             apply("""{"kind":"turn","turn":{"state":"started"}}""")
             apply("""{"kind":"text","text":{"delta":"stale","turnId":"turn-one"}}""")
             assertEquals("turn-two", coordinator.liveTurns.value["c1"]?.turnId, "an untagged start retains the snapshot's known identity")
@@ -2408,6 +2415,7 @@ class ConversationStreamingSyncAndUploadTest {
             assertEquals("new", coordinator.liveTurns.value["c1"]?.responseText)
             apply("""{"kind":"turn_snapshot","turnSnapshot":{}}""")
             assertNull(coordinator.liveTurns.value["c1"], "an authoritative idle snapshot clears the known old draft")
+            assertEquals(false, running.first(), "the reconnect snapshot ends working even when no terminal frame arrived")
             apply("""{"kind":"text","text":{"delta":"late","turnId":"turn-two"}}""")
             assertNull(coordinator.liveTurns.value["c1"], "an old event after the idle snapshot stays fenced")
             apply("""{"kind":"text","text":{"delta":"late untagged"}}""")
@@ -2421,6 +2429,7 @@ class ConversationStreamingSyncAndUploadTest {
             assertEquals("turn-four", coordinator.liveTurns.value["c1"]?.turnId)
             apply("""{"kind":"turn","turn":{"state":"ended","turnId":"turn-four"}}""")
             assertEquals(false, coordinator.liveTurns.value["c1"]?.isRunning)
+            assertEquals(false, running.first())
 
             apply("""{"kind":"turn_snapshot","turnSnapshot":{"activeTurnId":"turn-untagged"}}""")
             apply("""{"kind":"text","text":{"delta":"old partial"}}""")
@@ -2433,12 +2442,14 @@ class ConversationStreamingSyncAndUploadTest {
             apply("""{"kind":"text","text":{"delta":"partial"}}""")
             val reconnect = launch { coordinator.collectConversationStream("c1") }
             runCurrent()
+            assertNull(running.first(), "the fresh stream has not reported its state yet")
             assertEquals("partial", coordinator.liveTurns.value["c1"]?.responseText, "reconnecting without a snapshot preserves the current draft")
             reconnect.cancelAndJoin()
             reconnectWithLegacyText = true
             coordinator.collectConversationStream("c1")
             assertEquals("partiallegacy", coordinator.liveTurns.value["c1"]?.responseText, "an old server without snapshot or turn IDs remains compatible after a newer connection")
             assertEquals("turn-three", coordinator.liveTurns.value["c1"]?.turnId)
+            assertEquals(true, running.first())
 
             coordinator.applyConversationStreamFrame(
                 "c_legacy",

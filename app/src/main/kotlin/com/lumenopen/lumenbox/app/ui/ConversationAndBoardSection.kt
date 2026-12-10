@@ -573,6 +573,9 @@ fun ConversationsSection(
             }
         }
         val activeLiveTurn = liveTurnsMap[selectedConversationId]
+        val streamTurnRunning by remember(coordinator, selectedConversationId) {
+            coordinator.observeTurnRunning(selectedConversationId)
+        }.collectAsState(initial = null)
         val otherConversations = conversations.filter { it.agentId == summary?.agentId && it.id != selectedConversationId }
         ImmersiveStreamingConversationScreen(
             conversationId = selectedConversationId,
@@ -584,6 +587,7 @@ fun ConversationsSection(
             messages = messages,
             pendingQuestions = pendingQuestions,
             liveTurn = activeLiveTurn,
+            streamTurnRunning = streamTurnRunning,
             agents = agents,
             templates = templates,
             skills = skills,
@@ -945,6 +949,7 @@ internal fun ImmersiveStreamingConversationScreen(
     scrollToLatestOnOpen: Boolean = false,
     onConsumedScrollToLatest: () -> Unit = {},
     isOrganisation: Boolean = false,
+    streamTurnRunning: Boolean? = null,
 ) {
     BackHandler(onBack = onBackToList)
 
@@ -1086,7 +1091,7 @@ internal fun ImmersiveStreamingConversationScreen(
     }
 
     // Honest working-state machine (gated on isHostReachable && isTurnRunning + 2.5s completion hold)
-    val isTurnRunning = (liveTurn?.isRunning == true) || (summary?.running == true)
+    val isTurnRunning = liveTurn?.isRunning ?: streamTurnRunning ?: (summary?.running == true)
     var workingState by remember(conversationId) {
         mutableStateOf(
             HonestWorkingStateMachine.transition(
