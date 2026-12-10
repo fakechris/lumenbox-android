@@ -14,6 +14,8 @@ import com.lumenopen.lumenbox.transport.TransportResponse
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import java.io.File
 import java.net.URLEncoder
@@ -32,10 +34,14 @@ class QueuedDecisionGoneTest {
      * test says — by the item they are about — and which is offline until it is given a transport.
      */
     private class Host(val saved: MutableList<InboxItem>) {
-        val store = InstallationStore(InMemoryKeyStoreVault(), File(Files.createTempDirectory("lumenbox-decision-gone").toFile(), "store"))
+        val root = Files.createTempDirectory("lumenbox-decision-gone").toFile()
+        val store = InstallationStore(InMemoryKeyStoreVault(), File(root, "store"))
         val answers = mutableMapOf<String, Pair<Int, String>>()
         val requests = mutableListOf<TransportRequest>()
         var transport: ApiTransport? = null
+
+        /** Runs once the decision's request is in, before the server's answer to it is handed back. */
+        var beforeAnswering: (() -> Unit)? = null
 
         fun answer(itemId: String, status: Int, body: String) {
             answers[itemId] = status to body
@@ -53,6 +59,7 @@ class QueuedDecisionGoneTest {
                 } else {
                     // A decision about an item: the item's id is in the path, as the request writes it.
                     val (_, answer) = answers.entries.first { req.path.contains(URLEncoder.encode(it.key, "UTF-8")) }
+                    beforeAnswering?.invoke()
                     TransportResponse(answer.first, emptyMap(), answer.second.toByteArray(StandardCharsets.UTF_8))
                 }
             }
@@ -90,6 +97,41 @@ class QueuedDecisionGoneTest {
         assertEquals("api-not-found", refused.envelope.code, "the server's own error still comes back")
         assertEquals(emptyList<String>(), coordinator.cachedIds(), "the card is not left as something to be decided again")
         assertEquals(0, host.queued(), "and the action is not left to be sent again")
+    }
+
+    @Test
+    fun `the server's refusal is what comes back when this phone's storage could not drop the decision`() = runTest {
+        val host = Host(mutableListOf(secretItem(id = "secret:A")))
+        host.goOnline()
+        host.answer("secret:A", 404, """{"code":"api-not-found","error":"That request is no longer here."}""")
+        val coordinator = coordinator(host)
+        assertEquals(listOf("secret:A"), coordinator.refreshInbox().map { it.id })
+        // The server answers, and this phone's storage then takes no more: the directory that holds
+        // the queue and the cache is made read-only while the answer is on its way — the decision
+        // was queued by then, and what is left to do is to drop it and take its card out.
+        val directory = host.root.resolve("store/org-a")
+        var refused = false
+        host.beforeAnswering = {
+            directory.setWritable(false)
+            refused = !directory.canWrite()
+        }
+        try {
+            val gone = assertThrows(ApiEnvelopeException::class.java) {
+                kotlinx.coroutines.runBlocking { coordinator.dismissItem(coordinator.readCachedItems().single()) }
+            }
+            assumeTrue(refused, "this test needs a user the file system can refuse")
+            // What the server said, not a failure of this phone's storage; that one rides along on it.
+            assertEquals("api-not-found", gone.envelope.code)
+            assertEquals(1, gone.suppressed.size, "the storage's own failure is kept with the refusal")
+        } finally {
+            host.beforeAnswering = null
+            assertTrue(directory.setWritable(true), "the directory can be written again")
+        }
+
+        // The storage back: the decision is dropped by the next flush, as any the server no longer has.
+        assertEquals(1, host.queued(), "what could not be dropped waits for the storage to come back")
+        coordinator.flushPendingDecisions()
+        assertEquals(0, host.queued(), "and is not left to stop the ones queued after it")
     }
 
     @Test

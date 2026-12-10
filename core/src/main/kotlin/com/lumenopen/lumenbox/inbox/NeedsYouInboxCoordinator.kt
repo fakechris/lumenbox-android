@@ -584,8 +584,10 @@ class NeedsYouInboxCoordinator(
         // The server no longer has this request: the action is not left to be sent again, and its
         // card not left as something to be decided again (`INV-2898`). The server's error still comes back.
         if (res.saysRequestGone()) {
-            offline.acknowledgeOutboundAction(clientMessageId)
-            removeItemFromCache(itemIdToRemove)
+            keepingTheRefusal(res.statusCode, res.body) {
+                offline.acknowledgeOutboundAction(clientMessageId)
+                removeItemFromCache(itemIdToRemove)
+            }
         }
         throwIfError(res.statusCode, res.body)
         offline.acknowledgeOutboundAction(clientMessageId)
@@ -605,17 +607,25 @@ class NeedsYouInboxCoordinator(
      * a failure of this phone's storage does not stand in for the server's word. The card stays
      * until the next refresh reads the server again.
      */
-    private fun takeCardOutKeepingTheRefusal(itemId: String, statusCode: Int, body: ByteArray) {
+    private fun takeCardOutKeepingTheRefusal(itemId: String, statusCode: Int, body: ByteArray) =
+        keepingTheRefusal(statusCode, body) { removeItemFromCache(itemId) }
+
+    /**
+     * [cleanup] is what this phone does with a card the server says is gone. Should the storage
+     * refuse it, the server's refusal is still what the caller gets, the storage's own failure kept
+     * on it; what could not be done is done by the next flush, or by the next refresh.
+     */
+    private inline fun keepingTheRefusal(statusCode: Int, body: ByteArray, cleanup: () -> Unit) {
         try {
-            removeItemFromCache(itemId)
-        } catch (cleanup: Exception) {
+            cleanup()
+        } catch (cleanupFailure: Exception) {
             try {
                 throwIfError(statusCode, body)
             } catch (refusal: ApiEnvelopeException) {
-                refusal.addSuppressed(cleanup)
+                refusal.addSuppressed(cleanupFailure)
                 throw refusal
             }
-            throw cleanup
+            throw cleanupFailure
         }
     }
 
