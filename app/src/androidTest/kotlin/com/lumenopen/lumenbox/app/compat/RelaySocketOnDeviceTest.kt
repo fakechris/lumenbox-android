@@ -79,7 +79,7 @@ class RelaySocketOnDeviceTest {
                     val buffer = ByteArray(8192)
                     input.readFully(ByteArray(4)) // Client frame mask
                     repeat(uploadSize / buffer.size) { input.readFully(buffer) }
-                    readFrame(input)
+                    readUpToCloseReply(input)
                 }
             }
             val uploading = SocketRelayWebSocketFactory().connect("ws://127.0.0.1:${server.localPort}/ws", 5_000)
@@ -87,7 +87,32 @@ class RelaySocketOnDeviceTest {
             uploading.sendBinary(ByteArray(uploadSize))
             uploading.sendText("queued behind upload")
             uploadQueued.complete(Unit)
-            assertEquals(0x88 to closeBody.toList(), peerReply.await())
+
+            // Both orders are legal and this test does not get to choose one. The text frame queued
+            // behind the upload is written only if the upload had already left when the Close was
+            // handled (on a busy emulator it often has); handled sooner, the text frame is dropped.
+            // Either way nothing else comes before the Close reply, and the client closes the
+            // connection right after it.
+            val outcome = peerReply.await()
+            assertEquals(0x88 to closeBody.toList(), outcome.reply)
+            assertEquals(-1, outcome.afterReply)
+            assertTrue(outcome.beforeReply.isEmpty() ||
+                outcome.beforeReply == listOf(0x81 to "queued behind upload".toByteArray().toList()))
+        }
+    }
+
+    private data class CloseReply(
+        val beforeReply: List<Pair<Int, List<Byte>>>,
+        val reply: Pair<Int, List<Byte>>,
+        val afterReply: Int,
+    )
+
+    private fun readUpToCloseReply(input: DataInputStream): CloseReply {
+        val beforeReply = mutableListOf<Pair<Int, List<Byte>>>()
+        while (true) {
+            val frame = readFrame(input)
+            if (frame.first == 0x88) return CloseReply(beforeReply, frame, input.read())
+            beforeReply += frame
         }
     }
 
