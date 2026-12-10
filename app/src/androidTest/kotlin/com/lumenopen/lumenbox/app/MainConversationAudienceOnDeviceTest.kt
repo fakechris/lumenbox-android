@@ -5,6 +5,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.lumenopen.lumenbox.app.ui.ConversationComposerAttachmentDrafts
@@ -31,6 +32,10 @@ class MainConversationAudienceOnDeviceTest {
         else "Other members with access to this agent may see your messages.",
     )
 
+    private fun ownDestination() = compose.onNodeWithText(
+        if (isChinese) "发给你沙盒中的 Fixture" else "To Fixture in your sandbox",
+    )
+
     @Test
     fun sendSheetExplainsDestinationAndAudienceOnlyForOrganisationMainChat() {
         val organisation = mutableStateOf(true)
@@ -38,13 +43,17 @@ class MainConversationAudienceOnDeviceTest {
         compose.runOnUiThread {
             compose.activity.setContent {
                 NewConversationRosterSheet(
-                    agents = listOf(AgentDesktopSummary(id = "agent", name = "Fixture")),
+                    agents = listOf(
+                        AgentDesktopSummary(id = "agent", name = "Fixture"),
+                        AgentDesktopSummary(id = "another-agent", name = "Another destination"),
+                    ),
                     templates = emptyList(),
                     isHostReachable = true,
                     isSubmitting = false,
                     errorMessage = null,
                     startsInMainConversation = main.value,
                     isOrganisation = organisation.value,
+                    ownBoxAgentIds = if (organisation.value) setOf("agent") else emptySet(),
                     onDismiss = {},
                     onCreateRequested = { _, _, _, _, _, _ -> },
                 )
@@ -56,9 +65,16 @@ class MainConversationAudienceOnDeviceTest {
         )
         destination.assertIsDisplayed()
         notice().assertIsDisplayed()
+        ownDestination().assertIsDisplayed()
+        compose.onNodeWithText("Another destination").performClick()
+        ownDestination().assertDoesNotExist()
+        notice().assertIsDisplayed()
+        compose.onNodeWithText("Fixture").performClick()
+        ownDestination().assertIsDisplayed()
         compose.runOnIdle { organisation.value = false }
         destination.assertIsDisplayed()
         notice().assertDoesNotExist()
+        ownDestination().assertDoesNotExist()
         compose.runOnIdle {
             organisation.value = true
             main.value = false
@@ -70,6 +86,7 @@ class MainConversationAudienceOnDeviceTest {
     fun composerShowsAudienceOnlyWhenOrganisationMainChatIsKnown() {
         val organisation = mutableStateOf(true)
         val kind = mutableStateOf<String?>("main")
+        val ownAgentName = mutableStateOf<String?>("Fixture")
         val drafts = ConversationComposerAttachmentDrafts("fixture")
         compose.runOnUiThread {
             compose.activity.setContent {
@@ -78,6 +95,7 @@ class MainConversationAudienceOnDeviceTest {
                     composerAttachmentDrafts = drafts,
                     summary = ConversationSummary("conversation", "Fixture", "agent", kind = kind.value),
                     isOrganisation = organisation.value,
+                    ownBoxAgentName = ownAgentName.value,
                     messages = emptyList(),
                     pendingQuestions = emptyList(),
                     liveTurn = null,
@@ -100,8 +118,14 @@ class MainConversationAudienceOnDeviceTest {
             }
         }
         notice().assertIsDisplayed()
+        ownDestination().assertIsDisplayed()
+        compose.runOnIdle { ownAgentName.value = null }
+        ownDestination().assertDoesNotExist()
+        notice().assertIsDisplayed()
+        compose.runOnIdle { ownAgentName.value = "Fixture" }
         compose.runOnIdle { kind.value = "other" }
         notice().assertDoesNotExist()
+        ownDestination().assertDoesNotExist()
         compose.runOnIdle { kind.value = null }
         notice().assertDoesNotExist()
         compose.runOnIdle {

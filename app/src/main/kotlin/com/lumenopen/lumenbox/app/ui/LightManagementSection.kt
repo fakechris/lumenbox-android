@@ -90,6 +90,7 @@ fun NewConversationRosterSheet(
     preselectedAgentId: String? = null,
     startsInMainConversation: Boolean = false,
     isOrganisation: Boolean = false,
+    ownBoxAgentIds: Set<String> = emptySet(),
     onDismiss: () -> Unit,
     onCreateRequested: (
         primaryAgentId: String,
@@ -247,6 +248,13 @@ fun NewConversationRosterSheet(
                                             )
                                         }
                                     }
+                                    if (agent.id in ownBoxAgentIds) {
+                                        Text(
+                                            stringResource(R.string.management_agent_in_your_box),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
                                     agent.title?.takeIf { it.isNotBlank() }?.let { role ->
                                         Text(
                                             role,
@@ -336,7 +344,10 @@ fun NewConversationRosterSheet(
         }
 
         if (isOrganisation && startsInMainConversation) {
-            MainConversationAudienceNotice(Modifier.padding(horizontal = 16.dp).padding(top = 8.dp))
+            MainConversationAudienceNotice(
+                modifier = Modifier.padding(horizontal = 16.dp).padding(top = 8.dp),
+                ownBoxAgentName = agents.firstOrNull { it.id == selectedPrimaryId && it.id in ownBoxAgentIds }?.name,
+            )
         }
         Row(
             modifier = Modifier.fillMaxWidth()
@@ -384,13 +395,20 @@ fun NewConversationRosterSheet(
 }
 
 @Composable
-internal fun MainConversationAudienceNotice(modifier: Modifier = Modifier) {
-    Text(
-        stringResource(R.string.management_main_conversation_audience),
-        modifier = modifier,
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
+internal fun MainConversationAudienceNotice(modifier: Modifier = Modifier, ownBoxAgentName: String? = null) {
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        if (!ownBoxAgentName.isNullOrBlank()) {
+            Text(
+                stringResource(R.string.management_send_to_your_box, ownBoxAgentName),
+                style = MaterialTheme.typography.labelMedium,
+            )
+        }
+        Text(
+            stringResource(R.string.management_main_conversation_audience),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
 }
 
 /**

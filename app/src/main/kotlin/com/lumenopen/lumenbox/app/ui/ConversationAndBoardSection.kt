@@ -424,6 +424,22 @@ fun ConversationsSection(
         }
     }
 
+    val ownershipKeys = arrayOf(connectionId, isOrganisation, isOnline, directoryRefreshRevision, directoryAttempt, selectedConversationId, showNewConversationSheet)
+    var heldBoxIds by remember(*ownershipKeys) { mutableStateOf(emptySet<String>()) }
+    LaunchedEffect(*ownershipKeys) {
+        if (isOrganisation && isOnline && lightManagementCoordinator != null) {
+            try {
+                heldBoxIds = lightManagementCoordinator.readHeldBoxIds()
+            } catch (err: Exception) {
+                if (err is CancellationException) throw err
+                if (err is ApiEnvelopeException && err.envelope.isAccessRemoved) onAccessRemoved?.invoke()
+            }
+        }
+    }
+    val ownBoxAgentIds = agents.mapNotNullTo(mutableSetOf()) { agent ->
+        agent.id.takeIf { agent.boxId?.let(heldBoxIds::contains) == true }
+    }
+
     if (selectedConversationId == null) {
         ConversationDirectoryScreen(
             conversations = conversations,
@@ -434,6 +450,7 @@ fun ConversationsSection(
             load = directoryLoad,
             canCreateConversation = canCreate && isOnline,
             startsInMainConversation = startsInMainConversation,
+            ownBoxAgentIds = ownBoxAgentIds,
             undeliveredConversations = undeliveredConversations,
             onUndeliveredAction = { key, retry ->
                 scope.launch {
@@ -479,6 +496,7 @@ fun ConversationsSection(
                 preselectedAgentId = newConversationForAgentId,
                 startsInMainConversation = startsInMainConversation,
                 isOrganisation = isOrganisation,
+                ownBoxAgentIds = ownBoxAgentIds,
                 onDismiss = {
                     showNewConversationSheet = false
                     onConsumeNewConversationRequest()
@@ -573,6 +591,9 @@ fun ConversationsSection(
             }
         }
         val activeLiveTurn = liveTurnsMap[selectedConversationId]
+        val streamTurnRunning by remember(coordinator, selectedConversationId) {
+            coordinator.observeTurnRunning(selectedConversationId)
+        }.collectAsState(initial = null)
         val otherConversations = conversations.filter { it.agentId == summary?.agentId && it.id != selectedConversationId }
         ImmersiveStreamingConversationScreen(
             conversationId = selectedConversationId,
@@ -581,9 +602,11 @@ fun ConversationsSection(
             composerAttachmentDrafts = composerAttachmentDrafts,
             summary = summary,
             isOrganisation = isOrganisation,
+            ownBoxAgentName = agents.firstOrNull { it.id == summary?.agentId && it.id in ownBoxAgentIds }?.name,
             messages = messages,
             pendingQuestions = pendingQuestions,
             liveTurn = activeLiveTurn,
+            streamTurnRunning = streamTurnRunning,
             agents = agents,
             templates = templates,
             skills = skills,
@@ -742,6 +765,7 @@ internal fun ConversationDirectoryScreen(
     onOpenConversation: (String) -> Unit,
     modifier: Modifier = Modifier,
     startsInMainConversation: Boolean = false,
+    ownBoxAgentIds: Set<String> = emptySet(),
 ) {
     val listState = rememberLazyListState()
     val firstDraftKey = undeliveredConversations.firstOrNull()?.key
@@ -868,6 +892,13 @@ internal fun ConversationDirectoryScreen(
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
+                            if (conv.agentId in ownBoxAgentIds) {
+                                Text(
+                                    stringResource(R.string.management_agent_in_your_box),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                             conv.title.takeIf { it.isNotBlank() }?.let { preview ->
                                 Text(
                                     preview,
@@ -945,6 +976,8 @@ internal fun ImmersiveStreamingConversationScreen(
     scrollToLatestOnOpen: Boolean = false,
     onConsumedScrollToLatest: () -> Unit = {},
     isOrganisation: Boolean = false,
+    ownBoxAgentName: String? = null,
+    streamTurnRunning: Boolean? = null,
 ) {
     BackHandler(onBack = onBackToList)
 
@@ -1086,7 +1119,7 @@ internal fun ImmersiveStreamingConversationScreen(
     }
 
     // Honest working-state machine (gated on isHostReachable && isTurnRunning + 2.5s completion hold)
-    val isTurnRunning = (liveTurn?.isRunning == true) || (summary?.running == true)
+    val isTurnRunning = liveTurn?.isRunning ?: streamTurnRunning ?: (summary?.running == true)
     var workingState by remember(conversationId) {
         mutableStateOf(
             HonestWorkingStateMachine.transition(
@@ -1797,7 +1830,7 @@ internal fun ImmersiveStreamingConversationScreen(
                 }
 
                 if (isOrganisation && summary?.kind == "main") {
-                    MainConversationAudienceNotice()
+                    MainConversationAudienceNotice(ownBoxAgentName = ownBoxAgentName)
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth(),

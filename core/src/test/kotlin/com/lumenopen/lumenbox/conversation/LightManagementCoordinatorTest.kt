@@ -413,6 +413,8 @@ class LightManagementCoordinatorTest {
             assertEquals(1, agents.size)
             assertEquals("主控管家", agents.single().name)
             assertTrue(agents.single().hasDesktop)
+            assertEquals("box_1", agents.single().boxId)
+            assertNull(coord.readCachedAgents().single().boxId)
 
             // 404 falls back to DefaultStarterTemplates without throwing
             val fallbackTemplates = coord.refreshTemplates()
@@ -617,6 +619,33 @@ class LightManagementCoordinatorTest {
             assertEquals("rt_missing", notFoundError.argument)
         } finally {
             tmpDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `held boxes are read from the current transport and never reused after access changes`() = runTest {
+        val directory = Files.createTempDirectory("lumenbox-owned-boxes").toFile()
+        try {
+            var status = 200
+            var body = """{"items":[{"id":"box-1","name":"Assistant","state":"ready","needsYou":0}]}"""
+            var transport: ApiTransport? = ApiTransport { request ->
+                assertEquals("GET", request.method)
+                assertEquals("/api/v1/boxes", request.path)
+                TransportResponse(statusCode = status, headers = emptyMap(), body = body.toByteArray(StandardCharsets.UTF_8))
+            }
+            val coordinator = LightManagementCoordinator("conn_alpha", newTestStore(directory), transportProvider = { transport })
+
+            assertEquals(setOf("box-1"), coordinator.readHeldBoxIds())
+            body = """{"items":[]}"""
+            assertEquals(emptySet<String>(), coordinator.readHeldBoxIds())
+
+            status = 404
+            body = """{"error":{"code":"api-operation-unknown","message":"Unsupported"}}"""
+            assertTrue(runCatching { coordinator.readHeldBoxIds() }.isFailure)
+            transport = null
+            assertEquals(emptySet<String>(), coordinator.readHeldBoxIds())
+        } finally {
+            directory.deleteRecursively()
         }
     }
 }

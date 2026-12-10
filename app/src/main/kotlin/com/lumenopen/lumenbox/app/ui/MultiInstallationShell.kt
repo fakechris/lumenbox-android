@@ -80,6 +80,7 @@ import com.lumenopen.lumenbox.desktop.DesktopBinaryStreamOpener
 import com.lumenopen.lumenbox.desktop.ReadOnlyDesktopSessionCoordinator
 import com.lumenopen.lumenbox.inbox.InboxLanding
 import com.lumenopen.lumenbox.inbox.NeedsYouInboxCoordinator
+import com.lumenopen.lumenbox.inbox.ReconnectedInbox
 import com.lumenopen.lumenbox.inbox.NeedsYouOrdering
 import com.lumenopen.lumenbox.inbox.StepUpChallengeAuthenticator
 import com.lumenopen.lumenbox.me.ConnectionFailure
@@ -683,15 +684,23 @@ fun MultiInstallationShell(
                                         deviceIdProvider = { store.findById(selectedProjection.installationId)?.personalMetadata?.deviceId },
                                     )
                                 }
-                                is InstallationContext.Organisation -> remember(selectedProjection.installationId, organisationStepUpAuthenticator) {
-                                    NeedsYouInboxCoordinator(
-                                        connectionId = selectedProjection.installationId,
-                                        store = store,
-                                        transportProvider = {
-                                            organisationCoordinator.transportForOrganisation(selectedProjection.installationId)
-                                        },
-                                        stepUpAuthenticator = organisationStepUpAuthenticator,
-                                    )
+                                is InstallationContext.Organisation -> {
+                                    val id = selectedProjection.installationId
+                                    val sessionId by remember(store, id) {
+                                        store.observeOrganisationSession(id)
+                                    }.collectAsState(initial = store.findById(id)?.connId)
+                                    val boundSessionId = sessionId
+                                    remember(id, boundSessionId, organisationStepUpAuthenticator) {
+                                        NeedsYouInboxCoordinator(
+                                            connectionId = id,
+                                            store = store,
+                                            transportProvider = {
+                                                boundSessionId?.let { organisationCoordinator.transportForOrganisation(id, it) }
+                                            },
+                                            stepUpAuthenticator = organisationStepUpAuthenticator,
+                                            organisationSessionId = boundSessionId,
+                                        )
+                                    }
                                 }
                             }
                             val conversationCoordinator = when (installation) {
@@ -1178,6 +1187,7 @@ fun InstallationPane(
     var inboxItems by remember(connectionId, installation.cacheKey) {
         mutableStateOf(inboxCoordinator.readCachedItems())
     }
+    var reconnectInboxRead by remember(inboxCoordinator) { mutableStateOf<ReconnectedInbox?>(null) }
     var conversationDirectoryRevision by remember(connectionId) { mutableIntStateOf(0) }
     var devices by remember(connectionId) { mutableStateOf<List<PairedDeviceSummary>>(emptyList()) }
     var syncError by remember(connectionId) { mutableStateOf<String?>(null) }
@@ -1581,15 +1591,20 @@ fun InstallationPane(
     when (installation) {
         is InstallationContext.Organisation -> {
             val org = installation
-            LaunchedEffect(connectionId) {
+            LaunchedEffect(connectionId, inboxCoordinator) {
                 refreshOrganisation()
             }
 
-            LaunchedEffect(connectionId) {
+            LaunchedEffect(connectionId, inboxCoordinator) {
                 runCatching {
                     conversationCoordinator.collectOrganisationGlobalEventsStreamWithRecovery(
                         onDurableEvent = { inboxItems = inboxCoordinator.readCachedItems() },
-                        onDurableCatchUp = { inboxItems = inboxCoordinator.readCachedItems() },
+                        onDurableCatchUp = {
+                            val refreshed = inboxCoordinator.replayDecisionsAfterReconnect()
+                            inboxItems = refreshed?.items ?: inboxCoordinator.readCachedItems()
+                            if (refreshed != null) reconnectInboxRead = refreshed
+                            if (refreshed?.items != null) onInboxRead()
+                        },
                         onConversationDirectoryChanged = { conversationDirectoryRevision += 1 },
                     )
                 }.onFailure { err ->
@@ -2058,6 +2073,7 @@ fun InstallationPane(
                                 }
                                 NeedsYouInboxSection(
                                     items = inboxItems,
+                                    reconnectInboxRead = reconnectInboxRead,
                                     isOnline = isOnline,
                                     pendingOfflineActions = if (installation is InstallationContext.PersonalMac) {
                                         installation.pendingOfflineActions

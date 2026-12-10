@@ -26,6 +26,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.supervisorScope
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 import kotlinx.serialization.builtins.ListSerializer
 import java.net.URI
 import java.net.URLEncoder
@@ -42,6 +43,7 @@ data class AgentDesktopSummary(
     val hasDesktop: Boolean = true,
     /** The teams it is in (`Agent.teams`): what the roster's filter offers (INV-2760). */
     val teams: List<String> = emptyList(),
+    @Transient val boxId: String? = null,
 )
 
 data class IssuedReadOnlyDesktopTicket(

@@ -84,9 +84,16 @@ class MeAppLockController(context: Context) {
         onEvent(AppLockEvent.UNLOCKED)
     }
 
-    private companion object {
-        const val PREFS_NAME = "me_app_lock"
-        const val ENABLED_KEY = "lockEnabled"
+    companion object {
+        private const val PREFS_NAME = "me_app_lock"
+        private const val ENABLED_KEY = "lockEnabled"
+
+        /**
+         * Whether the app lock is on, for what runs outside the activity: with it on, answering is
+         * left to the app, which asks for the credential — a notification offers no button (`INV-2276`).
+         */
+        fun lockIsOn(context: Context): Boolean =
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getBoolean(ENABLED_KEY, false)
     }
 }
 

@@ -21,11 +21,13 @@ import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.lumenopen.lumenbox.app.ui.InstallationContext
 import com.lumenopen.lumenbox.app.ui.InstallationPane
+import com.lumenopen.lumenbox.app.ui.NeedsYouInboxSection
 import com.lumenopen.lumenbox.contract.LumenBoxJson
 import com.lumenopen.lumenbox.conversation.ConversationAndBoardCoordinator
 import com.lumenopen.lumenbox.conversation.LightManagementCoordinator
 import com.lumenopen.lumenbox.desktop.ReadOnlyDesktopSessionCoordinator
 import com.lumenopen.lumenbox.generated.models.AgentPage
+import com.lumenopen.lumenbox.generated.models.ApprovalDecision
 import com.lumenopen.lumenbox.generated.models.ConversationPage
 import com.lumenopen.lumenbox.generated.models.InboxApproval
 import com.lumenopen.lumenbox.generated.models.InboxDraft
@@ -36,6 +38,7 @@ import com.lumenopen.lumenbox.generated.models.WorkChange
 import com.lumenopen.lumenbox.generated.models.WorkChangePage
 import com.lumenopen.lumenbox.generated.models.WorkPage
 import com.lumenopen.lumenbox.inbox.NeedsYouInboxCoordinator
+import com.lumenopen.lumenbox.inbox.ReconnectedInbox
 import com.lumenopen.lumenbox.push.LumenBoxDeepLinkRouter
 import com.lumenopen.lumenbox.push.OpenDeepLinkTarget
 import com.lumenopen.lumenbox.relay.TransportPathMode
@@ -48,14 +51,18 @@ import com.lumenopen.lumenbox.transport.ApiTransport
 import com.lumenopen.lumenbox.transport.TransportRequest
 import com.lumenopen.lumenbox.transport.TransportResponse
 import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
+import java.net.ConnectException
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.time.OffsetDateTime
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * 「事」 on a device (`INV-2762`): 需要你 grouped into the Mac's five groups, with a row read-only
@@ -561,6 +568,164 @@ class MattersOnDeviceTest {
             .performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("Another person already decided this task.", useUnmergedTree = true)
             .assertIsDisplayed()
+    }
+
+    @Test
+    fun savedOfflineRefusalIsPendingUntilItReachesTheServer() {
+        val online = AtomicBoolean(false)
+        val received = CopyOnWriteArrayList<TransportRequest>()
+        val reconnect = mutableStateOf<ReconnectedInbox?>(null)
+        val coordinator = showEnterpriseApproval(reconnect, stillPending = { received.isEmpty() }) { request ->
+            if (!online.get()) throw ConnectException("Fixture is offline")
+            received += request
+            TransportResponse(200)
+        }
+        val activity = composeRule.activity
+        val queued = composeRule.onNodeWithText(activity.getString(R.string.inbox_decision_queued))
+        val failed = composeRule.onNodeWithText(activity.getString(R.string.inbox_action_failed))
+        val approved = composeRule.onNodeWithText(activity.getString(R.string.inbox_approval_confirmed))
+
+        composeRule.onNodeWithText(activity.getString(R.string.inbox_refuse)).performClick()
+        queued.assertIsDisplayed()
+        failed.assertDoesNotExist()
+        approved.assertDoesNotExist()
+        assertEquals(0, received.size)
+
+        online.set(true)
+        val refreshed = checkNotNull(runBlocking { coordinator.replayDecisionsAfterReconnect() })
+        composeRule.runOnIdle { reconnect.value = refreshed }
+        composeRule.onNodeWithText(activity.getString(R.string.inbox_empty)).assertIsDisplayed()
+        queued.assertDoesNotExist()
+        failed.assertDoesNotExist()
+        approved.assertDoesNotExist()
+        val sent = LumenBoxJson.default.decodeFromString(
+            ApprovalDecision.serializer(), checkNotNull(received.single().body).toString(StandardCharsets.UTF_8),
+        )
+        assertEquals(ApprovalDecision(decision = "deny"), sent)
+    }
+
+    @Test
+    fun declinedReplayReplacesPendingWithFailure() {
+        val status = AtomicInteger(0)
+        val delivered = AtomicBoolean(false)
+        val reconnect = mutableStateOf<ReconnectedInbox?>(null)
+        val coordinator = showEnterpriseApproval(reconnect, stillPending = { !delivered.get() }) {
+            val code = status.get()
+            if (code == 0) throw ConnectException("Fixture is offline")
+            if (code == 200) delivered.set(true)
+            TransportResponse(code)
+        }
+        val activity = composeRule.activity
+        val queued = composeRule.onNodeWithText(activity.getString(R.string.inbox_decision_queued))
+        composeRule.onNodeWithText(activity.getString(R.string.inbox_refuse)).performClick()
+        queued.assertIsDisplayed()
+
+        status.set(403)
+        val rejected = checkNotNull(runBlocking { coordinator.replayDecisionsAfterReconnect() })
+        composeRule.runOnIdle { reconnect.value = rejected }
+        val failure = composeRule.onNodeWithText(activity.getString(R.string.inbox_action_failed))
+        failure.assertIsDisplayed()
+        queued.assertDoesNotExist()
+        composeRule.onNodeWithText(activity.getString(R.string.inbox_approval_confirmed)).assertDoesNotExist()
+
+        status.set(200)
+        val refreshed = checkNotNull(runBlocking { coordinator.replayDecisionsAfterReconnect() })
+        composeRule.runOnIdle { reconnect.value = refreshed }
+        composeRule.onNodeWithText(activity.getString(R.string.inbox_empty)).assertIsDisplayed()
+        failure.assertDoesNotExist()
+    }
+
+    @Test
+    fun sendingAnEarlierDecisionDoesNotHideTheLatestRefusalBeingRejected() {
+        val online = AtomicBoolean(false)
+        val received = CopyOnWriteArrayList<String>()
+        val reconnect = mutableStateOf<ReconnectedInbox?>(null)
+        val coordinator = showEnterpriseApproval(reconnect, stillPending = { received.isEmpty() }) { request ->
+            if (!online.get()) throw ConnectException("Fixture is offline")
+            val decision = LumenBoxJson.default.decodeFromString(
+                ApprovalDecision.serializer(), checkNotNull(request.body).toString(StandardCharsets.UTF_8),
+            )
+            received += decision.decision
+            TransportResponse(if (decision.decision == "allow") 200 else 409)
+        }
+        val activity = composeRule.activity
+        val queued = composeRule.onNodeWithText(activity.getString(R.string.inbox_decision_queued))
+        composeRule.onNodeWithText(activity.getString(R.string.inbox_allow_once)).performClick()
+        queued.assertIsDisplayed()
+        composeRule.onNodeWithText(activity.getString(R.string.inbox_refuse)).performClick()
+        queued.assertIsDisplayed()
+
+        online.set(true)
+        val refreshed = checkNotNull(runBlocking { coordinator.replayDecisionsAfterReconnect() })
+        composeRule.runOnIdle { reconnect.value = refreshed }
+        composeRule.onNodeWithText(activity.getString(R.string.inbox_action_failed)).assertIsDisplayed()
+        queued.assertDoesNotExist()
+        assertEquals(listOf("allow", "deny"), received.toList())
+    }
+
+    @Test
+    fun permissionErrorIsNotPresentedAsWaitingToSend() {
+        val reason = "This member cannot answer this approval."
+        showEnterpriseApproval(mutableStateOf(null), stillPending = { true }) {
+            TransportResponse(403, emptyMap(), """{"code":"forbidden","error":"$reason"}""".toByteArray())
+        }
+        val activity = composeRule.activity
+        composeRule.onNodeWithText(activity.getString(R.string.inbox_refuse)).performClick()
+        composeRule.onNodeWithText(activity.getString(R.string.inbox_submit_failed, "forbidden", reason))
+            .assertIsDisplayed()
+        composeRule.onNodeWithText(activity.getString(R.string.inbox_decision_queued)).assertDoesNotExist()
+    }
+
+    private fun showEnterpriseApproval(
+        reconnect: MutableState<ReconnectedInbox?>,
+        stillPending: () -> Boolean,
+        post: (TransportRequest) -> TransportResponse,
+    ): NeedsYouInboxCoordinator {
+        val store = InstallationStore(InMemoryKeyStoreVault(), Files.createTempDirectory("lumenbox-inbox-feedback").toFile())
+        val connection = InstallationConnection(
+            id = "inbox-feedback",
+            connId = "c_feedback",
+            kind = InstallationConnection.Kind.ORGANISATION,
+            displayName = "Test organisation",
+            serverOriginOrRelayUrl = "https://inbox.example",
+        )
+        store.addConnection(connection)
+        val approval = InboxItem(
+            id = "approval:fixture",
+            kind = "approval",
+            title = "Review fixture",
+            detail = "",
+            decision = true,
+            actions = listOf("allow", "deny"),
+            stepUpRequired = false,
+            approval = InboxApproval(id = "fixture", description = "Review a sample", scopes = listOf("once"), requestedAt = OffsetDateTime.now()),
+        )
+        val transport = ApiTransport { request ->
+            if (request.method == "POST") {
+                post(request)
+            } else {
+                val page = InboxPage(items = if (stillPending()) listOf(approval) else emptyList())
+                TransportResponse(200, emptyMap(), LumenBoxJson.default.encodeToString(InboxPage.serializer(), page).toByteArray())
+            }
+        }
+        val coordinator = NeedsYouInboxCoordinator(
+            connection.id, store, { transport }, organisationSessionId = connection.connId,
+        )
+        val items = mutableStateOf(runBlocking { coordinator.refreshInbox() })
+        composeRule.runOnUiThread {
+            composeRule.activity.setContent {
+                MaterialTheme {
+                    NeedsYouInboxSection(
+                        items = reconnect.value?.items ?: items.value,
+                        isOnline = true,
+                        coordinator = coordinator,
+                        onItemsChanged = { items.value = it },
+                        reconnectInboxRead = reconnect.value,
+                    )
+                }
+            }
+        }
+        return coordinator
     }
 
     @Test
