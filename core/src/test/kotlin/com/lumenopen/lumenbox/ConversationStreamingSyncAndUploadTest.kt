@@ -78,13 +78,16 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import java.io.EOFException
 import java.io.File
 import java.io.IOException
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
+import java.security.cert.CertificateException
 import java.time.Instant
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
+import javax.net.ssl.SSLHandshakeException
 
 /**
  * Conversations, the change ledger, uploads and the board, as the contract says they go
@@ -2013,6 +2016,81 @@ class ConversationStreamingSyncAndUploadTest {
             assertEquals(2, streamAttempts)
             assertNull(collectorError)
             job.cancelAndJoin()
+        } finally {
+            tmpDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `organisation conversation retries when the network closes the TLS handshake during catch up`() = runTest {
+        val tmpDir = Files.createTempDirectory("lumenbox-org-conversation-tls-drop").toFile()
+        try {
+            val store = InstallationStore(InMemoryKeyStoreVault(), File(tmpDir, "store"))
+            store.addConnection(connection("org-tls", InstallationConnection.Kind.ORGANISATION, "https://messages.lumenbox.example"))
+            val checkpoint = agentMessage("m_checkpoint", "c1", "saved while disconnected", 2)
+            var messageRequests = 0
+            val transport = ApiTransport {
+                messageRequests += 1
+                if (messageRequests == 1) {
+                    throw SSLHandshakeException("Connection closed by peer").apply { initCause(EOFException()) }
+                }
+                ok(MessagePage.serializer(), MessagePage(items = listOf(checkpoint)))
+            }
+            var streamAttempts = 0
+            val connector = LiveSseConnector { _, _, _ ->
+                streamAttempts += 1
+                kotlinx.coroutines.flow.flow<SseFrame> {
+                    if (streamAttempts > 1) awaitCancellation()
+                }
+            }
+            val coordinator = ConversationAndBoardCoordinator(
+                connectionId = "org-tls",
+                store = store,
+                transportProvider = { transport },
+                sseConnectorProvider = { connector },
+            )
+            val collector = async { runCatching { coordinator.collectOrganisationConversationStreamWithRecovery("c1") } }
+
+            runCurrent()
+            assertEquals(1, streamAttempts)
+            testScheduler.advanceTimeBy(1_000)
+            runCurrent()
+            assertEquals(1, messageRequests)
+            assertEquals(1, streamAttempts, "catch up must finish before reopening the stream")
+            testScheduler.advanceTimeBy(2_000)
+            runCurrent()
+            assertTrue(collector.isActive, "a TCP close during TLS handshake must not end chat recovery")
+            assertEquals(2, messageRequests)
+            assertEquals(2, streamAttempts)
+            assertEquals(listOf(checkpoint.id), coordinator.readCachedMessages("c1").map { it.id })
+            collector.cancelAndJoin()
+        } finally {
+            tmpDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `organisation conversation does not retry a rejected certificate`() = runTest {
+        val tmpDir = Files.createTempDirectory("lumenbox-org-conversation-tls-certificate").toFile()
+        try {
+            val store = InstallationStore(InMemoryKeyStoreVault(), File(tmpDir, "store"))
+            store.addConnection(connection("org-cert", InstallationConnection.Kind.ORGANISATION, "https://messages.lumenbox.example"))
+            val rejected = SSLHandshakeException("Certificate rejected").apply { initCause(CertificateException()) }
+            var streamAttempts = 0
+            val connector = LiveSseConnector { _, _, _ ->
+                streamAttempts += 1
+                kotlinx.coroutines.flow.flow<SseFrame> { throw rejected }
+            }
+            val coordinator = ConversationAndBoardCoordinator(
+                connectionId = "org-cert",
+                store = store,
+                transportProvider = { ApiTransport { error("Must not catch up after certificate rejection") } },
+                sseConnectorProvider = { connector },
+            )
+
+            val failure = runCatching { coordinator.collectOrganisationConversationStreamWithRecovery("c1") }.exceptionOrNull()
+            assertTrue(failure === rejected)
+            assertEquals(1, streamAttempts)
         } finally {
             tmpDir.deleteRecursively()
         }

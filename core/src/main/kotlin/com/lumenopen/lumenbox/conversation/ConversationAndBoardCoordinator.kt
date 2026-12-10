@@ -48,12 +48,14 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
+import java.io.EOFException
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import java.time.Instant
 import java.time.OffsetDateTime
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import javax.net.ssl.SSLHandshakeException
 
 @Serializable
 private data class StagedUploadSpec(
@@ -962,7 +964,8 @@ class ConversationAndBoardCoordinator(
             } catch (err: HttpStatusException) {
                 if (!isRetryableHttpStatus(err.statusCode)) throw err
             } catch (err: javax.net.ssl.SSLException) {
-                throw err
+                // Android reports a socket closed before the TLS handshake finishes this way.
+                if (err !is SSLHandshakeException || err.cause !is EOFException) throw err
             } catch (_: java.io.IOException) {
                 Unit
             }
