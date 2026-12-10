@@ -9,16 +9,19 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.drawable.Icon
 import android.net.Uri
 import android.os.Build
 import android.os.IBinder
 import com.lumenopen.lumenbox.app.security.AndroidKeyStoreVault
+import com.lumenopen.lumenbox.app.security.MeAppLockController
 import com.lumenopen.lumenbox.auth.OrganisationTokenManager
 import com.lumenopen.lumenbox.auth.PkceOAuthClient
 import com.lumenopen.lumenbox.contract.WakePayload
 import com.lumenopen.lumenbox.push.DevicePushSyncCoordinator
 import com.lumenopen.lumenbox.push.DisplayedNotification
 import com.lumenopen.lumenbox.push.NativePushRegistrationToken
+import com.lumenopen.lumenbox.push.NotificationQuickAction
 import com.lumenopen.lumenbox.push.PushChannelKind
 import com.lumenopen.lumenbox.push.PushGatewayClient
 import com.lumenopen.lumenbox.push.WakeNotificationCoordinator
@@ -46,6 +49,8 @@ import java.util.concurrent.atomic.AtomicInteger
  */
 object LumenBoxMessagingBridge {
     private const val NOTIFICATION_ID = 1000
+    private const val REQUEST_ALLOW_ONCE = 1001
+    private const val REQUEST_LATER = 1002
     const val CHANNEL_ID = "lumenbox_needs_you"
     const val ACTION_PUSH_WAKE = "com.lumenopen.lumenbox.action.PUSH_WAKE"
     const val ACTION_PUSH_NEW_TOKEN = "com.lumenopen.lumenbox.action.PUSH_NEW_TOKEN"
@@ -53,6 +58,12 @@ object LumenBoxMessagingBridge {
     const val EXTRA_SEQ = "seq"
     const val EXTRA_NATIVE_TOKEN = "nativePushToken"
     const val EXTRA_PUSH_CHANNEL = "pushChannel"
+    /** A notification's buttons (`INV-2276`), and what each carries. */
+    const val ACTION_ALLOW_ONCE = "com.lumenopen.lumenbox.action.NOTIFICATION_ALLOW_ONCE"
+    const val ACTION_LATER = "com.lumenopen.lumenbox.action.NOTIFICATION_LATER"
+    internal const val EXTRA_CONNECTION_ID = "notificationConnectionId"
+    internal const val EXTRA_ITEM_ID = "notificationItemId"
+    internal const val EXTRA_NOTICE_KEY = "notificationKey"
 
     fun ensureNotificationChannel(context: Context): NotificationManager {
         val mgr = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -75,6 +86,11 @@ object LumenBoxMessagingBridge {
                 manager.cancel(posted.tag, posted.id)
             }
         }
+    }
+
+    /** Takes one notice down: it was answered, or put off, from one of its buttons. */
+    internal fun cancelNotification(context: Context, notificationKey: String) {
+        context.getSystemService(NotificationManager::class.java).cancel(notificationKey, NOTIFICATION_ID)
     }
 
     fun postSystemNotification(
@@ -123,6 +139,17 @@ object LumenBoxMessagingBridge {
             .setAutoCancel(true)
             .setOnlyAlertOnce(!displayed.isGenericFallback)
 
+        // On a lock screen that hides content these stand on the private version alone; the public
+        // one, above, has no buttons.
+        displayed.quickAction?.let { quickAction ->
+            builder.addAction(
+                notificationAction(context, ACTION_ALLOW_ONCE, REQUEST_ALLOW_ONCE, displayed.notificationKey, quickAction, answers = true),
+            )
+            builder.addAction(
+                notificationAction(context, ACTION_LATER, REQUEST_LATER, displayed.notificationKey, quickAction, answers = false),
+            )
+        }
+
         if (displayed.redactOnLockScreen) {
             builder.setVisibility(Notification.VISIBILITY_PRIVATE)
             builder.setPublicVersion(publicVersion)
@@ -136,6 +163,42 @@ object LumenBoxMessagingBridge {
         } catch (_: SecurityException) {
             false
         }
+    }
+
+    /**
+     * A notification's button (`INV-2276`). Its intent names the notice and the card, and nothing
+     * of what the card says; it is sent by the notification manager on this app's behalf alone.
+     * One that answers goes to the system as needing an unlocked phone: where the system asks, it
+     * shows the lock and sends nothing until the phone's credential was given.
+     */
+    private fun notificationAction(
+        context: Context,
+        action: String,
+        request: Int,
+        notificationKey: String,
+        quickAction: NotificationQuickAction,
+        answers: Boolean,
+    ): Notification.Action {
+        val intent = Intent(context, NotificationActionReceiver::class.java)
+            .setAction(action)
+            .setData(Uri.parse("lumenbox://notification/${Uri.encode(notificationKey)}/$request"))
+            .putExtra(EXTRA_CONNECTION_ID, quickAction.connectionId)
+            .putExtra(EXTRA_ITEM_ID, quickAction.itemId)
+            .putExtra(EXTRA_NOTICE_KEY, notificationKey)
+        val pending = PendingIntent.getBroadcast(
+            context,
+            request,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val label = if (answers) R.string.inbox_allow_once else R.string.notification_action_later
+        return Notification.Action.Builder(
+            Icon.createWithResource(context, android.R.drawable.ic_dialog_info),
+            context.getString(label),
+            pending,
+        ).apply {
+            if (answers && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) setAuthenticationRequired(true)
+        }.build()
     }
 }
 
@@ -229,6 +292,9 @@ class LumenBoxMessagingService : Service() {
             },
             postOrUpdateNotification = { displayed ->
                 LumenBoxMessagingBridge.postSystemNotification(appCtx, displayed)
+            },
+            quickActionFor = { connection, transport, itemId ->
+                NotificationQuickActions.forWake(store, connection, transport, itemId, appLockOn = MeAppLockController.lockIsOn(appCtx))
             },
         )
 
