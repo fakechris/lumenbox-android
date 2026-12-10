@@ -72,6 +72,7 @@ import com.lumenopen.lumenbox.contract.ApprovalGrantScope
 import com.lumenopen.lumenbox.contract.InboxDecisionItem
 import com.lumenopen.lumenbox.inbox.InboxAction
 import com.lumenopen.lumenbox.inbox.InboxActions
+import com.lumenopen.lumenbox.inbox.InboxDecisionQueuedException
 import com.lumenopen.lumenbox.inbox.InboxGroup
 import com.lumenopen.lumenbox.inbox.InboxGrouped
 import com.lumenopen.lumenbox.inbox.InboxGrouping
@@ -79,6 +80,7 @@ import com.lumenopen.lumenbox.inbox.InboxKind
 import com.lumenopen.lumenbox.inbox.InboxLanding
 import com.lumenopen.lumenbox.inbox.InboxRefusedException
 import com.lumenopen.lumenbox.inbox.NeedsYouInboxCoordinator
+import com.lumenopen.lumenbox.inbox.ReconnectedInbox
 import com.lumenopen.lumenbox.inbox.ToolApprovalDecision
 import com.lumenopen.lumenbox.inbox.WorkDecisionRefusedException
 import com.lumenopen.lumenbox.inbox.WorkResolutionKind
@@ -91,8 +93,11 @@ import kotlinx.coroutines.launch
 
 private class InboxFeedback(
     val message: String,
-    val failedItemId: String? = null,
+    val itemId: String? = null,
     val showEnrollScreenLock: Boolean = false,
+    val queued: Boolean = false,
+    val clientMessageId: String? = null,
+    val reconnectReadAtDecisionStart: ReconnectedInbox? = null,
 )
 
 /**
@@ -128,11 +133,13 @@ fun NeedsYouInboxSection(
     // INV-2760: this inbox was read again from the installation — the box over every installation
     // reads the others with it. Only a read calls it; answering a card does not.
     onRefreshed: () -> Unit = {},
+    reconnectInboxRead: ReconnectedInbox? = null,
 ) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val stepUpCancelledFeedback = stringResource(R.string.inbox_step_up_cancelled)
     val actionFailedFeedback = stringResource(R.string.inbox_action_failed)
+    val decisionQueuedFeedback = stringResource(R.string.inbox_decision_queued)
     val syncFailedFeedback = stringResource(R.string.inbox_problem_sync_failed)
     var activeSecretPrompt by remember { mutableStateOf<InboxDecisionItem.SecretPrompt?>(null) }
     var actionFeedback by remember(coordinator) { mutableStateOf<InboxFeedback?>(null) }
@@ -143,7 +150,26 @@ fun NeedsYouInboxSection(
     var putOffRequest by remember { mutableStateOf<InboxDecisionItem?>(null) }
     var stopRequest by remember { mutableStateOf<InboxDecisionItem?>(null) }
 
+    LaunchedEffect(reconnectInboxRead, actionFeedback) {
+        val feedback = actionFeedback ?: return@LaunchedEffect
+        val read = reconnectInboxRead ?: return@LaunchedEffect
+        if (read !== feedback.reconnectReadAtDecisionStart) {
+            when {
+                feedback.clientMessageId in read.deliveredDecisionIds -> actionFeedback = null
+                feedback.clientMessageId == null && feedback.itemId in read.deliveredItemIds -> actionFeedback = null
+                feedback.queued && feedback.clientMessageId in read.rejectedDecisionIds ->
+                    actionFeedback = InboxFeedback(
+                        actionFailedFeedback,
+                        itemId = feedback.itemId,
+                        clientMessageId = feedback.clientMessageId,
+                        reconnectReadAtDecisionStart = read,
+                    )
+            }
+        }
+    }
+
     fun executeDecision(itemId: String, block: suspend () -> Unit) {
+        val reconnectReadAtStart = reconnectInboxRead
         busyItemId = itemId
         actionFeedback = null
         approvalConfirmed = false
@@ -159,6 +185,14 @@ fun NeedsYouInboxSection(
                         onItemsChanged(cached)
                     },
                     attempt = block,
+                )
+            } catch (err: InboxDecisionQueuedException) {
+                actionFeedback = InboxFeedback(
+                    decisionQueuedFeedback,
+                    itemId = itemId,
+                    queued = true,
+                    clientMessageId = err.clientMessageId,
+                    reconnectReadAtDecisionStart = reconnectReadAtStart,
                 )
             } catch (_: StepUpCancelledException) {
                 actionFeedback = InboxFeedback(stepUpCancelledFeedback)
@@ -182,7 +216,11 @@ fun NeedsYouInboxSection(
             } catch (err: Throwable) {
                 if (err is CancellationException) throw err
                 Log.w(TAG_INBOX_SECTION, "inbox decision failed: " + failureName(err))
-                actionFeedback = InboxFeedback(actionFailedFeedback, failedItemId = itemId)
+                actionFeedback = InboxFeedback(
+                    actionFailedFeedback,
+                    itemId = itemId,
+                    reconnectReadAtDecisionStart = reconnectReadAtStart,
+                )
             } finally {
                 busyItemId = null
             }
@@ -209,13 +247,25 @@ fun NeedsYouInboxSection(
                             val feedbackAtStart = actionFeedback
                             scope.launch {
                                 runCatching {
-                                    coordinator.flushPendingDecisions()
+                                    var replayAccepted: Boolean? = null
+                                    coordinator.flushPendingDecisions { decisionId, _, accepted ->
+                                        if (decisionId == feedbackAtStart?.clientMessageId) replayAccepted = accepted
+                                    }
                                     val refreshed = coordinator.refreshInbox()
                                     onItemsChanged(refreshed)
-                                    if (actionFeedback === feedbackAtStart &&
-                                        feedbackAtStart?.failedItemId?.let { id -> refreshed.none { it.id == id } } == true
-                                    ) {
-                                        actionFeedback = null
+                                    if (actionFeedback === feedbackAtStart && feedbackAtStart != null) {
+                                        val id = feedbackAtStart.itemId
+                                        when {
+                                            feedbackAtStart.queued && replayAccepted == false ->
+                                                actionFeedback = InboxFeedback(
+                                                    actionFailedFeedback,
+                                                    itemId = id,
+                                                    clientMessageId = feedbackAtStart.clientMessageId,
+                                                    reconnectReadAtDecisionStart = feedbackAtStart.reconnectReadAtDecisionStart,
+                                                )
+                                            (feedbackAtStart.clientMessageId == null || replayAccepted == true) &&
+                                                id != null && refreshed.none { it.id == id } -> actionFeedback = null
+                                        }
                                     }
                                     onRefreshed()
                                 }.onFailure { err ->
@@ -244,7 +294,15 @@ fun NeedsYouInboxSection(
                 )
             }
 
-            actionFeedback?.let { feedback ->
+            actionFeedback?.takeIf { it.queued }?.let { feedback ->
+                Text(
+                    feedback.message,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+
+            actionFeedback?.takeUnless { it.queued }?.let { feedback ->
                 Card(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
                     modifier = Modifier.fillMaxWidth(),

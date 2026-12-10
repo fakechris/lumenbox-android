@@ -18,6 +18,7 @@
     <string name="inbox_step_up_cancelled">已取消身份验证，确认未发送。</string>
     <string name="inbox_submit_failed">提交失败（%1$s）：%2$s</string>
     <string name="inbox_action_failed">操作执行失败</string>
+    <string name="inbox_decision_queued">决定已保存在此设备上，等待发送。</string>
 
     <!-- 等你确认的工具使用。 -->
     <string name="inbox_tool_approval_title">等你确认 · %1$s</string>

@@ -23,6 +23,7 @@ import com.lumenopen.lumenbox.relay.WebSocketRelayConnector
 import com.lumenopen.lumenbox.session.OrganisationSessionCoordinator
 import com.lumenopen.lumenbox.session.PersonalMacSessionCoordinator
 import com.lumenopen.lumenbox.storage.InstallationConnection
+import kotlinx.coroutines.CancellationException
 import java.io.File
 import java.util.concurrent.TimeUnit
 
@@ -99,13 +100,14 @@ class OutboundSyncWorker(
                         macCoord.activeApiTransport()
                     }
                     InstallationConnection.Kind.ORGANISATION ->
-                        orgCoordinator.transportForOrganisation(conn.id)
+                        orgCoordinator.transportForOrganisation(conn.id, conn.connId)
                 }
 
                 val inboxCoordinator = NeedsYouInboxCoordinator(
                     connectionId = conn.id,
                     store = store,
                     transportProvider = { transport },
+                    organisationSessionId = conn.connId.takeIf { conn.kind == InstallationConnection.Kind.ORGANISATION },
                 )
                 val conversationCoordinator = ConversationAndBoardCoordinator(
                     connectionId = conn.id,
@@ -128,6 +130,8 @@ class OutboundSyncWorker(
                 ) {
                     shouldRetry = true
                 }
+            } catch (err: CancellationException) {
+                throw err
             } catch (err: ApiEnvelopeException) {
                 if (!err.envelope.isAccessRemoved) {
                     shouldRetry = true

@@ -13,11 +13,17 @@ import com.lumenopen.lumenbox.generated.models.WorkDecision
 import com.lumenopen.lumenbox.security.StepUpAuthenticationException
 import com.lumenopen.lumenbox.security.StepUpChallenge
 import com.lumenopen.lumenbox.security.StepUpProblem
+import com.lumenopen.lumenbox.storage.ConnectionOfflineStore
 import com.lumenopen.lumenbox.storage.InstallationConnection
 import com.lumenopen.lumenbox.storage.InstallationStore
 import com.lumenopen.lumenbox.storage.OutboundActionDraft
 import com.lumenopen.lumenbox.transport.ApiTransport
 import com.lumenopen.lumenbox.transport.TransportRequest
+import java.io.EOFException
+import java.io.IOException
+import java.net.SocketException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.nio.ByteBuffer
 import java.nio.CharBuffer
 import java.nio.charset.StandardCharsets
@@ -25,6 +31,9 @@ import java.time.Instant
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
 import java.util.UUID
+import javax.net.ssl.SSLHandshakeException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.withLock
 
 sealed interface ToolApprovalDecision {
     /** Mobile device credentials strictly grant only [ApprovalGrantScope.ONCE] or [ApprovalGrantScope.SESSION]. */
@@ -52,6 +61,19 @@ enum class WorkResolutionKind(val wireName: String) {
     /** Stop it and drop it. */
     STOP("stop"),
 }
+
+class ReconnectedInbox(
+    val items: List<InboxDecisionItem>?,
+    private val deliveredDecisions: Map<String, String>,
+    val rejectedDecisionIds: Set<String>,
+) {
+    val deliveredDecisionIds: Set<String> get() = deliveredDecisions.keys
+    val deliveredItemIds: Set<String> get() = deliveredDecisions.values.toSet()
+}
+
+/** The current enterprise session's decision was saved before its network send was interrupted. */
+class InboxDecisionQueuedException(val clientMessageId: String, cause: IOException) :
+    IOException("Decision waiting to send", cause)
 
 /**
  * Why the phone refuses to answer an inbox item here (`INV-2764`): one case per sentence the app
@@ -135,6 +157,7 @@ class NeedsYouInboxCoordinator(
     private val clockEpochSeconds: () -> Long = { System.currentTimeMillis() / 1_000L },
     /** This device's credential id, the `deviceId` of its sign-in: the first line the step-up text binds. */
     private val deviceIdProvider: () -> String? = { null },
+    private val organisationSessionId: String? = null,
 ) {
     companion object {
         private const val INBOX_ETAG_TABLE = "inboxSnapshot"
@@ -476,11 +499,51 @@ class NeedsYouInboxCoordinator(
     }
 
     /** Replays pending non-secret decisions queued while offline using their original `Idempotency-Key`. */
-    suspend fun flushPendingDecisions(): Int {
+    suspend fun flushPendingDecisions(onReplayResult: (String, String, Boolean) -> Unit = { _, _, _ -> }): Int {
         val transport = transportProvider() ?: return 0
-        val offline = store.openOfflineStore(connectionId)
+        val offline = openDecisionStore()
+        return offline.decisionOutboxMutex.withLock { flushPendingDecisions(offline, transport, onReplayResult = onReplayResult) }
+    }
+
+    /** Recover only decisions recorded for this signed-in device session, in their queued order. */
+    suspend fun replayDecisionsAfterReconnect(): ReconnectedInbox? {
+        val sessionId = organisationSessionId ?: return null
+        val session = store.findById(connectionId)?.takeIf { it.connId == sessionId } ?: return null
+        val transport = transportProvider() ?: return null
+        val offline = openDecisionStore()
+        val delivered = mutableMapOf<String, String>()
+        val rejected = mutableSetOf<String>()
+        val flushed = offline.decisionOutboxMutex.withLock {
+            flushPendingDecisions(offline, transport, requireSession = true) { decisionId, itemId, accepted ->
+                if (accepted) delivered[decisionId] = itemId else rejected.add(decisionId)
+            }
+        }
+        if (flushed == 0 && rejected.isEmpty()) return null
+        val refreshed = if (flushed == 0) null else refreshInbox(transport, session = session)
+        val stillPending = refreshed.orEmpty().mapTo(mutableSetOf()) { it.id }
+        return store.withCurrentDeviceSession(connectionId, sessionId, session.kind) {
+            ReconnectedInbox(refreshed, delivered.filterValues { it !in stillPending }, rejected)
+        }
+    }
+
+    private fun openDecisionStore(): ConnectionOfflineStore {
+        val sessionId = organisationSessionId ?: return store.openOfflineStore(connectionId)
+        return store.withCurrentDeviceSession(connectionId, sessionId, InstallationConnection.Kind.ORGANISATION) {
+            store.openOfflineStore(connectionId)
+        }
+    }
+
+    private suspend fun flushPendingDecisions(
+        offline: ConnectionOfflineStore,
+        transport: ApiTransport,
+        requireSession: Boolean = false,
+        onReplayResult: (decisionId: String, itemId: String, accepted: Boolean) -> Unit,
+    ): Int {
         var flushed = 0
         for (pending in offline.pendingOutboundActions()) {
+            if ((requireSession || pending.organisationSessionId != null) &&
+                pending.organisationSessionId != organisationSessionId
+            ) continue
             val res = runCatching {
                 transport.send(
                     TransportRequest(
@@ -494,10 +557,20 @@ class NeedsYouInboxCoordinator(
                         idempotencyKey = pending.idempotencyKey,
                     )
                 )
-            }.getOrNull() ?: break
+            }.getOrElse { err ->
+                if (err is CancellationException) throw err
+                if (err is ApiEnvelopeException && err.envelope.isAccessRemoved) throw err
+                null
+            } ?: break
+            if (res.statusCode in 400..499 && res.statusCode != 408 && res.statusCode != 425 && res.statusCode != 429) {
+                pending.inboxItemId?.let { onReplayResult(pending.clientMessageId, it, false) }
+            }
             if (res.statusCode in 200..299 || res.statusCode == 409) {
                 offline.acknowledgeOutboundAction(pending.clientMessageId)
                 flushed += 1
+                if (res.statusCode in 200..299) {
+                    pending.inboxItemId?.let { onReplayResult(pending.clientMessageId, it, true) }
+                }
             } else {
                 break
             }
@@ -532,7 +605,19 @@ class NeedsYouInboxCoordinator(
         path: String,
         payloadJson: String,
     ): Boolean {
-        val offline = store.openOfflineStore(connectionId)
+        val offline = openDecisionStore()
+        return offline.decisionOutboxMutex.withLock {
+            sendDurableAction(offline, itemIdToRemove, kind, path, payloadJson)
+        }
+    }
+
+    private suspend fun sendDurableAction(
+        offline: ConnectionOfflineStore,
+        itemIdToRemove: String,
+        kind: String,
+        path: String,
+        payloadJson: String,
+    ): Boolean {
         val idempotencyKey = UUID.randomUUID().toString()
         val clientMessageId = "dec_${UUID.randomUUID()}"
         offline.enqueueOutboundAction(
@@ -543,6 +628,8 @@ class NeedsYouInboxCoordinator(
                 path = path,
                 payloadJson = payloadJson,
                 enqueuedAtEpochMillis = clockEpochSeconds() * 1_000L,
+                organisationSessionId = organisationSessionId,
+                inboxItemId = itemIdToRemove.takeIf { organisationSessionId != null && it.isNotBlank() },
             )
         )
 
@@ -552,15 +639,23 @@ class NeedsYouInboxCoordinator(
             return false
         }
 
-        val res = transport.send(
-            TransportRequest(
-                method = "POST",
-                path = path,
-                headers = mapOf("Content-Type" to "application/json", "Accept" to "application/json"),
-                body = payloadJson.toByteArray(StandardCharsets.UTF_8),
-                idempotencyKey = idempotencyKey,
+        val res = try {
+            transport.send(
+                TransportRequest(
+                    method = "POST",
+                    path = path,
+                    headers = mapOf("Content-Type" to "application/json", "Accept" to "application/json"),
+                    body = payloadJson.toByteArray(StandardCharsets.UTF_8),
+                    idempotencyKey = idempotencyKey,
+                )
             )
-        )
+        } catch (err: IOException) {
+            val networkInterrupted = err is SocketException || err is SocketTimeoutException ||
+                err is UnknownHostException || err is EOFException ||
+                (err is SSLHandshakeException && err.cause is EOFException)
+            if (organisationSessionId != null && networkInterrupted) throw InboxDecisionQueuedException(clientMessageId, err)
+            throw err
+        }
         // A decision the server refuses (`decision-refused`) is refused for good: it is not left to be
         // sent again, and the server's own sentence comes back whole, to be shown as it is (INV-2762).
         val refusal = if (res.statusCode == 409) ApiErrorEnvelope.inBody(res.body)?.takeIf { it.code == "decision-refused" } else null
