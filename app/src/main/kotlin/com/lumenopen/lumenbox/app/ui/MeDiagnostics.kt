@@ -3,6 +3,7 @@ package com.lumenopen.lumenbox.app.ui
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import androidx.core.content.FileProvider
 import com.lumenopen.lumenbox.app.share.ShareReceiverActivity
 import com.lumenopen.lumenbox.me.ConnectionFailure
@@ -91,18 +92,27 @@ object MeDiagnostics {
     fun share(context: Context, file: File): Boolean {
         val authority = "${context.packageName}.diagnostics"
         val uri = runCatching { FileProvider.getUriForFile(context, authority, file) }.getOrNull() ?: return false
-        val intent = Intent(Intent.ACTION_SEND).apply {
+        return runCatching {
+            context.startActivity(shareChooser(context, uri))
+            true
+        }.getOrDefault(false)
+    }
+
+    /**
+     * The system's share panel for one of this app's files. Not back to this app: its own share
+     * sheet would be handed the bundle it just made, served by this app's own provider — which it
+     * refuses (`INV-2276`). The ask to leave it out stands on the chooser, where the system reads
+     * it: `Intent.createChooser` does not carry it over from the send intent inside.
+     */
+    internal fun shareChooser(context: Context, uri: Uri): Intent = Intent.createChooser(
+        Intent(Intent.ACTION_SEND).apply {
             type = "application/x-ndjson"
             putExtra(Intent.EXTRA_STREAM, uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            // Not back to this app: its own share sheet would be handed the bundle it just made,
-            // served by this app's own provider — which it refuses (INV-2276).
-            putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, arrayOf<ComponentName>(ComponentName(context, ShareReceiverActivity::class.java)))
-        }
-        return runCatching {
-            context.startActivity(Intent.createChooser(intent, null))
-            true
-        }.getOrDefault(false)
+        },
+        null,
+    ).apply {
+        putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, arrayListOf(ComponentName(context, ShareReceiverActivity::class.java)))
     }
 
     /** What every installation's level is read with, off the coordinator the shell carries. */
