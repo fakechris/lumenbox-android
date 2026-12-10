@@ -6,6 +6,7 @@ import com.lumenopen.lumenbox.conversation.ConversationNotFoundException
 import com.lumenopen.lumenbox.contract.LumenBoxJson
 import com.lumenopen.lumenbox.contract.HttpStatusException
 import com.lumenopen.lumenbox.contract.OpenEnum
+import com.lumenopen.lumenbox.conversation.AgentWork
 import com.lumenopen.lumenbox.conversation.AttachmentMediaKind
 import com.lumenopen.lumenbox.conversation.ConversationAndBoardCoordinator
 import com.lumenopen.lumenbox.conversation.ConversationNoiseReducer
@@ -1698,6 +1699,95 @@ class ConversationStreamingSyncAndUploadTest {
             runCurrent()
             assertTrue(streamCancelled)
             assertEquals(3, streamAttempt, "cancellation prevents another reconnect")
+        } finally {
+            tmpDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `organisation events catch up completed work after the network closes a TLS handshake`() = runTest {
+        val tmpDir = Files.createTempDirectory("lumenbox-org-events-tls-drop").toFile()
+        try {
+            val store = InstallationStore(InMemoryKeyStoreVault(), File(tmpDir, "store"))
+            store.addConnection(connection("org-events-tls", InstallationConnection.Kind.ORGANISATION, "https://events.lumenbox.example"))
+            val ending = work("ending", "Finish note", "doing")
+            val ongoing = work("ongoing", "Other active task", "doing")
+            var catchUps = 0
+            val cursors = mutableListOf<String?>()
+            val transport = ApiTransport { req ->
+                when {
+                    req.path.startsWith("/api/v1/work?") ->
+                        ok(WorkPage.serializer(), WorkPage(items = listOf(ending, ongoing)))
+                    req.path == "/api/v1/changes?since=7" -> {
+                        catchUps += 1
+                        if (catchUps == 1) throw SSLHandshakeException("Connection closed by peer").apply { initCause(EOFException()) }
+                        ok(Changes.serializer(), Changes(items = listOf(change(8, "work", ending.id)), durableSeq = 8, hasMore = false, reset = false))
+                    }
+                    req.path == "/api/v1/work/${ending.id}" ->
+                        ok(Work.serializer(), ending.copy(state = "done"))
+                    else -> error("Unexpected request ${req.path}")
+                }
+            }
+            val connector = LiveSseConnector { target, path, lastEventId ->
+                assertEquals(StreamTarget.EVENTS, target)
+                assertEquals("/api/v1/events", path)
+                cursors += lastEventId
+                if (cursors.size == 1) {
+                    kotlinx.coroutines.flow.flow { emit(SseFrame(id = "7", event = "ready", data = "")) }
+                } else {
+                    kotlinx.coroutines.flow.flow { awaitCancellation() }
+                }
+            }
+            val coordinator = ConversationAndBoardCoordinator(
+                connectionId = "org-events-tls",
+                store = store,
+                transportProvider = { transport },
+                sseConnectorProvider = { connector },
+            )
+            coordinator.refreshWorkItems()
+            val collector = async { runCatching { coordinator.collectOrganisationGlobalEventsStreamWithRecovery() } }
+
+            runCurrent()
+            assertEquals(2, AgentWork.summary(coordinator.readCachedWorkItems()).underway)
+            advanceTimeBy(1_000)
+            runCurrent()
+            assertEquals(1, catchUps)
+            assertEquals(listOf<String?>(null), cursors, "catch-up must succeed before opening the stream")
+            advanceTimeBy(2_000)
+            runCurrent()
+            assertEquals(2, catchUps)
+            assertTrue(collector.isActive)
+            assertEquals(listOf(null, "7"), cursors)
+            assertEquals(8L, coordinator.currentDurableSeq())
+            assertEquals(listOf(ongoing.id), AgentWork.unfinished(coordinator.readCachedWorkItems()).map { it.id })
+            collector.cancelAndJoin()
+        } finally {
+            tmpDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `organisation events do not retry a rejected certificate`() = runTest {
+        val tmpDir = Files.createTempDirectory("lumenbox-org-events-tls-certificate").toFile()
+        try {
+            val store = InstallationStore(InMemoryKeyStoreVault(), File(tmpDir, "store"))
+            store.addConnection(connection("org-events-cert", InstallationConnection.Kind.ORGANISATION, "https://events.lumenbox.example"))
+            val rejected = SSLHandshakeException("Certificate rejected").apply { initCause(CertificateException()) }
+            var streamAttempts = 0
+            val connector = LiveSseConnector { _, _, _ ->
+                streamAttempts += 1
+                kotlinx.coroutines.flow.flow { throw rejected }
+            }
+            val coordinator = ConversationAndBoardCoordinator(
+                connectionId = "org-events-cert",
+                store = store,
+                transportProvider = { ApiTransport { error("Must not catch up after certificate rejection") } },
+                sseConnectorProvider = { connector },
+            )
+
+            val failure = runCatching { coordinator.collectOrganisationGlobalEventsStreamWithRecovery() }.exceptionOrNull()
+            assertTrue(failure === rejected)
+            assertEquals(1, streamAttempts)
         } finally {
             tmpDir.deleteRecursively()
         }
