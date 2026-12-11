@@ -10,6 +10,9 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
 import java.io.RandomAccessFile
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.concurrent.thread
 
 @Serializable
 private data class ConversationSnapshot(val conversationId: String, val title: String, val lastSeq: Long)
@@ -211,6 +214,57 @@ class ConnectionOfflineStoreTest {
         store.advanceDurableSeq(11)
         assertEquals(11L, store.durableSeq())
         store.close()
+    }
+
+    /** The file the store writes a table through before moving it over the live one, made a directory: the table will not be written out. */
+    private fun inTheWayOfWriting(table: String): File =
+        File(File(tempDir, "installations"), "org-a/$table.bin.tmp").apply { mkdirs() }
+
+    @Test
+    fun `a row whose writing out fails is not put in`() {
+        val store = addConnection(newVault(), "org-a").openOfflineStore("org-a")
+        store.putText("workspace", "overview", "what was there")
+        val inTheWay = inTheWayOfWriting("workspace")
+        try {
+            assertThrows(Exception::class.java) { store.putText("workspace", "new", "what was not saved") }
+            assertNull(store.getText("workspace", "new"), "nothing the store holds says it was put in: the outbox's worker sends by what the store holds")
+            assertEquals(listOf("overview"), store.rowKeys("workspace"))
+
+            // Nor is a row that was there written over, in what the store holds.
+            assertThrows(Exception::class.java) { store.putText("workspace", "overview", "written over, not saved") }
+            assertEquals("what was there", store.getText("workspace", "overview"), "as it was, on disk and in what the store holds alike")
+        } finally {
+            inTheWay.delete()
+        }
+
+        store.putText("workspace", "new", "saved now")
+        assertEquals("saved now", store.getText("workspace", "new"))
+    }
+
+    @Test
+    fun `a row whose writing out fails is shown to nobody meanwhile`() {
+        // The outbox's worker reads on another thread. It must never find a row whose writing failed —
+        // not between the writing's failing and any taking back — or it would send what was not saved.
+        val store = addConnection(newVault(), "org-a").openOfflineStore("org-a")
+        val table = "stagedPromptBundles"
+        store.rowKeys(table)
+        val seen = AtomicInteger(0)
+        val stop = AtomicBoolean(false)
+        val worker = thread(name = "the-outbox-worker") {
+            while (!stop.get()) {
+                if ("cmsg_not-saved" in store.rowKeys(table)) seen.incrementAndGet()
+            }
+        }
+        val inTheWay = inTheWayOfWriting(table)
+        try {
+            repeat(200) { runCatching { store.putText(table, "cmsg_not-saved", "a message") } }
+        } finally {
+            stop.set(true)
+            worker.join(5_000)
+            inTheWay.delete()
+        }
+
+        assertEquals(0, seen.get(), "the row was there for another thread: put into what the store holds before its table was written out")
     }
 
     @Test
