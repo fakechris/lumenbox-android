@@ -291,4 +291,47 @@ class ShareIntakeTest {
             ShareIntake.composeText(null, "xhttps://example.com/a", listOf("https://example.com/a")),
         )
     }
+
+    @Test
+    fun `a link is its own address to its last character, beside another link`() {
+        // Handed over as links, both: what would end an address in prose — a semicolon — is part
+        // of the first one here, and does not make the second one said already.
+        assertEquals(
+            "https://example.com/a;\nhttps://example.com/a",
+            ShareIntake.composeText(null, null, listOf("https://example.com/a;", "https://example.com/a")),
+        )
+        assertEquals("https://example.com/a;", ShareIntake.composeText(null, null, listOf("https://example.com/a;", "https://example.com/a;")))
+        // In prose the rule of prose stands: a link the text says as an address is not said again.
+        assertEquals("See https://example.com/a.", ShareIntake.composeText(null, "See https://example.com/a.", listOf("https://example.com/a")))
+    }
+
+    @Test
+    fun `an image is held to what an upload takes of an image, a file of the same size is not`() {
+        // The contract's upload: an image at most 10 MB, a voice note or another file at most 20 MB.
+        val image = SharedStream(
+            uri = "content://com.android.providers.media.documents/image%3A7",
+            mimeType = "image/png",
+            displayName = "shot.png",
+            sizeBytes = 12_000_000L,
+        )
+        val pdf = stream("content://com.android.providers.downloads.documents/42", size = 12_000_000L)
+
+        val plan = ShareIntake.plan(RawShare(streams = listOf(image, pdf)), ownAuthorities, privateDirectories)
+
+        assertEquals(ShareRejectionProblem.TOO_LARGE, refusal(plan.steps[0]), "an image past 10 MB is left out, and said")
+        assertTrue(plan.steps[1] is ShareStep.Keep, "a file of the same size goes on")
+
+        // Told by the reading, where the address said nothing of the size.
+        val unsized = image.copy(sizeBytes = null)
+        val told = ShareIntake.assemble(
+            ShareIntake.plan(RawShare(streams = listOf(unsized)), ownAuthorities, privateDirectories),
+            listOf(StreamRead.Read(unsized, ByteArray(12_000_000))),
+        )
+        assertEquals(listOf(ShareRejection("shot.png", ShareRejectionProblem.TOO_LARGE)), told.rejections)
+        assertTrue(told.attachments.isEmpty())
+
+        // And one within it is taken.
+        val within = image.copy(sizeBytes = 10_000_000L)
+        assertTrue(ShareIntake.plan(RawShare(streams = listOf(within)), ownAuthorities, privateDirectories).steps.single() is ShareStep.Keep)
+    }
 }

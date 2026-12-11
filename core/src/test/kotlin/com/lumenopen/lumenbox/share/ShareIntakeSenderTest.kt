@@ -34,6 +34,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -230,6 +231,65 @@ class ShareIntakeSenderTest {
             ShareSendOutcome("main-for-ada", ShareSendState.WAITING_FOR_CONNECTION),
             quiet.sender.send(ShareTarget.Conversation("main-for-ada"), "Hello again", saidOthersRead = false),
         )
+    }
+
+    @Test
+    fun `a message past what one message may hold is not staged, for the installation to refuse`() = runTest {
+        val host = host()
+        val quiet = Coordinators(host, online = false)
+        // The contract's `SendMessage.text`: at most 20,000 characters. Queued all the same, it
+        // would be refused when the outbox came to it, and would stop the queue behind it.
+        val failed = runCatching { quiet.sender.told(ShareTarget.Conversation("conv_1"), "x".repeat(20_001)) }.exceptionOrNull()
+
+        assertNotNull(failed, "too long to go as it is")
+        assertEquals(0, quiet.chat.pendingPromptCount(), "nothing waits")
+        assertTrue(quiet.chat.readCachedMessages("conv_1").none { it.pendingSend }, "and no line of it is in the conversation")
+
+        // The last character within it goes.
+        quiet.sender.told(ShareTarget.Conversation("conv_1"), "x".repeat(20_000))
+        assertEquals(1, quiet.chat.pendingPromptCount())
+    }
+
+    @Test
+    fun `a conversation the phone has learned it may not write in is not written in`() = runTest {
+        val host = host()
+        // The directory said so while the sheet was up: the sheet still holds the conversation picked.
+        val asTheDirectorySays = ApiTransport { req ->
+            TransportResponse(
+                200,
+                body = """{"items":[{"id":"conv_read_only","agentId":"ada","agentName":"Ada","kind":"other","title":"Read only",
+                    "running":false,"canWrite":false,"updatedAt":"2026-12-09T11:00:00Z"}]}""".toByteArray(StandardCharsets.UTF_8),
+            )
+        }
+        ConversationAndBoardCoordinator("org-a", host.store, { asTheDirectorySays }).refreshConversations()
+        val quiet = Coordinators(host, online = false)
+
+        val failed = runCatching { quiet.sender.told(ShareTarget.Conversation("conv_read_only"), "Look at this") }.exceptionOrNull()
+
+        assertNotNull(failed, "not put into a conversation this credential may not write in")
+        assertEquals(0, quiet.chat.pendingPromptCount(), "nothing waits for the installation to refuse it")
+
+        // One this phone may write in, and one it has not heard of, go on as before.
+        quiet.sender.told(ShareTarget.Conversation("conv_1"), "Look at this")
+        assertEquals(1, quiet.chat.pendingPromptCount())
+    }
+
+    @Test
+    fun `an opening whose record the phone will not take leaves no files waiting`() = runTest {
+        val host = host()
+        Coordinators(host, online = true).light.refreshConversationCreationSupport()
+        val quiet = Coordinators(host, online = false)
+        // The record of the opening is the one thing the phone refuses to write.
+        val inTheWay = File(host.root, "store/org-a/pendingCreateConversations.bin.tmp")
+        assertTrue(inTheWay.mkdirs(), "this test needs the offline store's directory to be there")
+
+        val failed = runCatching { quiet.sender.told(ShareTarget.Agent("ada", "Ada"), "Hello", listOf(file("report.pdf"))) }.exceptionOrNull()
+
+        assertNotNull(failed, "the opening did not go through")
+        assertTrue(host.store.openOfflineStore("org-a").rowKeys("stagedUploadBlobs").isEmpty(), "and its files do not wait for an opening that never was")
+        assertEquals(0, quiet.chat.pendingPromptCount(), "nor a message under the conversation's local name")
+        assertEquals(0, quiet.light.pendingCreateConversationCount(), "nor the opening itself, where the phone would not save it")
+        assertTrue(inTheWay.delete())
     }
 
     @AfterEach

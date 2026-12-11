@@ -10,6 +10,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.builtins.ListSerializer
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -48,6 +49,46 @@ class StagedMessageTakenBackTest {
     @AfterEach
     fun tearDown() {
         phones.forEach { it.root.deleteRecursively() }
+    }
+
+    @Test
+    fun `a message's record is put in only once the message is among its conversation's`() = runTest {
+        val phone = phone()
+        val coordinator = phone.coordinator
+        // Now the conversation's cache alone will not take a write.
+        val inTheWay = phone.writtenThrough("conversationMessages")
+        assertTrue(inTheWay.mkdirs(), "this test needs the offline store's directory to be there")
+        val file = LocalUploadAttachment(localId = "loc_report", fileName = "report.pdf", mimeType = "application/pdf", bytes = ByteArray(8) { 1 })
+
+        val stopped = runCatching { coordinator.sendMessageWithAttachments("conv_1", "Look at this", listOf(file)) }.exceptionOrNull()
+
+        assertNotNull(stopped, "the putting in did not go through")
+        // The outbox's worker goes by the table of records: it was not written to at all, so there
+        // was nothing it could have carried before the putting in stopped.
+        assertFalse(File(phone.root, "store/org/stagedPromptBundles.bin").exists(), "the table of waiting records was not written to")
+        assertTrue(inTheWay.delete())
+        assertEquals(0, coordinator.pendingPromptCount())
+        assertTrue(phone.store.openOfflineStore("org").rowKeys("stagedUploadBlobs").isEmpty(), "and the file is gone")
+    }
+
+    @Test
+    fun `a message that is already waiting is not written over, nor taken away when the writing stops`() = runTest {
+        val phone = phone()
+        val coordinator = phone.coordinator
+        coordinator.sendMessageWithAttachments("conv_1", "First words", explicitClientMessageId = "cmsg_twice")
+        // The phone refuses the first file of the second writing: nothing of it was saved.
+        val inTheWay = phone.writtenThrough("stagedUploadBlobs")
+        assertTrue(inTheWay.mkdirs(), "this test needs the offline store's directory to be there")
+        val file = LocalUploadAttachment(localId = "loc_report", fileName = "report.pdf", mimeType = "application/pdf", bytes = ByteArray(8) { 1 })
+
+        val stopped = runCatching {
+            coordinator.sendMessageWithAttachments("conv_1", "Second words", listOf(file), explicitClientMessageId = "cmsg_twice")
+        }.exceptionOrNull()
+
+        assertNotNull(stopped, "the second putting in did not go through")
+        assertTrue(inTheWay.delete())
+        assertEquals(listOf("First words"), coordinator.readCachedMessages("conv_1").map { it.text }, "the message that was waiting still waits, as it was")
+        assertEquals(1, coordinator.pendingPromptCount(), "under its own record")
     }
 
     @Test
