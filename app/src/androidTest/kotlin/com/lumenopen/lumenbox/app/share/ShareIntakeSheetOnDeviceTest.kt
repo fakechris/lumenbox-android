@@ -42,6 +42,8 @@ import com.lumenopen.lumenbox.conversation.LocalUploadAttachment
 import com.lumenopen.lumenbox.desktop.AgentDesktopSummary
 import com.lumenopen.lumenbox.share.RawShare
 import com.lumenopen.lumenbox.share.ShareDraft
+import com.lumenopen.lumenbox.share.ShareSendException
+import com.lumenopen.lumenbox.share.ShareSendProblem
 import com.lumenopen.lumenbox.storage.InMemoryKeyStoreVault
 import com.lumenopen.lumenbox.storage.InstallationConnection
 import com.lumenopen.lumenbox.storage.InstallationStore
@@ -516,7 +518,7 @@ class ShareIntakeSheetOnDeviceTest {
     }
 
     @Test
-    fun aSheetMadeAgainAfterItsSendStartedClosesAndOffersNoSecondSend() {
+    fun aSheetMadeAgainUnderItsSendStaysUnderItAndClosesOnceItHasGone() {
         val store = seededStore(learnedHowToStart = true)
         val stage = read(InstrumentationRegistry.getInstrumentation().targetContext, store)
         val sends = AtomicInteger(0)
@@ -535,10 +537,56 @@ class ShareIntakeSheetOnDeviceTest {
 
         madeAgain.again()
 
-        await("the sheet made again closes") { dones.get() >= 1 }
+        // Made again under its send, the sheet stays until the send says how it went. A second send
+        // is not to be started meanwhile.
+        await("the sheet made again is up, under its send") { tagged("share-send") }
+        composeRule.onNodeWithTag("share-send").assertIsNotEnabled()
+        assertEquals("and nothing closed it before the send said how it went", 0, dones.get())
+
         answer.complete(Unit)
-        await("the send that was started runs to its end and says it went") { dones.get() >= 2 }
+        await("the sheet closes once the send has gone") { dones.get() == 1 }
+        composeRule.waitForIdle()
+        assertEquals("closed once, not a second time over the same send", 1, dones.get())
         assertEquals("sent once", 1, sends.get())
+    }
+
+    @Test
+    fun aSheetMadeAgainUnderASendThatIsNotSentSaysSoInItAndStays() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val store = seededStore(learnedHowToStart = true)
+        val stage = read(context, store)
+        val sends = AtomicInteger(0)
+        val dones = AtomicInteger(0)
+        val answer = CompletableDeferred<Unit>()
+        val madeAgain = SheetMadeAgain { onSend, onDone ->
+            ShareIntakeSheet(stage = stage, locked = false, onUnlock = { false }, onOpenApp = {}, onSend = onSend, onDone = onDone)
+        }
+        madeAgain.putUp(
+            onSend = { _, _ ->
+                sends.incrementAndGet()
+                // What comes of it: the place became one others can read, which the sheet had not said.
+                answer.await()
+                throw ShareSendException(ShareSendProblem.OTHERS_CAN_READ_NOW)
+            },
+            onDone = { dones.incrementAndGet() },
+        )
+        await("the places are listed") { tagged("share-target-ada") }
+
+        click("share-target-ada")
+        click("share-send")
+        await("the send is under way") { sends.get() == 1 }
+
+        // The phone is turned under the sheet, and the send then comes back not sent.
+        madeAgain.again()
+        await("the sheet made again is up, under its send") { tagged("share-send") }
+        answer.complete(Unit)
+
+        await("the sheet made again says why it was not sent") {
+            textsOnScreen().any { it.contains(context.getString(R.string.share_send_problem_others_can_read_now)) }
+        }
+        assertEquals("the sheet is there for the person to look, and to send again — it did not close over a send that sent nothing", 0, dones.get())
+        composeRule.onNodeWithTag("share-send").assertIsEnabled()
+        assertEquals("sent once: the send that was not sent does not start a second one by itself", 1, sends.get())
     }
 
     @Test
