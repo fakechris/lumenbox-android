@@ -21,9 +21,25 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
-          # Every job used to resolve the whole dependency tree from Maven Central on every run,
-          # five at a time, and the server answered 429: the job failed before any test ran (INV-2935).
-          cache: gradle
+      # Every job used to resolve the whole dependency tree from Maven Central on every run, five at
+      # a time, and the server answered 429: the job failed before any test ran (INV-2935). The
+      # dependencies are kept from one run to the next — one entry per kind of job, because the jobs
+      # do not resolve the same things. One entry for all five was written by whichever kind of job
+      # finished first, and so was missing what only another kind asks for (the core tests' own
+      # tooling, the release build's); an entry found by its exact key is never written again, so
+      # those were fetched from Maven Central on every run, and were still failing there.
+      # What decides what is resolved is in the key: the build scripts, the wrapper, and the
+      # version catalog — an entry kept across a change to one of them lacks what the change asks
+      # for, and an entry found by its exact key is not written again either.
+      - name: Gradle dependencies, as this kind of job last resolved them
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-${{ runner.arch }}-gradle-test-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties', 'gradle/libs.versions.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-gradle-test-
       - name: Accept Android SDK licenses
         run: yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
       - name: Run Kotlin core unit tests, debug compile, and R8 release APK/AAB verification
@@ -80,9 +96,25 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
-          # Every job used to resolve the whole dependency tree from Maven Central on every run,
-          # five at a time, and the server answered 429: the job failed before any test ran (INV-2935).
-          cache: gradle
+      # Every job used to resolve the whole dependency tree from Maven Central on every run, five at
+      # a time, and the server answered 429: the job failed before any test ran (INV-2935). The
+      # dependencies are kept from one run to the next — one entry per kind of job, because the jobs
+      # do not resolve the same things. One entry for all five was written by whichever kind of job
+      # finished first, and so was missing what only another kind asks for (the core tests' own
+      # tooling, the release build's); an entry found by its exact key is never written again, so
+      # those were fetched from Maven Central on every run, and were still failing there.
+      # What decides what is resolved is in the key: the build scripts, the wrapper, and the
+      # version catalog — an entry kept across a change to one of them lacks what the change asks
+      # for, and an entry found by its exact key is not written again either.
+      - name: Gradle dependencies, as this kind of job last resolved them
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-${{ runner.arch }}-gradle-instrumented-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties', 'gradle/libs.versions.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-gradle-instrumented-
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules

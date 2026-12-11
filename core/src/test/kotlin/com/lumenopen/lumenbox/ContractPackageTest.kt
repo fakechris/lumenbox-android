@@ -16,6 +16,29 @@ import com.lumenopen.lumenbox.generated.models.AgentPage
 import com.lumenopen.lumenbox.generated.models.ApprovalDecision
 import com.lumenopen.lumenbox.generated.models.AuthProviderList
 import com.lumenopen.lumenbox.generated.models.InboxAnswer
+import com.lumenopen.lumenbox.generated.models.AgentPauseAck
+import com.lumenopen.lumenbox.generated.models.Attachment
+import com.lumenopen.lumenbox.generated.models.BoxList
+import com.lumenopen.lumenbox.generated.models.Conversation
+import com.lumenopen.lumenbox.generated.models.ConversationStarted
+import com.lumenopen.lumenbox.generated.models.EventPage
+import com.lumenopen.lumenbox.generated.models.Fork
+import com.lumenopen.lumenbox.generated.models.ForkCancelled
+import com.lumenopen.lumenbox.generated.models.ForkList
+import com.lumenopen.lumenbox.generated.models.InboxAllowResult
+import com.lumenopen.lumenbox.generated.models.InboxReceipt
+import com.lumenopen.lumenbox.generated.models.InboxReceiptPage
+import com.lumenopen.lumenbox.generated.models.InboxReply
+import com.lumenopen.lumenbox.generated.models.InboxReplyAck
+import com.lumenopen.lumenbox.generated.models.LedgerEvent
+import com.lumenopen.lumenbox.generated.models.PushDiagnostics
+import com.lumenopen.lumenbox.generated.models.PushDispatch
+import com.lumenopen.lumenbox.generated.models.Routine
+import com.lumenopen.lumenbox.generated.models.RoutinePage
+import com.lumenopen.lumenbox.generated.models.RoutineRunPage
+import com.lumenopen.lumenbox.generated.models.SkillPage
+import com.lumenopen.lumenbox.generated.models.TemplatePage
+import com.lumenopen.lumenbox.generated.models.InboxReplyDecision
 import com.lumenopen.lumenbox.generated.models.Board
 import com.lumenopen.lumenbox.generated.models.CardAction
 import com.lumenopen.lumenbox.generated.models.Changes
@@ -87,6 +110,28 @@ class ContractPackageTest {
 
     /** What the manifest says each example is. A schema this table does not know fails: it is added here when the package gains one. */
     private val schemas: Map<String, KSerializer<*>> = mapOf(
+        "AgentPauseAck" to AgentPauseAck.serializer(),
+        "Attachment" to Attachment.serializer(),
+        "BoxList" to BoxList.serializer(),
+        "Conversation" to Conversation.serializer(),
+        "ConversationStarted" to ConversationStarted.serializer(),
+        "EventPage" to EventPage.serializer(),
+        "Fork" to Fork.serializer(),
+        "ForkCancelled" to ForkCancelled.serializer(),
+        "ForkList" to ForkList.serializer(),
+        "InboxAllowResult" to InboxAllowResult.serializer(),
+        "InboxReceipt" to InboxReceipt.serializer(),
+        "InboxReceiptPage" to InboxReceiptPage.serializer(),
+        "InboxReply" to InboxReply.serializer(),
+        "InboxReplyAck" to InboxReplyAck.serializer(),
+        "LedgerEvent" to LedgerEvent.serializer(),
+        "PushDiagnostics" to PushDiagnostics.serializer(),
+        "PushDispatch" to PushDispatch.serializer(),
+        "Routine" to Routine.serializer(),
+        "RoutinePage" to RoutinePage.serializer(),
+        "RoutineRunPage" to RoutineRunPage.serializer(),
+        "SkillPage" to SkillPage.serializer(),
+        "TemplatePage" to TemplatePage.serializer(),
         "Agent" to Agent.serializer(),
         "AgentPage" to AgentPage.serializer(),
         "AuthProviderList" to AuthProviderList.serializer(),
@@ -146,8 +191,8 @@ class ContractPackageTest {
         val responses = entries("response")
         val errors = entries("error")
         val events = entries("event")
-        assertEquals(34, responses.size, "a real answer of every JSON operation")
-        assertEquals(39, errors.size, "a refusal for every documented code")
+        assertEquals(58, responses.size, "a real answer of every JSON operation")
+        assertEquals(48, errors.size, "a refusal for every documented code")
         assertEquals(5, events.size)
         for (entry in responses + errors + events) {
             val path = entry["path"]!!.jsonPrimitive.content
@@ -164,7 +209,7 @@ class ContractPackageTest {
     @Test
     fun `every answer as a newer server sends it still decodes`() {
         val compat = entries("forward-compat")
-        assertEquals(40, compat.size)
+        assertEquals(64, compat.size)
         for (entry in compat) {
             val path = entry["path"]!!.jsonPrimitive.content
             val schema = entry["schema"]!!.jsonPrimitive.content
@@ -348,6 +393,7 @@ class ContractPackageTest {
         )
         assertSendable("ApprovalDecision", keysOf(ApprovalDecision.serializer(), ApprovalDecision(decision = "deny", reason = "no")))
         assertSendable("InboxAnswer", keysOf(InboxAnswer.serializer(), InboxAnswer(action = "answer", text = "yes")))
+        assertSendable("InboxReplyDecision", keysOf(InboxReplyDecision.serializer(), InboxReplyDecision(action = "resend", recoveryToken = "preview")))
         assertSendable("InboxAnswer", keysOf(InboxAnswer.serializer(), InboxAnswer(action = "save", value = "v", stepUp = com.lumenopen.lumenbox.generated.models.StepUpProof("k", "s"))))
         assertSendable("WorkDecision", keysOf(WorkDecision.serializer(), WorkDecision(decision = "put-off", until = OffsetDateTime.parse("2026-11-29T10:00:00Z"), note = "later")))
         assertSendable("SendMessage", keysOf(SendMessage.serializer(), SendMessage(clientMessageId = "c", text = "hi", attachmentIds = listOf("u1"))))

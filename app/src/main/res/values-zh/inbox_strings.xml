@@ -1,4 +1,24 @@
 <resources>
+    <string name="inbox_reply_title">回复发送待确认</string>
+    <string name="inbox_reply_review">查看回复</string>
+    <string name="inbox_reply_close">关闭</string>
+    <string name="inbox_reply_resend">重新发送</string>
+    <string name="inbox_reply_discard">丢弃</string>
+    <string name="inbox_reply_destination">发送目标：%1$s</string>
+    <string name="inbox_reply_unknown">上次发送可能已经送达。重新发送前请先到发送目标确认。</string>
+    <string name="inbox_reply_no_content">无法查看原回复。</string>
+    <string name="inbox_reply_offline">重新联网后可查看或处理这条回复。</string>
+    <string name="inbox_reply_loading">正在加载回复…</string>
+    <string name="inbox_reply_working">正在处理你的选择…</string>
+    <string name="inbox_reply_unavailable">这条回复已处理，或你已无权查看。</string>
+    <string name="inbox_reply_changed">这条回复有变化。请重新加载后再决定。</string>
+    <string name="inbox_reply_unconfirmed">仍无法确认是否送达。再次尝试前请先到发送目标确认。</string>
+    <string name="inbox_reply_attempt_failed">无法确认你的选择。请重试以确认同一次请求。</string>
+    <string name="inbox_reply_load_failed">无法加载回复，请重试。</string>
+    <string name="inbox_reply_retry_action">重试操作</string>
+    <string name="inbox_reply_reload">重新加载回复</string>
+    <string name="inbox_reply_sent">回复已重新发送。</string>
+    <string name="inbox_reply_discarded">回复已丢弃。</string>
     <string name="step_up_prompt_title">高危操作验证</string>
     <string name="step_up_prompt_subtitle">请验证你的身份</string>
     <string name="inbox_approval_confirmed">已允许。</string>
