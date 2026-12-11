@@ -159,6 +159,45 @@ class ShareIntakeSheetOnDeviceTest {
         composeRule.waitUntil(timeoutMillis = 20_000L) { condition() }
     }
 
+    /** How many messages wait to be sent in a conversation of the installation. */
+    private fun messagesWaitingIn(store: InstallationStore, conversationId: String): Int =
+        ConversationAndBoardCoordinator(connectionId = "org-share", store = store, transportProvider = { null }).readCachedMessages(conversationId).count { it.pendingSend }
+
+    @Test
+    fun aPlaceThatBecameOneOthersCanReadAfterTheSheetWasMadeIsNotSentToOnTheWordThatWasGiven() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        // The sheet is made when this phone knows no main conversation of Ada's: nothing is said of
+        // other members then.
+        val store = seededStore(learnedHowToStart = true)
+        val stage = read(context, store)
+        assertFalse("no notice is due when the sheet is made", stage.targets.agents.single().seenByOtherMembers)
+        val done = AtomicBoolean(false)
+        show(
+            stage = stage,
+            locked = { false },
+            unlock = { false },
+            onSend = { choice, message -> ShareIntakeSession.send(context, store, stage.connectionId, choice, message, stage.draft) },
+            onDone = { done.set(true) },
+        )
+        waitUntil { tagged("share-send") }
+        click("share-target-ada")
+
+        // While the sheet is up, the app — or the outbox's worker — reads the installation again and
+        // caches Ada's main conversation.
+        val asTheInstallationAnswers = ApiTransport {
+            TransportResponse(
+                200,
+                body = """{"items":[{"id":"main-for-ada","agentId":"ada","agentName":"Ada","kind":"main","title":"Ada",
+                    "running":false,"canWrite":true,"updatedAt":"2026-12-09T11:00:00Z"}]}""".toByteArray(StandardCharsets.UTF_8),
+            )
+        }
+        runBlocking { ConversationAndBoardCoordinator(connectionId = stage.connectionId, store = store, transportProvider = { asTheInstallationAnswers }).refreshConversations() }
+
+        click("share-send")
+        waitUntil { done.get() }
+        assertEquals("sent on the word that was given", 0, messagesWaitingIn(store, "main-for-ada"))
+    }
+
     /** A control's own click, by what it does — not by where on the sheet it lies. */
     private fun click(tag: String) {
         composeRule.onNodeWithTag(tag).performSemanticsAction(SemanticsActions.OnClick)

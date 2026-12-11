@@ -96,6 +96,28 @@ class ShareIntakeWiringTest {
     }
 
     @Test
+    fun `the lock as it stands now is taken before the sheet is covered on its return`() {
+        val receiver = read("$main/share/ShareReceiverActivity.kt").substringAfter("override fun onStart()").substringBefore("override fun onStop()")
+        val taking = receiver.indexOf("appLock.refresh(applicationContext)")
+        assertTrue(taking > -1, "the lock may have been switched on in the app while the sheet was away, by a controller of the app's own")
+        assertTrue(taking < receiver.indexOf("appLock.onEvent(AppLockEvent.OPENED)"), "and it is taken before the sheet is covered for this return")
+        assertTrue(read("$main/security/MeAppLockController.kt").contains("fun refresh(context: Context)"), "from the phone's own setting again")
+    }
+
+    @Test
+    fun `the place a share goes to is taken as it is when the send is pressed, not only as it was when the sheet was made`() {
+        val session = read("$main/share/ShareReceiverActivity.kt")
+        val send = between(session, "suspend fun send(", "/** The coordinators work on this phone alone")
+        val checking = send.indexOf("audienceWidened(choice, targetsOf(store, connection))")
+        assertTrue(checking > -1, "what the sheet said of the place, against what it is now")
+        assertTrue(checking < send.indexOf(".send(target = choice.target()"), "before anything is staged")
+        assertTrue(send.contains("throw ShareSendException(ShareSendProblem.OTHERS_CAN_READ_NOW)"), "and nothing is staged: the sheet looks again, and the person sends again")
+        assertEquals(1, Regex("""targets = ShareTargets\.of\(""").findAll(session).count(), "the sheet's places and the check at the send come from one and the same reading")
+        assertTrue(read("$main/share/ShareIntakeSheet.kt").contains("if (err.problem == ShareSendProblem.OTHERS_CAN_READ_NOW) onLookAgain()"), "the sheet is told to look again")
+        assertTrue(session.contains("stage = ShareIntakeSession.lookAgain("), "by the receiver, which reads the places again")
+    }
+
+    @Test
     fun `nothing is read while the sheet is covered`() {
         val sheet = read("$main/share/ShareReceiverActivity.kt")
         assertTrue(sheet.contains("if (!locked && stage === ShareStage.Looking)"), "nothing is read while it is covered")

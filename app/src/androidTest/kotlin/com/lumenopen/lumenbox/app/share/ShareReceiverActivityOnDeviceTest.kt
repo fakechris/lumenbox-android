@@ -160,4 +160,27 @@ class ShareReceiverActivityOnDeviceTest {
             }
         }
     }
+
+    @Test
+    fun aLockSwitchedOnWhileTheSheetWasAwayCoversItWhenItComesBack() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        // The app's own controller, as the 「我」 tab's switch goes through: not the sheet's.
+        val asTheAppHasIt = MeAppLockController(context)
+        assertTrue("this test needs a phone with the app lock off", !asTheAppHasIt.lockEnabled)
+        try {
+            ActivityScenario.launch<ShareReceiverActivity>(aTextShare(context)).use { scenario ->
+                assertVisible(context.getString(R.string.share_no_installation))
+
+                // The person goes from the sheet into the app and switches the lock on there, and comes back.
+                scenario.moveToState(Lifecycle.State.CREATED)
+                asTheAppHasIt.enable()
+                scenario.moveToState(Lifecycle.State.RESUMED)
+
+                assertVisible(context.getString(R.string.share_locked))
+                assertNowhere(context.getString(R.string.share_no_installation), "the lock is on now: nothing of this phone is said until the credential is given")
+            }
+        } finally {
+            asTheAppHasIt.disable()
+        }
+    }
 }
