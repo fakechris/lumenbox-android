@@ -17,7 +17,6 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
 import kotlin.coroutines.coroutineContext
-import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
@@ -185,10 +184,9 @@ internal object ShareIntakeReader {
         }
         val read = try {
             withContext(Dispatchers.IO) { readOpened(stream, limits, input, room, over) { coroutineContext.ensureActive() } }
-        } catch (err: Exception) {
-            // A reading given up goes as it came; anything else is one file that could not be read —
-            // not the whole share.
-            currentCoroutineContext().ensureActive()
+        } catch (_: Exception) {
+            // One file that could not be read — not the whole share. A reading given up is not told so
+            // here: the scope, given up, ends as cancelled whatever its block has to say.
             StreamRead.Failed(stream, ShareRejectionProblem.UNREADABLE)
         } finally {
             untilNotWanted.cancel()
