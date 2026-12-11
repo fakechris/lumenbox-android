@@ -48,6 +48,7 @@ fun LightManagementProblem.text(argument: String? = null): String {
 @StringRes
 internal fun ConversationBoardProblem.res(): Int = when (this) {
     ConversationBoardProblem.MESSAGE_EMPTY -> R.string.conversation_problem_message_empty
+    ConversationBoardProblem.MESSAGE_ALREADY_WAITING -> R.string.conversation_problem_message_already_waiting
     ConversationBoardProblem.STOP_NOT_SENT_OFFLINE -> R.string.conversation_problem_stop_not_sent_offline
     ConversationBoardProblem.PREVIEW_LINK_OFFLINE -> R.string.conversation_problem_preview_link_offline
     ConversationBoardProblem.DELIVERABLE_MISSING -> R.string.conversation_problem_deliverable_missing

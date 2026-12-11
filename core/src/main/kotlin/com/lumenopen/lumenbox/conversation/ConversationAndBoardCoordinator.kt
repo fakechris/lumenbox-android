@@ -113,6 +113,9 @@ internal const val LEGACY_CONVERSATION_PREFIX = "local_conv_"
  * reads the app supplies from its resources.
  */
 enum class ConversationBoardProblem {
+    /** A message is already waiting to be sent under the id given for another one: it is not written over. */
+    MESSAGE_ALREADY_WAITING,
+
     /** A message was sent with neither text nor attachments. */
     MESSAGE_EMPTY,
 
@@ -271,6 +274,25 @@ class ConversationAndBoardCoordinator(
                 offline.deleteRow(STAGED_BUNDLES_TABLE, key)
                 bundle.uploads.forEach { offline.deleteRow(STAGED_BLOBS_TABLE, "${key}_${it.localId}") }
             }
+        }
+
+        /**
+         * Takes back what was put in for a message whose putting in did not go all the way
+         * (`INV-2276`): its record, its files, and its line in the conversation's cache. The record
+         * is written last, and the store puts a row in only once its table is written out, so where
+         * the putting in stopped there is none for the worker — which sends by it — to find; it is
+         * taken out all the same. Nothing else the conversation has there is touched.
+         */
+        internal fun takeBackStaged(offline: ConnectionOfflineStore, conversationId: String, clientMessageId: String, localIds: List<String>) {
+            // Best effort, on a phone that is already refusing: what cannot be written out does not
+            // hide what went wrong. What the store holds in memory is changed before that, all the same.
+            runCatching { offline.deleteRow(STAGED_BUNDLES_TABLE, clientMessageId) }
+            runCatching {
+                offline.updateJson(MESSAGES_TABLE, conversationId, ListSerializer(CommittedMessage.serializer())) { cached ->
+                    cached.orEmpty().filterNot { it.pendingSend && it.clientMessageId == clientMessageId }
+                }
+            }
+            localIds.forEach { runCatching { offline.deleteRow(STAGED_BLOBS_TABLE, "${clientMessageId}_$it") } }
         }
     }
 
@@ -1072,6 +1094,23 @@ class ConversationAndBoardCoordinator(
      *
      * If offline or interrupted mid-upload/mid-POST, [flushPendingConversationsQueue] (or WorkManager)
      * resumes without re-uploading completed attachments or duplicating the conversation turn.
+     *
+     * Putting it in is all or nothing (`INV-2276`): should the phone fail to take any part of it —
+     * a file, the message waiting for them, the message among its conversation's — what it did take
+     * is taken back in the same breath, and nothing is left waiting. A share's files wait under a
+     * local name that only an opening record carries, so one left behind would never go and never
+     * be seen; and for any message, a try after a failure is the first, not a second beside it.
+     * What the store holds in memory is taken back with it: the store changes that before it writes
+     * a table out, so a line the cache did not take writing is read back until it is taken out.
+     *
+     * And the record that carries the message — what the outbox's worker sends by — is written
+     * last, after everything else of it is in. The store writes a table to a temporary file and
+     * moves it into place, so a record is on this phone's disk only from the moment its own writing
+     * succeeded, and nothing is written after it: a putting in that stopped halfway left no record
+     * to be carried, not by a worker running meanwhile, nor by the app started again. Should the
+     * record's own writing fail, it is in what the store holds in memory, and nowhere else, and it
+     * is taken out of there in the same breath. A message already waiting under the id given is not
+     * written over: a second putting in that stopped halfway would take the first one with it.
      */
     suspend fun sendMessageWithAttachments(
         conversationId: String,
@@ -1089,38 +1128,52 @@ class ConversationAndBoardCoordinator(
             ?: "cmsg_${UUID.randomUUID()}"
         val sendIdempotencyKey = UUID.randomUUID().toString()
         val nowIso = clock().toString()
-
-        val uploadSpecs = attachments.map { att ->
-            val blobKey = "${clientMessageId}_${att.localId}"
-            offline.put(STAGED_BLOBS_TABLE, blobKey, att.bytes)
-            StagedUploadSpec(
-                localId = att.localId,
-                fileName = att.fileName,
-                mimeType = att.mimeType,
-                kind = att.kind.wireName,
-                sizeBytes = att.bytes.size.toLong(),
-                uploadIdempotencyKey = UUID.randomUUID().toString(),
-                uploadedAttachmentId = null,
-            )
+        if (offline.get(STAGED_BUNDLES_TABLE, clientMessageId) != null) {
+            throw ConversationBoardException(ConversationBoardProblem.MESSAGE_ALREADY_WAITING)
         }
 
-        val bundle = StagedPromptBundle(
-            clientMessageId = clientMessageId,
-            sendIdempotencyKey = sendIdempotencyKey,
-            conversationId = conversationId,
-            text = trimmedText,
-            createdAt = nowIso,
-            uploads = uploadSpecs,
-            messagePostAttempted = false,
-        )
-        offline.putJson(STAGED_BUNDLES_TABLE, clientMessageId, StagedPromptBundle.serializer(), bundle)
+        val staged = try {
+            val uploadSpecs = attachments.map { att ->
+                val blobKey = "${clientMessageId}_${att.localId}"
+                offline.put(STAGED_BLOBS_TABLE, blobKey, att.bytes)
+                StagedUploadSpec(
+                    localId = att.localId,
+                    fileName = att.fileName,
+                    mimeType = att.mimeType,
+                    kind = att.kind.wireName,
+                    sizeBytes = att.bytes.size.toLong(),
+                    uploadIdempotencyKey = UUID.randomUUID().toString(),
+                    uploadedAttachmentId = null,
+                )
+            }
+            val bundle = StagedPromptBundle(
+                clientMessageId = clientMessageId,
+                sendIdempotencyKey = sendIdempotencyKey,
+                conversationId = conversationId,
+                text = trimmedText,
+                createdAt = nowIso,
+                uploads = uploadSpecs,
+                messagePostAttempted = false,
+            )
+            // The message among its conversation's first, and the record that carries it last: until
+            // the record is in, nothing of this message is the outbox's to send.
+            mergeMessagesIntoCache(offline, conversationId, listOf(bundle.pendingMessage()))
+            offline.putJson(STAGED_BUNDLES_TABLE, clientMessageId, StagedPromptBundle.serializer(), bundle)
+            bundle
+        } catch (err: Throwable) {
+            // Whole or not at all: what went in before it stopped is taken back — the message's line
+            // in the conversation's cache too, where the cache took it and the record then did not go in.
+            takeBackStaged(offline, conversationId, clientMessageId, attachments.map { it.localId })
+            throw err
+        }
 
-        val optimisticMessage = bundle.pendingMessage()
-        mergeMessagesIntoCache(offline, conversationId, listOf(optimisticMessage))
-
-        flushPendingConversationsQueue()
+        // A message waiting under a conversation's local name is not the queue's to send — the queue
+        // skips those, and they follow when the conversation is made. So the outbox's lock is not
+        // waited for here, which the worker may be holding a while: putting them in is only putting
+        // them in (`INV-2276`).
+        if (!conversationId.startsWith(LEGACY_CONVERSATION_PREFIX)) flushPendingConversationsQueue()
         return readCachedMessages(conversationId).firstOrNull { it.clientMessageId == clientMessageId }
-            ?: optimisticMessage
+            ?: staged.pendingMessage()
     }
 
     /**

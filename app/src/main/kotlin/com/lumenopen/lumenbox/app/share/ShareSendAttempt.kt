@@ -1,0 +1,134 @@
+package com.lumenopen.lumenbox.app.share
+
+import android.app.Activity
+import android.app.Application
+import android.content.Context
+import android.content.ContextWrapper
+import android.widget.Toast
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStoreOwner
+import androidx.lifecycle.viewModelScope
+import com.lumenopen.lumenbox.app.R
+import com.lumenopen.lumenbox.app.words.text
+import com.lumenopen.lumenbox.share.ShareSendException
+import com.lumenopen.lumenbox.share.ShareSendProblem
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/**
+ * The one send of a share (`INV-2276`), kept by the activity the sheet is in — not by the sheet,
+ * which does not outlive its being made again. A sheet made again under its send — the phone
+ * turned — finds that send going, starts none a second time, and is there to show what came of it.
+ *
+ * The send itself is [send]'s, and runs to its end though every sheet goes away under it: what was
+ * pressed for is not left half in the outbox. What comes of it is held in [state] until a sheet is
+ * up to show it in; with none, it is said out loud.
+ */
+internal class ShareSendAttempt(application: Application) : AndroidViewModel(application) {
+    sealed interface State {
+        data object Idle : State
+
+        /** Under way. No second send is started before it says how it went. */
+        data object Sending : State
+
+        /** Not sent, and why. [saidOutLoud]: said out loud already, with no sheet up to show it in. */
+        class NotSent(val problem: ShareSendProblem, val saidOutLoud: Boolean = false) : State
+
+        /** Sent to the place called [place] — [waiting] in the outbox, when it waits for a connection. */
+        class Went(val waiting: Boolean, val place: String, val saidOutLoud: Boolean = false) : State
+    }
+
+    var state: State by mutableStateOf(State.Idle)
+        private set
+
+    /** How many sheets are up, to show in what comes of the send. */
+    private val sheetsUp = AtomicInteger(0)
+
+    /** A sheet is up. */
+    fun sheetUp() {
+        sheetsUp.incrementAndGet()
+    }
+
+    /** A sheet that was up is gone. */
+    fun sheetGone() {
+        sheetsUp.decrementAndGet()
+    }
+
+    /** What came of a send that was not sent has been shown: it is not kept to be shown again, and a send may be started again. */
+    fun seen() {
+        if (state is State.NotSent) state = State.Idle
+    }
+
+    /**
+     * Starts the send unless one is going or one went already. [place] is where it goes, as it is
+     * named to the person. [send] runs once, to its end, and answers whether the share waits for a
+     * connection.
+     */
+    fun start(place: String, send: suspend () -> Boolean) {
+        if (state == State.Sending || state is State.Went) return
+        state = State.Sending
+        viewModelScope.launch {
+            val came = withContext(NonCancellable) {
+                try {
+                    State.Went(waiting = send(), place = place)
+                } catch (err: ShareSendException) {
+                    State.NotSent(err.problem)
+                } catch (err: Exception) {
+                    // A send that stopped short of saying how it went: nothing is known to be in
+                    // the outbox, and it is not left as going.
+                    State.NotSent(ShareSendProblem.NOT_SAVED)
+                }
+            }
+            // With no sheet up to show it in, it is said out loud — and once: a sheet made again
+            // after it is not told the same again.
+            state = if (sheetsUp.get() == 0) saidOutLoud(came) else came
+        }
+    }
+
+    /** [came], as said out loud — and says it. */
+    private fun saidOutLoud(came: State): State {
+        val context = getApplication<Application>()
+        val said = when (came) {
+            // With no sheet up there is nobody who was unlocked for it: said without the name of
+            // where it went, which is what the app lock keeps off the sheet.
+            is State.Went -> context.getString(if (came.waiting) R.string.share_queued_unnamed else R.string.share_sent_unnamed)
+            is State.NotSent -> came.problem.text(context)
+            else -> return came
+        }
+        Toast.makeText(context, said, Toast.LENGTH_LONG).show()
+        return when (came) {
+            is State.Went -> State.Went(came.waiting, came.place, saidOutLoud = true)
+            is State.NotSent -> State.NotSent(came.problem, saidOutLoud = true)
+            else -> came
+        }
+    }
+}
+
+/**
+ * The attempt of the activity the sheet is in, kept by it. Where the context is no activity's, one
+ * of the sheet's own — as good for as long as the sheet stands.
+ */
+@Composable
+internal fun shareSendAttempt(context: Context): ShareSendAttempt {
+    val activity = context.findActivity()
+    return if (activity is ViewModelStoreOwner) {
+        ViewModelProvider(activity)[ShareSendAttempt::class.java]
+    } else {
+        remember { ShareSendAttempt(context.applicationContext as Application) }
+    }
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}

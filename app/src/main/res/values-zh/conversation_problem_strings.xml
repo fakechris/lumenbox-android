@@ -1,6 +1,7 @@
 <resources>
     <!-- 对话、看板或交付物那一步为什么失败（核心只给种类；这里是它的话）。 -->
     <string name="conversation_problem_message_empty">消息正文与附件不能同时为空</string>
+    <string name="conversation_problem_message_already_waiting">这个名字下已经有一条消息在等着发送</string>
     <string name="conversation_problem_stop_not_sent_offline">这里做不了：现在离线，停止指令没有发出去。什么都没有改动。</string>
     <string name="conversation_problem_preview_link_offline">这里做不了：现在离线。预览要用短时有效的签名链接，恢复连接后才能取到新的。什么都没有改动。</string>
     <string name="conversation_problem_deliverable_missing">交付物不存在或已不可用。</string>

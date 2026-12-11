@@ -287,6 +287,13 @@ class ConversationCreationUndelivered :
     LightManagementException(LightManagementProblem.CONVERSATION_CREATION_UNDELIVERED)
 
 /**
+ * The opening was not to be made where the installation would make it — the caller was told the
+ * mode under the lock, from the one reading that picks the way. Nothing was written, nothing asked.
+ */
+class ConversationOpeningNotAccepted :
+    IllegalStateException("conversation-opening: not accepted for where it would go")
+
+/**
  * Mobile Light-Management Coordinator (`INV-2270`):
  * - `GET /api/v1/agents`: Roster of single/multi-`@Agent` collaborators with busy/idle & desktop badges.
  * - `POST /api/v1/conversations`: Idempotent single/multi-Agent conversation creation with offline queue fallback.
@@ -401,7 +408,7 @@ class LightManagementCoordinator(
             ?: return@withLock
         offline.deleteRow(PENDING_CREATE_CONV_TABLE, key)
         ConversationAndBoardCoordinator.discardLegacyPendingMessages(offline, record.localPlaceholderConversationId)
-        clearLegacyPlaceholder(offline, record)
+        clearLegacyPlaceholder(offline, record.localPlaceholderConversationId)
     }
 
     suspend fun retryUndeliveredConversation(key: String): ConversationSummary? = mutex.withLock {
@@ -550,6 +557,16 @@ class LightManagementCoordinator(
      *
      * Uses a stable `Idempotency-Key` + `clientConversationKey` so network retries never create
      * duplicate conversations, keeping undelivered drafts separate from real conversations.
+     *
+     * [openingIsAccepted] is asked, under the lock, with the one reading of the start mode that picks
+     * the way the conversation is opened: a caller that has to say of the place first — a share to an
+     * organisation's agent (`INV-2901`) — decides on the mode that is acted on, and not on one read
+     * before it. Not accepted: [ConversationOpeningNotAccepted], and nothing was written.
+     *
+     * The record of the opening is what the outbox's worker goes by, and it is put in before anything
+     * is asked of the installation. Should writing it fail, the store holds nothing of it — a row is
+     * put in only once its table is written out — so nothing waits that was not saved, and the worker
+     * finds nothing to open a conversation by.
      */
     suspend fun createConversation(
         primaryAgentId: String,
@@ -559,12 +576,14 @@ class LightManagementCoordinator(
         templateId: String? = null,
         initialText: String? = null,
         explicitClientConversationKey: String? = null,
+        openingIsAccepted: (ConversationStartMode) -> Boolean = { true },
     ): ConversationSummary = mutex.withLock {
         if (primaryAgentId.isBlank()) {
             throw LightManagementException(LightManagementProblem.PRIMARY_AGENT_REQUIRED)
         }
         val mode = conversationStartMode()
         if (mode == ConversationStartMode.UNAVAILABLE) throw ConversationCreationUnavailable()
+        if (!openingIsAccepted(mode)) throw ConversationOpeningNotAccepted()
         val distinctParticipants = (listOf(primaryAgentId) + participantAgentIds)
             .map { it.trim() }
             .filter { it.isNotEmpty() }
@@ -743,7 +762,7 @@ class LightManagementCoordinator(
             .sortedWith(compareBy<CommittedMessage> { it.createdAt }.thenBy { it.id })
         if (messages.isNotEmpty()) offline.putJson(MESSAGES_TABLE, serverSummary.id, messagesSerializer, messages)
         upsertConversationInCache(offline, serverSummary)
-        clearLegacyPlaceholder(offline, record)
+        clearLegacyPlaceholder(offline, record.localPlaceholderConversationId)
 
         offline.deleteRow(PENDING_CREATE_CONV_TABLE, record.clientConversationKey)
         return serverSummary
@@ -751,12 +770,22 @@ class LightManagementCoordinator(
 
     private fun clearLegacyPlaceholder(
         offline: com.lumenopen.lumenbox.storage.ConnectionOfflineStore,
-        record: PendingCreateConversationRecord,
+        localPlaceholderConversationId: String,
     ) {
-        if (offline.get(MESSAGES_TABLE, record.localPlaceholderConversationId) != null) {
-            offline.deleteRow(MESSAGES_TABLE, record.localPlaceholderConversationId)
+        if (offline.get(MESSAGES_TABLE, localPlaceholderConversationId) != null) {
+            offline.deleteRow(MESSAGES_TABLE, localPlaceholderConversationId)
         }
-        removeConversationFromCache(offline, record.localPlaceholderConversationId)
+        removeConversationFromCache(offline, localPlaceholderConversationId)
+    }
+
+    /**
+     * Takes back what was made to wait under a conversation's local name (`INV-2276`): the
+     * conversation will not be opened after all, and nothing else would move it to a real one.
+     */
+    suspend fun takeBackWhatWaitsUnder(localPlaceholderConversationId: String) = mutex.withLock {
+        val offline = store.openOfflineStore(connectionId)
+        ConversationAndBoardCoordinator.discardLegacyPendingMessages(offline, localPlaceholderConversationId)
+        clearLegacyPlaceholder(offline, localPlaceholderConversationId)
     }
 
     // ---- 4. Routines Light Management (`GET /api/v1/routines`, `PATCH /api/v1/routines/{id}`) ----
