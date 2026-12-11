@@ -39,6 +39,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -150,6 +151,12 @@ fun NeedsYouInboxSection(
     var putOffRequest by remember { mutableStateOf<InboxDecisionItem?>(null) }
     var stopRequest by remember { mutableStateOf<InboxDecisionItem?>(null) }
     var replyRequest by remember(coordinator) { mutableStateOf<InboxDecisionItem?>(null) }
+    val replyAttempts = remember(coordinator) { mutableStateMapOf<String, ReplyAttempt>() }
+
+    LaunchedEffect(items) {
+        val itemIds = items.mapTo(mutableSetOf()) { it.id }
+        replyAttempts.keys.retainAll(itemIds)
+    }
 
     LaunchedEffect(reconnectInboxRead, actionFeedback) {
         val feedback = actionFeedback ?: return@LaunchedEffect
@@ -450,6 +457,10 @@ fun NeedsYouInboxSection(
                 item = item,
                 coordinator = coordinator,
                 isOnline = isOnline,
+                pending = replyAttempts[item.id],
+                onAttemptChanged = { attempt ->
+                    if (attempt == null) replyAttempts.remove(item.id) else replyAttempts[item.id] = attempt
+                },
                 onDismiss = { replyRequest = null },
                 onItemsChanged = onItemsChanged,
                 onAccessRemoved = onAccessRemoved,

@@ -24,18 +24,24 @@ import com.lumenopen.lumenbox.contract.InboxDecisionItem
 import com.lumenopen.lumenbox.generated.models.InboxReply
 import com.lumenopen.lumenbox.inbox.NeedsYouInboxCoordinator
 import com.lumenopen.lumenbox.inbox.ReplyRecoveryAction
-import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import java.io.IOException
 import java.util.UUID
 
-private data class ReplyAttempt(val action: ReplyRecoveryAction, val key: String = UUID.randomUUID().toString())
+internal data class ReplyAttempt(
+    val action: ReplyRecoveryAction,
+    val recoveryToken: String,
+    val key: String = UUID.randomUUID().toString(),
+)
 
 @Composable
 internal fun InboxReplyDialog(
     item: InboxDecisionItem,
     coordinator: NeedsYouInboxCoordinator,
     isOnline: Boolean,
+    pending: ReplyAttempt?,
+    onAttemptChanged: (ReplyAttempt?) -> Unit,
     onDismiss: () -> Unit,
     onItemsChanged: (List<InboxDecisionItem>) -> Unit,
     onAccessRemoved: (() -> Unit)?,
@@ -43,7 +49,6 @@ internal fun InboxReplyDialog(
 ) {
     val scope = rememberCoroutineScope()
     var reply by remember { mutableStateOf<InboxReply?>(null) }
-    var pending by remember { mutableStateOf<ReplyAttempt?>(null) }
     var busy by remember { mutableStateOf(false) }
     var reload by remember { mutableStateOf(0) }
     var error by remember { mutableStateOf<Int?>(null) }
@@ -54,18 +59,19 @@ internal fun InboxReplyDialog(
         val envelope = failure as? ApiEnvelopeException
         when {
             envelope?.envelope?.isAccessRemoved == true -> {
+                onAttemptChanged(null)
                 onDismiss()
                 onAccessRemoved?.invoke()
             }
             envelope?.statusCode in listOf(401, 403, 404) -> {
                 reply = null
-                pending = null
+                onAttemptChanged(null)
                 unavailable = true
                 error = R.string.inbox_reply_unavailable
             }
             envelope?.envelope?.code == "reply-recovery-refused" -> {
                 reply = null
-                pending = null
+                onAttemptChanged(null)
                 error = R.string.inbox_reply_changed
             }
             !submitting && failure is IOException -> error = R.string.inbox_reply_offline
@@ -88,19 +94,19 @@ internal fun InboxReplyDialog(
     }
 
     fun submit(action: ReplyRecoveryAction) {
-        val preview = reply ?: return
         if (!isOnline || busy) return
-        val attempt = pending ?: ReplyAttempt(action).also { pending = it }
+        val attempt = pending ?: ReplyAttempt(action, reply?.recoveryToken ?: return)
+        onAttemptChanged(attempt)
         busy = true
         error = null
         scope.launch {
             try {
-                val ack = coordinator.recoverUndeliveredReply(item, preview, attempt.action, attempt.key)
+                val ack = coordinator.recoverUndeliveredReply(item, attempt.action, attempt.recoveryToken, attempt.key)
+                onAttemptChanged(null)
                 coordinator.readCachedItemsOrNull()?.let(onItemsChanged)
                 if (ack.outcome in listOf("sent", "discarded")) {
                     onRecovered(ack.outcome)
                 } else {
-                    pending = null
                     reply = null
                     error = R.string.inbox_reply_unconfirmed
                 }
@@ -126,7 +132,8 @@ internal fun InboxReplyDialog(
             ) {
                 if (!isOnline && error != R.string.inbox_reply_offline) Text(stringResource(R.string.inbox_reply_offline))
                 if (busy) Text(stringResource(if (attempt == null) R.string.inbox_reply_loading else R.string.inbox_reply_working))
-                error?.let { Text(stringResource(it)) }
+                val message = error ?: R.string.inbox_reply_attempt_failed.takeIf { attempt != null && !busy }
+                message?.let { Text(stringResource(it)) }
                 if (preview != null) {
                     Text(stringResource(R.string.inbox_reply_destination, preview.destination))
                     if (preview.fate != "not-sent") Text(stringResource(R.string.inbox_reply_unknown))

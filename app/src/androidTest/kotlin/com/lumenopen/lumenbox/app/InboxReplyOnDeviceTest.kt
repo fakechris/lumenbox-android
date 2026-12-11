@@ -63,8 +63,9 @@ class InboxReplyOnDeviceTest {
                         previewConnectionLost = false
                         throw IOException()
                     }
+                    val token = if (id == resend && submits.isNotEmpty()) "updated-$id" else "preview-$id"
                     response("""{"id":"$id","destination":"test:chat","at":"$at","content":"$previewText",
-                        "fate":"unknown","canResend":true,"canDiscard":true,"recoveryToken":"preview-$id"}""")
+                        "fate":"unknown","canResend":true,"canDiscard":true,"recoveryToken":"$token"}""")
                 } else {
                     val action = if (id == resend) "resend" else "discard"
                     val body = request.body!!.decodeToString()
@@ -106,6 +107,12 @@ class InboxReplyOnDeviceTest {
         button(R.string.inbox_reply_reload).performClick()
         compose.onNodeWithText(previewText).assertIsDisplayed()
         button(R.string.inbox_reply_resend).performClick()
+        button(R.string.inbox_reply_retry_action).assertIsDisplayed()
+        button(R.string.inbox_reply_close).performClick()
+        open(resend)
+        compose.onNodeWithText(previewText).assertIsDisplayed()
+        button(R.string.inbox_reply_resend).assertDoesNotExist()
+        button(R.string.inbox_reply_discard).assertDoesNotExist()
         button(R.string.inbox_reply_retry_action).performClick()
         compose.onNodeWithTag("inbox-row-$resend").assertDoesNotExist()
         open(discard)

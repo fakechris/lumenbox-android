@@ -435,14 +435,13 @@ class NeedsYouInboxCoordinator(
 
     suspend fun recoverUndeliveredReply(
         item: InboxDecisionItem,
-        reply: InboxReply,
         action: ReplyRecoveryAction,
+        recoveryToken: String,
         idempotencyKey: String,
     ): InboxReplyAck {
-        require(item.isDecision && item.may(action.offer) && reply.id == item.id)
-        require(if (action == ReplyRecoveryAction.RESEND) reply.canResend else reply.canDiscard)
+        require(item.isDecision && item.may(action.offer))
         val transport = transportProvider() ?: throw IOException()
-        val body = encode(InboxReplyDecision.serializer(), InboxReplyDecision(action.wireName, reply.recoveryToken))
+        val body = encode(InboxReplyDecision.serializer(), InboxReplyDecision(action.wireName, recoveryToken))
         val response = transport.send(TransportRequest(
             method = "POST",
             path = replyPath(item.id),
