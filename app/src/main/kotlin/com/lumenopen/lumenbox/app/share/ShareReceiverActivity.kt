@@ -128,11 +128,22 @@ internal fun ShareReceiver(share: () -> RawShare?, locked: Boolean, unlock: susp
     // somewhere to send to look at. Told of it while the share is still being read — made again under
     // its send — it waits for that, and is acted on once.
     var lookAgainWhenReady by remember { mutableStateOf(false) }
-    LaunchedEffect(stage, lookAgainWhenReady) {
+    LaunchedEffect(stage, lookAgainWhenReady, locked) {
         val ready = stage as? ShareStage.Ready
-        if (lookAgainWhenReady && ready != null) {
+        // Only to a sheet that is not covered: the places name agents, which the app lock keeps off it.
+        if (!locked && lookAgainWhenReady && ready != null) {
+            // The places are read before the asking is cleared. Cleared first, the recomposition that
+            // starts would cancel the reading, and the sheet would keep the places the send found wrong.
+            try {
+                stage = ShareIntakeSession.lookAgain(AppInstallationStore.get(context.applicationContext), ready)
+            } catch (err: CancellationException) {
+                throw err
+            } catch (err: Exception) {
+                // The places could not be read again: the sheet keeps those it had, and the send's own
+                // reading of them says what is wrong when the person tries again.
+                Log.w(TAG, "the places could not be looked at again", err)
+            }
             lookAgainWhenReady = false
-            stage = ShareIntakeSession.lookAgain(AppInstallationStore.get(context.applicationContext), ready)
         }
     }
     // Uncovered after being covered — the sheet went to the background and came back — the share

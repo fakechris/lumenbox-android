@@ -258,12 +258,19 @@ class ShareIntakeWiringTest {
             "told of it while the share is still being read — made again under its send — the receiver keeps it until it can be acted on",
         )
         assertTrue(
-            receiver.contains("    LaunchedEffect(stage, lookAgainWhenReady) {\n"),
-            "and run again each time the stage changes: the sheet's reaching the places is what lets the looking again go",
+            receiver.contains("    LaunchedEffect(stage, lookAgainWhenReady, locked) {\n"),
+            "and run again each time the stage changes or the sheet is uncovered: the sheet's reaching the places is what lets the looking again go",
         )
         assertTrue(
-            receiver.contains("        if (lookAgainWhenReady && ready != null) {\n            lookAgainWhenReady = false\n            stage = ShareIntakeSession.lookAgain("),
-            "and acts on it once there is a sheet to show it in: kept no longer, so the places it then shows start no second looking",
+            receiver.contains("        if (!locked && lookAgainWhenReady && ready != null) {\n"),
+            "acted on only for a sheet that is not covered: the places name agents, which the app lock keeps off the sheet",
+        )
+        val read = receiver.indexOf("            stage = ShareIntakeSession.lookAgain(AppInstallationStore.get(context.applicationContext), ready)\n")
+        val cleared = receiver.indexOf("            lookAgainWhenReady = false\n        }\n")
+        assertTrue(
+            read >= 0 && cleared > read,
+            "and kept until the places are read: cleared first, the recomposition it starts could cancel the reading, " +
+                "and the sheet would keep the places the send found wrong",
         )
     }
 

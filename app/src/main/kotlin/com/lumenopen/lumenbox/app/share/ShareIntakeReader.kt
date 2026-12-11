@@ -152,8 +152,10 @@ internal object ShareIntakeReader {
 
     /**
      * [open]'s stream read within [room]. A file that would not open — whose opening threw, as
-     * one that answered nothing — is unreadable. An opening given up is not that: the reading is no
-     * longer wanted, and it goes as it came.
+     * one that answered nothing — is unreadable; so is one whose reading threw: the pipe closed, or
+     * the file went away between the asking and the reading. Either is one file's to answer for, and
+     * the rest of the share is read on. An opening given up is not that: the reading is no longer
+     * wanted, and it goes as it came.
      *
      * A reading that is no longer wanted ends where it is, though the stream holds it: the stream is
      * closed as the reading is given up, which lets the read off, and between one read and the next
@@ -184,9 +186,10 @@ internal object ShareIntakeReader {
         val read = try {
             withContext(Dispatchers.IO) { readOpened(stream, limits, input, room, over) { coroutineContext.ensureActive() } }
         } catch (err: Exception) {
-            // A reading given up goes as it came; anything else is a file that could not be read.
+            // A reading given up goes as it came; anything else is one file that could not be read —
+            // not the whole share.
             currentCoroutineContext().ensureActive()
-            throw err
+            StreamRead.Failed(stream, ShareRejectionProblem.UNREADABLE)
         } finally {
             untilNotWanted.cancel()
         }

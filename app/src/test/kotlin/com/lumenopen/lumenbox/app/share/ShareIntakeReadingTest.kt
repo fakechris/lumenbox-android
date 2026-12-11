@@ -243,6 +243,32 @@ class ShareIntakeReadingTest {
     }
 
     @Test
+    fun `a file whose reading throws is unreadable, and the rest of the share is read on`() = runBlocking<Unit> {
+        // The file opened — what sent it answered — and its bytes will not come: the pipe closed, or the file
+        // went away between the asking and the reading. That is one file's to answer for, not the whole share's.
+        val broken = SharedStream(uri = "content://elsewhere.example/broken.bin")
+        val fine = SharedStream(uri = "content://elsewhere.example/fine.txt")
+        val plan = ShareIntakePlan("", listOf(ShareStep.Keep(broken), ShareStep.Keep(fine)))
+        val reads = ShareIntake.readWithin(plan, limits) { file, room, over ->
+            ShareIntakeReader.readOpenedBy(file, limits, room, over) {
+                if (file.uri == broken.uri) {
+                    object : InputStream() {
+                        override fun read(): Int = throw IOException("pipe closed")
+
+                        override fun read(buffer: ByteArray, offset: Int, length: Int): Int = throw IOException("pipe closed")
+                    }
+                } else {
+                    byteArrayOf(1, 2, 3).inputStream()
+                }
+            }
+        }
+
+        assertEquals(ShareRejectionProblem.UNREADABLE, (reads[0] as StreamRead.Failed).problem, "unreadable, and nothing more")
+        assertTrue((reads[1] as StreamRead.Read).bytes.contentEquals(byteArrayOf(1, 2, 3)), "and the next file is read all the same")
+        assertEquals(listOf(ShareRejectionProblem.UNREADABLE), ShareIntake.assemble(plan, reads, limits).rejections.map { it.problem })
+    }
+
+    @Test
     fun `a reading that is no longer wanted opens nothing more`() = runBlocking<Unit> {
         val files = (1..3).map { SharedStream(uri = "content://elsewhere.example/file-$it") }
         val opened = mutableListOf<String>()
