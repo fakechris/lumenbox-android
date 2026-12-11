@@ -9,6 +9,9 @@ import com.lumenopen.lumenbox.contract.StepUpProof
 import com.lumenopen.lumenbox.generated.models.ApprovalDecision
 import com.lumenopen.lumenbox.generated.models.InboxAnswer
 import com.lumenopen.lumenbox.generated.models.InboxPage
+import com.lumenopen.lumenbox.generated.models.InboxReply
+import com.lumenopen.lumenbox.generated.models.InboxReplyAck
+import com.lumenopen.lumenbox.generated.models.InboxReplyDecision
 import com.lumenopen.lumenbox.generated.models.WorkDecision
 import com.lumenopen.lumenbox.security.StepUpAuthenticationException
 import com.lumenopen.lumenbox.security.StepUpChallenge
@@ -75,6 +78,11 @@ class ReconnectedInbox(
 /** The current enterprise session's decision was saved before its network send was interrupted. */
 class InboxDecisionQueuedException(val clientMessageId: String, cause: IOException) :
     IOException("Decision waiting to send", cause)
+
+enum class ReplyRecoveryAction(val wireName: String, val offer: String) {
+    RESEND("resend", "resend-reply"),
+    DISCARD("discard", "discard-reply"),
+}
 
 /**
  * Why the phone refuses to answer an inbox item here (`INV-2764`): one case per sentence the app
@@ -416,6 +424,45 @@ class NeedsYouInboxCoordinator(
             payloadJson = encode(InboxAnswer.serializer(), InboxAnswer(action = "dismiss")),
         )
     }
+
+    suspend fun readUndeliveredReply(item: InboxDecisionItem): InboxReply {
+        require(item.isDecision && item.may(InboxAction.READ_REPLY.wireName))
+        val transport = transportProvider() ?: throw IOException()
+        val response = transport.send(TransportRequest("GET", replyPath(item.id), mapOf("Accept" to "application/json")))
+        checkReplyResponse(item.id, response)
+        return decode(InboxReply.serializer(), response.body).also { check(it.id == item.id) }
+    }
+
+    suspend fun recoverUndeliveredReply(
+        item: InboxDecisionItem,
+        reply: InboxReply,
+        action: ReplyRecoveryAction,
+        idempotencyKey: String,
+    ): InboxReplyAck {
+        require(item.isDecision && item.may(action.offer) && reply.id == item.id)
+        require(if (action == ReplyRecoveryAction.RESEND) reply.canResend else reply.canDiscard)
+        val transport = transportProvider() ?: throw IOException()
+        val body = encode(InboxReplyDecision.serializer(), InboxReplyDecision(action.wireName, reply.recoveryToken))
+        val response = transport.send(TransportRequest(
+            method = "POST",
+            path = replyPath(item.id),
+            headers = mapOf("Content-Type" to "application/json", "Accept" to "application/json"),
+            body = body.toByteArray(StandardCharsets.UTF_8),
+            idempotencyKey = idempotencyKey,
+        ))
+        checkReplyResponse(item.id, response)
+        return decode(InboxReplyAck.serializer(), response.body).also {
+            check(it.id == item.id)
+            if (it.outcome == "sent" || it.outcome == "discarded") removeItemFromCache(item.id)
+        }
+    }
+
+    private fun checkReplyResponse(itemId: String, response: TransportResponse) {
+        if (response.saysRequestGone()) takeCardOutKeepingTheRefusal(itemId, response.statusCode, response.body)
+        throwIfError(response.statusCode, response.body)
+    }
+
+    private fun replyPath(itemId: String): String = "/api/v1/inbox/${urlEncodePath(itemId)}/reply"
 
     private suspend fun submitWorkDecision(
         inboxItemId: String?,
