@@ -215,8 +215,11 @@ class ShareIntakeWiringTest {
     fun `a send is one step to its end, kept by the activity, and a sheet made again under it shows what comes of it`() {
         val attempt = read("$main/share/ShareSendAttempt.kt")
         assertTrue(attempt.contains("class ShareSendAttempt(application: Application) : AndroidViewModel(application)"), "kept by the activity: it outlives the sheet's being made again")
-        assertTrue(attempt.contains("if (state == State.Sending || state is State.Went) return"), "no second send while one is going, nor after one went")
-        assertTrue(attempt.indexOf("state = State.Sending") < attempt.indexOf("withContext(NonCancellable) {"), "under way before anything is asked of the send, which goes to its end though every sheet goes away under it")
+        assertTrue(
+            attempt.contains("        if (state == State.Sending || state is State.Went) return\n        state = State.Sending\n        viewModelScope.launch {"),
+            "no second send while one is going, nor after one went — and under way, on the main thread the sheet is drawn on, before anything is asked of the send",
+        )
+        assertTrue(attempt.contains("            val came = withContext(NonCancellable) {\n"), "which goes to its end though every sheet goes away under it")
         assertTrue(attempt.contains("State.Went(waiting = send(), place = place)"), "the share's text with the note under it, and where it goes")
         assertTrue(attempt.contains("state = if (sheetsUp.get() == 0) saidOutLoud(came) else came"), "what comes of it is kept for a sheet that is up to show it in, and said out loud with none")
         assertTrue(attempt.contains("Toast.makeText(context, said, Toast.LENGTH_LONG).show()"), "said out loud once there is no sheet to show it in")
@@ -225,6 +228,7 @@ class ShareIntakeWiringTest {
         val mine = sheetOf(sheet)
         assertTrue(mine.contains("        attempt.sheetUp()\n        onDispose { attempt.sheetGone() }\n"), "and the sheet says of itself whether it is there to show in")
         assertTrue(mine.contains(").show()\n                }\n                onDone()"), "it says how it went before it leaves — and only if that was not said out loud already")
+        assertTrue(mine.contains("                if (!came.saidOutLoud) {\n"), "and said here only if the attempt did not say it out loud already: once, not twice")
         assertFalse(mine.contains("sendStarted"), "the sheet no longer closes over a send that the sheet there was before started")
     }
 
@@ -247,6 +251,10 @@ class ShareIntakeWiringTest {
         assertTrue(
             receiver.contains("Log.w(TAG, \"the share could not be read\", err)\n                ShareStage.NotRead"),
             "that this phone has an installation and could not read where a share may go is not that it has none",
+        )
+        assertTrue(
+            receiver.contains("        val there = where as? Places.There\n            ?: return@withContext if (where == Places.NotRead) ShareStage.NotRead else ShareStage.NotConnected\n"),
+            "a phone with nothing on it is said that, and one whose cache will not be read is said the other",
         )
         assertTrue(receiver.contains("LaunchedEffect(locked, tries)"), "and asking again looks again")
         assertTrue(receiver.contains("stage = ShareStage.Looking\n            tries += 1"), "by the sheet's own asking, which starts the looking over")
@@ -294,6 +302,10 @@ class ShareIntakeWiringTest {
             assertTrue(reader.contains(ask), "asked with the signal: $ask")
         }
         assertTrue(reader.contains("} finally {\n                signal.cancel()"), "a signal cancelled as the asking itself is")
+        assertTrue(
+            reader.contains("    } catch (err: CancellationException) {\n        throw err\n    } catch (_: Exception) {\n        null\n"),
+            "and a giving up is no failure to ask: it goes as it came, and is not swallowed as a name or a path not learned",
+        )
     }
 
     @Test
