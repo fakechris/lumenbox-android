@@ -53,13 +53,8 @@ import com.lumenopen.lumenbox.app.words.text
 import com.lumenopen.lumenbox.share.ShareDraft
 import com.lumenopen.lumenbox.share.ShareLimits
 import com.lumenopen.lumenbox.share.ShareRejection
-import com.lumenopen.lumenbox.share.ShareSendException
 import com.lumenopen.lumenbox.share.ShareSendProblem
-import java.util.concurrent.atomic.AtomicBoolean
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 /** What the sheet has found once it looked: still looking, nowhere to send, or where and what. */
 internal sealed interface ShareStage {
@@ -67,6 +62,9 @@ internal sealed interface ShareStage {
 
     /** No installation is on this phone, so there is nowhere a share could go. */
     data object NotConnected : ShareStage
+
+    /** There is an installation, and what this phone has of where a share may go would not be read. */
+    data object NotRead : ShareStage
 
     class Ready(
         val connectionId: String,
@@ -81,7 +79,8 @@ internal sealed interface ShareStage {
  * shared — while the app is locked; the credential is asked first. The send itself is the
  * caller's ([onSend] answers whether the share waits for a connection); the sheet says how it
  * went and closes. Made again under the person — the phone turned — it comes back with what was
- * picked and written; made again under its send, it closes and lets that send finish.
+ * picked and written, and with its send as it stands: going still, and no second one started; or
+ * come back not sent, and why, there to be seen.
  *
  * A send that found the place picked to be one others can read, which the sheet had not said, stages
  * nothing ([onLookAgain] is told, and the places come again as they are): the sheet says why, and
@@ -96,67 +95,36 @@ internal fun ShareIntakeSheet(
     onOpenApp: () -> Unit,
     onSend: suspend (ShareChoice, String) -> Boolean,
     onLookAgain: () -> Unit = {},
+    onRetry: () -> Unit = {},
     onDone: () -> Unit,
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    // Set as the send starts. A sheet that comes back with it set — made again under its send —
-    // closes: that send runs to its end and says how it went, and the same share is not sent
-    // twice. One whose send starts in it stays, of course, until that send says how it went.
-    val sendStarted = rememberSaveable { mutableStateOf(false) }
-    val startedHere = remember { AtomicBoolean(false) }
-    LaunchedEffect(Unit) {
-        if (sendStarted.value && !startedHere.get()) onDone()
+    // The send is the activity's, not this sheet's (`ShareSendAttempt`): it outlives the sheet's
+    // being made again. This sheet tells it whether it is there to show in.
+    val attempt = shareSendAttempt(context)
+    DisposableEffect(attempt) {
+        attempt.sheetUp()
+        onDispose { attempt.sheetGone() }
     }
-    // What was picked and written, whether a send is going and what it said are the sheet's, not
-    // the pane's. The pane with somewhere to send is gone while the app lock covers the sheet, and
-    // made anew when the sheet is uncovered: it comes back to all of it as it was — and still
-    // under a send that has not ended, which is not started a second time.
+    // What was picked and written is the sheet's, not the pane's. The pane with somewhere to send is
+    // gone while the app lock covers the sheet, and made anew when the sheet is uncovered: it comes
+    // back to all of it as it was.
     var kept by rememberSaveable(stateSaver = shareIntakeFormSaver) { mutableStateOf<ShareIntakeForm?>(null) }
-    val sending = remember { mutableStateOf(false) }
-    var problem by remember { mutableStateOf<ShareSendProblem?>(null) }
-    // Whether the sheet is still there to tell it in. A send is one step and goes to its end
-    // though the sheet goes away under it; what came of it is then said out loud instead.
-    val showing = remember { AtomicBoolean(true) }
-    DisposableEffect(Unit) {
-        onDispose { showing.set(false) }
-    }
-    val startSend: (ShareStage.Ready, ShareChoice, String) -> Unit = { ready, choice, message ->
-        sending.value = true
-        startedHere.set(true)
-        sendStarted.value = true
-        scope.launch {
-            // One step, to its end: though the sheet goes away under it — the phone turned, the
-            // sheet dismissed — what was pressed for is finished and said out loud, and is never
-            // left half in the outbox.
-            withContext(NonCancellable) {
-                try {
-                    val waiting = onSend(choice, message)
-                    // A toast, and the leaving it announces, belong to the main thread whatever
-                    // thread the send came back on.
-                    withContext(Dispatchers.Main.immediate) {
-                        Toast.makeText(
-                            context,
-                            context.getString(if (waiting) R.string.share_queued else R.string.share_sent, choice.name),
-                            Toast.LENGTH_LONG,
-                        ).show()
-                        onDone()
-                    }
-                } catch (err: ShareSendException) {
-                    withContext(Dispatchers.Main.immediate) {
-                        // Kept for the pane, there or when it comes back. Nobody is left to show it
-                        // in — the sheet is gone: it is said out loud. And a place that became one
-                        // others can read is looked at again: its places as they are now say so.
-                        problem = err.problem
-                        if (err.problem == ShareSendProblem.OTHERS_CAN_READ_NOW) onLookAgain()
-                        if (!showing.get()) {
-                            Toast.makeText(context, err.problem.text(context), Toast.LENGTH_LONG).show()
-                        }
-                    }
-                } finally {
-                    sending.value = false
+    val cameOfIt = attempt.state
+    // What came of the send is told as it comes — once, and to the sheet that is up for it.
+    LaunchedEffect(cameOfIt) {
+        when (val came = cameOfIt) {
+            is ShareSendAttempt.State.Went -> {
+                // Not said out loud already by the attempt, with no sheet up to show it in.
+                if (!came.saidOutLoud) {
+                    Toast.makeText(context, context.getString(if (came.waiting) R.string.share_queued else R.string.share_sent, came.place), Toast.LENGTH_LONG).show()
                 }
+                onDone()
             }
+            // A place that is not as the sheet said it was: looked at again in the same breath, and
+            // what was wrong is shown where the person can see it, and send again.
+            is ShareSendAttempt.State.NotSent -> if (came.problem.looksAgain) onLookAgain()
+            ShareSendAttempt.State.Idle, ShareSendAttempt.State.Sending -> Unit
         }
     }
     ModalBottomSheet(
@@ -175,11 +143,18 @@ internal fun ShareIntakeSheet(
                 locked -> LockedPane(onUnlock)
                 stage === ShareStage.Looking -> LookingPane()
                 stage === ShareStage.NotConnected -> NotConnectedPane(onOpenApp)
-                stage is ShareStage.Ready -> ReadyPane(stage, kept, sending.value, problem, onKept = { kept = it }, onProblem = { problem = it }) { choice, message -> startSend(stage, choice, message) }
+                stage === ShareStage.NotRead -> NotReadPane(onRetry)
+                stage is ShareStage.Ready -> ReadyPane(stage, kept, cameOfIt == ShareSendAttempt.State.Sending, (cameOfIt as? ShareSendAttempt.State.NotSent)?.problem, onKept = { kept = it }, onProblem = { attempt.seen() }) { choice, message ->
+                    attempt.start(choice.name) { onSend(choice, message) }
+                }
             }
         }
     }
 }
+
+/** Whether the sheet is to look again once a send was not made: the places as they are now say what was not said. */
+private val ShareSendProblem.looksAgain: Boolean
+    get() = this == ShareSendProblem.OTHERS_CAN_READ_NOW || this == ShareSendProblem.CANNOT_WRITE_THERE
 
 @Composable
 private fun LockedPane(onUnlock: suspend () -> Boolean) {
@@ -219,6 +194,20 @@ private fun NotConnectedPane(onOpenApp: () -> Unit) {
     Text(stringResource(R.string.share_no_installation), style = MaterialTheme.typography.bodyMedium)
     Button(onClick = onOpenApp, modifier = Modifier.fillMaxWidth()) {
         Text(stringResource(R.string.share_open_app))
+    }
+}
+
+/** Somewhere to send, as far as this phone can tell, and what it has of that not to be read: said so, with the way to ask again. */
+@Composable
+private fun NotReadPane(onRetry: () -> Unit) {
+    Text(stringResource(R.string.share_not_read), style = MaterialTheme.typography.bodyMedium)
+    Button(
+        onClick = onRetry,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("share-try-again"),
+    ) {
+        Text(stringResource(R.string.share_try_again))
     }
 }
 

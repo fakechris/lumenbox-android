@@ -18,6 +18,8 @@ import com.lumenopen.lumenbox.share.ShareSendProblem
 fun ShareRejection.text(context: Context, limits: ShareLimits): String = when (problem) {
     ShareRejectionProblem.TOO_LARGE ->
         context.getString(R.string.share_problem_too_large, name, LocalFormats.byteSize(context, limits.maxFileBytes))
+    ShareRejectionProblem.TOO_LARGE_IMAGE ->
+        context.getString(R.string.share_problem_too_large, name, LocalFormats.byteSize(context, limits.maxImageBytes))
     ShareRejectionProblem.TOO_MUCH_ALTOGETHER ->
         context.getString(R.string.share_problem_too_much_altogether, name, LocalFormats.byteSize(context, limits.maxTotalBytes))
     ShareRejectionProblem.TOO_MANY -> context.getString(R.string.share_problem_too_many, limits.maxAttachments, name)
@@ -36,6 +38,7 @@ internal fun ShareRejectionProblem.res(): Int = when (this) {
     ShareRejectionProblem.UNREADABLE -> R.string.share_problem_unreadable
     ShareRejectionProblem.EMPTY_FILE -> R.string.share_problem_empty_file
     ShareRejectionProblem.TOO_LARGE -> R.string.share_problem_too_large
+    ShareRejectionProblem.TOO_LARGE_IMAGE -> R.string.share_problem_too_large
     ShareRejectionProblem.TOO_MUCH_ALTOGETHER -> R.string.share_problem_too_much_altogether
     ShareRejectionProblem.TOO_MANY -> R.string.share_problem_too_many
 }
@@ -48,4 +51,6 @@ internal fun ShareSendProblem.res(): Int = when (this) {
     ShareSendProblem.REFUSED -> R.string.share_send_problem_refused
     ShareSendProblem.NOT_SAVED -> R.string.share_send_problem_not_saved
     ShareSendProblem.OTHERS_CAN_READ_NOW -> R.string.share_send_problem_others_can_read_now
+    ShareSendProblem.TOO_LONG -> R.string.share_send_problem_too_long
+    ShareSendProblem.CANNOT_WRITE_THERE -> R.string.share_send_problem_cannot_write_there
 }

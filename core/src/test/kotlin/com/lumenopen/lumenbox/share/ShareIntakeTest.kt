@@ -1,5 +1,10 @@
 package com.lumenopen.lumenbox.share
 
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -318,7 +323,7 @@ class ShareIntakeTest {
 
         val plan = ShareIntake.plan(RawShare(streams = listOf(image, pdf)), ownAuthorities, privateDirectories)
 
-        assertEquals(ShareRejectionProblem.TOO_LARGE, refusal(plan.steps[0]), "an image past 10 MB is left out, and said")
+        assertEquals(ShareRejectionProblem.TOO_LARGE_IMAGE, refusal(plan.steps[0]), "an image past 10 MB is left out, and said")
         assertTrue(plan.steps[1] is ShareStep.Keep, "a file of the same size goes on")
 
         // Told by the reading, where the address said nothing of the size.
@@ -327,11 +332,68 @@ class ShareIntakeTest {
             ShareIntake.plan(RawShare(streams = listOf(unsized)), ownAuthorities, privateDirectories),
             listOf(StreamRead.Read(unsized, ByteArray(12_000_000))),
         )
-        assertEquals(listOf(ShareRejection("shot.png", ShareRejectionProblem.TOO_LARGE)), told.rejections)
+        assertEquals(listOf(ShareRejection("shot.png", ShareRejectionProblem.TOO_LARGE_IMAGE)), told.rejections)
         assertTrue(told.attachments.isEmpty())
 
         // And one within it is taken.
         val within = image.copy(sizeBytes = 10_000_000L)
         assertTrue(ShareIntake.plan(RawShare(streams = listOf(within)), ownAuthorities, privateDirectories).steps.single() is ShareStep.Keep)
+    }
+
+    @Test
+    fun `of what was handed over, only what may still go on is asked of what sent it`() = runTest {
+        // Eleven files, this app's own provider, a path, and a link: ten files may go on.
+        val files = (1..11).map { SharedStream(uri = "content://elsewhere.example/file-$it") }
+        val handed = files.take(10) + listOf(
+            stream("content://com.example.app.files/deliverables/a.txt"),
+            stream("file:///sdcard/Download/report.pdf"),
+            files[10],
+            SharedStream(uri = "https://example.com/a"),
+        )
+        val asked = mutableListOf<String>()
+        val plan = ShareIntake.planInOrder(
+            share = RawShare(subject = "A page", text = "Look", streams = handed),
+            ownAuthorities = ownAuthorities,
+            privateDirectories = privateDirectories,
+            describe = { described ->
+                asked += described.uri
+                described.copy(displayName = "report.pdf", realPath = "/elsewhere/report.pdf")
+            },
+        )
+
+        assertEquals(files.take(10).map { it.uri }, asked, "the ten that go on, and no more: not this app's own, not a path, not the one past what a message carries, not a link")
+        assertEquals(files.take(10).map { it.uri }, plan.toRead.map { it.uri })
+        assertEquals(
+            listOf(ShareRejectionProblem.OWN_PROVIDER, ShareRejectionProblem.FILE_ADDRESS, ShareRejectionProblem.TOO_MANY),
+            plan.steps.filterIsInstance<ShareStep.Refuse>().map { it.problem },
+            "and the rest are said, in the order they came",
+        )
+        assertEquals(ShareStep.Refuse("file-11", ShareRejectionProblem.TOO_MANY), plan.steps.last(), "the one past what a message carries by the name its address gives, as it was not asked")
+        assertEquals("A page\nLook\nhttps://example.com/a", plan.text)
+    }
+
+    @Test
+    fun `the asking stops with the reading that is no longer wanted`() = runTest {
+        val files = (1..4).map { SharedStream(uri = "content://elsewhere.example/file-$it") }
+        val asked = mutableListOf<String>()
+        val held = CompletableDeferred<Unit>()
+        val lettingGo = CompletableDeferred<Unit>()
+        val reading = launch {
+            ShareIntake.planInOrder(RawShare(streams = files), ownAuthorities, privateDirectories) { described ->
+                asked += described.uri
+                if (asked.size == 2) {
+                    held.complete(Unit)
+                    // What sent it takes its time, and takes no notice of the asking being given up.
+                    withContext(NonCancellable) { lettingGo.await() }
+                }
+                described
+            }
+        }
+        held.await()
+        reading.cancel()
+        lettingGo.complete(Unit)
+        reading.join()
+
+        assertEquals(files.take(2).map { it.uri }, asked, "the third is not asked for: nobody waits on the plan any more")
     }
 }

@@ -7,7 +7,14 @@ import com.lumenopen.lumenbox.share.ShareRejectionProblem
 import com.lumenopen.lumenbox.share.ShareStep
 import com.lumenopen.lumenbox.share.SharedStream
 import com.lumenopen.lumenbox.share.StreamRead
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
 
 /**
@@ -44,7 +51,7 @@ class ShareIntakeReadingTest {
     }
 
     @Test
-    fun `a file is read only within what is left of the whole share's room`() {
+    fun `a file is read only within what is left of the whole share's room`() = runBlocking {
         val limits = ShareLimits(maxFileBytes = 10, maxTotalBytes = 25)
         val sizes = listOf(10, 10, 10, 3)
         val files = sizes.indices.map { at -> SharedStream(uri = "content://elsewhere.example/file-$at.bin") }
@@ -62,7 +69,7 @@ class ShareIntakeReadingTest {
     }
 
     @Test
-    fun `a file past what one file may be is too large, wherever in the share it comes`() {
+    fun `a file past what one file may be is too large, wherever in the share it comes`() = runBlocking {
         val limits = ShareLimits(maxFileBytes = 10, maxTotalBytes = 25)
         val twice = Counting(ByteArray(20))
         val file = SharedStream(uri = "content://elsewhere.example/big.bin")
@@ -75,7 +82,7 @@ class ShareIntakeReadingTest {
     }
 
     @Test
-    fun `a file is read within the room it is given, and one that will not open is unreadable`() {
+    fun `a file is read within the room it is given, and one that will not open is unreadable`() = runBlocking {
         val limits = ShareLimits(maxFileBytes = 10, maxTotalBytes = 25)
         val file = SharedStream(uri = "content://elsewhere.example/five.bin")
 
@@ -87,5 +94,49 @@ class ShareIntakeReadingTest {
             ShareIntakeReader.readOpenedBy(file, limits, 4, ShareRejectionProblem.TOO_MUCH_ALTOGETHER) { throw java.io.FileNotFoundException("gone") },
         )
         assertEquals(StreamRead.Failed(file, ShareRejectionProblem.UNREADABLE), ShareIntakeReader.readOpenedBy(file, limits, 4, ShareRejectionProblem.TOO_MUCH_ALTOGETHER) { null }, "an opening that answered nothing")
+
+        // An opening given up is not one of those: nobody waits on the reading any more.
+        assertThrows(CancellationException::class.java) {
+            runBlocking { ShareIntakeReader.readOpenedBy(file, limits, 4, ShareRejectionProblem.TOO_MUCH_ALTOGETHER) { throw CancellationException("no longer wanted") } }
+        }
+    }
+
+    @Test
+    fun `an image is read within what an upload takes of an image`() = runBlocking {
+        // The contract's upload: an image at most 10 MB, a voice note or another file at most 20 MB.
+        val limits = ShareLimits(maxImageBytes = 8, maxFileBytes = 20, maxTotalBytes = 50)
+        val image = SharedStream(uri = "content://elsewhere.example/shot.png", mimeType = "image/png")
+        val twice = Counting(ByteArray(20))
+        val plan = ShareIntakePlan("", listOf(ShareStep.Keep(image)))
+
+        val read = ShareIntake.readWithin(plan, limits) { _, room, over -> ShareIntakeReader.readOpened(image, limits, twice, room, over) }
+
+        assertEquals(9, twice.read, "one byte past what an upload takes of an image, and no further")
+        assertEquals(ShareRejectionProblem.TOO_LARGE_IMAGE, (read.single() as StreamRead.Failed).problem)
+    }
+
+    @Test
+    fun `a reading that is no longer wanted opens nothing more`() = runBlocking {
+        val files = (1..3).map { SharedStream(uri = "content://elsewhere.example/file-$it") }
+        val opened = mutableListOf<String>()
+        val held = CompletableDeferred<Unit>()
+        val lettingGo = CompletableDeferred<Unit>()
+        val reading = launch {
+            ShareIntake.readWithin(ShareIntakePlan("", files.map { ShareStep.Keep(it) }), ShareLimits()) { file, _, _ ->
+                opened += file.uri
+                if (opened.size == 1) {
+                    held.complete(Unit)
+                    // What sent it takes its time, and takes no notice of the reading being given up.
+                    withContext(NonCancellable) { lettingGo.await() }
+                }
+                StreamRead.Read(file, ByteArray(0))
+            }
+        }
+        held.await()
+        reading.cancel()
+        lettingGo.complete(Unit)
+        reading.join()
+
+        assertEquals(listOf(files[0].uri), opened, "the sheet that wanted it is gone: the second file is not opened")
     }
 }

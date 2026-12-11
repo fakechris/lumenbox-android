@@ -488,6 +488,38 @@ class ShareIntakeSheetOnDeviceTest {
     }
 
     @Test
+    fun aSheetWhosePlacesCouldNotBeReadSaysSoAndLooksAgainWhenAsked() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val tries = AtomicInteger(0)
+        // As the share activity holds it: told to look again, it starts the looking over.
+        composeRule.runOnUiThread {
+            composeRule.activity.setContent {
+                var shown by remember { mutableStateOf<ShareStage>(ShareStage.NotRead) }
+                ShareIntakeSheet(
+                    stage = shown,
+                    locked = false,
+                    onUnlock = { false },
+                    onOpenApp = {},
+                    onSend = { _, _ -> false },
+                    onRetry = {
+                        shown = ShareStage.Looking
+                        tries.incrementAndGet()
+                    },
+                    onDone = {},
+                )
+            }
+        }
+
+        await("the sheet says the places could not be read") { textsOnScreen().any { it.contains(context.getString(R.string.share_not_read)) } }
+        nothingOnScreen(context.getString(R.string.share_no_installation), "there is an installation on this phone: the person is not sent to pair again")
+        click("share-try-again")
+
+        await("the sheet looks again") { textsOnScreen().any { it.contains(context.getString(R.string.share_reading)) } }
+        assertEquals("asked once", 1, tries.get())
+        nothingOnScreen(context.getString(R.string.share_not_read), "and the words of what went wrong are gone")
+    }
+
+    @Test
     fun aSheetMadeAgainKeepsWhatWasPickedAndWritten() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val store = seededStore(learnedHowToStart = true, withConversations = true)

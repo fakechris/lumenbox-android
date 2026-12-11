@@ -74,6 +74,10 @@ class ShareIntakeSessionTest {
             targets = ShareTargets.of(agents = light.readCachedAgents(), conversations = emptyList(), isOrganisation = true),
             draft = phone.draft,
         )
+        val there = ShareIntakeSession.places(phone.store) as ShareIntakeSession.Places.There
+        assertEquals("org", there.connectionId, "where a share may go: from the installation the person is on")
+        assertEquals(listOf("ada"), there.targets.agents.map { it.id })
+        assertEquals(before.targets, there.targets)
         assertFalse(before.targets.agents.single().seenByOtherMembers, "nothing was said of other members when the sheet was made")
         // While the sheet is up, the app — or the outbox's worker — reads the installation again.
         ConversationAndBoardCoordinator(connectionId = "org", store = phone.store, transportProvider = { asTheInstallationAnswers }).refreshConversations()
@@ -102,5 +106,18 @@ class ShareIntakeSessionTest {
         val gone = ShareIntakeSession.lookAgain(phone.store, ShareStage.Ready(connectionId = "gone", targets = phone.placesCached, draft = phone.draft))
         assertSame(phone.placesCached, gone.targets, "the same: nowhere new to say")
         assertEquals("gone", gone.connectionId)
+    }
+
+    @Test
+    fun `a cache that will not be read is not said as a phone with nothing on it`() {
+        val phone = phone()
+        // This phone has an installation. What it has of the installation will not be read: a row
+        // that is not what it should be.
+        phone.store.openOfflineStore("org").putText("conversationsSnapshot", "items", "not a list of conversations")
+
+        assertEquals(ShareIntakeSession.Places.NotRead, ShareIntakeSession.places(phone.store), "that is said as what it is: it may well be read on asking again")
+
+        val bare = InstallationStore(InMemoryKeyStoreVault(), File(phone.root, "bare"))
+        assertEquals(ShareIntakeSession.Places.NoInstallation, ShareIntakeSession.places(bare), "a phone with nothing on it is said that, and only that")
     }
 }

@@ -1,6 +1,7 @@
 <resources>
     <!-- Why a conversation, board or deliverable step failed (the coordinators raise the kind; these are its words). -->
     <string name="conversation_problem_message_empty">Write a message or attach a file first</string>
+    <string name="conversation_problem_message_already_waiting">A message is already waiting to be sent under this name</string>
     <string name="conversation_problem_stop_not_sent_offline">This cannot be done here: you are offline, so the stop command was not sent. Nothing was changed.</string>
     <string name="conversation_problem_preview_link_offline">This cannot be done here: you are offline. A preview needs a short-lived signed link; reconnect to get a fresh one. Nothing was changed.</string>
     <string name="conversation_problem_deliverable_missing">The deliverable no longer exists or is no longer available.</string>

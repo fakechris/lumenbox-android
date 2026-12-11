@@ -113,11 +113,19 @@ class ShareIntakeWiringTest {
         // Where a share goes and who reads it are decided together, where the first is — from one
         // reading of the cache, so nothing is staged for a place the sheet did not say.
         val core = read("core/src/main/kotlin/com/lumenopen/lumenbox/share/ShareIntake.kt")
-        val deciding = between(core, "val own = ownConversationOf(target.agentId)", "if (own != null) {\n                    sendInto(")
-        assertTrue(deciding.contains("if (othersReadNow && !saidOthersRead) throw ShareSendException(ShareSendProblem.OTHERS_CAN_READ_NOW)"), "and nothing is staged: the sheet looks again, and the person sends again")
-        assertEquals(2, Regex("""targetsOf\(store, """).findAll(session).count(), "the places are read the one way when the sheet is made, and when it looks again")
+        val deciding = between(core, "val own = ownConversationOf(target.agentId)", "                    sendInto(own.id, message, attachments)")
+        assertTrue(deciding.contains("if (!saidOthersRead && shareToAnAgentIsReadByOthers(isOrganisation, ownConversationKnown = true, opensInOwnConversation = false))"), "a conversation the phone knows of: nothing is staged for it unword")
+        // And one the phone knows of none: the word is held where the opening is decided, under the
+        // lock, from the one reading of the mode that picks the way.
+        val opening = between(core, "openingIsAccepted = { mode ->", "                },\n            )")
+        assertTrue(opening.contains("saidOthersRead || !shareToAnAgentIsReadByOthers("), "the sheet looks again, and the person sends again")
+        assertTrue(core.contains("catch (_: ConversationOpeningNotAccepted) {"), "and the opening refused for it is said as that")
+        assertEquals(1, Regex("""targetsOf\(store, """).findAll(session).count(), "the places are read in one place, for when the sheet is made and when it looks again")
+        assertEquals(2, Regex("""places\(store\)""").findAll(session).count(), "and both go through it")
         assertEquals(1, Regex("""= ShareTargets\.of\(""").findAll(session).count(), "from one reading")
-        assertTrue(read("$main/share/ShareIntakeSheet.kt").contains("if (err.problem == ShareSendProblem.OTHERS_CAN_READ_NOW) onLookAgain()"), "the sheet is told to look again")
+        val said = read("$main/share/ShareIntakeSheet.kt")
+        assertTrue(said.contains("is ShareSendAttempt.State.NotSent -> if (came.problem.looksAgain) onLookAgain()"), "the sheet is told to look again, in the same breath as it is told the send was not made")
+        assertTrue(said.contains("this == ShareSendProblem.OTHERS_CAN_READ_NOW || this == ShareSendProblem.CANNOT_WRITE_THERE"), "of a place others can read now, and of one LumenBox may no longer write in")
         assertTrue(session.contains("stage = ShareIntakeSession.lookAgain("), "by the receiver, which reads the places again")
     }
 
@@ -158,7 +166,9 @@ class ShareIntakeWiringTest {
     fun `the reader hands the room on to the file it opens`() {
         val reader = read("$main/share/ShareIntakeReader.kt")
         assertTrue(
-            reader.contains("): StreamRead = readOpenedBy(stream, limits, room, over) { resolver.openInputStream(Uri.parse(stream.uri)) }"),
+            reader.contains(
+                "): StreamRead = readOpenedBy(stream, limits, room, over) {\n        asked { signal -> resolver.openAssetFileDescriptor(Uri.parse(stream.uri), \"r\", signal)?.createInputStream() }",
+            ),
             "the room it was told is the room the file is read within, and the address is the file's own",
         )
     }
@@ -177,7 +187,7 @@ class ShareIntakeWiringTest {
     fun `what was picked and written is kept over the sheet's being made again`() {
         val sheet = read("$main/share/ShareIntakeSheet.kt")
         assertTrue(sheetOf(sheet).contains("var kept by rememberSaveable(stateSaver = shareIntakeFormSaver)"), "kept by what the system keeps")
-        assertTrue(sheetOf(sheet).contains("val sending = remember { mutableStateOf(false) }"), "the send is not brought back as under way")
+        assertTrue(sheetOf(sheet).contains("val attempt = shareSendAttempt(context)"), "and the send is the activity's, kept over the sheet's being made again too")
         assertTrue(paneOf(sheet).contains("val form = kept?.withChoicesFrom(ready.targets) ?: ShareIntakeForm()"), "the place picked is taken from the places as they are then")
     }
 
@@ -189,44 +199,33 @@ class ShareIntakeWiringTest {
 
         // The pane with somewhere to send is gone while the app lock covers the sheet, and is made
         // anew when the sheet is uncovered: nothing it keeps alone would come back.
-        assertTrue(mine.contains("var problem by remember { mutableStateOf<ShareSendProblem?>(null) }"), "what a send said when it went wrong is kept there too")
+        assertTrue(mine.contains("val cameOfIt = attempt.state"), "what came of the send — going, or not sent and why — is kept by the attempt, which outlives the pane too")
         assertFalse(pane.contains("rememberSaveable"), "nothing the covering could take away is kept in the pane")
         assertFalse(pane.contains("rememberCoroutineScope"), "and the send does not run in a scope the pane takes with it as it goes")
         assertTrue(pane.contains("enabled = form.canSend(ready.draft.isEmpty) && !sending"), "a send is not started under one that is going — not in a pane made anew either")
         assertTrue(
             sheet.contains(
-                "stage is ShareStage.Ready -> ReadyPane(stage, kept, sending.value, problem, onKept = { kept = it }, onProblem = { problem = it }) { choice, message -> startSend(stage, choice, message) }",
+                "stage is ShareStage.Ready -> ReadyPane(stage, kept, cameOfIt == ShareSendAttempt.State.Sending, (cameOfIt as? ShareSendAttempt.State.NotSent)?.problem, onKept = { kept = it }, onProblem = { attempt.seen() })",
             ),
             "the pane is given all of it, as it is when it comes back",
         )
     }
 
     @Test
-    fun `a send is one step to its end, and a sheet made again under it closes`() {
+    fun `a send is one step to its end, kept by the activity, and a sheet made again under it shows what comes of it`() {
+        val attempt = read("$main/share/ShareSendAttempt.kt")
+        assertTrue(attempt.contains("class ShareSendAttempt(application: Application) : AndroidViewModel(application)"), "kept by the activity: it outlives the sheet's being made again")
+        assertTrue(attempt.contains("if (state == State.Sending || state is State.Went) return"), "no second send while one is going, nor after one went")
+        assertTrue(attempt.indexOf("state = State.Sending") < attempt.indexOf("withContext(NonCancellable) {"), "under way before anything is asked of the send, which goes to its end though every sheet goes away under it")
+        assertTrue(attempt.contains("State.Went(waiting = send(), place = place)"), "the share's text with the note under it, and where it goes")
+        assertTrue(attempt.contains("state = if (sheetsUp.get() == 0) saidOutLoud(came) else came"), "what comes of it is kept for a sheet that is up to show it in, and said out loud with none")
+        assertTrue(attempt.contains("Toast.makeText(context, said, Toast.LENGTH_LONG).show()"), "said out loud once there is no sheet to show it in")
+
         val sheet = read("$main/share/ShareIntakeSheet.kt")
         val mine = sheetOf(sheet)
-        assertTrue(mine.contains("val startedHere = remember { AtomicBoolean(false) }"), "whether the send that is going was started in this sheet")
-        assertTrue(
-            mine.contains("if (sendStarted.value && !startedHere.get()) onDone()"),
-            "a sheet that comes back with a send started — by the sheet there was before — closes; one whose send starts in it stays",
-        )
-        val start = between(mine, "    val startSend: ", "\n    ModalBottomSheet(")
-        assertEquals(
-            listOf("sending.value = true", "startedHere.set(true)", "sendStarted.value = true"),
-            Regex("""(sending\.value = true|startedHere\.set\(true\)|sendStarted\.value = true)""").findAll(start).map { it.value }.toList(),
-            "the send is under way, and known as started here, before it is known as started at all",
-        )
-        assertTrue(start.contains("withContext(NonCancellable) {"), "though the sheet goes away under it")
-        assertEquals(2, Regex("withContext\\(Dispatchers\\.Main\\.immediate\\) \\{").findAll(start).count(), "and what it says, how it went or how it did not, is said on the main thread whatever thread the send came back on")
-        assertTrue(start.contains("val waiting = onSend(choice, message)"), "the share's text with the note under it")
-        assertTrue(start.contains(").show()\n                        onDone()"), "and it says how it went before it leaves")
-        assertTrue(mine.contains("        onDispose { showing.set(false) }\n"), "and the sheet knows when it is gone, to say it out loud instead")
-        assertTrue(
-            start.contains("problem = err.problem\n                        if (err.problem == ShareSendProblem.OTHERS_CAN_READ_NOW) onLookAgain()\n                        if (!showing.get())"),
-            "what could not be sent is kept for the pane to show — there, or when it comes back — and a place that changed is looked at again in the same breath",
-        )
-        assertTrue(start.contains("Toast.makeText(context, err.problem.text(context), Toast.LENGTH_LONG).show()"), "and said out loud once there is no sheet to show it in")
-        assertTrue(start.contains("} finally {\n                    sending.value = false\n"), "and it is not under way any more once it is said")
+        assertTrue(mine.contains("        attempt.sheetUp()\n        onDispose { attempt.sheetGone() }\n"), "and the sheet says of itself whether it is there to show in")
+        assertTrue(mine.contains(").show()\n                }\n                onDone()"), "it says how it went before it leaves — and only if that was not said out loud already")
+        assertFalse(mine.contains("sendStarted"), "the sheet no longer closes over a send that the sheet there was before started")
     }
 
     @Test
@@ -261,8 +260,9 @@ class ShareIntakeWiringTest {
 
     @Test
     fun `of what was handed over, only what may still go on is asked of what sent it`() {
-        val looking = between(read("$main/share/ShareReceiverActivity.kt"), "val plan = ShareIntake.", "val draft = ShareIntake.assemble(")
-        assertTrue(looking.contains("val plan = ShareIntake.planInOrder("), "what was handed over is not all asked of at once, before anything is decided")
+        val receiver = read("$main/share/ShareReceiverActivity.kt")
+        assertTrue(receiver.contains("val plan = ShareIntake.planInOrder("), "what was handed over is not all asked of at once, before anything is decided")
+        val looking = between(receiver, "val plan = ShareIntake.planInOrder(", "val draft = ShareIntake.assemble(")
         assertTrue(looking.contains("describe = { ShareIntakeReader.describe(resolver, it) }"), "but one thing at a time, as core asks for it")
         assertFalse(looking.contains("raw.streams.map {"), "not of every address before anything is decided")
         // In core: refused by its address, then by how many are kept already, and only then opened

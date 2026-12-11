@@ -9,6 +9,7 @@ import androidx.activity.compose.setContent
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -123,17 +124,21 @@ internal fun ShareReceiver(raw: RawShare, locked: Boolean, unlock: suspend () ->
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var stage by remember { mutableStateOf<ShareStage>(ShareStage.Looking) }
+    // Each time the person asks to have it looked at again.
+    var tries by remember { mutableIntStateOf(0) }
     // Uncovered after being covered — the sheet went to the background and came back — the share
     // is not read again: it was read, and what it is does not change under a cover.
-    LaunchedEffect(locked) {
+    LaunchedEffect(locked, tries) {
         if (!locked && stage === ShareStage.Looking) {
             stage = try {
                 ShareIntakeSession.look(context.applicationContext, AppInstallationStore.get(context.applicationContext), raw)
             } catch (err: CancellationException) {
                 throw err
             } catch (err: Exception) {
+                // Not that this phone has nothing on it: it may. What it has could not be read,
+                // and the sheet offers to look again.
                 Log.w(TAG, "the share could not be read", err)
-                ShareStage.NotConnected
+                ShareStage.NotRead
             }
         }
     }
@@ -163,6 +168,11 @@ internal fun ShareReceiver(raw: RawShare, locked: Boolean, unlock: suspend () ->
             val ready = stage as? ShareStage.Ready ?: return@ShareIntakeSheet
             scope.launch { stage = ShareIntakeSession.lookAgain(AppInstallationStore.get(context.applicationContext), ready) }
         },
+        onRetry = {
+            // As the person asks: looked at again from the start.
+            stage = ShareStage.Looking
+            tries += 1
+        },
         onDone = onDone,
     )
 }
@@ -175,20 +185,27 @@ internal fun ShareReceiver(raw: RawShare, locked: Boolean, unlock: suspend () ->
  */
 internal object ShareIntakeSession {
     /**
-     * The share as this phone makes of it, and where it may go: the installation the person is on,
-     * or the only one there is. [ShareStage.NotConnected] when there is none.
+     * The share as this phone makes of it, and where it may go — the installation the person is on,
+     * or the only one there is. [ShareStage.NotConnected] when there is none,
+     * [ShareStage.NotRead] when there is one and what this phone has of it will not be read.
+     *
+     * What was handed over is asked of what sent it one thing at a time, and only of what may still
+     * go on ([ShareIntake.planInOrder]): a link, a thing refused by its address, or one past what a
+     * message carries is not opened to be learned of. Nothing of the share is read before there is
+     * somewhere it could go.
      */
     suspend fun look(context: Context, store: InstallationStore, raw: RawShare): ShareStage = withContext(Dispatchers.IO) {
-        val connection = store.activeInstallationId.value?.let(store::findById)
-            ?: store.listConnections().firstOrNull()
-            ?: return@withContext ShareStage.NotConnected
+        val where = places(store)
+        val there = where as? Places.There
+            ?: return@withContext if (where == Places.NotRead) ShareStage.NotRead else ShareStage.NotConnected
         val resolver = context.contentResolver
         val limits = ShareLimits()
-        val plan = ShareIntake.plan(
-            share = raw.copy(streams = raw.streams.map { ShareIntakeReader.describe(resolver, it) }),
+        val plan = ShareIntake.planInOrder(
+            share = raw,
             ownAuthorities = ShareIntakeReader.ownAuthorities(context),
             privateDirectories = ShareIntakeReader.privateDirectories(context),
             limits = limits,
+            describe = { ShareIntakeReader.describe(resolver, it) },
         )
         val draft = ShareIntake.assemble(
             plan,
@@ -200,16 +217,43 @@ internal object ShareIntakeSession {
             limits,
         )
         ShareStage.Ready(
-            connectionId = connection.id,
-            targets = targetsOf(store, connection),
+            connectionId = there.connectionId,
+            targets = there.targets,
             draft = draft,
         )
     }
 
+    /** Where a share may go on this phone — or why that is not to be said. */
+    internal sealed interface Places {
+        data object NoInstallation : Places
+
+        /** There is an installation, and what this phone has of it will not be read. */
+        data object NotRead : Places
+
+        class There(val connectionId: String, val targets: ShareTargets) : Places
+    }
+
+    /**
+     * Where a share may go, from what this phone has of the installation in its cache: the
+     * installation the person is on, or the only one there is. A cache that will not be read is said
+     * as that ([Places.NotRead]), and not as a phone with nothing on it, which would have the person
+     * pair again for nothing. The send decides where a share goes from the same cache, as it is then.
+     */
+    internal fun places(store: InstallationStore): Places {
+        val connection = store.activeInstallationId.value?.let(store::findById)
+            ?: store.listConnections().firstOrNull()
+            ?: return Places.NoInstallation
+        return try {
+            Places.There(connection.id, targetsOf(store, connection))
+        } catch (err: Exception) {
+            Places.NotRead
+        }
+    }
+
     /**
      * The sheet's places for a share that was read already, as they are now — for when a send found
-     * the place picked to be one the other members can read, which the sheet had not said. What was
-     * shared is not read again.
+     * the place picked to be one the other members can read, or one this credential may no longer
+     * write in, neither of which the sheet said when it was made. What was shared is not read again.
      *
      * Nowhere new to say — the installation gone, or its cache not to be read — and the places stay
      * as the sheet had them, as [look] keeps what it read. The send is refused for as long as they
@@ -217,16 +261,9 @@ internal object ShareIntakeSession {
      * cache fails, and that is said as not saved.
      */
     suspend fun lookAgain(store: InstallationStore, ready: ShareStage.Ready): ShareStage.Ready = withContext(Dispatchers.IO) {
-        val targets = try {
-            store.findById(ready.connectionId)?.let { targetsOf(store, it) }
-        } catch (err: CancellationException) {
-            throw err
-        } catch (_: Exception) {
-            null
-        }
         ShareStage.Ready(
             connectionId = ready.connectionId,
-            targets = targets ?: ready.targets,
+            targets = (places(store) as? Places.There)?.takeIf { it.connectionId == ready.connectionId }?.targets ?: ready.targets,
             draft = ready.draft,
         )
     }

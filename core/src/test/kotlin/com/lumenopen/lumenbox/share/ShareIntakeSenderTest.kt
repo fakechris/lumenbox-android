@@ -248,6 +248,14 @@ class ShareIntakeSenderTest {
         // The last character within it goes.
         quiet.sender.told(ShareTarget.Conversation("conv_1"), "x".repeat(20_000))
         assertEquals(1, quiet.chat.pendingPromptCount())
+
+        // The opening words of a conversation that is not there yet are a message too: refused
+        // before anything is staged under the conversation's local name.
+        assertEquals(
+            ShareSendProblem.TOO_LONG,
+            problemOf { quiet.sender.told(ShareTarget.Agent("ada", "Ada"), "", listOf(file("report.pdf")), blankText = "y".repeat(20_001)) },
+        )
+        assertTrue(host.store.openOfflineStore("org-a").rowKeys("stagedUploadBlobs").isEmpty(), "and its files do not wait for an opening that is not made")
     }
 
     @Test

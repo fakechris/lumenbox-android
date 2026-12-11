@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.os.CancellationSignal
 import android.provider.OpenableColumns
 import android.system.Os
 import com.lumenopen.lumenbox.share.RawShare
@@ -15,6 +16,13 @@ import com.lumenopen.lumenbox.share.StreamRead
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Reading what another app hands over (`INV-2276`). Which of it goes on is `:core`'s to say
@@ -60,16 +68,18 @@ internal object ShareIntakeReader {
     }
 
     /**
-     * What a `content://` address says of its file without being read: its name, its size, its type
-     * — and, once opened, where it really leads. None of it is trusted further than core checks it.
+     * What a `content://` address says of its file: its name, its size, its type — and, once opened,
+     * where it really leads. None of it is trusted further than core checks it. Asked of what sent
+     * it, and only for as long as the reading is wanted ([asked]); core asks only of what may still
+     * go on.
      */
-    fun describe(resolver: ContentResolver, stream: SharedStream): SharedStream {
+    suspend fun describe(resolver: ContentResolver, stream: SharedStream): SharedStream {
         val uri = Uri.parse(stream.uri)
         if (!uri.scheme.equals("content", ignoreCase = true)) return stream
         var name: String? = null
         var size: Long? = null
-        runCatching {
-            resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { cursor ->
+        reading {
+            asked { signal -> resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, signal) }?.use { cursor ->
                 if (cursor.moveToFirst()) {
                     val nameColumn = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
                     if (nameColumn >= 0 && !cursor.isNull(nameColumn)) name = cursor.getString(nameColumn)
@@ -91,39 +101,75 @@ internal object ShareIntakeReader {
      * read is the file the descriptor stands for — so it is the descriptor's own path that tells.
      * Null when that cannot be read.
      */
-    fun realPathOf(resolver: ContentResolver, uri: Uri): String? = runCatching {
-        resolver.openFileDescriptor(uri, "r")?.use { descriptor ->
+    suspend fun realPathOf(resolver: ContentResolver, uri: Uri): String? = reading {
+        asked { signal -> resolver.openFileDescriptor(uri, "r", signal) }?.use { descriptor ->
             runCatching { Os.readlink("/proc/self/fd/${descriptor.fd}") }.getOrNull()
         }
-    }.getOrNull()
+    }
+
+    /**
+     * Asks what sent it, on the threads made for waiting, and stops asking when the reading is no
+     * longer wanted — the sheet was dismissed, or covered by the app lock. What sent it is told so
+     * through the signal: a call it is holding open ends there, and the next file is not asked for
+     * after it.
+     */
+    private suspend fun <T> asked(ofWhatSentIt: (CancellationSignal) -> T): T = coroutineScope {
+        val signal = CancellationSignal()
+        val whileWanted = launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                awaitCancellation()
+            } finally {
+                signal.cancel()
+            }
+        }
+        try {
+            withContext(Dispatchers.IO) { ofWhatSentIt(signal) }
+        } finally {
+            whileWanted.cancel()
+        }
+    }
 
     /**
      * The file's bytes, or why not. Nothing past [room] is read — one byte more, to know there
      * is more — and a file that holds more than that is said to be [over]: too large where what
      * one file may be is what it passed, one of too many where it is what the share has left.
      */
-    fun read(
+    suspend fun read(
         resolver: ContentResolver,
         stream: SharedStream,
         limits: ShareLimits,
         room: Long = limits.maxFileBytes,
         over: ShareRejectionProblem = ShareRejectionProblem.TOO_LARGE,
-    ): StreamRead = readOpenedBy(stream, limits, room, over) { resolver.openInputStream(Uri.parse(stream.uri)) }
+    ): StreamRead = readOpenedBy(stream, limits, room, over) {
+        asked { signal -> resolver.openAssetFileDescriptor(Uri.parse(stream.uri), "r", signal)?.createInputStream() }
+    }
 
     /**
      * [open]'s stream read within [room]. A file that would not open — whose opening threw, as
-     * one that answered nothing — is unreadable.
+     * one that answered nothing — is unreadable. An opening given up is not that: the reading is no
+     * longer wanted, and goes as it came.
      */
-    internal fun readOpenedBy(
+    internal suspend fun readOpenedBy(
         stream: SharedStream,
         limits: ShareLimits,
         room: Long,
         over: ShareRejectionProblem,
-        open: () -> InputStream?,
+        open: suspend () -> InputStream?,
     ): StreamRead = try {
         readOpened(stream, limits, open(), room, over)
+    } catch (err: CancellationException) {
+        throw err
     } catch (_: Exception) {
         StreamRead.Failed(stream, ShareRejectionProblem.UNREADABLE)
+    }
+
+    /** [ofIt] as far as it goes, and null where it throws — but a reading given up goes through: it is no failure to read. */
+    private suspend inline fun <T> reading(ofIt: () -> T): T? = try {
+        ofIt()
+    } catch (err: CancellationException) {
+        throw err
+    } catch (_: Exception) {
+        null
     }
 
     /**

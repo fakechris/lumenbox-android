@@ -23,6 +23,8 @@
     <string name="share_unlock">Unlock</string>
     <string name="share_reading">Reading what was shared…</string>
     <string name="share_none_here">There is nothing of this kind on this phone yet.</string>
+    <string name="share_not_read">Where this share may go could not be read from this phone. Nothing has been sent.</string>
+    <string name="share_try_again">Try again</string>
 
     <!-- Why something that was shared is left out, and why a share could not be sent. -->
     <string name="share_problem_file_address">%1$s is given as a file path, which another app may not hand over.</string>
@@ -39,5 +41,7 @@
     <string name="share_send_problem_cannot_start_conversation">A new conversation cannot be opened from here yet. Open LumenBox once while it is online, or choose a conversation that is already there.</string>
     <string name="share_send_problem_refused">It was refused. Try again, or send it from inside LumenBox.</string>
     <string name="share_send_problem_not_saved">This phone could not save it. Try again, or send it from inside LumenBox.</string>
+    <string name="share_send_problem_too_long">Too long to send as one message: 20,000 characters at most, with what you wrote under it. Shorten it, then send again.</string>
+    <string name="share_send_problem_cannot_write_there">LumenBox can no longer write in this conversation. Choose another place.</string>
     <string name="share_send_problem_others_can_read_now">Where this goes can now be read by others with access to this agent, and that was not said before. Nothing was sent. Look, then send again.</string>
 </resources>

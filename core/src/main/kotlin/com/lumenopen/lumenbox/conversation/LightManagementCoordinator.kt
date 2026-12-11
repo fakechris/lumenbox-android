@@ -287,6 +287,13 @@ class ConversationCreationUndelivered :
     LightManagementException(LightManagementProblem.CONVERSATION_CREATION_UNDELIVERED)
 
 /**
+ * The opening was not to be made where the installation would make it — the caller was told the
+ * mode under the lock, from the one reading that picks the way. Nothing was written, nothing asked.
+ */
+class ConversationOpeningNotAccepted :
+    IllegalStateException("conversation-opening: not accepted for where it would go")
+
+/**
  * Mobile Light-Management Coordinator (`INV-2270`):
  * - `GET /api/v1/agents`: Roster of single/multi-`@Agent` collaborators with busy/idle & desktop badges.
  * - `POST /api/v1/conversations`: Idempotent single/multi-Agent conversation creation with offline queue fallback.
@@ -550,6 +557,16 @@ class LightManagementCoordinator(
      *
      * Uses a stable `Idempotency-Key` + `clientConversationKey` so network retries never create
      * duplicate conversations, keeping undelivered drafts separate from real conversations.
+     *
+     * [openingIsAccepted] is asked, under the lock, with the one reading of the start mode that picks
+     * the way the conversation is opened: a caller that has to say of the place first — a share to an
+     * organisation's agent (`INV-2901`) — decides on the mode that is acted on, and not on one read
+     * before it. Not accepted: [ConversationOpeningNotAccepted], and nothing was written.
+     *
+     * The record of the opening is what the outbox's worker goes by, and it is put in before anything
+     * is asked of the installation; should writing it fail, it is taken out of what the store holds
+     * in memory — the store changes that before it writes a table out — so that nothing waits that
+     * was not saved.
      */
     suspend fun createConversation(
         primaryAgentId: String,
@@ -559,12 +576,14 @@ class LightManagementCoordinator(
         templateId: String? = null,
         initialText: String? = null,
         explicitClientConversationKey: String? = null,
+        openingIsAccepted: (ConversationStartMode) -> Boolean = { true },
     ): ConversationSummary = mutex.withLock {
         if (primaryAgentId.isBlank()) {
             throw LightManagementException(LightManagementProblem.PRIMARY_AGENT_REQUIRED)
         }
         val mode = conversationStartMode()
         if (mode == ConversationStartMode.UNAVAILABLE) throw ConversationCreationUnavailable()
+        if (!openingIsAccepted(mode)) throw ConversationOpeningNotAccepted()
         val distinctParticipants = (listOf(primaryAgentId) + participantAgentIds)
             .map { it.trim() }
             .filter { it.isNotEmpty() }
@@ -604,7 +623,15 @@ class LightManagementCoordinator(
             createdAt = nowIso,
             mode = mode,
         )
-        offline.putJson(PENDING_CREATE_CONV_TABLE, clientKey, PendingCreateConversationRecord.serializer(), record)
+        try {
+            offline.putJson(PENDING_CREATE_CONV_TABLE, clientKey, PendingCreateConversationRecord.serializer(), record)
+        } catch (err: Throwable) {
+            // The store put the record into what it holds in memory before it wrote the table out.
+            // One that was not there before is taken out again: the worker would find it, and open
+            // a conversation whose record was never saved.
+            if (existingPending == null) runCatching { offline.deleteRow(PENDING_CREATE_CONV_TABLE, clientKey) }
+            throw err
+        }
 
         deliverPendingConversationRecord(offline, record) ?: throw ConversationCreationUndelivered()
     }

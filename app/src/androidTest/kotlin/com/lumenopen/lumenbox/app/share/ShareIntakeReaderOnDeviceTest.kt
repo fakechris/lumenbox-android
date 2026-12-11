@@ -16,6 +16,7 @@ import com.lumenopen.lumenbox.share.SharedStream
 import com.lumenopen.lumenbox.share.StreamRead
 import java.io.File
 import java.nio.charset.StandardCharsets
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -66,7 +67,7 @@ class ShareIntakeReaderOnDeviceTest {
     }
 
     @Test
-    fun aFileServedByThisAppIsRefusedBeforeItIsRead() {
+    fun aFileServedByThisAppIsRefusedBeforeItIsRead() = runBlocking<Unit> {
         val directory = File(context.cacheDir, "diagnostics").apply { mkdirs() }
         val file = File(directory, "share-reader-test.txt").apply { writeText("count: 1\n") }
         try {
