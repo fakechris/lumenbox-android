@@ -166,9 +166,9 @@ class ShareIntakeSheetOnDeviceTest {
     @Test
     fun aPlaceThatBecameOneOthersCanReadAfterTheSheetWasMadeIsNotSentToOnTheWordThatWasGiven() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        // The sheet is made when this phone knows no main conversation of Ada's: nothing is said of
-        // other members then.
-        val store = seededStore(learnedHowToStart = true)
+        // The sheet is made when this phone knows no main conversation of Ada's, and has not heard
+        // that the installation opens one in the agent's own: nothing is said of other members then.
+        val store = seededStore(learnedHowToStart = false)
         val stage = read(context, store)
         assertFalse("no notice is due when the sheet is made", stage.targets.agents.single().seenByOtherMembers)
         val done = AtomicBoolean(false)
