@@ -236,9 +236,10 @@ class ShareIntakeWiringTest {
         assertTrue(said > 0, "a place where other members may read the share is said to be one")
         assertTrue(said < sheet.indexOf(".testTag(\"share-send\")"), "and said before the send")
         assertTrue(read("$main/ui/LightManagementSection.kt").contains("R.string.management_main_conversation_audience"), "the notice is the composer's own")
-        val session = read("$main/share/ShareReceiverActivity.kt")
-        assertTrue(session.contains("startsInMainConversation = light(store, connection.id).conversationStartMode() == ConversationStartMode.SEND_TO_AGENT"))
-        assertTrue(session.contains("isOrganisation = connection.kind == InstallationConnection.Kind.ORGANISATION"))
+        // Where the sheet's places are read: of what installation, and where it opens a conversation.
+        val places = between(read("$main/share/ShareReceiverActivity.kt"), "private fun targetsOf(", "\n    }\n")
+        assertTrue(places.contains("startsInMainConversation = light(store, connection.id).conversationStartMode() == ConversationStartMode.SEND_TO_AGENT"))
+        assertTrue(places.contains("isOrganisation = connection.kind == InstallationConnection.Kind.ORGANISATION"), "of what installation the places are, as the sheet says of who may read them")
     }
 
     @Test
