@@ -28,13 +28,16 @@ jobs:
       # finished first, and so was missing what only another kind asks for (the core tests' own
       # tooling, the release build's); an entry found by its exact key is never written again, so
       # those were fetched from Maven Central on every run, and were still failing there.
+      # What decides what is resolved is in the key: the build scripts, the wrapper, and the
+      # version catalog — an entry kept across a change to one of them lacks what the change asks
+      # for, and an entry found by its exact key is not written again either.
       - name: Gradle dependencies, as this kind of job last resolved them
         uses: actions/cache@v4
         with:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
-          key: ${{ runner.os }}-${{ runner.arch }}-gradle-test-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-gradle-test-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties', 'gradle/libs.versions.toml') }}
           restore-keys: |
             ${{ runner.os }}-${{ runner.arch }}-gradle-test-
       - name: Accept Android SDK licenses
@@ -100,13 +103,16 @@ jobs:
       # finished first, and so was missing what only another kind asks for (the core tests' own
       # tooling, the release build's); an entry found by its exact key is never written again, so
       # those were fetched from Maven Central on every run, and were still failing there.
+      # What decides what is resolved is in the key: the build scripts, the wrapper, and the
+      # version catalog — an entry kept across a change to one of them lacks what the change asks
+      # for, and an entry found by its exact key is not written again either.
       - name: Gradle dependencies, as this kind of job last resolved them
         uses: actions/cache@v4
         with:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
-          key: ${{ runner.os }}-${{ runner.arch }}-gradle-instrumented-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-gradle-instrumented-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties', 'gradle/libs.versions.toml') }}
           restore-keys: |
             ${{ runner.os }}-${{ runner.arch }}-gradle-instrumented-
       - name: Enable KVM
