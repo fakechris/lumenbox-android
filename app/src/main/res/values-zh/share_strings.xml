@@ -38,4 +38,5 @@
     <string name="share_send_problem_cannot_start_conversation">这里还不能发起新对话。请在联网时打开一次 LumenBox，或者选一个已有的对话。</string>
     <string name="share_send_problem_refused">被拒绝了。可以再试一次，或者到 LumenBox 里发。</string>
     <string name="share_send_problem_not_saved">这台手机没能把它存下。可以再试一次，或者到 LumenBox 里发。</string>
+    <string name="share_send_problem_others_can_read_now">这个去向现在组织内其他有权访问此智能体的人也能看到，之前没有告诉你。还没有发出。确认后再发一次。</string>
 </resources>

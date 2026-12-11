@@ -47,4 +47,5 @@ internal fun ShareSendProblem.res(): Int = when (this) {
     ShareSendProblem.CANNOT_START_CONVERSATION -> R.string.share_send_problem_cannot_start_conversation
     ShareSendProblem.REFUSED -> R.string.share_send_problem_refused
     ShareSendProblem.NOT_SAVED -> R.string.share_send_problem_not_saved
+    ShareSendProblem.OTHERS_CAN_READ_NOW -> R.string.share_send_problem_others_can_read_now
 }

@@ -82,6 +82,10 @@ internal sealed interface ShareStage {
  * caller's ([onSend] answers whether the share waits for a connection); the sheet says how it
  * went and closes. Made again under the person — the phone turned — it comes back with what was
  * picked and written; made again under its send, it closes and lets that send finish.
+ *
+ * A send that found the place picked to be one others can read, which the sheet had not said, stages
+ * nothing ([onLookAgain] is told, and the places come again as they are): the sheet says why, and
+ * says who reads where it goes, and the person sends again.
  */
 @Composable
 @OptIn(ExperimentalMaterial3Api::class)
@@ -91,6 +95,7 @@ internal fun ShareIntakeSheet(
     onUnlock: suspend () -> Boolean,
     onOpenApp: () -> Unit,
     onSend: suspend (ShareChoice, String) -> Boolean,
+    onLookAgain: () -> Unit = {},
     onDone: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -140,8 +145,10 @@ internal fun ShareIntakeSheet(
                 } catch (err: ShareSendException) {
                     withContext(Dispatchers.Main.immediate) {
                         // Kept for the pane, there or when it comes back. Nobody is left to show it
-                        // in — the sheet is gone: it is said out loud.
+                        // in — the sheet is gone: it is said out loud. And a place that became one
+                        // others can read is looked at again: its places as they are now say so.
                         problem = err.problem
+                        if (err.problem == ShareSendProblem.OTHERS_CAN_READ_NOW) onLookAgain()
                         if (!showing.get()) {
                             Toast.makeText(context, err.problem.text(context), Toast.LENGTH_LONG).show()
                         }

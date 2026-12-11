@@ -7,6 +7,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
 import androidx.compose.runtime.saveable.SaveableStateRegistry
 import androidx.compose.runtime.setValue
@@ -52,6 +53,7 @@ import java.nio.file.Files
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -129,19 +131,26 @@ class ShareIntakeSheetOnDeviceTest {
             ShareIntakeSession.look(context, store, RawShare(subject = null, text = "https://example.com/a-report", streams = emptyList()))
         } as ShareStage.Ready
 
-    /** The sheet on the activity, as the share activity puts it up: [locked] until [unlock] says the credential was given. */
+    /**
+     * The sheet on the activity, as the share activity puts it up: [locked] until [unlock] says the
+     * credential was given, and — given a [store] — looking again as the activity has it look.
+     */
     private fun show(
         stage: ShareStage,
         locked: () -> Boolean,
         unlock: () -> Boolean,
         onSend: suspend (ShareChoice, String) -> Boolean,
+        store: InstallationStore? = null,
         onDone: () -> Unit,
     ) {
         composeRule.runOnUiThread {
             composeRule.activity.setContent {
                 var unlocked by remember { mutableStateOf(false) }
+                // The stage is the receiver's to replace, as the share activity holds it.
+                var shown by remember { mutableStateOf(stage) }
+                val scope = rememberCoroutineScope()
                 ShareIntakeSheet(
-                    stage = stage,
+                    stage = shown,
                     locked = locked() && !unlocked,
                     onUnlock = {
                         if (unlock()) unlocked = true
@@ -149,6 +158,14 @@ class ShareIntakeSheetOnDeviceTest {
                     },
                     onOpenApp = {},
                     onSend = onSend,
+                    onLookAgain = {
+                        // As the share activity has it look again: the places as they are now, into the stage.
+                        if (store != null) {
+                            (shown as? ShareStage.Ready)?.let { ready ->
+                                scope.launch { shown = ShareIntakeSession.lookAgain(store, ready) }
+                            }
+                        }
+                    },
                     onDone = onDone,
                 )
             }
@@ -162,6 +179,10 @@ class ShareIntakeSheetOnDeviceTest {
     /** How many messages wait to be sent in a conversation of the installation. */
     private fun messagesWaitingIn(store: InstallationStore, conversationId: String): Int =
         ConversationAndBoardCoordinator(connectionId = "org-share", store = store, transportProvider = { null }).readCachedMessages(conversationId).count { it.pendingSend }
+
+    /** How many messages wait to be sent anywhere in the installation: one for every record of one. */
+    private fun recordsWaitingIn(store: InstallationStore): Int =
+        ConversationAndBoardCoordinator(connectionId = "org-share", store = store, transportProvider = { null }).pendingPromptCount()
 
     @Test
     fun aPlaceThatBecameOneOthersCanReadAfterTheSheetWasMadeIsNotSentToOnTheWordThatWasGiven() {
@@ -177,10 +198,13 @@ class ShareIntakeSheetOnDeviceTest {
             locked = { false },
             unlock = { false },
             onSend = { choice, message -> ShareIntakeSession.send(context, store, stage.connectionId, choice, message, stage.draft) },
+            store = store,
             onDone = { done.set(true) },
         )
         waitUntil { tagged("share-send") }
         click("share-target-ada")
+        val notice = context.getString(R.string.management_main_conversation_audience)
+        assertEquals("nothing is said of other members yet", 0, composeRule.onAllNodesWithText(notice).fetchSemanticsNodes().size)
 
         // While the sheet is up, the app — or the outbox's worker — reads the installation again and
         // caches Ada's main conversation.
@@ -194,8 +218,21 @@ class ShareIntakeSheetOnDeviceTest {
         runBlocking { ConversationAndBoardCoordinator(connectionId = stage.connectionId, store = store, transportProvider = { asTheInstallationAnswers }).refreshConversations() }
 
         click("share-send")
+
+        // Nothing is staged on the word that was given. The sheet stays and says why — and, its
+        // places read again, says who reads where it goes, as the composer does.
+        waitUntil { composeRule.onAllNodesWithText(context.getString(R.string.share_send_problem_others_can_read_now)).fetchSemanticsNodes().isNotEmpty() }
+        assertFalse("the sheet stays for the person to look, and to send again", done.get())
+        waitUntil { composeRule.onAllNodesWithText(notice).fetchSemanticsNodes().isNotEmpty() }
+        audienceNotice().assertIsDisplayed()
+        assertEquals("nothing waits in the conversation it would have gone to", 0, messagesWaitingIn(store, "main-for-ada"))
+        assertEquals("and no record of it waits anywhere", 0, recordsWaitingIn(store))
+        composeRule.onNodeWithTag("share-send").assertIsEnabled()
+
+        // Looked at, the person sends again: now it goes, and the sheet closes.
+        click("share-send")
         waitUntil { done.get() }
-        assertEquals("sent on the word that was given", 0, messagesWaitingIn(store, "main-for-ada"))
+        assertEquals("sent the second time, after the notice", 1, messagesWaitingIn(store, "main-for-ada"))
     }
 
     /** A control's own click, by what it does — not by where on the sheet it lies. */

@@ -39,4 +39,5 @@
     <string name="share_send_problem_cannot_start_conversation">A new conversation cannot be opened from here yet. Open LumenBox once while it is online, or choose a conversation that is already there.</string>
     <string name="share_send_problem_refused">It was refused. Try again, or send it from inside LumenBox.</string>
     <string name="share_send_problem_not_saved">This phone could not save it. Try again, or send it from inside LumenBox.</string>
+    <string name="share_send_problem_others_can_read_now">Where this goes can now be read by others with access to this agent, and that was not said before. Nothing was sent. Look, then send again.</string>
 </resources>

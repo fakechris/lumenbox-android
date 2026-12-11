@@ -1,11 +1,13 @@
 package com.lumenopen.lumenbox.conversation
 
+import com.lumenopen.lumenbox.contract.OpenEnum
 import com.lumenopen.lumenbox.storage.InMemoryKeyStoreVault
 import com.lumenopen.lumenbox.storage.InstallationConnection
 import com.lumenopen.lumenbox.storage.InstallationStore
 import java.io.File
 import java.nio.file.Files
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.builtins.ListSerializer
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
@@ -46,6 +48,43 @@ class StagedMessageTakenBackTest {
     @AfterEach
     fun tearDown() {
         phones.forEach { it.root.deleteRecursively() }
+    }
+
+    @Test
+    fun `a message that reached the conversation already is not taken back, though it answers to the same id`() = runTest {
+        val phone = phone()
+        val coordinator = phone.coordinator
+        val offline = phone.store.openOfflineStore("org")
+        // A try after a failure is the first — under the id the failed try had. What reached the
+        // conversation under that id is one of the conversation's own, not one waiting.
+        val reached = CommittedMessage(
+            id = "m_reached",
+            conversationId = "conv_1",
+            clientMessageId = "cmsg_twice",
+            role = OpenEnum.Known(MessageRole.USER, "user"),
+            text = "Went through",
+            createdAt = "2026-12-10T12:00:00Z",
+        )
+        offline.putJson("conversationMessages", "conv_1", ListSerializer(CommittedMessage.serializer()), listOf(reached))
+
+        ConversationAndBoardCoordinator.takeBackStaged(offline, "conv_1", "cmsg_twice", emptyList())
+
+        assertEquals(listOf(reached), coordinator.readCachedMessages("conv_1"), "the conversation keeps what reached it")
+    }
+
+    @Test
+    fun `taking a message back takes its record, its files and its line in the cache, and nothing of the conversation's else`() = runTest {
+        val phone = phone()
+        val coordinator = phone.coordinator
+        coordinator.sendMessageWithAttachments("conv_1", "Already there")
+        val file = LocalUploadAttachment(localId = "loc_report", fileName = "report.pdf", mimeType = "application/pdf", bytes = ByteArray(8) { 1 })
+        val taken = coordinator.sendMessageWithAttachments("conv_1", "Look at this", listOf(file))
+
+        ConversationAndBoardCoordinator.takeBackStaged(phone.store.openOfflineStore("org"), "conv_1", requireNotNull(taken.clientMessageId), listOf("loc_report"))
+
+        assertEquals(listOf("Already there"), coordinator.readCachedMessages("conv_1").map { it.text }, "its line is gone from the conversation's cache, and the other message's is not")
+        assertEquals(1, coordinator.pendingPromptCount(), "its record waits no more; the other one's does")
+        assertTrue(phone.store.openOfflineStore("org").rowKeys("stagedUploadBlobs").isEmpty(), "and its files are gone")
     }
 
     @Test

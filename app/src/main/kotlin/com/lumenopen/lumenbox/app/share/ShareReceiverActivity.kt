@@ -11,6 +11,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import com.lumenopen.lumenbox.app.AppInstallationStore
@@ -37,6 +38,7 @@ import com.lumenopen.lumenbox.storage.InstallationConnection
 import com.lumenopen.lumenbox.storage.InstallationStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private const val TAG = "ShareReceiver"
@@ -81,6 +83,10 @@ class ShareReceiverActivity : ComponentActivity() {
         // ON_START sees the sheet as started.
         started = true
         super.onStart()
+        // The lock as it stands now, before the sheet is covered for this return: it may have been
+        // switched in the app while the sheet was away — the person went into the app from the
+        // sheet — through a controller of the app's own, which this one is told nothing of.
+        appLock.refresh(applicationContext)
         // Covered on every start: the first one, before anything of the share is read, and each
         // return from the background — which asks again, since the sheet is uncovered only on the
         // sheet's own side of that asking.
@@ -115,6 +121,7 @@ class ShareReceiverActivity : ComponentActivity() {
 @Composable
 internal fun ShareReceiver(raw: RawShare, locked: Boolean, unlock: suspend () -> Boolean, onDone: () -> Unit) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var stage by remember { mutableStateOf<ShareStage>(ShareStage.Looking) }
     // Uncovered after being covered — the sheet went to the background and came back — the share
     // is not read again: it was read, and what it is does not change under a cover.
@@ -148,6 +155,13 @@ internal fun ShareReceiver(raw: RawShare, locked: Boolean, unlock: suspend () ->
                 message = message,
                 draft = ready.draft,
             )
+        },
+        onLookAgain = {
+            // The send found the place picked to be one the other members can read now, which the
+            // sheet had not said. Nothing was staged: the places are read again, the sheet says it,
+            // and the person sends again.
+            val ready = stage as? ShareStage.Ready ?: return@ShareIntakeSheet
+            scope.launch { stage = ShareIntakeSession.lookAgain(AppInstallationStore.get(context.applicationContext), ready) }
         },
         onDone = onDone,
     )
@@ -187,19 +201,43 @@ internal object ShareIntakeSession {
         )
         ShareStage.Ready(
             connectionId = connection.id,
-            targets = ShareTargets.of(
-                agents = light(store, connection.id).readCachedAgents(),
-                conversations = chat(store, connection.id).readCachedConversations(),
-                startsInMainConversation = light(store, connection.id).conversationStartMode() == ConversationStartMode.SEND_TO_AGENT,
-                isOrganisation = connection.kind == InstallationConnection.Kind.ORGANISATION,
-            ),
+            targets = targetsOf(store, connection),
             draft = draft,
+        )
+    }
+
+    /**
+     * The sheet's places for a share that was read already, as they are now — for when a send found
+     * the place picked to be one the other members can read, which the sheet had not said. What was
+     * shared is not read again.
+     *
+     * Nowhere new to say — the installation gone, or its cache not to be read — and the places stay
+     * as the sheet had them, as [look] keeps what it read. The send is refused for as long as they
+     * are wrong: gone, there is nowhere to put the share; unreadable, the send's own reading of the
+     * cache fails, and that is said as not saved.
+     */
+    suspend fun lookAgain(store: InstallationStore, ready: ShareStage.Ready): ShareStage.Ready = withContext(Dispatchers.IO) {
+        val targets = try {
+            store.findById(ready.connectionId)?.let { targetsOf(store, it) }
+        } catch (err: CancellationException) {
+            throw err
+        } catch (_: Exception) {
+            null
+        }
+        ShareStage.Ready(
+            connectionId = ready.connectionId,
+            targets = targets ?: ready.targets,
+            draft = ready.draft,
         )
     }
 
     /**
      * Stages the share for [choice]. Answers whether it waits for a connection — when it does, the
      * outbox is set going for that installation.
+     *
+     * The place is taken as it is at the send, not only as the sheet had it: a share that would go
+     * to an organisation's main conversation the sheet did not say so has nothing staged for it
+     * ([ShareSendProblem.OTHERS_CAN_READ_NOW]).
      */
     suspend fun send(
         context: Context,
@@ -211,8 +249,18 @@ internal object ShareIntakeSession {
     ): Boolean = withContext(Dispatchers.IO) {
         val files = context.resources.getQuantityString(R.plurals.share_files, draft.attachments.size, draft.attachments.size)
         val outcome = try {
-            ShareIntakeSender(chat(store, connectionId), light(store, connectionId))
-                .send(target = choice.target(), text = message, attachments = draft.attachments, blankText = files)
+            // The installation as it is on this phone: gone, there is nowhere this could be put.
+            val connection = store.findById(connectionId) ?: throw ShareSendException(ShareSendProblem.NOT_SAVED)
+            ShareIntakeSender(chat(store, connectionId), light(store, connectionId), isOrganisation = connection.kind == InstallationConnection.Kind.ORGANISATION)
+                .send(
+                    target = choice.target(),
+                    text = message,
+                    // What the sheet said of who reads the place, as the sheet's list had it. The send
+                    // decides where the share goes and who reads it together, and holds this to it.
+                    saidOthersRead = choice.seenByOtherMembers,
+                    attachments = draft.attachments,
+                    blankText = files,
+                )
         } catch (err: CancellationException) {
             throw err
         } catch (err: ShareSendException) {
@@ -231,4 +279,15 @@ internal object ShareIntakeSession {
 
     private fun light(store: InstallationStore, connectionId: String) =
         LightManagementCoordinator(connectionId = connectionId, store = store, transportProvider = { null })
+
+    /**
+     * Where a share may go, from what this phone has of the installation in its cache. The send
+     * decides where a share to an agent goes from the same cache, as it is then.
+     */
+    private fun targetsOf(store: InstallationStore, connection: InstallationConnection): ShareTargets = ShareTargets.of(
+        agents = light(store, connection.id).readCachedAgents(),
+        conversations = chat(store, connection.id).readCachedConversations(),
+        startsInMainConversation = light(store, connection.id).conversationStartMode() == ConversationStartMode.SEND_TO_AGENT,
+        isOrganisation = connection.kind == InstallationConnection.Kind.ORGANISATION,
+    )
 }

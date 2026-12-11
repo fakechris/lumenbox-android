@@ -5,6 +5,7 @@ import com.lumenopen.lumenbox.conversation.CommittedMessage
 import com.lumenopen.lumenbox.conversation.ConversationAndBoardCoordinator
 import com.lumenopen.lumenbox.conversation.ConversationCreationUndelivered
 import com.lumenopen.lumenbox.conversation.ConversationCreationUnavailable
+import com.lumenopen.lumenbox.conversation.ConversationStartMode
 import com.lumenopen.lumenbox.conversation.ConversationSummary
 import com.lumenopen.lumenbox.conversation.LEGACY_CONVERSATION_PREFIX
 import com.lumenopen.lumenbox.conversation.LightManagementCoordinator
@@ -348,6 +349,12 @@ enum class ShareSendProblem {
     REFUSED,
     /** This phone's storage did not take the share, so nothing is in the outbox to carry. */
     NOT_SAVED,
+    /**
+     * The place picked is one the other members with access to the agent read, and the sheet did not
+     * say so when the send was pressed (`INV-2901`): nothing is staged. The sheet looks again and
+     * says it; the person sends again.
+     */
+    OTHERS_CAN_READ_NOW,
 }
 
 class ShareSendException(val problem: ShareSendProblem, cause: Throwable? = null) :
@@ -366,6 +373,16 @@ enum class ShareSendState {
 data class ShareSendOutcome(val conversationId: String, val state: ShareSendState)
 
 /**
+ * Whether a share to an agent is read by the other members with access to that agent (`INV-2901`).
+ * Of an organisation a share goes to the agent's own conversation: the one this phone knows of
+ * ([ownConversationKnown]), or — it knows of none — the one the opening makes, when that is where
+ * the installation opens one ([opensInOwnConversation]). The sheet's list and the send both go by
+ * this, so what the sheet says of a place is what the send holds it to.
+ */
+fun shareToAnAgentIsReadByOthers(isOrganisation: Boolean, ownConversationKnown: Boolean, opensInOwnConversation: Boolean): Boolean =
+    isOrganisation && (ownConversationKnown || opensInOwnConversation)
+
+/**
  * Puts a share in the outbox for an agent or a conversation.
  *
  * An agent with a conversation of its own gets one message, text and files together. An agent with
@@ -376,14 +393,24 @@ data class ShareSendOutcome(val conversationId: String, val state: ShareSendStat
 class ShareIntakeSender(
     private val conversations: ConversationAndBoardCoordinator,
     private val lightManagement: LightManagementCoordinator,
+    /** Of an organisation, where the other members with access to an agent read its own conversation (`INV-2901`). */
+    private val isOrganisation: Boolean,
 ) {
     /**
      * [text] is the share's text with anything the person added. [blankText] replaces it when there
      * is none and files are going to an agent that has no conversation yet: opening one takes words.
+     *
+     * [saidOthersRead] is whether the person was told that the other members with access to the
+     * agent read where a share to it goes (`INV-2901`) — the sheet says so where the place is
+     * picked. Where the share goes and who reads it are decided here together, from one reading of
+     * the cache: the place is taken as it is at the send, not only as the sheet had it when it was
+     * made. A share that goes to the agent's own conversation of an organisation, and was not said
+     * to, has nothing staged for it ([ShareSendProblem.OTHERS_CAN_READ_NOW]).
      */
     suspend fun send(
         target: ShareTarget,
         text: String,
+        saidOthersRead: Boolean,
         attachments: List<LocalUploadAttachment> = emptyList(),
         blankText: String = "",
     ): ShareSendOutcome {
@@ -394,6 +421,14 @@ class ShareIntakeSender(
             is ShareTarget.Agent -> {
                 if (target.agentId.isBlank()) throw ShareSendException(ShareSendProblem.AGENT_REQUIRED)
                 val own = ownConversationOf(target.agentId)
+                // Where it goes and who reads it, from this one reading: into the conversation of
+                // the agent's that this phone knows, or the one the opening makes in its place.
+                val othersReadNow = shareToAnAgentIsReadByOthers(
+                    isOrganisation = isOrganisation,
+                    ownConversationKnown = own != null,
+                    opensInOwnConversation = lightManagement.conversationStartMode() == ConversationStartMode.SEND_TO_AGENT,
+                )
+                if (othersReadNow && !saidOthersRead) throw ShareSendException(ShareSendProblem.OTHERS_CAN_READ_NOW)
                 if (own != null) {
                     sendInto(own.id, message, attachments)
                 } else {

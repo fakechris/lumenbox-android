@@ -108,11 +108,15 @@ class ShareIntakeWiringTest {
     fun `the place a share goes to is taken as it is when the send is pressed, not only as it was when the sheet was made`() {
         val session = read("$main/share/ShareReceiverActivity.kt")
         val send = between(session, "suspend fun send(", "/** The coordinators work on this phone alone")
-        val checking = send.indexOf("audienceWidened(choice, targetsOf(store, connection))")
-        assertTrue(checking > -1, "what the sheet said of the place, against what it is now")
-        assertTrue(checking < send.indexOf(".send(target = choice.target()"), "before anything is staged")
-        assertTrue(send.contains("throw ShareSendException(ShareSendProblem.OTHERS_CAN_READ_NOW)"), "and nothing is staged: the sheet looks again, and the person sends again")
-        assertEquals(1, Regex("""targets = ShareTargets\.of\(""").findAll(session).count(), "the sheet's places and the check at the send come from one and the same reading")
+        assertTrue(send.contains("saidOthersRead = choice.seenByOtherMembers"), "what the sheet said of the place goes with the send")
+        assertTrue(send.contains("isOrganisation = connection.kind == InstallationConnection.Kind.ORGANISATION"), "and what the installation is, as the sheet's list had it")
+        // Where a share goes and who reads it are decided together, where the first is — from one
+        // reading of the cache, so nothing is staged for a place the sheet did not say.
+        val core = read("core/src/main/kotlin/com/lumenopen/lumenbox/share/ShareIntake.kt")
+        val deciding = between(core, "val own = ownConversationOf(target.agentId)", "if (own != null) {\n                    sendInto(")
+        assertTrue(deciding.contains("if (othersReadNow && !saidOthersRead) throw ShareSendException(ShareSendProblem.OTHERS_CAN_READ_NOW)"), "and nothing is staged: the sheet looks again, and the person sends again")
+        assertEquals(2, Regex("""targetsOf\(store, """).findAll(session).count(), "the places are read the one way when the sheet is made, and when it looks again")
+        assertEquals(1, Regex("""= ShareTargets\.of\(""").findAll(session).count(), "from one reading")
         assertTrue(read("$main/share/ShareIntakeSheet.kt").contains("if (err.problem == ShareSendProblem.OTHERS_CAN_READ_NOW) onLookAgain()"), "the sheet is told to look again")
         assertTrue(session.contains("stage = ShareIntakeSession.lookAgain("), "by the receiver, which reads the places again")
     }
@@ -217,7 +221,10 @@ class ShareIntakeWiringTest {
         assertTrue(start.contains("val waiting = onSend(choice, message)"), "the share's text with the note under it")
         assertTrue(start.contains(").show()\n                        onDone()"), "and it says how it went before it leaves")
         assertTrue(mine.contains("        onDispose { showing.set(false) }\n"), "and the sheet knows when it is gone, to say it out loud instead")
-        assertTrue(start.contains("problem = err.problem\n                        if (!showing.get())"), "what could not be sent is kept for the pane to show — there, or when it comes back")
+        assertTrue(
+            start.contains("problem = err.problem\n                        if (err.problem == ShareSendProblem.OTHERS_CAN_READ_NOW) onLookAgain()\n                        if (!showing.get())"),
+            "what could not be sent is kept for the pane to show — there, or when it comes back — and a place that changed is looked at again in the same breath",
+        )
         assertTrue(start.contains("Toast.makeText(context, err.problem.text(context), Toast.LENGTH_LONG).show()"), "and said out loud once there is no sheet to show it in")
         assertTrue(start.contains("} finally {\n                    sending.value = false\n"), "and it is not under way any more once it is said")
     }

@@ -4,6 +4,7 @@ import androidx.compose.runtime.saveable.listSaver
 import com.lumenopen.lumenbox.conversation.ConversationSummary
 import com.lumenopen.lumenbox.desktop.AgentDesktopSummary
 import com.lumenopen.lumenbox.share.ShareTarget
+import com.lumenopen.lumenbox.share.shareToAnAgentIsReadByOthers
 import java.time.Instant
 
 /** Which of the two kinds of place a share goes to. */
@@ -136,7 +137,12 @@ internal data class ShareTargets(
                     ShareChoice.Agent(
                         id = agent.id,
                         name = agent.name,
-                        seenByOtherMembers = isOrganisation && (main.any { it.agentId == agent.id } || startsInMainConversation),
+                        // The send holds the share to this: the same reading, where it decides where the share goes.
+                        seenByOtherMembers = shareToAnAgentIsReadByOthers(
+                            isOrganisation = isOrganisation,
+                            ownConversationKnown = main.any { it.agentId == agent.id },
+                            opensInOwnConversation = startsInMainConversation,
+                        ),
                     )
                 },
                 // The one that changed last first, by when it changed; the undated ones last.

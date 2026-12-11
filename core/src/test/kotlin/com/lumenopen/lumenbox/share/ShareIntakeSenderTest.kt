@@ -2,6 +2,7 @@ package com.lumenopen.lumenbox.share
 
 import com.lumenopen.lumenbox.contract.LumenBoxJson
 import com.lumenopen.lumenbox.conversation.ConversationAndBoardCoordinator
+import com.lumenopen.lumenbox.conversation.ConversationStartMode
 import com.lumenopen.lumenbox.conversation.LEGACY_CONVERSATION_PREFIX
 import com.lumenopen.lumenbox.conversation.LightManagementCoordinator
 import com.lumenopen.lumenbox.conversation.LocalUploadAttachment
@@ -32,6 +33,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -135,7 +137,7 @@ class ShareIntakeSenderTest {
         val transport = if (online) host.transport else null
         val chat = ConversationAndBoardCoordinator("org-a", host.store, { transport })
         val light = LightManagementCoordinator("org-a", host.store, { transport })
-        val sender = ShareIntakeSender(chat, light)
+        val sender = ShareIntakeSender(chat, light, isOrganisation = true)
     }
 
     private val roots = mutableListOf<File>()
@@ -148,6 +150,72 @@ class ShareIntakeSenderTest {
     private fun problemOf(block: suspend () -> Unit): ShareSendProblem =
         assertThrows(ShareSendException::class.java) { runBlocking { block() } }.problem
 
+    /** Sent as the sheet sends it once the person was told who reads where it goes. */
+    private suspend fun ShareIntakeSender.told(
+        target: ShareTarget,
+        text: String,
+        attachments: List<LocalUploadAttachment> = emptyList(),
+        blankText: String = "",
+    ): ShareSendOutcome = send(target, text, saidOthersRead = true, attachments = attachments, blankText = blankText)
+
+    @Test
+    fun `a place that became one others can read after the sheet was made has nothing staged for it on the word that was given`() = runTest {
+        val host = host()
+        // The sheet was made from what this phone had then: the agent, no conversation of its own,
+        // and nothing heard of how the installation opens one. Nothing was said of other members.
+        val sheet = Coordinators(host, online = false)
+        assertFalse(sheet.chat.readCachedConversations().any { it.kind == "main" })
+        assertEquals(ConversationStartMode.UNAVAILABLE, sheet.light.conversationStartMode())
+        // While the sheet is up, the app — or the outbox's worker — reads the installation again and
+        // caches Ada's main conversation.
+        Coordinators(host, online = true).chat.refreshConversations()
+
+        assertEquals(
+            ShareSendProblem.OTHERS_CAN_READ_NOW,
+            problemOf { sheet.sender.send(ShareTarget.Agent("ada", "Ada"), "Look at this", saidOthersRead = false, attachments = listOf(file("report.pdf"))) },
+        )
+        assertEquals(0, sheet.chat.pendingPromptCount(), "no record of a message waits")
+        assertTrue(sheet.chat.readCachedMessages("main-for-ada").none { it.pendingSend }, "not in the conversation it would have gone to")
+        assertEquals(0, sheet.light.pendingCreateConversationCount(), "and no conversation was opened")
+        assertTrue(host.store.openOfflineStore("org-a").rowKeys("stagedUploadBlobs").isEmpty(), "nor do its files")
+
+        // The sheet looks again and says it; the person sends again. Now it goes there.
+        val again = sheet.sender.send(ShareTarget.Agent("ada", "Ada"), "Look at this", saidOthersRead = true, attachments = listOf(file("report.pdf")))
+        assertEquals(ShareSendOutcome("main-for-ada", ShareSendState.WAITING_FOR_CONNECTION), again)
+        assertEquals(1, sheet.chat.pendingPromptCount())
+    }
+
+    @Test
+    fun `a share that would open the agent's own conversation now, unword, has nothing staged for it`() = runTest {
+        val host = host()
+        val sheet = Coordinators(host, online = false)
+        // While the sheet is up, the phone hears that the installation opens a conversation in the
+        // agent's own.
+        Coordinators(host, online = true).light.refreshConversationCreationSupport()
+        assertEquals(ConversationStartMode.SEND_TO_AGENT, sheet.light.conversationStartMode())
+
+        assertEquals(ShareSendProblem.OTHERS_CAN_READ_NOW, problemOf { sheet.sender.send(ShareTarget.Agent("ada", "Ada"), "Hello", saidOthersRead = false) })
+        assertEquals(0, sheet.chat.pendingPromptCount(), "no message waits")
+        assertEquals(0, sheet.light.pendingCreateConversationCount(), "and no opening")
+    }
+
+    @Test
+    fun `the word is held to what the installation is, and to the place`() = runTest {
+        val host = host()
+        Coordinators(host, online = true).chat.refreshConversations()
+        val quiet = Coordinators(host, online = false)
+        // On a personal Mac there is nobody else to read it, whatever was said.
+        assertEquals(
+            ShareSendOutcome("main-for-ada", ShareSendState.WAITING_FOR_CONNECTION),
+            ShareIntakeSender(quiet.chat, quiet.light, isOrganisation = false).send(ShareTarget.Agent("ada", "Ada"), "Hello", saidOthersRead = false),
+        )
+        // A conversation picked is where it was said to go, whoever reads it.
+        assertEquals(
+            ShareSendOutcome("main-for-ada", ShareSendState.WAITING_FOR_CONNECTION),
+            quiet.sender.send(ShareTarget.Conversation("main-for-ada"), "Hello again", saidOthersRead = false),
+        )
+    }
+
     @AfterEach
     fun removeRoots() {
         roots.forEach { it.deleteRecursively() }
@@ -158,7 +226,7 @@ class ShareIntakeSenderTest {
         val host = host()
         val c = Coordinators(host, online = true)
 
-        val outcome = c.sender.send(ShareTarget.Conversation("conv_1"), "Look at this", listOf(file("report.pdf")))
+        val outcome = c.sender.told(ShareTarget.Conversation("conv_1"), "Look at this", listOf(file("report.pdf")))
 
         assertEquals(ShareSendOutcome("conv_1", ShareSendState.SENT), outcome)
         assertEquals(1, host.uploads.size)
@@ -172,7 +240,7 @@ class ShareIntakeSenderTest {
         Coordinators(host, online = true).let { it.light.refreshConversationCreationSupport(); it.chat.refreshConversations() }
 
         val quiet = Coordinators(host, online = false)
-        val outcome = quiet.sender.send(ShareTarget.Agent("ada", "Ada"), "Look at this", listOf(file("report.pdf")))
+        val outcome = quiet.sender.told(ShareTarget.Agent("ada", "Ada"), "Look at this", listOf(file("report.pdf")))
 
         assertEquals(ShareSendOutcome("main-for-ada", ShareSendState.WAITING_FOR_CONNECTION), outcome)
         assertTrue(quiet.light.undeliveredConversations().isEmpty(), "no conversation is opened: the agent has one")
@@ -188,7 +256,7 @@ class ShareIntakeSenderTest {
         Coordinators(host, online = true).light.refreshConversationCreationSupport()
         val quiet = Coordinators(host, online = false)
 
-        val outcome = quiet.sender.send(ShareTarget.Agent("ada", "Ada"), "", listOf(file("report.pdf")), blankText = "1 file")
+        val outcome = quiet.sender.told(ShareTarget.Agent("ada", "Ada"), "", listOf(file("report.pdf")), blankText = "1 file")
 
         assertTrue(outcome.conversationId.startsWith("local_conv_"), "the conversation has only its local name so far")
         assertEquals(ShareSendState.WAITING_FOR_CONNECTION, outcome.state)
@@ -216,7 +284,7 @@ class ShareIntakeSenderTest {
         val c = Coordinators(host, online = true)
         c.light.refreshConversationCreationSupport()
 
-        val outcome = c.sender.send(ShareTarget.Agent("ada", "Ada"), "Summarise this", listOf(file("report.pdf")))
+        val outcome = c.sender.told(ShareTarget.Agent("ada", "Ada"), "Summarise this", listOf(file("report.pdf")))
 
         assertEquals(ShareSendOutcome("main-for-ada", ShareSendState.SENT), outcome)
         assertEquals(listOf("Summarise this"), host.starts)
@@ -231,13 +299,13 @@ class ShareIntakeSenderTest {
         Coordinators(host, online = true).light.refreshConversationCreationSupport()
         val quiet = Coordinators(host, online = false)
 
-        val outcome = quiet.sender.send(ShareTarget.Agent("ada", "Ada"), "Hello")
+        val outcome = quiet.sender.told(ShareTarget.Agent("ada", "Ada"), "Hello")
 
         assertEquals(ShareSendState.WAITING_FOR_CONNECTION, outcome.state)
         assertTrue(quiet.chat.readCachedMessages(outcome.conversationId).isEmpty(), "nothing follows the words")
-        assertEquals(ShareSendProblem.NOTHING_TO_SHARE, problemOf { quiet.sender.send(ShareTarget.Conversation("conv_1"), "  ") })
-        assertEquals(ShareSendProblem.NOTHING_TO_SHARE, problemOf { quiet.sender.send(ShareTarget.Agent("ada"), "  ") })
-        assertEquals(ShareSendProblem.AGENT_REQUIRED, problemOf { quiet.sender.send(ShareTarget.Agent(" "), "Hello") })
+        assertEquals(ShareSendProblem.NOTHING_TO_SHARE, problemOf { quiet.sender.told(ShareTarget.Conversation("conv_1"), "  ") })
+        assertEquals(ShareSendProblem.NOTHING_TO_SHARE, problemOf { quiet.sender.told(ShareTarget.Agent("ada"), "  ") })
+        assertEquals(ShareSendProblem.AGENT_REQUIRED, problemOf { quiet.sender.told(ShareTarget.Agent(" "), "Hello") })
     }
 
     @Test
@@ -246,13 +314,13 @@ class ShareIntakeSenderTest {
         val c = Coordinators(host, online = true)
         c.light.refreshConversationCreationSupport()
         host.refuseStart = true
-        assertEquals(ShareSendProblem.REFUSED, problemOf { c.sender.send(ShareTarget.Agent("ada"), "Hello") })
+        assertEquals(ShareSendProblem.REFUSED, problemOf { c.sender.told(ShareTarget.Agent("ada"), "Hello") })
         // Into a conversation that is there, a share is put in the outbox whatever comes: the
         // installation's refusal, when it answers, is the message's own state in the conversation.
         host.refuseMessages = true
         assertEquals(
             ShareSendOutcome("conv_1", ShareSendState.WAITING_FOR_CONNECTION),
-            c.sender.send(ShareTarget.Conversation("conv_1"), "Hello"),
+            c.sender.told(ShareTarget.Conversation("conv_1"), "Hello"),
         )
         assertTrue(c.chat.readCachedMessages("conv_1").single().pendingSend)
 
@@ -260,7 +328,7 @@ class ShareIntakeSenderTest {
         Coordinators(plain, online = true).light.refreshConversationCreationSupport()
         assertEquals(
             ShareSendProblem.CANNOT_START_CONVERSATION,
-            problemOf { Coordinators(plain, online = false).sender.send(ShareTarget.Agent("ada"), "Hello") },
+            problemOf { Coordinators(plain, online = false).sender.told(ShareTarget.Agent("ada"), "Hello") },
         )
         assertTrue(plain.starts.isEmpty())
     }
@@ -272,7 +340,7 @@ class ShareIntakeSenderTest {
         c.light.refreshConversationCreationSupport()
         host.refuseMessages = true
 
-        val outcome = c.sender.send(ShareTarget.Agent("ada", "Ada"), "Summarise this", listOf(file("report.pdf")))
+        val outcome = c.sender.told(ShareTarget.Agent("ada", "Ada"), "Summarise this", listOf(file("report.pdf")))
 
         assertEquals("main-for-ada", outcome.conversationId)
         assertEquals(ShareSendState.WAITING_FOR_CONNECTION, outcome.state, "the files did not go: that is what is said")
@@ -290,6 +358,7 @@ class ShareIntakeSenderTest {
         val worker = Coordinators(host, online = true)
         val ranInBetween = AtomicBoolean(false)
         val share = ShareIntakeSender(
+            isOrganisation = true,
             conversations = ConversationAndBoardCoordinator("org-a", host.store, { null }),
             lightManagement = LightManagementCoordinator("org-a", host.store, {
                 // The worker runs while the share is busy with its opening: it opens the conversation
@@ -301,7 +370,7 @@ class ShareIntakeSenderTest {
             }),
         )
 
-        share.send(ShareTarget.Agent("ada", "Ada"), "", listOf(file("report.pdf")), blankText = "1 file")
+        share.told(ShareTarget.Agent("ada", "Ada"), "", listOf(file("report.pdf")), blankText = "1 file")
 
         assertTrue(ranInBetween.get(), "the worker did run in between")
         assertEquals(listOf("1 file"), host.starts, "the opening went")
@@ -320,17 +389,17 @@ class ShareIntakeSenderTest {
         // The storage refuses as the files are put away — here before a byte of them is written.
         val refusing = ConversationAndBoardCoordinator("org-a", host.store, { null }, clock = { error("no space left on this phone") })
         val quiet = Coordinators(host, online = false)
-        val share = ShareIntakeSender(refusing, quiet.light)
+        val share = ShareIntakeSender(refusing, quiet.light, isOrganisation = true)
 
         assertThrows(IllegalStateException::class.java) {
-            kotlinx.coroutines.runBlocking { share.send(ShareTarget.Agent("ada", "Ada"), "", listOf(file("report.pdf")), blankText = "1 file") }
+            kotlinx.coroutines.runBlocking { share.told(ShareTarget.Agent("ada", "Ada"), "", listOf(file("report.pdf")), blankText = "1 file") }
         }
 
         assertTrue(quiet.light.undeliveredConversations().isEmpty(), "an opening with nothing behind it is not left to be carried")
         assertEquals(0, refusing.pendingPromptCount(), "and nothing waits under a name that will not be a conversation")
 
         // A second try is then the first: one opening, with its files behind it.
-        val again = quiet.sender.send(ShareTarget.Agent("ada", "Ada"), "", listOf(file("report.pdf")), blankText = "1 file")
+        val again = quiet.sender.told(ShareTarget.Agent("ada", "Ada"), "", listOf(file("report.pdf")), blankText = "1 file")
         assertEquals(1, quiet.light.undeliveredConversations().size)
         assertEquals(1, quiet.chat.readCachedMessages(again.conversationId).size)
     }
@@ -353,7 +422,7 @@ class ShareIntakeSenderTest {
 
         // Room is made, and the person tries again: that try is the first.
         offline.deleteRow("conversationMessages", "conv_1")
-        quiet.sender.send(ShareTarget.Conversation("conv_1"), "Look at this", listOf(file("one.pdf")))
+        quiet.sender.told(ShareTarget.Conversation("conv_1"), "Look at this", listOf(file("one.pdf")))
         assertEquals(1, quiet.chat.pendingPromptCount(), "one message waits, not the failed one beside it")
         assertEquals(listOf("one.pdf"), quiet.chat.readCachedMessages("conv_1").single().attachments.map { it.name })
     }
@@ -365,7 +434,7 @@ class ShareIntakeSenderTest {
         answered.light.refreshConversationCreationSupport()
         host.refuseStart = true
 
-        assertEquals(ShareSendProblem.REFUSED, problemOf { answered.sender.send(ShareTarget.Agent("ada", "Ada"), "Summarise this", listOf(file("report.pdf"))) })
+        assertEquals(ShareSendProblem.REFUSED, problemOf { answered.sender.told(ShareTarget.Agent("ada", "Ada"), "Summarise this", listOf(file("report.pdf"))) })
 
         assertEquals(0, answered.chat.pendingPromptCount(), "nothing waits for a conversation that will not be opened")
         assertTrue(host.uploads.isEmpty(), "and nothing of the files was sent")
@@ -376,7 +445,7 @@ class ShareIntakeSenderTest {
         val quiet = Coordinators(plain, online = false)
         assertEquals(
             ShareSendProblem.CANNOT_START_CONVERSATION,
-            problemOf { quiet.sender.send(ShareTarget.Agent("ada", "Ada"), "Hello", listOf(file("report.pdf"))) },
+            problemOf { quiet.sender.told(ShareTarget.Agent("ada", "Ada"), "Hello", listOf(file("report.pdf"))) },
         )
         assertEquals(0, quiet.chat.pendingPromptCount(), "nothing waits for a conversation that cannot be opened")
     }
@@ -415,7 +484,7 @@ class ShareIntakeSenderTest {
         val replay = launch { light.retryUndeliveredConversation(light.undeliveredConversations().single().key) }
         runCurrent()
 
-        val sending = launch { ShareIntakeSender(chat, light).send(ShareTarget.Agent("ada", "Ada"), "", listOf(file("report.pdf")), blankText = "1 file") }
+        val sending = launch { ShareIntakeSender(chat, light, isOrganisation = true).told(ShareTarget.Agent("ada", "Ada"), "", listOf(file("report.pdf")), blankText = "1 file") }
         answering.set(false)
         runCurrent()
         assertEquals(1, chat.pendingPromptCount(), "the files are in under the local name; the opening waits for its turn")

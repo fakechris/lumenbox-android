@@ -58,6 +58,18 @@ class MeAppLockController(context: Context) {
         askedForThisCover = false
     }
 
+    /**
+     * Takes the setting as it stands on this phone now. Each activity has a controller of its own,
+     * and the lock is switched in the app's: a sheet that was away while that was done — the share
+     * sheet, when the person went into the app from it (`INV-2276`) — would find its own stale
+     * one on its return, and show what the lock should cover.
+     */
+    fun refresh(context: Context) {
+        val on = lockIsOn(context)
+        if (on == lockEnabled) return
+        if (on) enable() else disable()
+    }
+
     fun onEvent(event: AppLockEvent) {
         val before = snapshot
         snapshot = AppLockPolicy.on(event, snapshot, lockEnabled)
