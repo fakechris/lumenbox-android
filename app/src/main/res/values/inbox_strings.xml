@@ -1,4 +1,24 @@
 <resources>
+    <string name="inbox_reply_title">Undelivered reply</string>
+    <string name="inbox_reply_review">Review reply</string>
+    <string name="inbox_reply_close">Close</string>
+    <string name="inbox_reply_resend">Resend</string>
+    <string name="inbox_reply_discard">Discard</string>
+    <string name="inbox_reply_destination">Destination: %1$s</string>
+    <string name="inbox_reply_unknown">The previous send may have arrived. Check the destination before resending.</string>
+    <string name="inbox_reply_no_content">The original reply is unavailable.</string>
+    <string name="inbox_reply_offline">Reconnect to review or recover this reply.</string>
+    <string name="inbox_reply_loading">Loading reply…</string>
+    <string name="inbox_reply_working">Processing your choice…</string>
+    <string name="inbox_reply_unavailable">This reply was already handled, or you no longer have access.</string>
+    <string name="inbox_reply_changed">The reply changed. Reload it before deciding again.</string>
+    <string name="inbox_reply_unconfirmed">Delivery is still unconfirmed. Check the destination before trying again.</string>
+    <string name="inbox_reply_attempt_failed">Couldn’t confirm your choice. Retry to check the same request.</string>
+    <string name="inbox_reply_load_failed">Couldn’t load the reply. Try again.</string>
+    <string name="inbox_reply_retry_action">Retry action</string>
+    <string name="inbox_reply_reload">Reload reply</string>
+    <string name="inbox_reply_sent">Reply resent.</string>
+    <string name="inbox_reply_discarded">Reply discarded.</string>
     <string name="step_up_prompt_title">Confirm sensitive action</string>
     <string name="step_up_prompt_subtitle">Verify your identity</string>
     <string name="inbox_approval_confirmed">Allowed.</string>

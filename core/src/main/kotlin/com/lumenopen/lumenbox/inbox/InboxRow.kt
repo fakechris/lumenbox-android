@@ -42,7 +42,9 @@ enum class InboxAction(val wireName: String) {
     PUT_OFF("put-off"),
 
     /** Stop it and drop it. */
-    STOP("stop");
+    STOP("stop"),
+
+    READ_REPLY("read-reply");
 
     companion object {
         fun of(wireName: String): InboxAction? = entries.firstOrNull { it.wireName == wireName }
@@ -91,6 +93,7 @@ sealed interface InboxLanding {
             item: InboxDecisionItem,
             mainConversationOf: (agentId: String) -> String? = { null },
         ): InboxLanding {
+            if (item.may(InboxAction.READ_REPLY.wireName)) return InPlace(item.id)
             val ownConversation = item.conversationId?.takeIf { it.isNotBlank() }
             val agentConversation = item.agentId?.takeIf { it.isNotBlank() }?.let(mainConversationOf)?.takeIf { it.isNotBlank() }
             val conversationId = ownConversation ?: agentConversation

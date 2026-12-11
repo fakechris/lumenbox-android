@@ -39,6 +39,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -149,6 +150,13 @@ fun NeedsYouInboxSection(
     // answer goes to the same work decision the detail makes.
     var putOffRequest by remember { mutableStateOf<InboxDecisionItem?>(null) }
     var stopRequest by remember { mutableStateOf<InboxDecisionItem?>(null) }
+    var replyRequest by remember(coordinator) { mutableStateOf<InboxDecisionItem?>(null) }
+    val replyAttempts = remember(coordinator) { mutableStateMapOf<String, ReplyAttempt>() }
+
+    LaunchedEffect(items) {
+        val itemIds = items.mapTo(mutableSetOf()) { it.id }
+        replyAttempts.keys.retainAll(itemIds)
+    }
 
     LaunchedEffect(reconnectInboxRead, actionFeedback) {
         val feedback = actionFeedback ?: return@LaunchedEffect
@@ -432,6 +440,7 @@ fun NeedsYouInboxSection(
                             },
                             onAskPutOff = { putOffRequest = item },
                             onAskStop = { stopRequest = item },
+                            onReviewReply = { replyRequest = item },
                             modifier = bringIntoView,
                         )
                         }
@@ -439,6 +448,29 @@ fun NeedsYouInboxSection(
                     }
                 }
             }
+        }
+    }
+
+    replyRequest?.let { item ->
+        key(item.id) {
+            InboxReplyDialog(
+                item = item,
+                coordinator = coordinator,
+                isOnline = isOnline,
+                pending = replyAttempts[item.id],
+                onAttemptChanged = { attempt ->
+                    if (attempt == null) replyAttempts.remove(item.id) else replyAttempts[item.id] = attempt
+                },
+                onDismiss = { replyRequest = null },
+                onItemsChanged = onItemsChanged,
+                onAccessRemoved = onAccessRemoved,
+                onRecovered = { outcome ->
+                    actionFeedback = InboxFeedback(context.getString(
+                        if (outcome == "sent") R.string.inbox_reply_sent else R.string.inbox_reply_discarded,
+                    ))
+                    replyRequest = null
+                },
+            )
         }
     }
 
@@ -511,6 +543,7 @@ private fun InboxGroupRow(
     onResolveWork: (WorkResolutionKind) -> Unit,
     onAskPutOff: () -> Unit,
     onAskStop: () -> Unit,
+    onReviewReply: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     // A thing with a conversation or a task to open goes there; one with neither is answered here,
@@ -616,6 +649,7 @@ private fun InboxGroupRow(
             onResolveWork = onResolveWork,
             onAskPutOff = onAskPutOff,
             onAskStop = onAskStop,
+            onReviewReply = onReviewReply,
         )
     }
 }
@@ -677,6 +711,7 @@ private fun InboxRowActions(
     onResolveWork: (WorkResolutionKind) -> Unit,
     onAskPutOff: () -> Unit,
     onAskStop: () -> Unit,
+    onReviewReply: () -> Unit,
 ) {
     val offered = InboxActions.offered(item)
     if (offered.isEmpty()) return
@@ -759,6 +794,10 @@ private fun InboxRowActions(
                     OutlinedButton(onClick = onAskStop, enabled = !busy) {
                         Text(stringResource(stopLabel(item.wire.kind)))
                     }
+                }
+
+                InboxAction.READ_REPLY -> OutlinedButton(onClick = onReviewReply, enabled = !busy) {
+                    Text(stringResource(R.string.inbox_reply_review))
                 }
             }
         }
