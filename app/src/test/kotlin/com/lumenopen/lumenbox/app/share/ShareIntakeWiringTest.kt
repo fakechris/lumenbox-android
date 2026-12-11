@@ -237,6 +237,57 @@ class ShareIntakeWiringTest {
     }
 
     @Test
+    fun `a place that changed is looked at again once there is a sheet with somewhere to send to`() {
+        val receiver = read("$main/share/ShareReceiverActivity.kt")
+        assertTrue(
+            receiver.contains("            lookAgainWhenReady = true\n"),
+            "told of it while the share is still being read — made again under its send — the receiver keeps it until it can be acted on",
+        )
+        assertTrue(
+            receiver.contains("        if (lookAgainWhenReady && ready != null) {\n            lookAgainWhenReady = false\n            stage = ShareIntakeSession.lookAgain("),
+            "and acts on it once there is a sheet to show it in: kept no longer, so the places it then shows start no second looking",
+        )
+    }
+
+    @Test
+    fun `what came of a send names the place only to a sheet that is not covered`() {
+        val sheet = between(read("$main/share/ShareIntakeSheet.kt"), "is ShareSendAttempt.State.Went -> {", "                onDone()\n")
+        assertTrue(sheet.contains("locked && came.waiting -> context.getString(R.string.share_queued_unnamed)"), "covered, a share that waits is said so without the name of where it goes")
+        assertTrue(sheet.contains("locked -> context.getString(R.string.share_sent_unnamed)"), "and one that went likewise: the name is what the app lock keeps off the sheet, and a toast shows over whatever covers it")
+        assertTrue(sheet.contains("came.waiting -> context.getString(R.string.share_queued, came.place)"), "to a sheet that is not covered, the name is said")
+        val attempt = read("$main/share/ShareSendAttempt.kt")
+        assertTrue(
+            attempt.contains("is State.Went -> context.getString(if (came.waiting) R.string.share_queued_unnamed else R.string.share_sent_unnamed)"),
+            "and with no sheet up there is nobody who was unlocked for it: said without the name",
+        )
+    }
+
+    @Test
+    fun `nothing of what was shared is taken out of the intent while the sheet is covered`() {
+        val receiver = read("$main/share/ShareReceiverActivity.kt")
+        val creating = between(receiver, "override fun onCreate(savedInstanceState: Bundle?) {", "        setContent {")
+        assertFalse(creating.contains("ShareIntakeReader.read("), "the intent's own words are not taken out as the activity is built: the sheet may be covered by the app lock")
+        assertTrue(creating.contains("if (!ShareIntakeReader.isAShare(intent)) {"), "only that it is a share at all")
+        val looking = between(receiver, "        if (!locked && stage === ShareStage.Looking) {", "            } catch (err: CancellationException) {")
+        assertTrue(looking.contains("val raw = share()"), "and taken out once it is not covered")
+    }
+
+    @Test
+    fun `what was left out is said in short, and all of it on request`() {
+        val sheet = read("$main/share/ShareIntakeSheet.kt")
+        val preview = between(sheet, "private fun SharePreview(", "/** The places of one kind")
+        assertTrue(
+            preview.contains("ShareRejections(if (allOfWhatWasLeftOut) draft.rejections else draft.rejections.take(LEFT_OUT_SAID_AT_FIRST))"),
+            "a share may hand over hundreds of things, each refused for its own reason: a few are said before the form, not all of them",
+        )
+        assertTrue(preview.contains("onClick = { onAllOfWhatWasLeftOut(!allOfWhatWasLeftOut) }"), "and all of them on request")
+        assertTrue(
+            sheetOf(sheet).contains("var allOfWhatWasLeftOut by rememberSaveable { mutableStateOf(false) }"),
+            "which is kept over the sheet's being made again, and over its being covered",
+        )
+    }
+
+    @Test
     fun `the sheet says who may read a share before the send, in the words the composer uses`() {
         val sheet = read("$main/share/ShareIntakeSheet.kt")
         val said = sheet.indexOf("if (form.chosen?.seenByOtherMembers == true) MainConversationAudienceNotice()")

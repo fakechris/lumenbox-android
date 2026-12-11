@@ -7,7 +7,17 @@ import com.lumenopen.lumenbox.share.ShareRejectionProblem
 import com.lumenopen.lumenbox.share.ShareStep
 import com.lumenopen.lumenbox.share.SharedStream
 import com.lumenopen.lumenbox.share.StreamRead
+import java.io.IOException
+import java.io.InputStream
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.concurrent.thread
+import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.job
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
@@ -15,6 +25,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 /**
@@ -113,6 +124,51 @@ class ShareIntakeReadingTest {
 
         assertEquals(9, twice.read, "one byte past what an upload takes of an image, and no further")
         assertEquals(ShareRejectionProblem.TOO_LARGE_IMAGE, (read.single() as StreamRead.Failed).problem)
+    }
+
+    /** A stream whose reading holds until the stream is closed — as one served slowly does. */
+    private class Held : InputStream() {
+        val closed = AtomicBoolean(false)
+        val reading = CountDownLatch(1)
+
+        private fun hold(): Int {
+            reading.countDown()
+            while (!closed.get()) Thread.sleep(2)
+            throw IOException("closed")
+        }
+
+        override fun read(): Int = hold()
+
+        override fun read(buffer: ByteArray, offset: Int, length: Int): Int = hold()
+
+        override fun close() {
+            closed.set(true)
+        }
+    }
+
+    @Test
+    fun `a reading that is no longer wanted is let off where it is held`() {
+        val file = SharedStream(uri = "content://elsewhere.example/held.bin")
+        val held = Held()
+        // The reading in a coroutine of its own, on a thread of its own, as the sheet has it on the phone's.
+        val reading = AtomicReference<Job?>(null)
+        val ended = CountDownLatch(1)
+        val outcome = AtomicReference<Result<StreamRead>?>(null)
+        thread(isDaemon = true, name = "the-reading") {
+            runBlocking {
+                reading.set(coroutineContext.job)
+                outcome.set(runCatching { ShareIntakeReader.readOpenedBy(file, limits, room = 4, over = ShareRejectionProblem.TOO_MUCH_ALTOGETHER) { held } })
+                ended.countDown()
+            }
+        }
+        assertTrue(held.reading.await(5, TimeUnit.SECONDS), "the reading is held")
+
+        // Nobody waits on it any more: the sheet was dismissed.
+        requireNotNull(reading.get()).cancel()
+
+        assertTrue(ended.await(5, TimeUnit.SECONDS), "it did not end: the read is still held, though nobody wants it")
+        assertTrue(held.closed.get(), "and the stream was closed, which is what let the read off")
+        assertTrue(outcome.get()?.exceptionOrNull() is CancellationException, "it goes as it came: given up, not unreadable")
     }
 
     @Test

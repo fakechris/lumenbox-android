@@ -109,6 +109,47 @@ class ShareIntakeSessionTest {
     }
 
     @Test
+    fun `a sheet of an installation the person has switched away from looks again at that installation`() = runBlocking {
+        val phone = phone()
+        // Another installation on this phone, which the person is on now. The sheet was made for the
+        // organisation, and its share was read for it.
+        phone.store.addConnection(
+            InstallationConnection(
+                id = "mac",
+                connId = "c_mac",
+                kind = InstallationConnection.Kind.PERSONAL_MAC,
+                displayName = "My Mac",
+                serverOriginOrRelayUrl = "https://mac.lumenbox.example",
+            ),
+        )
+        phone.store.selectActiveInstallation("mac")
+        val asTheInstallationAnswers = ApiTransport { req ->
+            when {
+                req.path.startsWith("/api/v1/agents?") -> """{"items":[{"id":"ada","name":"Ada","title":"engineer","boxId":"box_1","boxName":"Home","teams":[],"status":"idle","isHome":false,"hasDesktop":true}]}"""
+                req.method == "GET" && req.path.startsWith("/api/v1/conversations?") ->
+                    """{"items":[{"id":"main-for-ada","agentId":"ada","agentName":"Ada","kind":"main","title":"Ada","running":false,"canWrite":true,"updatedAt":"2026-12-09T11:00:00Z"}]}"""
+                else -> error("nothing else is asked: ${req.method} ${req.path}")
+            }.let { TransportResponse(200, body = it.toByteArray(StandardCharsets.UTF_8)) }
+        }
+        val light = LightManagementCoordinator(connectionId = "org", store = phone.store, transportProvider = { asTheInstallationAnswers })
+        light.refreshAgents()
+        val before = ShareStage.Ready(
+            connectionId = "org",
+            targets = ShareTargets.of(agents = light.readCachedAgents(), conversations = emptyList(), isOrganisation = true),
+            draft = phone.draft,
+        )
+        assertFalse(before.targets.agents.single().seenByOtherMembers)
+        // While the sheet is up, the app — or the outbox's worker — reads the organisation's directory again.
+        ConversationAndBoardCoordinator(connectionId = "org", store = phone.store, transportProvider = { asTheInstallationAnswers }).refreshConversations()
+
+        val after = ShareIntakeSession.lookAgain(phone.store, before)
+
+        assertEquals("org", after.connectionId)
+        assertTrue(after.targets.agents.single().seenByOtherMembers, "said of the agent now, as the send would have it — though the person is on another installation")
+        assertEquals(listOf("main-for-ada"), after.targets.conversations.map { it.id })
+    }
+
+    @Test
     fun `a cache that will not be read is not said as a phone with nothing on it`() {
         val phone = phone()
         // This phone has an installation. What it has of the installation will not be read: a row
