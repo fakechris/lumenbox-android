@@ -36,6 +36,31 @@ internal fun DesktopWatchProblem.res(): Int = when (this) {
     DesktopWatchProblem.STREAM_OPENER_MISSING -> R.string.desktop_problem_stream_opener_missing
 }
 
+/**
+ * What to do next about how watching a desktop ended (`INV-2585`): nothing when nothing failed,
+ * otherwise one line — and the card it stands on offers to watch again. What could not be reached
+ * or asked for begins with the Mac's own connection; what did not go through this time is tried
+ * again; what broke on the way is picked up by a fresh watch.
+ */
+@StringRes
+internal fun DesktopWatchProblem.nextStepRes(): Int? = when (this) {
+    DesktopWatchProblem.RELAY_MUX_OFFLINE, DesktopWatchProblem.OFFLINE_TICKET_UNAVAILABLE ->
+        R.string.desktop_next_step_connection
+    DesktopWatchProblem.TICKET_REQUEST_FAILED, DesktopWatchProblem.STREAM_CONNECT_FAILED,
+    DesktopWatchProblem.STREAM_OPENER_MISSING, DesktopWatchProblem.WATCH_CANCELLED,
+        -> R.string.desktop_next_step_try_again
+    DesktopWatchProblem.RFB_PROTOCOL_ERROR, DesktopWatchProblem.STREAM_CLOSED_BY_PEER ->
+        R.string.desktop_next_step_watch_again
+    DesktopWatchProblem.STOPPED_BY_USER, DesktopWatchProblem.RELEASED_BACKGROUND, DesktopWatchProblem.RELEASED_ON_PAGE_LEAVE -> null
+}
+
+/** Whether watching ended because something failed, and not because it was stopped or put away. */
+internal val DesktopWatchProblem.failed: Boolean get() = nextStepRes() != null
+
+/** The next step for how watching a desktop ended, as the Compose UI reads it; nothing when nothing failed. */
+@Composable
+fun DesktopWatchProblem.nextStep(): String? = nextStepRes()?.let { stringResource(it) }
+
 /** The sentence for why the personal Mac session cannot be used, as the Compose UI reads it. */
 @Composable
 fun MacSessionProblem.text(): String = stringResource(res())
