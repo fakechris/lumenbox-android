@@ -200,6 +200,22 @@ class ShareIntakeSenderTest {
     }
 
     @Test
+    fun `the word refuses a share only where others would read it`() = runTest {
+        val host = host()
+        // An organisation's agent with no conversation of its own, on a phone that has not heard
+        // that the installation opens one in its place: nobody else would read it.
+        val sheet = Coordinators(host, online = false)
+        assertEquals(ConversationStartMode.UNAVAILABLE, sheet.light.conversationStartMode())
+        assertFalse(sheet.chat.readCachedConversations().any { it.kind == "main" })
+
+        // The opening is what this phone cannot do — that is what refuses the share, not the word.
+        assertEquals(
+            ShareSendProblem.CANNOT_START_CONVERSATION,
+            problemOf { sheet.sender.send(ShareTarget.Agent("ada", "Ada"), "Hello", saidOthersRead = false) },
+        )
+    }
+
+    @Test
     fun `the word is held to what the installation is, and to the place`() = runTest {
         val host = host()
         Coordinators(host, online = true).chat.refreshConversations()
