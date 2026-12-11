@@ -155,11 +155,15 @@ class ConnectionOfflineStore private constructor(
         update(getJson(tableName, primaryKey, serializer)).also { putJson(tableName, primaryKey, serializer, it) }
     }
 
+    /**
+     * Puts a row in — once its table is written out, and not before. What the store holds changes only
+     * when the writing has succeeded, all under the lock: should it fail, nothing that reads meanwhile
+     * — the outbox's worker, on another thread — is shown a row that was not saved, and the table is
+     * as it was, in what the store holds as on disk.
+     */
     fun put(tableName: String, primaryKey: String, value: ByteArray) = synchronized(lock) {
         ensureLoaded(tableName)
-        val rows = tables.getValue(tableName)
-        rows[primaryKey] = value.copyOf()
-        writeTable(tableName, rows)
+        writeTable(tableName, tables.getValue(tableName) + (primaryKey to value.copyOf()))
     }
 
     fun putText(tableName: String, primaryKey: String, value: String) =

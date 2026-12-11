@@ -11,8 +11,12 @@
         <item quantity="other">%1$d files</item>
     </plurals>
     <string name="share_left_out">Not included</string>
+    <string name="share_left_out_all">Show all %1$d</string>
+    <string name="share_left_out_fewer">Show fewer</string>
     <string name="share_sent">Sent to %1$s.</string>
     <string name="share_queued">Saved. It goes to %1$s when LumenBox can reach it.</string>
+    <string name="share_sent_unnamed">Sent to LumenBox.</string>
+    <string name="share_queued_unnamed">Saved. It goes when LumenBox can reach it.</string>
     <string name="share_no_installation">LumenBox is not connected to anything yet. Pair with a Mac or sign in to an organisation first, then share again.</string>
     <string name="share_no_targets">No agent or conversation is on this phone yet. Open LumenBox once while it is online, then share again.</string>
     <string name="share_open_app">Open LumenBox</string>
@@ -41,7 +45,7 @@
     <string name="share_send_problem_cannot_start_conversation">A new conversation cannot be opened from here yet. Open LumenBox once while it is online, or choose a conversation that is already there.</string>
     <string name="share_send_problem_refused">It was refused. Try again, or send it from inside LumenBox.</string>
     <string name="share_send_problem_not_saved">This phone could not save it. Try again, or send it from inside LumenBox.</string>
-    <string name="share_send_problem_too_long">Too long to send as one message: 20,000 characters at most, with what you wrote under it. Shorten it, then send again.</string>
+    <string name="share_send_problem_too_long">Too long to send as one message: 20,000 characters at most, with what you wrote under it. Shorten your note, or trim the original in the app you shared from and share it again.</string>
     <string name="share_send_problem_cannot_write_there">LumenBox can no longer write in this conversation. Choose another place.</string>
     <string name="share_send_problem_others_can_read_now">Where this goes can now be read by others with access to this agent, and that was not said before. Nothing was sent. Look, then send again.</string>
 </resources>

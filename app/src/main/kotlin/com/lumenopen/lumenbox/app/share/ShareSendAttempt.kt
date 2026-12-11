@@ -98,7 +98,9 @@ internal class ShareSendAttempt(application: Application) : AndroidViewModel(app
     private fun saidOutLoud(came: State): State {
         val context = getApplication<Application>()
         val said = when (came) {
-            is State.Went -> context.getString(if (came.waiting) R.string.share_queued else R.string.share_sent, came.place)
+            // With no sheet up there is nobody who was unlocked for it: said without the name of
+            // where it went, which is what the app lock keeps off the sheet.
+            is State.Went -> context.getString(if (came.waiting) R.string.share_queued_unnamed else R.string.share_sent_unnamed)
             is State.NotSent -> came.problem.text(context)
             else -> return came
         }

@@ -278,13 +278,10 @@ class ConversationAndBoardCoordinator(
 
         /**
          * Takes back what was put in for a message whose putting in did not go all the way
-         * (`INV-2276`): its record, its files, and its line in the conversation's cache. The store
-         * changes what it holds in memory before it writes a table out (`ConnectionOfflineStore.put`),
-         * so a line whose writing failed is read back from the cache until it is taken out — and the
-         * next writing of the cache would keep it. The record is the same, and more: the worker
-         * sends by it, and it would find the one whose writing failed. It is taken out of memory
-         * here; on disk it never was (`sendMessageWithAttachments` writes it last, and writes it
-         * whole). Nothing else the conversation has there is touched.
+         * (`INV-2276`): its record, its files, and its line in the conversation's cache. The record
+         * is written last, and the store puts a row in only once its table is written out, so where
+         * the putting in stopped there is none for the worker — which sends by it — to find; it is
+         * taken out all the same. Nothing else the conversation has there is touched.
          */
         internal fun takeBackStaged(offline: ConnectionOfflineStore, conversationId: String, clientMessageId: String, localIds: List<String>) {
             // Best effort, on a phone that is already refusing: what cannot be written out does not
@@ -1165,7 +1162,7 @@ class ConversationAndBoardCoordinator(
             bundle
         } catch (err: Throwable) {
             // Whole or not at all: what went in before it stopped is taken back — the message's line
-            // in the conversation's cache too, which a writing that failed leaves in what the store holds.
+            // in the conversation's cache too, where the cache took it and the record then did not go in.
             takeBackStaged(offline, conversationId, clientMessageId, attachments.map { it.localId })
             throw err
         }

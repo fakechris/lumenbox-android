@@ -3,6 +3,7 @@ package com.lumenopen.lumenbox.share
 import com.lumenopen.lumenbox.contract.LumenBoxJson
 import com.lumenopen.lumenbox.conversation.ConversationAndBoardCoordinator
 import com.lumenopen.lumenbox.conversation.ConversationStartMode
+import com.lumenopen.lumenbox.conversation.ConversationSummary
 import com.lumenopen.lumenbox.conversation.LEGACY_CONVERSATION_PREFIX
 import com.lumenopen.lumenbox.conversation.LightManagementCoordinator
 import com.lumenopen.lumenbox.conversation.LocalUploadAttachment
@@ -20,6 +21,7 @@ import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.time.OffsetDateTime
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.joinAll
@@ -494,6 +496,9 @@ class ShareIntakeSenderTest {
         // shared with the share's.
         val worker = Coordinators(host, online = true)
         val ranInBetween = AtomicBoolean(false)
+        // What came of the first worker's run is kept, and not only joined: a join says that it ended,
+        // not how.
+        val firstWorker = AtomicReference<Result<List<ConversationSummary>>?>(null)
         val share = ShareIntakeSender(
             isOrganisation = true,
             conversations = ConversationAndBoardCoordinator("org-a", host.store, { null }),
@@ -501,7 +506,9 @@ class ShareIntakeSenderTest {
                 // The worker runs while the share is busy with its opening: it opens the conversation
                 // and moves whatever waits under its local name.
                 if (!ranInBetween.getAndSet(true)) {
-                    thread(name = "lumenbox-outbox-worker") { runBlocking { worker.light.flushPendingConversationCreations() } }.join()
+                    thread(name = "lumenbox-outbox-worker") {
+                        firstWorker.set(runCatching { runBlocking { worker.light.flushPendingConversationCreations() } })
+                    }.join()
                 }
                 null
             }),
@@ -510,7 +517,10 @@ class ShareIntakeSenderTest {
         share.told(ShareTarget.Agent("ada", "Ada"), "", listOf(file("report.pdf")), blankText = "1 file")
 
         assertTrue(ranInBetween.get(), "the worker did run in between")
-        assertEquals(listOf("1 file"), host.starts, "the opening went")
+        // The first worker opened the conversation itself. Had it failed after its request, the second
+        // flush below could have finished the opening, and nothing would have said so.
+        assertEquals("main-for-ada", requireNotNull(firstWorker.get()).getOrThrow().single().id, "the opening went")
+        assertEquals(listOf("1 file"), host.starts, "and once")
         // The worker's order again: the openings first, then the queue.
         worker.light.flushPendingConversationCreations()
         worker.chat.flushPendingConversationsQueue()

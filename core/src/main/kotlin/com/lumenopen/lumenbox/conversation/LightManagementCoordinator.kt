@@ -564,9 +564,9 @@ class LightManagementCoordinator(
      * before it. Not accepted: [ConversationOpeningNotAccepted], and nothing was written.
      *
      * The record of the opening is what the outbox's worker goes by, and it is put in before anything
-     * is asked of the installation; should writing it fail, it is taken out of what the store holds
-     * in memory — the store changes that before it writes a table out — so that nothing waits that
-     * was not saved.
+     * is asked of the installation. Should writing it fail, the store holds nothing of it — a row is
+     * put in only once its table is written out — so nothing waits that was not saved, and the worker
+     * finds nothing to open a conversation by.
      */
     suspend fun createConversation(
         primaryAgentId: String,
@@ -623,15 +623,7 @@ class LightManagementCoordinator(
             createdAt = nowIso,
             mode = mode,
         )
-        try {
-            offline.putJson(PENDING_CREATE_CONV_TABLE, clientKey, PendingCreateConversationRecord.serializer(), record)
-        } catch (err: Throwable) {
-            // The store put the record into what it holds in memory before it wrote the table out.
-            // One that was not there before is taken out again: the worker would find it, and open
-            // a conversation whose record was never saved.
-            if (existingPending == null) runCatching { offline.deleteRow(PENDING_CREATE_CONV_TABLE, clientKey) }
-            throw err
-        }
+        offline.putJson(PENDING_CREATE_CONV_TABLE, clientKey, PendingCreateConversationRecord.serializer(), record)
 
         deliverPendingConversationRecord(offline, record) ?: throw ConversationCreationUndelivered()
     }

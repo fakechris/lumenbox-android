@@ -80,7 +80,8 @@ internal sealed interface ShareStage {
  * caller's ([onSend] answers whether the share waits for a connection); the sheet says how it
  * went and closes. Made again under the person — the phone turned — it comes back with what was
  * picked and written, and with its send as it stands: going still, and no second one started; or
- * come back not sent, and why, there to be seen.
+ * come back not sent, and why, there to be seen. What came of a send is said with the name of where
+ * it went only while the sheet is not covered by the app lock.
  *
  * A send that found the place picked to be one others can read, which the sheet had not said, stages
  * nothing ([onLookAgain] is told, and the places come again as they are): the sheet says why, and
@@ -110,6 +111,8 @@ internal fun ShareIntakeSheet(
     // gone while the app lock covers the sheet, and made anew when the sheet is uncovered: it comes
     // back to all of it as it was.
     var kept by rememberSaveable(stateSaver = shareIntakeFormSaver) { mutableStateOf<ShareIntakeForm?>(null) }
+    // Whether all of what was left out is said, or a few. The sheet's too: the pane goes away under the lock.
+    var allOfWhatWasLeftOut by rememberSaveable { mutableStateOf(false) }
     val cameOfIt = attempt.state
     // What came of the send is told as it comes — once, and to the sheet that is up for it.
     LaunchedEffect(cameOfIt) {
@@ -117,7 +120,15 @@ internal fun ShareIntakeSheet(
             is ShareSendAttempt.State.Went -> {
                 // Not said out loud already by the attempt, with no sheet up to show it in.
                 if (!came.saidOutLoud) {
-                    Toast.makeText(context, context.getString(if (came.waiting) R.string.share_queued else R.string.share_sent, came.place), Toast.LENGTH_LONG).show()
+                    // Where it went is named only to a sheet that is not covered. The name is what
+                    // the app lock keeps off the sheet, and a toast shows over whatever covers it.
+                    val said = when {
+                        locked && came.waiting -> context.getString(R.string.share_queued_unnamed)
+                        locked -> context.getString(R.string.share_sent_unnamed)
+                        came.waiting -> context.getString(R.string.share_queued, came.place)
+                        else -> context.getString(R.string.share_sent, came.place)
+                    }
+                    Toast.makeText(context, said, Toast.LENGTH_LONG).show()
                 }
                 onDone()
             }
@@ -144,7 +155,7 @@ internal fun ShareIntakeSheet(
                 stage === ShareStage.Looking -> LookingPane()
                 stage === ShareStage.NotConnected -> NotConnectedPane(onOpenApp)
                 stage === ShareStage.NotRead -> NotReadPane(onRetry)
-                stage is ShareStage.Ready -> ReadyPane(stage, kept, cameOfIt == ShareSendAttempt.State.Sending, (cameOfIt as? ShareSendAttempt.State.NotSent)?.problem, onKept = { kept = it }, onProblem = { attempt.seen() }) { choice, message ->
+                stage is ShareStage.Ready -> ReadyPane(stage, kept, allOfWhatWasLeftOut, cameOfIt == ShareSendAttempt.State.Sending, (cameOfIt as? ShareSendAttempt.State.NotSent)?.problem, onKept = { kept = it }, onProblem = { attempt.seen() }, onAllOfWhatWasLeftOut = { allOfWhatWasLeftOut = it }) { choice, message ->
                     attempt.start(choice.name) { onSend(choice, message) }
                 }
             }
@@ -220,17 +231,19 @@ private fun NotReadPane(onRetry: () -> Unit) {
 private fun ReadyPane(
     ready: ShareStage.Ready,
     kept: ShareIntakeForm?,
+    allOfWhatWasLeftOut: Boolean,
     sending: Boolean,
     problem: ShareSendProblem?,
     onKept: (ShareIntakeForm) -> Unit,
     onProblem: (ShareSendProblem?) -> Unit,
+    onAllOfWhatWasLeftOut: (Boolean) -> Unit,
     onSend: (ShareChoice, String) -> Unit,
 ) {
     val context = LocalContext.current
     // The place picked is taken from the places as they are now: one that is no longer there is
     // picked no more, the words stay.
     val form = kept?.withChoicesFrom(ready.targets) ?: ShareIntakeForm()
-    SharePreview(ready.draft)
+    SharePreview(ready.draft, allOfWhatWasLeftOut, onAllOfWhatWasLeftOut)
     when {
         // Nowhere on this phone a share could go, whatever was shared.
         ready.targets.isEmpty -> {
@@ -306,9 +319,16 @@ private fun ReadyPane(
     }
 }
 
-/** What is going: the text, the files by name, and what was left out with the reason. */
+/** How many of the things left out are said before the rest is asked for. */
+private const val LEFT_OUT_SAID_AT_FIRST = 3
+
+/**
+ * What is going: the text, the files by name, and what was left out with the reason. A share may
+ * hand over hundreds of things, each refused for its own reason: a few are said, and all of them on
+ * request. The form is below, and is not to be looked for under a list of hundreds of lines.
+ */
 @Composable
-private fun SharePreview(draft: ShareDraft) {
+private fun SharePreview(draft: ShareDraft, allOfWhatWasLeftOut: Boolean, onAllOfWhatWasLeftOut: (Boolean) -> Unit) {
     if (draft.text.isNotBlank()) {
         Text(
             text = draft.text,
@@ -330,7 +350,21 @@ private fun SharePreview(draft: ShareDraft) {
     }
     if (draft.rejections.isNotEmpty()) {
         Text(stringResource(R.string.share_left_out), style = MaterialTheme.typography.labelLarge)
-        ShareRejections(draft.rejections)
+        ShareRejections(if (allOfWhatWasLeftOut) draft.rejections else draft.rejections.take(LEFT_OUT_SAID_AT_FIRST))
+        if (draft.rejections.size > LEFT_OUT_SAID_AT_FIRST) {
+            AssistChip(
+                onClick = { onAllOfWhatWasLeftOut(!allOfWhatWasLeftOut) },
+                label = {
+                    Text(
+                        stringResource(
+                            if (allOfWhatWasLeftOut) R.string.share_left_out_fewer else R.string.share_left_out_all,
+                            draft.rejections.size,
+                        )
+                    )
+                },
+                modifier = Modifier.testTag("share-left-out-all"),
+            )
+        }
     }
 }
 

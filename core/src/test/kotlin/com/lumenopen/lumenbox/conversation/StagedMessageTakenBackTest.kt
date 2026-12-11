@@ -4,6 +4,9 @@ import com.lumenopen.lumenbox.contract.OpenEnum
 import com.lumenopen.lumenbox.storage.InMemoryKeyStoreVault
 import com.lumenopen.lumenbox.storage.InstallationConnection
 import com.lumenopen.lumenbox.storage.InstallationStore
+import com.lumenopen.lumenbox.transport.ApiTransport
+import com.lumenopen.lumenbox.transport.TransportResponse
+import java.nio.charset.StandardCharsets
 import java.io.File
 import java.nio.file.Files
 import kotlinx.coroutines.test.runTest
@@ -17,8 +20,8 @@ import org.junit.jupiter.api.Test
 
 /**
  * A message is put in the outbox whole or not at all (`INV-2276`): its files, its record, and its
- * line in the conversation's cache. The store changes what it holds in memory before it writes a
- * table out, so a putting in that stops halfway leaves what went in before readable from the cache.
+ * line in the conversation's cache. A putting in that stops halfway leaves what went in before it —
+ * the files, the line in the conversation's cache — to be taken back.
  */
 class StagedMessageTakenBackTest {
     private class Phone {
@@ -89,6 +92,32 @@ class StagedMessageTakenBackTest {
         assertTrue(inTheWay.delete())
         assertEquals(listOf("First words"), coordinator.readCachedMessages("conv_1").map { it.text }, "the message that was waiting still waits, as it was")
         assertEquals(1, coordinator.pendingPromptCount(), "under its own record")
+    }
+
+    @Test
+    fun `a message whose record the phone will not take is not left for the worker to find`() = runTest {
+        val phone = phone()
+        val asked = mutableListOf<String>()
+        val asTheInstallationAnswers = ApiTransport { req ->
+            asked += "${req.method} ${req.path}"
+            TransportResponse(500, body = "{}".toByteArray(StandardCharsets.UTF_8))
+        }
+        val coordinator = ConversationAndBoardCoordinator(connectionId = "org", store = phone.store, transportProvider = { asTheInstallationAnswers })
+        // The files and the conversation's cache take writes; the table of records does not.
+        val inTheWay = phone.writtenThrough("stagedPromptBundles")
+        assertTrue(inTheWay.mkdirs(), "this test needs the offline store's directory to be there")
+        val file = LocalUploadAttachment(localId = "loc_report", fileName = "report.pdf", mimeType = "application/pdf", bytes = ByteArray(8) { 1 })
+
+        val stopped = runCatching { coordinator.sendMessageWithAttachments("conv_1", "Look at this", listOf(file)) }.exceptionOrNull()
+
+        assertNotNull(stopped, "the putting in did not go through")
+        // The outbox's worker comes before the phone takes writes again, and goes by the table of records.
+        coordinator.flushPendingConversationsQueue()
+        assertTrue(asked.isEmpty(), "it has nothing to carry: the store held nothing of this message's record at any point")
+        assertEquals(emptyList<String>(), coordinator.readCachedMessages("conv_1").map { it.text }, "the message's line is not left in the conversation's cache")
+        assertEquals(0, coordinator.pendingPromptCount(), "nor a record")
+        assertTrue(phone.store.openOfflineStore("org").rowKeys("stagedUploadBlobs").isEmpty(), "nor its files")
+        assertTrue(inTheWay.delete())
     }
 
     @Test

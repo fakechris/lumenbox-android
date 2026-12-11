@@ -87,7 +87,7 @@ class ShareIntakeWiringTest {
     }
 
     /** The part of the sheet's source that is the sheet with somewhere to send. */
-    private fun paneOf(sheet: String): String = between(sheet, "private fun ReadyPane(", "    SharePreview(ready.draft)")
+    private fun paneOf(sheet: String): String = between(sheet, "private fun ReadyPane(", "    SharePreview(ready.draft,")
 
     /** What [source] says from [from] up to [until], both of which must be written. */
     private fun between(source: String, from: String, until: String): String {
@@ -121,7 +121,8 @@ class ShareIntakeWiringTest {
         assertTrue(opening.contains("saidOthersRead || !shareToAnAgentIsReadByOthers("), "the sheet looks again, and the person sends again")
         assertTrue(core.contains("catch (_: ConversationOpeningNotAccepted) {"), "and the opening refused for it is said as that")
         assertEquals(1, Regex("""targetsOf\(store, """).findAll(session).count(), "the places are read in one place, for when the sheet is made and when it looks again")
-        assertEquals(2, Regex("""places\(store\)""").findAll(session).count(), "and both go through it")
+        assertEquals(1, Regex("""places\(store\)""").findAll(session).count(), "the look goes through it")
+        assertEquals(3, Regex("""placesOf\(store, """).findAll(session).count(), "as does the looking again — of the installation the share was read for")
         assertEquals(1, Regex("""= ShareTargets\.of\(""").findAll(session).count(), "from one reading")
         val said = read("$main/share/ShareIntakeSheet.kt")
         assertTrue(said.contains("is ShareSendAttempt.State.NotSent -> if (came.problem.looksAgain) onLookAgain()"), "the sheet is told to look again, in the same breath as it is told the send was not made")
@@ -195,7 +196,7 @@ class ShareIntakeWiringTest {
     fun `what was picked, and a send that is going, are the sheet's and not the pane's, so that covering the sheet takes neither away`() {
         val sheet = read("$main/share/ShareIntakeSheet.kt")
         val mine = sheetOf(sheet)
-        val pane = between(sheet, "private fun ReadyPane(", "/** What is going")
+        val pane = between(sheet, "private fun ReadyPane(", "/** How many of the things left out")
 
         // The pane with somewhere to send is gone while the app lock covers the sheet, and is made
         // anew when the sheet is uncovered: nothing it keeps alone would come back.
@@ -205,7 +206,7 @@ class ShareIntakeWiringTest {
         assertTrue(pane.contains("enabled = form.canSend(ready.draft.isEmpty) && !sending"), "a send is not started under one that is going — not in a pane made anew either")
         assertTrue(
             sheet.contains(
-                "stage is ShareStage.Ready -> ReadyPane(stage, kept, cameOfIt == ShareSendAttempt.State.Sending, (cameOfIt as? ShareSendAttempt.State.NotSent)?.problem, onKept = { kept = it }, onProblem = { attempt.seen() })",
+                "stage is ShareStage.Ready -> ReadyPane(stage, kept, allOfWhatWasLeftOut, cameOfIt == ShareSendAttempt.State.Sending, (cameOfIt as? ShareSendAttempt.State.NotSent)?.problem, onKept = { kept = it }, onProblem = { attempt.seen() }, onAllOfWhatWasLeftOut = { allOfWhatWasLeftOut = it })",
             ),
             "the pane is given all of it, as it is when it comes back",
         )
@@ -234,6 +235,19 @@ class ShareIntakeWiringTest {
             "and nothing is done over a send that is only going: the sheet stays until it says how it went",
         )
         assertFalse(mine.contains("sendStarted"), "the sheet no longer closes over a send that the sheet there was before started")
+    }
+
+    @Test
+    fun `a reading that is held is let off when it is no longer wanted`() {
+        val reader = read("$main/share/ShareIntakeReader.kt")
+        assertTrue(
+            reader.contains("            } finally {\n                runCatching { input.close() }\n"),
+            "the stream is closed as the reading is given up: a read that is held ends there",
+        )
+        assertTrue(
+            reader.contains("readOpened(stream, limits, input, room, over) { coroutineContext.ensureActive() }"),
+            "and between one read and the next the reading is asked whether it is still wanted",
+        )
     }
 
     @Test
@@ -314,7 +328,7 @@ class ShareIntakeWiringTest {
         assertTrue(receiver.contains("LaunchedEffect(locked, tries)"), "and asking again looks again")
         assertTrue(receiver.contains("stage = ShareStage.Looking\n            tries += 1"), "by the sheet's own asking, which starts the looking over")
         assertTrue(
-            between(receiver, "internal fun places(", "\n    }\n").contains("} catch (err: Exception) {\n            Places.NotRead"),
+            receiver.contains("    } catch (err: Exception) {\n        Places.NotRead\n    }\n"),
             "from one reading of the cache, which says so itself",
         )
         assertTrue(read("$main/share/ShareIntakeSheet.kt").contains("stage === ShareStage.NotRead -> NotReadPane(onRetry)"), "and the sheet says so, with the way to ask again")

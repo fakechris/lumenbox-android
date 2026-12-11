@@ -16,6 +16,9 @@ import com.lumenopen.lumenbox.share.StreamRead
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
+import kotlin.coroutines.coroutineContext
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -37,9 +40,12 @@ internal object ShareIntakeReader {
 
     fun ownAuthorities(context: Context): Set<String> = ownProviderSuffixes.map { "${context.packageName}.$it" }.toSet()
 
+    /** Whether the intent is a share at all — all that is asked of it while the sheet may be covered by the app lock. */
+    fun isAShare(intent: Intent?): Boolean = intent != null && intent.action in actions
+
     /** What the intent hands over, before anything is read; null when it is not a share. */
     fun read(intent: Intent?): RawShare? {
-        if (intent == null || intent.action !in actions) return null
+        if (intent == null || !isAShare(intent)) return null
         val addresses = LinkedHashSet<String>()
         streams(intent).forEach { addresses += it.toString() }
         val clip = intent.clipData
@@ -147,7 +153,11 @@ internal object ShareIntakeReader {
     /**
      * [open]'s stream read within [room]. A file that would not open — whose opening threw, as
      * one that answered nothing — is unreadable. An opening given up is not that: the reading is no
-     * longer wanted, and goes as it came.
+     * longer wanted, and it goes as it came.
+     *
+     * A reading that is no longer wanted ends where it is, though the stream holds it: the stream is
+     * closed as the reading is given up, which lets the read off, and between one read and the next
+     * it is asked whether it is still wanted.
      */
     internal suspend fun readOpenedBy(
         stream: SharedStream,
@@ -155,12 +165,34 @@ internal object ShareIntakeReader {
         room: Long,
         over: ShareRejectionProblem,
         open: suspend () -> InputStream?,
-    ): StreamRead = try {
-        readOpened(stream, limits, open(), room, over)
-    } catch (err: CancellationException) {
-        throw err
-    } catch (_: Exception) {
-        StreamRead.Failed(stream, ShareRejectionProblem.UNREADABLE)
+    ): StreamRead = coroutineScope {
+        val input = try {
+            open()
+        } catch (err: CancellationException) {
+            throw err
+        } catch (_: Exception) {
+            null
+        }
+        if (input == null) return@coroutineScope StreamRead.Failed(stream, ShareRejectionProblem.UNREADABLE)
+        val untilNotWanted = launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                awaitCancellation()
+            } finally {
+                runCatching { input.close() }
+            }
+        }
+        val read = try {
+            withContext(Dispatchers.IO) { readOpened(stream, limits, input, room, over) { coroutineContext.ensureActive() } }
+        } catch (err: Exception) {
+            // A reading given up goes as it came; anything else is a file that could not be read.
+            currentCoroutineContext().ensureActive()
+            throw err
+        } finally {
+            untilNotWanted.cancel()
+        }
+        // Not a part of a file, read up to where the reading was given up.
+        currentCoroutineContext().ensureActive()
+        read
     }
 
     /** [ofIt] as far as it goes, and null where it throws — but a reading given up goes through: it is no failure to read. */
@@ -175,7 +207,7 @@ internal object ShareIntakeReader {
     /**
      * What came of an opened file: its bytes, or why not. A file that would not open is unreadable —
      * nothing of it was read; one that holds more than [room] is [over], and nothing past the room
-     * is read.
+     * is read. [ensureWanted] is asked before each read, and ends the reading by throwing.
      */
     internal fun readOpened(
         stream: SharedStream,
@@ -183,9 +215,10 @@ internal object ShareIntakeReader {
         input: InputStream?,
         room: Long = limits.maxFileBytes,
         over: ShareRejectionProblem = ShareRejectionProblem.TOO_LARGE,
+        ensureWanted: () -> Unit = {},
     ): StreamRead {
         if (input == null) return StreamRead.Failed(stream, ShareRejectionProblem.UNREADABLE)
-        return input.use { readUpTo(it, room) }
+        return input.use { readUpTo(it, room, ensureWanted) }
             ?.let { StreamRead.Read(stream, it) }
             ?: StreamRead.Failed(stream, over)
     }
@@ -194,11 +227,12 @@ internal object ShareIntakeReader {
      * The stream's bytes; null when it holds more than [cap]. Of what is over the cap one byte is
      * read, to know there is more, and no further: what comes after is not this app's to hold.
      */
-    private fun readUpTo(input: InputStream, cap: Long): ByteArray? {
+    private fun readUpTo(input: InputStream, cap: Long, ensureWanted: () -> Unit): ByteArray? {
         val output = ByteArrayOutputStream()
         val chunk = ByteArray(64 * 1024)
         var total = 0L
         while (true) {
+            ensureWanted()
             val wanted = minOf(chunk.size.toLong(), cap - total + 1).toInt()
             val read = input.read(chunk, 0, wanted)
             if (read < 0) break
