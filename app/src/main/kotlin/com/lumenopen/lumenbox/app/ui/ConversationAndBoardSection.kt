@@ -284,6 +284,12 @@ fun ConversationsSection(
         )
     }
     var feedback by remember(connectionId, selectedConversationId) { mutableStateOf<String?>(null) }
+    // WorkManager would not take the asking to carry what was saved (`INV-2955`): said while it stands,
+    // and no more once an asking is taken.
+    var outboxNotCarried by remember(connectionId, selectedConversationId) { mutableStateOf(false) }
+    val carryOutbox: () -> Unit = {
+        scope.launch { if (OutboundSyncWorker.carryOutbox(context, connectionId)) outboxNotCarried = false }
+    }
     var directoryLoad by remember(connectionId, isOnline) {
         mutableStateOf(if (isOnline) ConversationLoad.Loading else ConversationLoad.Offline)
     }
@@ -447,6 +453,7 @@ fun ConversationsSection(
             pendingPromptCount = coordinator.pendingPromptCount() + (lightManagementCoordinator?.pendingCreateConversationCount() ?: 0),
             durableSeq = coordinator.currentDurableSeq(),
             feedback = feedback,
+            outboxNotCarried = outboxNotCarried, onCarryOutbox = carryOutbox,
             load = directoryLoad,
             canCreateConversation = canCreate && isOnline,
             startsInMainConversation = startsInMainConversation,
@@ -539,11 +546,14 @@ fun ConversationsSection(
                             if (err is CancellationException) throw err
                             showNewConversationSheet = false
                             onConsumeNewConversationRequest()
+                            // Asked for only where there is a draft to carry, and said as WorkManager answered (`INV-2955`).
+                            var notCarried = false
                             if (startsInMainConversation && err is ConversationCreationUndelivered &&
                                 lightManagementCoordinator.hasAutomaticallyRetriableConversationDrafts()
                             ) {
-                                OutboundSyncWorker.enqueueForConnection(context, connectionId)
+                                notCarried = !OutboundSyncWorker.carryOutbox(context, connectionId)
                             }
+                            outboxNotCarried = notCarried
                             feedback = when (err) {
                                 is LightManagementException -> err.reason.text(context, err.argument)
                                 is OrganisationAuthException -> err.failureText(context)
@@ -613,6 +623,7 @@ fun ConversationsSection(
             skillStatus = skillStatus.takeIf { skills.isEmpty() },
             isHostReachable = isOnline,
             feedback = feedback,
+            outboxNotCarried = outboxNotCarried, onCarryOutbox = carryOutbox,
             load = timelineLoad,
             onRetry = { if (isOnline) timelineAttempt++ else onReconnect() },
             onUndeliveredAction = { clientMessageId, retry ->
@@ -620,9 +631,9 @@ fun ConversationsSection(
                     try {
                         if (retry) coordinator.retryUndeliveredMessage(selectedConversationId, clientMessageId)
                         else coordinator.deleteUndeliveredMessage(selectedConversationId, clientMessageId)
-                        if (coordinator.hasAutomaticallyRetriablePrompts()) {
-                            OutboundSyncWorker.enqueueForConnection(context, connectionId)
-                        }
+                        // Asked for only where something is left that goes by itself, and said as WorkManager answered (`INV-2955`).
+                        outboxNotCarried = coordinator.hasAutomaticallyRetriablePrompts() &&
+                            !OutboundSyncWorker.carryOutbox(context, connectionId)
                     } catch (err: Exception) {
                         if (err is CancellationException) throw err
                         if (err is ApiEnvelopeException && err.envelope.isAccessRemoved) onAccessRemoved?.invoke()
@@ -665,7 +676,8 @@ fun ConversationsSection(
                         if (err is ApiEnvelopeException && err.envelope.isAccessRemoved) {
                             onAccessRemoved?.invoke()
                         } else {
-                            OutboundSyncWorker.enqueueForConnection(context, connectionId)
+                            // The card's action is in the outbox: said as carried only as WorkManager answered (`INV-2955`).
+                            outboxNotCarried = !OutboundSyncWorker.carryOutbox(context, connectionId)
                             feedback = err.failureText(context)
                         }
                     }
@@ -681,9 +693,9 @@ fun ConversationsSection(
                             attachments = stagedFiles,
                         )
                         messages = coordinator.readCachedMessages(selectedConversationId)
-                        if (coordinator.hasAutomaticallyRetriablePrompts()) {
-                            OutboundSyncWorker.enqueueForConnection(context, connectionId)
-                        }
+                        // Asked for only where something is left that goes by itself, and said as WorkManager answered (`INV-2955`).
+                        outboxNotCarried = coordinator.hasAutomaticallyRetriablePrompts() &&
+                            !OutboundSyncWorker.carryOutbox(context, connectionId)
                     } catch (err: ApiEnvelopeException) {
                         if (err.envelope.isAccessRemoved) {
                             onAccessRemoved?.invoke()
@@ -692,7 +704,8 @@ fun ConversationsSection(
                             feedback = context.getString(R.string.conversation_send_failed, err.envelope.code, err.envelope.error)
                         }
                     } catch (err: Throwable) {
-                        OutboundSyncWorker.enqueueForConnection(context, connectionId)
+                        // What was written is in the outbox still: said as carried only as WorkManager answered (`INV-2955`).
+                        outboxNotCarried = !OutboundSyncWorker.carryOutbox(context, connectionId)
                         messages = coordinator.readCachedMessages(selectedConversationId)
                         feedback = when (err) {
                             is ConversationBoardException -> err.reason.text(context)
@@ -756,6 +769,8 @@ internal fun ConversationDirectoryScreen(
     pendingPromptCount: Int,
     durableSeq: Long,
     feedback: String?,
+    outboxNotCarried: Boolean = false,
+    onCarryOutbox: () -> Unit = {},
     load: ConversationLoad,
     canCreateConversation: Boolean,
     undeliveredConversations: List<UndeliveredConversation>,
@@ -811,6 +826,9 @@ internal fun ConversationDirectoryScreen(
         feedback?.let { msg ->
             Text(msg, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
         }
+        // What was saved is in the outbox with nothing set to carry it (`INV-2955`): said under whatever
+        // else is said, and the asking may be made again.
+        if (outboxNotCarried) OutboxNotCarriedNotice(onCarryOutbox)
 
         ConversationLoadStatus(load, onRefresh)
         if (load.showsEmpty(conversations.size + undeliveredConversations.size)) {
@@ -942,6 +960,8 @@ internal fun ImmersiveStreamingConversationScreen(
     skillStatus: Int?,
     isHostReachable: Boolean,
     feedback: String?,
+    outboxNotCarried: Boolean = false,
+    onCarryOutbox: () -> Unit = {},
     load: ConversationLoad,
     onRetry: () -> Unit,
     onUndeliveredAction: (String, Boolean) -> Unit,
@@ -1544,6 +1564,9 @@ internal fun ImmersiveStreamingConversationScreen(
                 )
             }
         }
+        // What was saved is in the outbox with nothing set to carry it (`INV-2955`): said under whatever
+        // else is said, and the asking may be made again.
+        if (outboxNotCarried) OutboxNotCarriedNotice(onCarryOutbox, Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
 
         if (!showingOfflineHistory) ConversationLoadStatus(load, onRetry)
         // 2. Virtualized LazyColumn Message Stream + Floating "Jump to Bottom" Pill

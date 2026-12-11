@@ -12,6 +12,10 @@
         <item quantity="other">待同步 %1$d 条</item>
     </plurals>
     <string name="conversation_sync">同步</string>
+    <!-- WorkManager 没有收下「带上发件箱」的请求时说的话（INV-2955）。 -->
+    <string name="outbox_not_carried">已存下，但还没安排发送。</string>
+    <string name="outbox_not_carried_said">已存下，但还没安排发送。下次在 LumenBox 里同步时会再试。</string>
+    <string name="outbox_carry_again">再安排一次</string>
     <string name="conversation_no_history">暂无对话记录。</string>
     <string name="conversation_running_chip">执行中</string>
     <string name="conversation_disconnected_paused_chip">已断连暂停</string>

@@ -43,8 +43,19 @@ internal class ShareSendAttempt(application: Application) : AndroidViewModel(app
         /** Not sent, and why. [saidOutLoud]: said out loud already, with no sheet up to show it in. */
         class NotSent(val problem: ShareSendProblem, val saidOutLoud: Boolean = false) : State
 
-        /** Sent to the place called [place] — [waiting] in the outbox, when it waits for a connection. */
-        class Went(val waiting: Boolean, val place: String, val saidOutLoud: Boolean = false) : State
+        /**
+         * Sent to the place called [place] — [waiting] in the outbox, when it waits for a connection.
+         * Waiting, [carried]: WorkManager took the asking to carry the outbox of [connectionId]
+         * (`INV-2955`). Not carried, the sheet stays to say so, and the asking may be made again
+         * ([carryAgain]).
+         */
+        class Went(
+            val waiting: Boolean,
+            val place: String,
+            val connectionId: String = "",
+            val carried: Boolean = true,
+            val saidOutLoud: Boolean = false,
+        ) : State
     }
 
     var state: State by mutableStateOf(State.Idle)
@@ -70,16 +81,16 @@ internal class ShareSendAttempt(application: Application) : AndroidViewModel(app
 
     /**
      * Starts the send unless one is going or one went already. [place] is where it goes, as it is
-     * named to the person. [send] runs once, to its end, and answers whether the share waits for a
-     * connection.
+     * named to the person. [send] runs once, to its end, and says what the send came to.
      */
-    fun start(place: String, send: suspend () -> Boolean) {
+    fun start(place: String, send: suspend () -> ShareSent) {
         if (state == State.Sending || state is State.Went) return
         state = State.Sending
         viewModelScope.launch {
             val came = withContext(NonCancellable) {
                 try {
-                    State.Went(waiting = send(), place = place)
+                    val sent = send()
+                    State.Went(waiting = sent.waiting, place = place, connectionId = sent.connectionId, carried = sent.carried)
                 } catch (err: ShareSendException) {
                     State.NotSent(err.problem)
                 } catch (err: Exception) {
@@ -94,19 +105,49 @@ internal class ShareSendAttempt(application: Application) : AndroidViewModel(app
         }
     }
 
+    /** Whether the outbox is being asked to carry the share again: a second asking is not started under it. */
+    private var askingAgain = false
+
+    /**
+     * Asks for the outbox to be carried again, where WorkManager did not take the asking (`INV-2955`).
+     * [carry] answers when that is known — it throws for nothing. Taken, what came of the send is as
+     * any other's: a sheet that is up says it and closes.
+     */
+    fun carryAgain(carry: suspend (String) -> Boolean) {
+        val went = state as? State.Went ?: return
+        if (went.carried || askingAgain) return
+        askingAgain = true
+        viewModelScope.launch {
+            val taken = carry(went.connectionId)
+            askingAgain = false
+            // Not taken, what came of the send stands as it was.
+            if (taken) {
+                val came = State.Went(went.waiting, went.place, went.connectionId, carried = true)
+                state = if (sheetsUp.get() == 0) saidOutLoud(came) else came
+            }
+        }
+    }
+
     /** [came], as said out loud — and says it. */
     private fun saidOutLoud(came: State): State {
         val context = getApplication<Application>()
         val said = when (came) {
             // With no sheet up there is nobody who was unlocked for it: said without the name of
             // where it went, which is what the app lock keeps off the sheet.
-            is State.Went -> context.getString(if (came.waiting) R.string.share_queued_unnamed else R.string.share_sent_unnamed)
+            is State.Went -> context.getString(
+                // Not carried is said first: it is what stands, ahead of where it went or of its waiting.
+                when {
+                    !came.carried -> R.string.outbox_not_carried_said
+                    came.waiting -> R.string.share_queued_unnamed
+                    else -> R.string.share_sent_unnamed
+                },
+            )
             is State.NotSent -> came.problem.text(context)
             else -> return came
         }
         Toast.makeText(context, said, Toast.LENGTH_LONG).show()
         return when (came) {
-            is State.Went -> State.Went(came.waiting, came.place, saidOutLoud = true)
+            is State.Went -> State.Went(came.waiting, came.place, came.connectionId, came.carried, saidOutLoud = true)
             is State.NotSent -> State.NotSent(came.problem, saidOutLoud = true)
             else -> came
         }
@@ -124,6 +165,17 @@ internal fun shareSendAttempt(context: Context): ShareSendAttempt {
         ViewModelProvider(activity)[ShareSendAttempt::class.java]
     } else {
         remember { ShareSendAttempt(context.applicationContext as Application) }
+    }
+}
+
+/**
+ * What a send came to, for the outbox (`INV-2955`): whether it waits for a connection, and — waiting —
+ * whether WorkManager took the asking to carry the outbox of that installation.
+ */
+internal class ShareSent(val waiting: Boolean, val connectionId: String = "", val carried: Boolean = true) {
+    companion object {
+        /** Sent, and waiting for no connection: there is no outbox to carry. */
+        val GONE = ShareSent(waiting = false)
     }
 }
 

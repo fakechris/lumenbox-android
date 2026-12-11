@@ -49,6 +49,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.lumenopen.lumenbox.app.R
 import com.lumenopen.lumenbox.app.ui.MainConversationAudienceNotice
+import com.lumenopen.lumenbox.app.ui.OutboxNotCarriedNotice
 import com.lumenopen.lumenbox.app.words.text
 import com.lumenopen.lumenbox.share.ShareDraft
 import com.lumenopen.lumenbox.share.ShareLimits
@@ -77,8 +78,10 @@ internal sealed interface ShareStage {
  * The sheet another app's share opens in (`INV-2276`): what was shared, where it may go, a line
  * to add under it, and the send. It shows nothing of this phone — not who is on it, not what was
  * shared — while the app is locked; the credential is asked first. The send itself is the
- * caller's ([onSend] answers whether the share waits for a connection); the sheet says how it
- * went and closes. Made again under the person — the phone turned — it comes back with what was
+ * caller's ([onSend] says what the send came to); the sheet says how it went and closes. A send
+ * saved whose outbox WorkManager would not take the asking to carry is not closed over: the sheet
+ * stays, says so, and asks again on the person's word ([onCarryAgain], `INV-2955`). Made again
+ * under the person — the phone turned — it comes back with what was
  * picked and written, and with its send as it stands: going still, and no second one started; or
  * come back not sent, and why, there to be seen. What came of a send is said with the name of where
  * it went only while the sheet is not covered by the app lock.
@@ -94,7 +97,8 @@ internal fun ShareIntakeSheet(
     locked: Boolean,
     onUnlock: suspend () -> Boolean,
     onOpenApp: () -> Unit,
-    onSend: suspend (ShareChoice, String) -> Boolean,
+    onSend: suspend (ShareChoice, String) -> ShareSent,
+    onCarryAgain: suspend (String) -> Boolean,
     onLookAgain: () -> Unit = {},
     onRetry: () -> Unit = {},
     onDone: () -> Unit,
@@ -118,6 +122,9 @@ internal fun ShareIntakeSheet(
     LaunchedEffect(cameOfIt) {
         when (val came = cameOfIt) {
             is ShareSendAttempt.State.Went -> {
+                // Saved, and WorkManager would not take the asking to carry it (`INV-2955`): the sheet
+                // stays, and says so in the pane, where the asking may be made again.
+                if (!came.carried) return@LaunchedEffect
                 // Not said out loud already by the attempt, with no sheet up to show it in.
                 if (!came.saidOutLoud) {
                     // Where it went is named only to a sheet that is not covered. The name is what
@@ -155,7 +162,7 @@ internal fun ShareIntakeSheet(
                 stage === ShareStage.Looking -> LookingPane()
                 stage === ShareStage.NotConnected -> NotConnectedPane(onOpenApp)
                 stage === ShareStage.NotRead -> NotReadPane(onRetry)
-                stage is ShareStage.Ready -> ReadyPane(stage, kept, allOfWhatWasLeftOut, cameOfIt == ShareSendAttempt.State.Sending, (cameOfIt as? ShareSendAttempt.State.NotSent)?.problem, onKept = { kept = it }, onProblem = { attempt.seen() }, onAllOfWhatWasLeftOut = { allOfWhatWasLeftOut = it }) { choice, message ->
+                stage is ShareStage.Ready -> ReadyPane(stage, kept, allOfWhatWasLeftOut, cameOfIt == ShareSendAttempt.State.Sending, (cameOfIt as? ShareSendAttempt.State.NotSent)?.problem, onKept = { kept = it }, onProblem = { attempt.seen() }, onAllOfWhatWasLeftOut = { allOfWhatWasLeftOut = it }, notCarried = (cameOfIt as? ShareSendAttempt.State.Went)?.carried == false, onCarryAgain = { attempt.carryAgain(onCarryAgain) }) { choice, message ->
                     attempt.start(choice.name) { onSend(choice, message) }
                 }
             }
@@ -234,6 +241,8 @@ private fun ReadyPane(
     allOfWhatWasLeftOut: Boolean,
     sending: Boolean,
     problem: ShareSendProblem?,
+    notCarried: Boolean = false,
+    onCarryAgain: () -> Unit = {},
     onKept: (ShareIntakeForm) -> Unit,
     onProblem: (ShareSendProblem?) -> Unit,
     onAllOfWhatWasLeftOut: (Boolean) -> Unit,
@@ -244,6 +253,9 @@ private fun ReadyPane(
     // picked no more, the words stay.
     val form = kept?.withChoicesFrom(ready.targets) ?: ShareIntakeForm()
     SharePreview(ready.draft, allOfWhatWasLeftOut, onAllOfWhatWasLeftOut)
+    // Saved, and WorkManager would not take the asking to carry it (`INV-2955`): said here, and the
+    // asking may be made again.
+    if (notCarried) OutboxNotCarriedNotice(onCarryAgain)
     when {
         // Nowhere on this phone a share could go, whatever was shared.
         ready.targets.isEmpty -> {
@@ -310,7 +322,7 @@ private fun ReadyPane(
             val choice = form.chosen ?: return@Button
             onSend(choice, form.message(ready.draft.text))
         },
-        enabled = form.canSend(ready.draft.isEmpty) && !sending,
+        enabled = form.canSend(ready.draft.isEmpty) && !sending && !notCarried,
         modifier = Modifier
             .fillMaxWidth()
             .testTag("share-send"),

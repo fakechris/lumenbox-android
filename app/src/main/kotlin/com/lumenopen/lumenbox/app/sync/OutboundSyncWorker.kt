@@ -1,11 +1,13 @@
 package com.lumenopen.lumenbox.app.sync
 
 import android.content.Context
+import android.util.Log
 import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
+import androidx.work.Operation
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
@@ -150,7 +152,13 @@ class OutboundSyncWorker(
         private const val KEY_CONNECTION_ID = "connection_id"
         private const val WORK_PREFIX = "lumenbox_outbound_sync"
 
-        fun enqueueForConnection(context: Context, connectionId: String) {
+        /**
+         * Asks WorkManager to carry the outbox of [connectionId] once the phone is connected, and hands
+         * back the asking (`INV-2955`): WorkManager says in it, and only in it, whether the request was
+         * taken — nothing is thrown for one that was not. [carryOutbox] reads it for a caller that
+         * speaks of the outbox's going.
+         */
+        fun enqueueForConnection(context: Context, connectionId: String): Operation {
             val constraints = Constraints.Builder()
                 .setRequiredNetworkType(NetworkType.CONNECTED)
                 .build()
@@ -159,11 +167,24 @@ class OutboundSyncWorker(
                 .setInputData(workDataOf(KEY_CONNECTION_ID to connectionId))
                 .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.SECONDS)
                 .build()
-            WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(
+            return WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(
                 "${WORK_PREFIX}_$connectionId",
                 ExistingWorkPolicy.APPEND_OR_REPLACE,
                 req,
             )
         }
+
+        /**
+         * The outbox of [connectionId] asked for, as [enqueueForConnection] asks, and whether WorkManager
+         * took the asking. Not taken — it would not have the request, or could not be asked — what was
+         * saved is in the outbox still, with nothing set to carry it: it goes when the person next syncs
+         * in the app.
+         */
+        suspend fun carryOutbox(context: Context, connectionId: String): Boolean =
+            carried({ enqueueForConnection(context, connectionId) }) { err ->
+                Log.w(TAG, "the outbox could not be handed to WorkManager", err)
+            }
     }
 }
+
+private const val TAG = "OutboundSync"

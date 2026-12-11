@@ -188,6 +188,8 @@ internal fun ShareReceiver(share: () -> RawShare?, locked: Boolean, unlock: susp
                 draft = ready.draft,
             )
         },
+        // WorkManager would not take the asking to carry the outbox (`INV-2955`): asked again on the person's word.
+        onCarryAgain = { connectionId -> OutboundSyncWorker.carryOutbox(context.applicationContext, connectionId) },
         onLookAgain = {
             // The send found the place picked to be other than as the sheet said it. Nothing was
             // staged: the places are read again, the sheet says it, and the person sends again.
@@ -303,8 +305,9 @@ internal object ShareIntakeSession {
     }
 
     /**
-     * Stages the share for [choice]. Answers whether it waits for a connection — when it does, the
-     * outbox is set going for that installation.
+     * Stages the share for [choice], and says whether it waits for a connection — when it does, the
+     * outbox is set going for that installation, and said as carried only where WorkManager took the
+     * asking (`INV-2955`).
      *
      * The place is taken as it is at the send, not only as the sheet had it: a share that would go
      * to an organisation's main conversation the sheet did not say so has nothing staged for it
@@ -317,7 +320,7 @@ internal object ShareIntakeSession {
         choice: ShareChoice,
         message: String,
         draft: ShareDraft,
-    ): Boolean = withContext(Dispatchers.IO) {
+    ): ShareSent = withContext(Dispatchers.IO) {
         val files = context.resources.getQuantityString(R.plurals.share_files, draft.attachments.size, draft.attachments.size)
         val outcome = try {
             // The installation as it is on this phone: gone, there is nowhere this could be put.
@@ -340,8 +343,8 @@ internal object ShareIntakeSession {
             throw ShareSendException(ShareSendProblem.NOT_SAVED, err)
         }
         val waiting = outcome.state == ShareSendState.WAITING_FOR_CONNECTION
-        if (waiting) OutboundSyncWorker.enqueueForConnection(context, connectionId)
-        waiting
+        val carried = !waiting || OutboundSyncWorker.carryOutbox(context.applicationContext, connectionId)
+        ShareSent(waiting = waiting, connectionId = connectionId, carried = carried)
     }
 
     /** The coordinators work on this phone alone: no transport is ever handed to them. */

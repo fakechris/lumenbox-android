@@ -4,10 +4,12 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.util.Log
+import android.widget.Toast
 import com.lumenopen.lumenbox.push.NotificationQuickAction
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * A notification's buttons, tapped (`INV-2276`): "later" puts the notice off and nothing else — the
@@ -40,6 +42,16 @@ class NotificationActionReceiver : BroadcastReceiver() {
                     NotificationQuickActions.Outcome.ALLOWED,
                     NotificationQuickActions.Outcome.CARD_GONE,
                     -> LumenBoxMessagingBridge.cancelNotification(context, notice)
+
+                    // Answered and saved, with nothing set to carry it: the tap is spent — a second one has
+                    // nothing left to answer — so the notice goes too, and what stands is said, since the
+                    // notice cannot say it.
+                    NotificationQuickActions.Outcome.SAVED_NOT_CARRIED -> {
+                        LumenBoxMessagingBridge.cancelNotification(context, notice)
+                        withContext(Dispatchers.Main) {
+                            Toast.makeText(context, context.getString(R.string.notification_allowed_not_carried), Toast.LENGTH_LONG).show()
+                        }
+                    }
 
                     // Left standing: it still opens the app, where the card can be answered — and must
                     // be, if the phone or the app was to be unlocked first.
