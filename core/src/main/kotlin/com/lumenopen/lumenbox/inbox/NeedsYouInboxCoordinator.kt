@@ -19,6 +19,7 @@ import com.lumenopen.lumenbox.storage.InstallationStore
 import com.lumenopen.lumenbox.storage.OutboundActionDraft
 import com.lumenopen.lumenbox.transport.ApiTransport
 import com.lumenopen.lumenbox.transport.TransportRequest
+import com.lumenopen.lumenbox.transport.TransportResponse
 import java.io.EOFException
 import java.io.IOException
 import java.net.SocketException
@@ -571,12 +572,24 @@ class NeedsYouInboxCoordinator(
                 if (res.statusCode in 200..299) {
                     pending.inboxItemId?.let { onReplayResult(pending.clientMessageId, it, true) }
                 }
+            } else if (res.saysRequestGone()) {
+                // The server no longer has this request: it is not left to hold back the ones queued
+                // after it (`INV-2898`). It was not sent, so it is not counted as flushed.
+                offline.acknowledgeOutboundAction(pending.clientMessageId)
             } else {
                 break
             }
         }
         return flushed
     }
+
+    /**
+     * Whether the server says it no longer has the request: `404 api-not-found`, the contract's whole
+     * 404 here. Nothing else is taken for it — a 404 that says something else may come from something
+     * in front of the server, and the request may well still be there.
+     */
+    private fun TransportResponse.saysRequestGone(): Boolean =
+        statusCode == 404 && ApiErrorEnvelope.inBody(body)?.code == "api-not-found"
 
     private suspend fun proofFor(
         item: InboxDecisionItem?,
@@ -663,6 +676,14 @@ class NeedsYouInboxCoordinator(
             offline.acknowledgeOutboundAction(clientMessageId)
             throw WorkDecisionRefusedException(refusal.error, res.statusCode)
         }
+        // The server no longer has this request: the action is not left to be sent again, and its
+        // card not left as something to be decided again (`INV-2898`). The server's error still comes back.
+        if (res.saysRequestGone()) {
+            keepingTheRefusal(res.statusCode, res.body) {
+                offline.acknowledgeOutboundAction(clientMessageId)
+                removeItemFromCache(itemIdToRemove)
+            }
+        }
         throwIfError(res.statusCode, res.body)
         offline.acknowledgeOutboundAction(clientMessageId)
         removeItemFromCache(itemIdToRemove)
@@ -681,17 +702,25 @@ class NeedsYouInboxCoordinator(
      * a failure of this phone's storage does not stand in for the server's word. The card stays
      * until the next refresh reads the server again.
      */
-    private fun takeCardOutKeepingTheRefusal(itemId: String, statusCode: Int, body: ByteArray) {
+    private fun takeCardOutKeepingTheRefusal(itemId: String, statusCode: Int, body: ByteArray) =
+        keepingTheRefusal(statusCode, body) { removeItemFromCache(itemId) }
+
+    /**
+     * [cleanup] is what this phone does with a card the server says is gone. Should the storage
+     * refuse it, the server's refusal is still what the caller gets, the storage's own failure kept
+     * on it; what could not be done is done by the next flush, or by the next refresh.
+     */
+    private inline fun keepingTheRefusal(statusCode: Int, body: ByteArray, cleanup: () -> Unit) {
         try {
-            removeItemFromCache(itemId)
-        } catch (cleanup: Exception) {
+            cleanup()
+        } catch (cleanupFailure: Exception) {
             try {
                 throwIfError(statusCode, body)
             } catch (refusal: ApiEnvelopeException) {
-                refusal.addSuppressed(cleanup)
+                refusal.addSuppressed(cleanupFailure)
                 throw refusal
             }
-            throw cleanup
+            throw cleanupFailure
         }
     }
 

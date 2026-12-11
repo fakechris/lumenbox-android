@@ -10,6 +10,11 @@
     <string name="desktop_problem_stream_opener_missing">The desktop stream is not ready yet. Try again in a moment.</string>
     <string name="desktop_watch_ended_line">%1$s · %2$s</string>
 
+    <!-- What to do next after watching a desktop failed (INV-2585). -->
+    <string name="desktop_next_step_connection">Check that the Mac is awake and reachable, then watch again.</string>
+    <string name="desktop_next_step_try_again">Try again in a moment.</string>
+    <string name="desktop_next_step_watch_again">Watch again to pick up where it stopped.</string>
+
     <!-- The personal Mac session. -->
     <string name="mac_problem_disconnected">The connection to the Mac dropped. Reconnect.</string>
     <string name="mac_problem_pairing_credential_lost">This Mac signed this phone in at pairing, but its credential is gone. Pair again.</string>
