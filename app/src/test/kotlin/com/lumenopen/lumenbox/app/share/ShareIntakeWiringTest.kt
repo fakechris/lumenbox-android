@@ -243,6 +243,60 @@ class ShareIntakeWiringTest {
     }
 
     @Test
+    fun `a cache that will not be read is not said as a phone with nothing on it`() {
+        val receiver = read("$main/share/ShareReceiverActivity.kt")
+        assertTrue(
+            receiver.contains("Log.w(TAG, \"the share could not be read\", err)\n                ShareStage.NotRead"),
+            "that this phone has an installation and could not read where a share may go is not that it has none",
+        )
+        assertTrue(receiver.contains("LaunchedEffect(locked, tries)"), "and asking again looks again")
+        assertTrue(receiver.contains("stage = ShareStage.Looking\n            tries += 1"), "by the sheet's own asking, which starts the looking over")
+        assertTrue(
+            between(receiver, "internal fun places(", "\n    }\n").contains("} catch (err: Exception) {\n            Places.NotRead"),
+            "from one reading of the cache, which says so itself",
+        )
+        assertTrue(read("$main/share/ShareIntakeSheet.kt").contains("stage === ShareStage.NotRead -> NotReadPane(onRetry)"), "and the sheet says so, with the way to ask again")
+        assertFalse(receiver.contains("ShareStage.NotConnected\n            }"), "nowhere to send at all is said only of a phone with nothing on it")
+    }
+
+    @Test
+    fun `of what was handed over, only what may still go on is asked of what sent it`() {
+        val looking = between(read("$main/share/ShareReceiverActivity.kt"), "val plan = ShareIntake.", "val draft = ShareIntake.assemble(")
+        assertTrue(looking.contains("val plan = ShareIntake.planInOrder("), "what was handed over is not all asked of at once, before anything is decided")
+        assertTrue(looking.contains("describe = { ShareIntakeReader.describe(resolver, it) }"), "but one thing at a time, as core asks for it")
+        assertFalse(looking.contains("raw.streams.map {"), "not of every address before anything is decided")
+        // In core: refused by its address, then by how many are kept already, and only then opened
+        // to be learned of — where an address leads is known by opening it.
+        val core = read("core/src/main/kotlin/com/lumenopen/lumenbox/share/ShareIntake.kt")
+        val inOrder = between(core, "suspend fun planInOrder(", "    /**\n     * What one thing may hold")
+        val byAddress = inOrder.indexOf("is ByAddress.Refused -> steps += ShareStep.Refuse(fileName(handedOver), where.problem)")
+        val pastWhatAMessageCarries = inOrder.indexOf("if (kept >= limits.maxAttachments) {")
+        val asking = inOrder.indexOf("describe(handedOver)")
+        assertTrue(byAddress > -1 && pastWhatAMessageCarries > byAddress && asking > pastWhatAMessageCarries, "refused by its address, then by the count, and asked last")
+        assertTrue(inOrder.indexOf("currentCoroutineContext().ensureActive()").let { it > -1 && it < asking }, "and asked only while the reading is still wanted")
+    }
+
+    @Test
+    fun `a reading no longer wanted asks for nothing more`() {
+        val core = read("core/src/main/kotlin/com/lumenopen/lumenbox/share/ShareIntake.kt")
+        val reading = between(core, "suspend fun readWithin(", "    /**\n     * Puts the share together")
+        val beforeEach = reading.indexOf("currentCoroutineContext().ensureActive()")
+        assertTrue(beforeEach > -1, "before each file: a sheet dismissed under the reading opens none of the rest")
+        assertTrue(beforeEach < reading.indexOf("readOne(stream, room, over)"), "and before it, not after")
+        val reader = read("$main/share/ShareIntakeReader.kt")
+        // What sent it is asked with a signal, and is told when the reading is no longer wanted: a
+        // provider holding a call open is let off, instead of the next file being asked for after it.
+        for (ask in listOf(
+            "resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, signal)",
+            "resolver.openFileDescriptor(uri, \"r\", signal)",
+            "resolver.openAssetFileDescriptor(Uri.parse(stream.uri), \"r\", signal)",
+        )) {
+            assertTrue(reader.contains(ask), "asked with the signal: $ask")
+        }
+        assertTrue(reader.contains("} finally {\n                signal.cancel()"), "a signal cancelled as the asking itself is")
+    }
+
+    @Test
     fun `the diagnostics share does not offer this app's own sheet`() {
         val diagnostics = read("$main/ui/MeDiagnostics.kt")
         // The ask stands on the chooser the system opens, where it is read — the system does not
