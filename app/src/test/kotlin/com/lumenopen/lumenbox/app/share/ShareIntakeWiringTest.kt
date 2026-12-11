@@ -258,6 +258,10 @@ class ShareIntakeWiringTest {
             "told of it while the share is still being read — made again under its send — the receiver keeps it until it can be acted on",
         )
         assertTrue(
+            receiver.contains("    LaunchedEffect(stage, lookAgainWhenReady) {\n"),
+            "and run again each time the stage changes: the sheet's reaching the places is what lets the looking again go",
+        )
+        assertTrue(
             receiver.contains("        if (lookAgainWhenReady && ready != null) {\n            lookAgainWhenReady = false\n            stage = ShareIntakeSession.lookAgain("),
             "and acts on it once there is a sheet to show it in: kept no longer, so the places it then shows start no second looking",
         )
@@ -284,6 +288,14 @@ class ShareIntakeWiringTest {
         assertTrue(creating.contains("if (!ShareIntakeReader.isAShare(intent)) {"), "only that it is a share at all")
         val looking = between(receiver, "        if (!locked && stage === ShareStage.Looking) {", "            } catch (err: CancellationException) {")
         assertTrue(looking.contains("val raw = share()"), "and taken out once it is not covered")
+        assertTrue(
+            looking.contains("            val raw = share()\n            if (raw == null) {\n                onDone()\n"),
+            "taken for a share at the door and found not to be one, the sheet closes: it does not stay looking for ever",
+        )
+        // A share is told by its action, and by nothing else an intent carries — not by its subject, its text, or its addresses.
+        val reader = read("$main/share/ShareIntakeReader.kt")
+        assertTrue(reader.contains("fun isAShare(intent: Intent?): Boolean = intent != null && intent.action in actions\n"), "the action, and only the action")
+        assertTrue(reader.contains("        if (intent == null || !isAShare(intent)) return null\n"), "and what is not one is not read")
     }
 
     @Test
@@ -295,6 +307,11 @@ class ShareIntakeWiringTest {
             "a share may hand over hundreds of things, each refused for its own reason: a few are said before the form, not all of them",
         )
         assertTrue(preview.contains("onClick = { onAllOfWhatWasLeftOut(!allOfWhatWasLeftOut) }"), "and all of them on request")
+        assertTrue(preview.contains("if (draft.rejections.size > LEFT_OUT_SAID_AT_FIRST) {\n"), "and there is nothing to ask for unless some were left unsaid")
+        assertTrue(
+            sheet.contains("    SharePreview(ready.draft, allOfWhatWasLeftOut, onAllOfWhatWasLeftOut)\n"),
+            "the pane hands both on: whether all is said, and where to ask for it",
+        )
         assertTrue(
             sheetOf(sheet).contains("var allOfWhatWasLeftOut by rememberSaveable { mutableStateOf(false) }"),
             "which is kept over the sheet's being made again, and over its being covered",

@@ -12,10 +12,12 @@ import java.io.InputStream
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.job
 import kotlinx.coroutines.CompletableDeferred
@@ -169,6 +171,75 @@ class ShareIntakeReadingTest {
         assertTrue(ended.await(5, TimeUnit.SECONDS), "it did not end: the read is still held, though nobody wants it")
         assertTrue(held.closed.get(), "and the stream was closed, which is what let the read off")
         assertTrue(outcome.get()?.exceptionOrNull() is CancellationException, "it goes as it came: given up, not unreadable")
+    }
+
+    @Test
+    fun `a reading that is no longer wanted reads no further`() {
+        val file = SharedStream(uri = "content://elsewhere.example/goes-on.bin")
+        // A stream that goes on giving as long as it is asked, and that being closed does not stop: only the
+        // asking, between one read and the next, whether the reading is still wanted ends it.
+        val reads = AtomicInteger(0)
+        val reading = AtomicReference<Job?>(null)
+        val given = object : InputStream() {
+            override fun read(): Int = give()
+
+            override fun read(buffer: ByteArray, offset: Int, length: Int): Int = give()
+
+            private fun give(): Int {
+                // Nobody waits on the reading any more, as of this read.
+                if (reads.incrementAndGet() == 3) requireNotNull(reading.get()).cancel()
+                return 1
+            }
+        }
+        val ended = CountDownLatch(1)
+        val outcome = AtomicReference<Result<StreamRead>?>(null)
+        thread(isDaemon = true, name = "the-reading") {
+            runBlocking {
+                reading.set(coroutineContext.job)
+                outcome.set(runCatching { ShareIntakeReader.readOpenedBy(file, limits, room = 1 shl 20, over = ShareRejectionProblem.TOO_MUCH_ALTOGETHER) { given } })
+                ended.countDown()
+            }
+        }
+
+        assertTrue(ended.await(5, TimeUnit.SECONDS), "it did not end")
+        assertTrue(outcome.get()?.exceptionOrNull() is CancellationException, "given up, and not a file read")
+        assertTrue(reads.get() < 20, "it went on reading after nobody wanted it: ${reads.get()} reads")
+    }
+
+    @Test
+    fun `a reading given up at its last read is not brought back as a file read`() {
+        val file = SharedStream(uri = "content://elsewhere.example/ends-here.bin")
+        val reading = AtomicReference<Job?>(null)
+        val given = object : InputStream() {
+            override fun read(): Int = end()
+
+            override fun read(buffer: ByteArray, offset: Int, length: Int): Int = end()
+
+            private fun end(): Int {
+                // Given up in the very read that finds the end of the file.
+                requireNotNull(reading.get()).cancel()
+                return -1
+            }
+        }
+        val ended = CountDownLatch(1)
+        val outcome = AtomicReference<Result<StreamRead>?>(null)
+        thread(isDaemon = true, name = "the-reading") {
+            runBlocking {
+                // As the sheet has it: already on the threads made for waiting, so that nothing is dispatched
+                // on the way back to the caller. That the scope it was read in goes as given up too is not
+                // this test's to look at; what the reading itself came back as is.
+                runCatching {
+                    withContext(Dispatchers.IO) {
+                        reading.set(coroutineContext.job)
+                        outcome.set(runCatching { ShareIntakeReader.readOpenedBy(file, limits, room = 4, over = ShareRejectionProblem.TOO_MUCH_ALTOGETHER) { given } })
+                    }
+                }
+            }
+            ended.countDown()
+        }
+
+        assertTrue(ended.await(5, TimeUnit.SECONDS), "it did not end")
+        assertTrue(outcome.get()?.exceptionOrNull() is CancellationException, "given up at the last: not brought back as a file that was read whole")
     }
 
     @Test

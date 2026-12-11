@@ -190,8 +190,8 @@ internal object ShareIntakeReader {
         } finally {
             untilNotWanted.cancel()
         }
-        // Not a part of a file, read up to where the reading was given up.
-        currentCoroutineContext().ensureActive()
+        // A scope given up throws as it ends, were its block to come back with a file read whole: nothing
+        // read up to where the reading was given up is returned.
         read
     }
 
