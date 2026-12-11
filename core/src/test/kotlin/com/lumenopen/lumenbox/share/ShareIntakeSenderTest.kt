@@ -45,7 +45,8 @@ import org.junit.jupiter.api.Test
  * over nothing at all, when the outbox is all there is.
  */
 class ShareIntakeSenderTest {
-    private class Host(val supportsStart: Boolean = true) {
+    /** [opensInTheAgentsOwn]: the installation opens a conversation in the agent's own; else elsewhere. */
+    private class Host(val supportsStart: Boolean = true, val opensInTheAgentsOwn: Boolean = true) {
         val root = Files.createTempDirectory("lumenbox-share-send").toFile()
         val store = InstallationStore(InMemoryKeyStoreVault(), File(root, "store"))
         val starts = mutableListOf<String>()
@@ -59,7 +60,11 @@ class ShareIntakeSenderTest {
             when {
                 req.path == "/api/v1/meta" -> json(
                     """{"api":"1.27","server":"0.4.28","installation":{"mode":"organisation"},"capabilities":""" +
-                        (if (supportsStart) """["listConversations","startConversation"]""" else """["listConversations"]""") +
+                        (when {
+                            !supportsStart -> """["listConversations"]"""
+                            opensInTheAgentsOwn -> """["listConversations","startConversation"]"""
+                            else -> """["listConversations","createConversation"]"""
+                        }) +
                         ""","preview":[]}""",
                 )
                 req.method == "GET" && req.path.startsWith("/api/v1/conversations?") -> json(
@@ -143,7 +148,7 @@ class ShareIntakeSenderTest {
 
     private val roots = mutableListOf<File>()
 
-    private fun host(supportsStart: Boolean = true) = Host(supportsStart).also { roots += it.root }
+    private fun host(supportsStart: Boolean = true, opensInTheAgentsOwn: Boolean = true) = Host(supportsStart, opensInTheAgentsOwn).also { roots += it.root }
 
     private fun file(name: String, size: Int = 4) =
         LocalUploadAttachment(localId = "loc_$name", fileName = name, mimeType = "application/pdf", bytes = ByteArray(size) { 1 })
@@ -198,6 +203,54 @@ class ShareIntakeSenderTest {
         assertEquals(ShareSendProblem.OTHERS_CAN_READ_NOW, problemOf { sheet.sender.send(ShareTarget.Agent("ada", "Ada"), "Hello", saidOthersRead = false) })
         assertEquals(0, sheet.chat.pendingPromptCount(), "no message waits")
         assertEquals(0, sheet.light.pendingCreateConversationCount(), "and no opening")
+    }
+
+    @Test
+    fun `an opening refused for the word takes its files back`() = runTest {
+        val host = host()
+        Coordinators(host, online = true).light.refreshConversationCreationSupport()
+        val sheet = Coordinators(host, online = false)
+        // The files go under the conversation's local name before the opening is asked for, and are
+        // taken back when it is refused: nothing waits for an opening that is not made.
+        assertEquals(
+            ShareSendProblem.OTHERS_CAN_READ_NOW,
+            problemOf { sheet.sender.send(ShareTarget.Agent("ada", "Ada"), "", saidOthersRead = false, attachments = listOf(file("report.pdf")), blankText = "A report") },
+        )
+        assertTrue(host.store.openOfflineStore("org-a").rowKeys("stagedUploadBlobs").isEmpty(), "its files do not wait")
+        assertEquals(0, sheet.chat.pendingPromptCount(), "nor a message under the conversation's local name")
+        assertEquals(0, sheet.light.pendingCreateConversationCount(), "nor the opening")
+    }
+
+    @Test
+    fun `an opening that would not go to the agent's own conversation is made unword`() = runTest {
+        // An installation that opens a conversation elsewhere than in the agent's own: whoever
+        // reads it there, it is not the other members with access to the agent.
+        val host = host(opensInTheAgentsOwn = false)
+        Coordinators(host, online = true).light.refreshConversationCreationSupport()
+        val sheet = Coordinators(host, online = false)
+        assertEquals(ConversationStartMode.CREATE, sheet.light.conversationStartMode())
+
+        val made = sheet.sender.send(ShareTarget.Agent("ada", "Ada"), "Hello", saidOthersRead = false, attachments = listOf(file("report.pdf")))
+
+        assertEquals(ShareSendState.WAITING_FOR_CONNECTION, made.state, "nothing answers here, so it waits — and nothing was refused for the word")
+        assertEquals(1, sheet.light.pendingCreateConversationCount(), "the opening is made")
+        assertEquals(1, sheet.chat.pendingPromptCount(), "and its files wait behind it")
+    }
+
+    @Test
+    fun `to an agent of a personal Mac an opening is made unword, wherever the installation opens it`() = runTest {
+        // On a personal Mac there is nobody else to read it. The word is not required, though this
+        // phone heard that the installation opens the conversation in the agent's own.
+        val host = host()
+        Coordinators(host, online = true).light.refreshConversationCreationSupport()
+        val sheet = Coordinators(host, online = false)
+        assertEquals(ConversationStartMode.SEND_TO_AGENT, sheet.light.conversationStartMode())
+
+        val made = ShareIntakeSender(sheet.chat, sheet.light, isOrganisation = false)
+            .send(ShareTarget.Agent("ada", "Ada"), "Hello", saidOthersRead = false, attachments = listOf(file("report.pdf")))
+
+        assertEquals(ShareSendState.WAITING_FOR_CONNECTION, made.state, "nothing answers here, so it waits — and nothing was refused for the word")
+        assertEquals(1, sheet.light.pendingCreateConversationCount(), "the opening is made")
     }
 
     @Test

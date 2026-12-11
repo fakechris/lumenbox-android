@@ -229,6 +229,10 @@ class ShareIntakeWiringTest {
         assertTrue(mine.contains("        attempt.sheetUp()\n        onDispose { attempt.sheetGone() }\n"), "and the sheet says of itself whether it is there to show in")
         assertTrue(mine.contains(").show()\n                }\n                onDone()"), "it says how it went before it leaves — and only if that was not said out loud already")
         assertTrue(mine.contains("                if (!came.saidOutLoud) {\n"), "and said here only if the attempt did not say it out loud already: once, not twice")
+        assertTrue(
+            mine.contains("            ShareSendAttempt.State.Idle, ShareSendAttempt.State.Sending -> Unit\n"),
+            "and nothing is done over a send that is only going: the sheet stays until it says how it went",
+        )
         assertFalse(mine.contains("sendStarted"), "the sheet no longer closes over a send that the sheet there was before started")
     }
 

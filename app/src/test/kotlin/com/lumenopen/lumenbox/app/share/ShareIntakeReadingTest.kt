@@ -51,7 +51,7 @@ class ShareIntakeReadingTest {
     }
 
     @Test
-    fun `a file is read only within what is left of the whole share's room`() = runBlocking {
+    fun `a file is read only within what is left of the whole share's room`() = runBlocking<Unit> {
         val limits = ShareLimits(maxFileBytes = 10, maxTotalBytes = 25)
         val sizes = listOf(10, 10, 10, 3)
         val files = sizes.indices.map { at -> SharedStream(uri = "content://elsewhere.example/file-$at.bin") }
@@ -69,7 +69,7 @@ class ShareIntakeReadingTest {
     }
 
     @Test
-    fun `a file past what one file may be is too large, wherever in the share it comes`() = runBlocking {
+    fun `a file past what one file may be is too large, wherever in the share it comes`() = runBlocking<Unit> {
         val limits = ShareLimits(maxFileBytes = 10, maxTotalBytes = 25)
         val twice = Counting(ByteArray(20))
         val file = SharedStream(uri = "content://elsewhere.example/big.bin")
@@ -82,7 +82,7 @@ class ShareIntakeReadingTest {
     }
 
     @Test
-    fun `a file is read within the room it is given, and one that will not open is unreadable`() = runBlocking {
+    fun `a file is read within the room it is given, and one that will not open is unreadable`() = runBlocking<Unit> {
         val limits = ShareLimits(maxFileBytes = 10, maxTotalBytes = 25)
         val file = SharedStream(uri = "content://elsewhere.example/five.bin")
 
@@ -102,7 +102,7 @@ class ShareIntakeReadingTest {
     }
 
     @Test
-    fun `an image is read within what an upload takes of an image`() = runBlocking {
+    fun `an image is read within what an upload takes of an image`() = runBlocking<Unit> {
         // The contract's upload: an image at most 10 MB, a voice note or another file at most 20 MB.
         val limits = ShareLimits(maxImageBytes = 8, maxFileBytes = 20, maxTotalBytes = 50)
         val image = SharedStream(uri = "content://elsewhere.example/shot.png", mimeType = "image/png")
@@ -116,7 +116,7 @@ class ShareIntakeReadingTest {
     }
 
     @Test
-    fun `a reading that is no longer wanted opens nothing more`() = runBlocking {
+    fun `a reading that is no longer wanted opens nothing more`() = runBlocking<Unit> {
         val files = (1..3).map { SharedStream(uri = "content://elsewhere.example/file-$it") }
         val opened = mutableListOf<String>()
         val held = CompletableDeferred<Unit>()
