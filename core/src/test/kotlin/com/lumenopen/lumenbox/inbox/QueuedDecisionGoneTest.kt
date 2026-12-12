@@ -1,5 +1,7 @@
 package com.lumenopen.lumenbox.inbox
 
+import com.lumenopen.lumenbox.auth.AuthProblem
+import com.lumenopen.lumenbox.auth.OrganisationAuthException
 import com.lumenopen.lumenbox.contract.ApiEnvelopeException
 import com.lumenopen.lumenbox.contract.LumenBoxJson
 import com.lumenopen.lumenbox.generated.models.InboxItem
@@ -8,6 +10,7 @@ import com.lumenopen.lumenbox.secretItem
 import com.lumenopen.lumenbox.storage.InMemoryKeyStoreVault
 import com.lumenopen.lumenbox.storage.InstallationConnection
 import com.lumenopen.lumenbox.storage.InstallationStore
+import com.lumenopen.lumenbox.storage.OutboundActionDraft
 import com.lumenopen.lumenbox.transport.ApiTransport
 import com.lumenopen.lumenbox.transport.TransportRequest
 import com.lumenopen.lumenbox.transport.TransportResponse
@@ -84,6 +87,50 @@ class QueuedDecisionGoneTest {
     }
 
     private suspend fun NeedsYouInboxCoordinator.cachedIds(): List<String> = readCachedItems().map { it.id }
+
+    @Test
+    fun `worker retries only temporary failures with the same decision identity`() = runTest {
+        val host = Host(mutableListOf())
+        val inbox = coordinator(host)
+        val offline = host.store.openOfflineStore("org-a")
+        val decision = OutboundActionDraft("decision-key", "decision", "tool_approval", "/api/v1/approvals/A", "{}", 1)
+        offline.enqueueOutboundAction(decision)
+        host.goOnline()
+        for (status in listOf(408, 425, 429, 503)) {
+            host.answer("A", status, "{}")
+            assertTrue(inbox.replayPendingDecisions().shouldRetry)
+            assertEquals(1, host.queued())
+        }
+        host.transport = ApiTransport { throw java.io.IOException() }
+        assertTrue(inbox.replayPendingDecisions().shouldRetry)
+        host.goOnline()
+        host.answer("A", 200, "{}")
+        assertEquals(NeedsYouInboxCoordinator.DecisionReplay(1, false), inbox.replayPendingDecisions())
+        assertEquals(0, host.queued())
+        assertEquals(List(5) { decision.idempotencyKey }, host.requests.map { it.idempotencyKey })
+        assertEquals(NeedsYouInboxCoordinator.DecisionReplay(0, false), inbox.replayPendingDecisions())
+    }
+
+    @Test
+    fun `worker ignores old sessions and cards and does not schedule a permanent refusal`() = runTest {
+        val host = Host(mutableListOf())
+        coordinator(host)
+        val inbox = NeedsYouInboxCoordinator("org-a", host.store, { host.transport }, organisationSessionId = "c_a")
+        val offline = host.store.openOfflineStore("org-a")
+        val item = OutboundActionDraft("current", "a", "tool_approval", "/api/v1/approvals/A", "{}", 1, "c_a")
+        offline.enqueueOutboundAction(item.copy(idempotencyKey = "old", clientMessageId = "b", organisationSessionId = "old"))
+        offline.enqueueOutboundAction(item.copy(idempotencyKey = "card", clientMessageId = "c", kind = "conversation_card_action"))
+        offline.enqueueOutboundAction(item)
+        host.goOnline()
+        host.answer("A", 403, "{}")
+        assertEquals(NeedsYouInboxCoordinator.DecisionReplay(0, false), inbox.replayPendingDecisions())
+        assertEquals(listOf("current"), host.requests.map { it.idempotencyKey })
+        assertEquals(3, host.queued())
+        host.transport = ApiTransport { throw OrganisationAuthException(AuthProblem.MISSING_REFRESH_TOKEN) }
+        assertEquals(false, inbox.replayPendingDecisions().shouldRetry)
+        host.transport = ApiTransport { throw OrganisationAuthException(AuthProblem.REFRESH_FAILED_HTTP, httpStatus = 503) }
+        assertTrue(inbox.replayPendingDecisions().shouldRetry)
+    }
 
     @Test
     fun `a decision the server no longer has is not left queued, and its card leaves`() = runTest {

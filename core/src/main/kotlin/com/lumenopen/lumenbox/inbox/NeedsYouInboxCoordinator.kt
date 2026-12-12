@@ -1,6 +1,8 @@
 package com.lumenopen.lumenbox.inbox
 
+import com.lumenopen.lumenbox.auth.OrganisationAuthException
 import com.lumenopen.lumenbox.contract.ApiEnvelopeException
+import com.lumenopen.lumenbox.relay.NoiseRelayException
 import com.lumenopen.lumenbox.contract.ApiErrorEnvelope
 import com.lumenopen.lumenbox.contract.ApprovalGrantScope
 import com.lumenopen.lumenbox.contract.InboxDecisionItem
@@ -546,8 +548,16 @@ class NeedsYouInboxCoordinator(
     }
 
     /** Replays pending non-secret decisions queued while offline using their original `Idempotency-Key`. */
-    suspend fun flushPendingDecisions(onReplayResult: (String, String, Boolean) -> Unit = { _, _, _ -> }): Int {
-        val transport = transportProvider() ?: return 0
+    suspend fun flushPendingDecisions(onReplayResult: (String, String, Boolean) -> Unit = { _, _, _ -> }): Int =
+        replayPendingDecisions(onReplayResult).flushed
+
+    data class DecisionReplay(val flushed: Int, val shouldRetry: Boolean = false)
+
+    /** A worker needs to know why replay stopped, even if another queue or a later GET succeeds. */
+    suspend fun replayPendingDecisions(
+        onReplayResult: (String, String, Boolean) -> Unit = { _, _, _ -> },
+    ): DecisionReplay {
+        val transport = transportProvider() ?: return DecisionReplay(0)
         val offline = openDecisionStore()
         return offline.decisionOutboxMutex.withLock { flushPendingDecisions(offline, transport, onReplayResult = onReplayResult) }
     }
@@ -564,7 +574,7 @@ class NeedsYouInboxCoordinator(
             flushPendingDecisions(offline, transport, requireSession = true) { decisionId, itemId, accepted ->
                 if (accepted) delivered[decisionId] = itemId else rejected.add(decisionId)
             }
-        }
+        }.flushed
         if (flushed == 0 && rejected.isEmpty()) return null
         val refreshed = if (flushed == 0) null else refreshInbox(transport, session = session)
         val stillPending = refreshed.orEmpty().mapTo(mutableSetOf()) { it.id }
@@ -585,9 +595,12 @@ class NeedsYouInboxCoordinator(
         transport: ApiTransport,
         requireSession: Boolean = false,
         onReplayResult: (decisionId: String, itemId: String, accepted: Boolean) -> Unit,
-    ): Int {
+    ): DecisionReplay {
+        fun transient(status: Int) = status == 408 || status == 425 || status == 429 || status in 500..599
         var flushed = 0
         for (pending in offline.pendingOutboundActions()) {
+            // Conversation cards have their own sender and lock.
+            if (pending.kind == "conversation_card_action") continue
             if ((requireSession || pending.organisationSessionId != null) &&
                 pending.organisationSessionId != organisationSessionId
             ) continue
@@ -607,9 +620,16 @@ class NeedsYouInboxCoordinator(
             }.getOrElse { err ->
                 if (err is CancellationException) throw err
                 if (err is ApiEnvelopeException && err.envelope.isAccessRemoved) throw err
-                null
-            } ?: break
-            if (res.statusCode in 400..499 && res.statusCode != 408 && res.statusCode != 425 && res.statusCode != 429) {
+                val retry = when (err) {
+                    is ApiEnvelopeException -> transient(err.statusCode)
+                    is OrganisationAuthException -> err.httpStatus?.let(::transient) == true
+                    is IOException, is NoiseRelayException -> true
+                    is Exception -> false
+                    else -> throw err
+                }
+                return DecisionReplay(flushed, retry)
+            }
+            if (res.statusCode in 400..499 && !transient(res.statusCode)) {
                 pending.inboxItemId?.let { onReplayResult(pending.clientMessageId, it, false) }
             }
             if (res.statusCode in 200..299 || res.statusCode == 409) {
@@ -623,10 +643,10 @@ class NeedsYouInboxCoordinator(
                 // after it (`INV-2898`). It was not sent, so it is not counted as flushed.
                 offline.acknowledgeOutboundAction(pending.clientMessageId)
             } else {
-                break
+                return DecisionReplay(flushed, transient(res.statusCode))
             }
         }
-        return flushed
+        return DecisionReplay(flushed)
     }
 
     /**

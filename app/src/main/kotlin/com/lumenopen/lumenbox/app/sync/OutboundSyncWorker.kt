@@ -126,7 +126,7 @@ class OutboundSyncWorker(
                     transportProvider = { transport },
                 )
 
-                inboxCoordinator.flushPendingDecisions()
+                if (inboxCoordinator.replayPendingDecisions().shouldRetry) shouldRetry = true
                 lightManagementCoordinator.flushPendingConversationCreations()
                 conversationCoordinator.flushPendingConversationsQueue()
                 conversationCoordinator.syncDurableChanges()
