@@ -9,13 +9,16 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 /**
  * Whether WorkManager took an asking (`INV-2955`). WorkManager throws nothing for a request it
  * would not take: it says so in the asking's result, once the asking has ended. One that failed,
- * or was cancelled, was not taken. A waiting given up is given up — the asking itself goes on.
+ * or was cancelled, was not taken. A waiting given up is given up — the asking itself goes on, and
+ * its ending is told to nobody.
  */
 internal suspend fun took(operation: Operation): Boolean {
     val result = operation.result
     return suspendCancellableCoroutine { waiting ->
+        // Told of all the same when the waiting was given up: a continuation cancelled takes no telling,
+        // and throws none (`a waiting given up is given up, and the asking goes on`).
         result.addListener(
-            { if (waiting.isActive) waiting.resume(runCatching { result.get() }.isSuccess) },
+            { waiting.resume(runCatching { result.get() }.isSuccess) },
             Executor { it.run() },
         )
     }
