@@ -232,8 +232,8 @@ class ConversationAndBoardCoordinator(
         private const val STREAM_RECONNECT_MAX_DELAY_MILLIS = 30_000L
         private const val STREAM_RECONNECT_MAX_EXPONENT = 5
 
-        /** Past this many changed things of one kind in one page, the list is read again instead of each thing. */
-        private const val MAX_FETCHED_PER_KIND = 25
+        /** Past this many changed work items, read the work list again. */
+        private const val MAX_INDIVIDUAL_WORK_READS = 25
         private const val INBOX_PAGE = 100
 
         private fun streamReconnectDelayMillis(attempt: Int): Long {
@@ -472,9 +472,7 @@ class ConversationAndBoardCoordinator(
         val (gone, changed) = records.partition { it.op == "delete" }
         val conversationsGone = gone.filter { it.type == "conversation" }.map { it.id }.toSet()
         val workGone = gone.filter { it.type == "work" }.map { it.id }.toSet()
-        val deliverablesGone = gone.filter { it.type == "deliverable" }.map { it.id }.toSet()
         val workChanged = changed.filter { it.type == "work" }.map { it.id }.toSet()
-        val deliverablesChanged = changed.filter { it.type == "deliverable" }.map { it.id }.toSet()
         val inboxChanged = records.any { it.type == "inbox" }
 
         // A conversation is new, or something was sent in it; a message names the conversation it is in.
@@ -483,18 +481,13 @@ class ConversationAndBoardCoordinator(
 
         conversationsGone.forEach { removeConversation(offline, it) }
         workGone.forEach { removeWork(offline, it) }
-        deliverablesGone.forEach { removeDeliverable(offline, it) }
 
-        if (workChanged.size > MAX_FETCHED_PER_KIND) {
+        if (workChanged.size > MAX_INDIVIDUAL_WORK_READS) {
             refreshWorkItems()
         } else {
             for (id in workChanged) upsertWork(offline, transport, id)
         }
-        if (deliverablesChanged.size > MAX_FETCHED_PER_KIND) {
-            changed.filter { it.type == "work" }.map { it.id }.toSet().forEach { upsertWork(offline, transport, it) }
-        } else {
-            for (id in deliverablesChanged) upsertDeliverable(offline, transport, id)
-        }
+        applyDeliverableChanges(offline, transport, records)
         if (inboxChanged) refreshInboxSnapshot(offline, transport)
 
         if (conversationsChanged.isNotEmpty() || conversationsGone.isNotEmpty()) {
@@ -538,29 +531,28 @@ class ConversationAndBoardCoordinator(
         _workRevision.value += 1
     }
 
-    private suspend fun upsertDeliverable(offline: ConnectionOfflineStore, transport: ApiTransport, deliverableId: String) {
-        val deliverable = fetch(transport, "/api/v1/deliverables/${urlEncodePath(deliverableId)}", Deliverable.serializer()) ?: run {
-            removeDeliverable(offline, deliverableId)
-            return
+    /** Work summaries do not contain the deliverables. Fetch once per id and commit the page in one write. */
+    private suspend fun applyDeliverableChanges(
+        offline: ConnectionOfflineStore, transport: ApiTransport, records: List<ChangeRecord>,
+    ) {
+        val latest = records.filter { it.type == "deliverable" }.associateBy { it.id }
+        if (latest.isEmpty()) return
+        val replacements = latest.values.mapNotNull { record ->
+            if (record.op == "delete") return@mapNotNull null
+            val item = fetch(transport, "/api/v1/deliverables/${urlEncodePath(record.id)}", Deliverable.serializer())
+                ?: return@mapNotNull null
+            DeliverableMetadata(
+                id = item.id,
+                title = item.name,
+                mimeType = item.mimeType,
+                sizeBytes = item.sizeBytes,
+                workId = item.workId,
+                createdAt = item.at.isoInstant(),
+            )
         }
-        val metadata = DeliverableMetadata(
-            id = deliverable.id,
-            title = deliverable.name,
-            mimeType = deliverable.mimeType,
-            sizeBytes = deliverable.sizeBytes,
-            workId = deliverable.workId,
-            conversationId = null,
-            createdAt = deliverable.at.isoInstant(),
-        )
-        putDeliverables(offline, readCachedDeliverables().filterNot { it.id == deliverableId } + metadata)
-    }
-
-    private fun removeDeliverable(offline: ConnectionOfflineStore, deliverableId: String) {
-        putDeliverables(offline, readCachedDeliverables().filterNot { it.id == deliverableId })
-    }
-
-    private fun putDeliverables(offline: ConnectionOfflineStore, items: List<DeliverableMetadata>) {
-        offline.putJson(DELIVERABLES_TABLE, DELIVERABLES_ROW, ListSerializer(DeliverableMetadata.serializer()), items.sortedByDescending { it.createdAt })
+        offline.updateJson(DELIVERABLES_TABLE, DELIVERABLES_ROW, ListSerializer(DeliverableMetadata.serializer())) { previous ->
+            (previous.orEmpty().filterNot { it.id in latest } + replacements).sortedByDescending { it.createdAt }
+        }
     }
 
     private fun removeConversation(offline: ConnectionOfflineStore, conversationId: String) {
@@ -840,10 +832,11 @@ class ConversationAndBoardCoordinator(
             path = "/api/v1/events",
             lastEventId = lastEventId,
         ).collect { frame ->
+            val transport = transportProvider() ?: throw java.io.IOException("event_transport_unavailable")
+            handleGlobalEvent(offline, transport, frame)
             if (!frame.id.isNullOrBlank()) {
                 offline.putText(EVENTS_META_TABLE, LAST_EVENT_ID_ROW, frame.id)
             }
-            transportProvider()?.let { transport -> handleGlobalEvent(offline, transport, frame) }
             onDurableEvent(frame)
         }
     }
@@ -897,7 +890,7 @@ class ConversationAndBoardCoordinator(
     private suspend fun handleGlobalEvent(offline: ConnectionOfflineStore, transport: ApiTransport, frame: SseFrame) {
         when (frame.event) {
             "change" -> {
-                val record = runCatching { decode(ChangeRecord.serializer(), frame.data.toByteArray(StandardCharsets.UTF_8)) }.getOrNull() ?: return
+                val record = decode(ChangeRecord.serializer(), frame.data.toByteArray(StandardCharsets.UTF_8))
                 applyChangeRecords(offline, transport, listOf(record))
                 offline.advanceDurableSeq(record.seq)
             }
