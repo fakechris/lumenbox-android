@@ -107,6 +107,7 @@ class OrganisationAuthAndTokenRotationTest {
 
             signIn("device-a")
             val firstSession = checkNotNull(session.first())
+            val retained = coordinator.transportForOrganisation(installationId)
             assertEquals("Member A", coordinator.fetchMemberName(installationId, firstSession))
 
             holdOldRequest = true
@@ -135,6 +136,8 @@ class OrganisationAuthAndTokenRotationTest {
             oldResponse.complete(response)
             pending.join()
             assertTrue(pending.isCancelled)
+            val stale = runCatching { retained.send(TransportRequest("GET", "/api/v1/me")) }
+            assertTrue(stale.exceptionOrNull() is kotlinx.coroutines.CancellationException)
             assertEquals("refresh-device-b", store.readRefreshToken(installationId))
             assertEquals("Member B", coordinator.fetchMemberName(installationId, secondSession))
 

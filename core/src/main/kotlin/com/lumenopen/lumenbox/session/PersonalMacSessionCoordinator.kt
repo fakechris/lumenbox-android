@@ -166,6 +166,7 @@ class PersonalMacSessionCoordinator(
     private val b64Decoder = Base64.getUrlDecoder()
     private val sessionLock = Any()
     private var pairingGeneration = 0
+    @Volatile private var retired = false
 
     /** The paired Mac's device credentials (`docs/110 §3.2.1`), with their refresh carried by the relay session. */
     private val tokenManager = OrganisationTokenManager(
@@ -327,6 +328,13 @@ class PersonalMacSessionCoordinator(
         activeBinding()?.session?.takeIf { _state.value is PersonalMacSessionState.Online } ?: connectPairedMac()
     }
 
+    /** Background work must never reconnect to a replacement pairing or disturb an active session. */
+    suspend fun reconnectForDevice(connId: String): ApiTransport? = reconnectMutex.withLock {
+        if (retired || store.findPersonalInstallation()?.connId != connId) return@withLock null
+        if (activeBinding()?.connId != connId) connectPairedMac(expectedConnId = connId)
+        activeApiTransport(connId)
+    }
+
     suspend fun reconnectPairedDeviceTransport(connId: String, publishPresence: Boolean = true): ApiTransport? = reconnectMutex.withLock {
         activePairedDeviceTransport(connId)?.let { return@withLock it }
         val pairing = store.findPersonalInstallation()?.takeIf { it.connId == connId } ?: return@withLock null
@@ -361,6 +369,7 @@ class PersonalMacSessionCoordinator(
         this is PersonalMacSessionState.Disconnected || this is PersonalMacSessionState.HostSleeping
 
     private suspend fun connectPairedMac(expectedConnId: String? = null, publishPresence: Boolean = true): ConnectedPhoneSession {
+        if (retired) throw CancellationException()
         val generation = pairingGeneration()
         val personal = store.findPersonalInstallation()
             ?: throw IllegalStateException("No paired personal Mac installation")
@@ -394,6 +403,10 @@ class PersonalMacSessionCoordinator(
                 throw CancellationException("Personal Mac pairing changed during reconnect")
             }
             synchronized(sessionLock) {
+                if (retired || generation != pairingGeneration) {
+                    session.close()
+                    throw CancellationException()
+                }
                 activeSession = session
                 activeSessionConnId = personal.connId
             }
@@ -473,8 +486,11 @@ class PersonalMacSessionCoordinator(
      * credential, is forgotten here and the session with it. A server from before the pairing was a
      * sign-in is talked to without a bearer, as before. Null with no session, or nothing to ask with.
      */
-    fun activeApiTransport(): ApiTransport? {
+    fun activeApiTransport(): ApiTransport? = activeApiTransport(null)
+
+    private fun activeApiTransport(expectedConnId: String?): ApiTransport? {
         val (connId, session, generation) = activeBinding() ?: return null
+        if (expectedConnId != null && expectedConnId != connId) return null
         return when (credential()) {
             Credential.UNAVAILABLE -> null
             Credential.NONE -> {
@@ -745,6 +761,18 @@ class PersonalMacSessionCoordinator(
         tokenManager.clearMemoryToken(PERSONAL_INSTALLATION_ID)
         synchronized(sessionLock) { pairingGeneration += 1 }
         _state.value = PersonalMacSessionState.Unpaired
+    }
+
+    /** Last runtime owner left. In-flight handshakes must not install another connection. */
+    fun shutdown() {
+        val previous = synchronized(sessionLock) {
+            if (retired) return
+            retired = true
+            pairingGeneration++
+            activeSession
+        }
+        // Let the normal close listener clear presence while it still knows this session.
+        previous?.close()
     }
 
     fun closeActiveSession() {

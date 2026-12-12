@@ -9,15 +9,13 @@ import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.lumenopen.lumenbox.me.AppLockEvent
-import com.lumenopen.lumenbox.app.security.AndroidKeyStoreVault
-import com.lumenopen.lumenbox.app.security.AndroidKeystoreStepUpSigner
 import com.lumenopen.lumenbox.app.security.LockCredentialAsker
 import com.lumenopen.lumenbox.app.security.MeAppLockController
 import com.lumenopen.lumenbox.app.security.StepUpBiometricGateway
@@ -25,17 +23,13 @@ import com.lumenopen.lumenbox.app.ui.MeAppearanceState
 import com.lumenopen.lumenbox.app.ui.MeAppLockCover
 import com.lumenopen.lumenbox.app.ui.MeTheme
 import com.lumenopen.lumenbox.app.ui.MultiInstallationShell
-import com.lumenopen.lumenbox.auth.OrganisationTokenManager
-import com.lumenopen.lumenbox.auth.PkceOAuthClient
 import com.lumenopen.lumenbox.auth.matchesOAuthCallbackAddress
 import com.lumenopen.lumenbox.push.DevicePushSyncCoordinator
 import com.lumenopen.lumenbox.push.LumenBoxDeepLinkRouter
 import com.lumenopen.lumenbox.push.OpenDeepLinkTarget
-import com.lumenopen.lumenbox.relay.WebSocketRelayConnector
 import com.lumenopen.lumenbox.session.OrganisationSessionCoordinator
 import com.lumenopen.lumenbox.session.PersonalMacSessionCoordinator
 import com.lumenopen.lumenbox.storage.InstallationStore
-import java.io.File
 import kotlinx.coroutines.launch
 
 private const val PAIR_OFFER_HANDLED = "pair_offer_handled"
@@ -46,6 +40,7 @@ class MainActivity : ComponentActivity() {
     /** The app lock's asking of the lock credential (INV-2763), on this activity's behalf. */
     private val lockCredential = LockCredentialAsker(this)
 
+    private lateinit var lease: SessionRuntime.Lease
     private lateinit var installationStore: InstallationStore
     private lateinit var personalCoordinator: PersonalMacSessionCoordinator
     private lateinit var organisationCoordinator: OrganisationSessionCoordinator
@@ -64,49 +59,12 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val vault = AndroidKeyStoreVault(applicationContext)
-        val lockDir = File(applicationContext.noBackupFilesDir, "locks")
-
-        installationStore = AppInstallationStore.get(applicationContext)
-        val connector = WebSocketRelayConnector(
-            lanDiscovery = NsdLanDiscoveryProvider(applicationContext),
-        )
-        // Made before the coordinators: the step-up key is registered with the device at its pairing or sign-in.
-        val stepUpSigner = runCatching { AndroidKeystoreStepUpSigner() }.getOrNull()
-        personalCoordinator = PersonalMacSessionCoordinator(
-            store = installationStore,
-            connector = connector,
-            vault = vault,
-            lockDirectory = lockDir,
-            stepUpSigner = stepUpSigner,
-        )
-
-        val oauthClient = PkceOAuthClient(
-            configuredRedirectUri = BuildConfig.ORGANISATION_OAUTH_REDIRECT,
-            unauthenticatedRoundTrip = { baseOrigin, req ->
-                val headers = LinkedHashMap(req.headers)
-                req.idempotencyKey?.let { headers["Idempotency-Key"] = it }
-                OrganisationSessionCoordinator.defaultHttpsRoundTrip(baseOrigin, req, headers)
-            },
-        )
-        val tokenManager = OrganisationTokenManager(
-            store = installationStore,
-            vault = vault,
-            lockDirectory = lockDir,
-            refreshRoundTrip = { baseOrigin, req ->
-                val headers = LinkedHashMap(req.headers)
-                req.idempotencyKey?.let { headers["Idempotency-Key"] = it }
-                OrganisationSessionCoordinator.defaultHttpsRoundTrip(baseOrigin, req, headers)
-            },
-        )
-        val stepUpGateway = stepUpSigner?.let { StepUpBiometricGateway(it) }
-        organisationCoordinator = OrganisationSessionCoordinator(
-            store = installationStore,
-            vault = vault,
-            oauthClient = oauthClient,
-            tokenManager = tokenManager,
-            stepUpSigner = stepUpSigner,
-        )
+        lease = SessionRuntime.acquire(applicationContext)
+        val runtime = lease.runtime
+        installationStore = runtime.store
+        personalCoordinator = runtime.personal
+        organisationCoordinator = runtime.organisation
+        val stepUpGateway = runtime.signer?.let { StepUpBiometricGateway(it) }
         pushSyncCoordinator = AppPushProvider.coordinator(
             context = applicationContext,
             store = installationStore,
@@ -117,7 +75,7 @@ class MainActivity : ComponentActivity() {
                         if (AppPushProvider.personalWakeSupported) personalCoordinator.activePairedDeviceTransport(conn.connId)
                         else personalCoordinator.activeApiTransport()
                     com.lumenopen.lumenbox.storage.InstallationConnection.Kind.ORGANISATION ->
-                        organisationCoordinator.transportForOrganisation(connId)
+                        organisationCoordinator.transportForOrganisation(connId, conn.connId)
                     null -> null
                 }
             },
@@ -228,10 +186,8 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
-        if (::personalCoordinator.isInitialized) {
-            personalCoordinator.closeActiveSession()
-        }
         super.onDestroy()
+        if (::lease.isInitialized) lease.close()
     }
 
     private fun routeIncomingDeepLink(intent: Intent?) {

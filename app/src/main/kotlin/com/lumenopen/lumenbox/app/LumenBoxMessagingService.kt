@@ -13,10 +13,7 @@ import android.graphics.drawable.Icon
 import android.net.Uri
 import android.os.Build
 import android.os.IBinder
-import com.lumenopen.lumenbox.app.security.AndroidKeyStoreVault
 import com.lumenopen.lumenbox.app.security.MeAppLockController
-import com.lumenopen.lumenbox.auth.OrganisationTokenManager
-import com.lumenopen.lumenbox.auth.PkceOAuthClient
 import com.lumenopen.lumenbox.contract.WakePayload
 import com.lumenopen.lumenbox.push.DevicePushSyncCoordinator
 import com.lumenopen.lumenbox.push.DisplayedNotification
@@ -25,13 +22,10 @@ import com.lumenopen.lumenbox.push.NotificationQuickAction
 import com.lumenopen.lumenbox.push.PushChannelKind
 import com.lumenopen.lumenbox.push.PushGatewayClient
 import com.lumenopen.lumenbox.push.WakeNotificationCoordinator
-import com.lumenopen.lumenbox.relay.WebSocketRelayConnector
-import com.lumenopen.lumenbox.session.OrganisationSessionCoordinator
 import com.lumenopen.lumenbox.session.PersonalMacSessionCoordinator
 import com.lumenopen.lumenbox.storage.InstallationConnection
 import com.lumenopen.lumenbox.storage.InstallationStore
 import com.lumenopen.lumenbox.transport.ApiTransport
-import com.lumenopen.lumenbox.transport.TransportRequest
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -41,7 +35,6 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
-import java.io.File
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -255,9 +248,11 @@ class LumenBoxMessagingService : Service() {
         activeJobs.incrementAndGet()
         serviceScope.launch {
             try {
-                when (intent.action) {
-                    LumenBoxMessagingBridge.ACTION_PUSH_NEW_TOKEN -> handleNewNativeToken(intent)
-                    else -> handleWakeIntent(intent)
+                SessionRuntime.acquire(applicationContext).use { lease ->
+                    when (intent.action) {
+                        LumenBoxMessagingBridge.ACTION_PUSH_NEW_TOKEN -> handleNewNativeToken(intent, lease.runtime)
+                        else -> handleWakeIntent(intent, lease.runtime)
+                    }
                 }
             } finally {
                 if (activeJobs.decrementAndGet() <= 0) {
@@ -273,23 +268,12 @@ class LumenBoxMessagingService : Service() {
         super.onDestroy()
     }
 
-    private suspend fun handleWakeIntent(intent: Intent) {
+    private suspend fun handleWakeIntent(intent: Intent, runtime: SessionRuntime) {
         val appCtx = applicationContext
-        val store = AppInstallationStore.get(appCtx)
-        val orgCoordinator = buildBackgroundOrganisationCoordinator(appCtx, store)
-        var transientPersonalCoordinator: PersonalMacSessionCoordinator? = null
-
+        val store = runtime.store
         val wakeCoordinator = WakeNotificationCoordinator(
             store = store,
-            transportForConnection = { conn ->
-                resolveBackgroundTransport(
-                    appCtx = appCtx,
-                    store = store,
-                    orgCoordinator = orgCoordinator,
-                    conn = conn,
-                    onPersonalCoordinatorCreated = { transientPersonalCoordinator = it },
-                )
-            },
+            transportForConnection = { conn -> runtime.transport(conn) },
             postOrUpdateNotification = { displayed ->
                 LumenBoxMessagingBridge.postSystemNotification(appCtx, displayed, onlyIfAlreadyPosted = displayed.quickAction != null)
             },
@@ -300,16 +284,12 @@ class LumenBoxMessagingService : Service() {
 
         val dataMap = extractWakeDataMap(intent)
         val wake = wakeCoordinator.parseWakeEnvelope(dataMap) ?: return
-        try {
-            withTimeoutOrNull(BACKGROUND_PULL_TIMEOUT_MS) {
-                wakeCoordinator.handleWakeMessage(wake)
-            }
-        } finally {
-            transientPersonalCoordinator?.closeActiveSession()
+        withTimeoutOrNull(BACKGROUND_PULL_TIMEOUT_MS) {
+            wakeCoordinator.handleWakeMessage(wake)
         }
     }
 
-    private suspend fun handleNewNativeToken(intent: Intent) {
+    private suspend fun handleNewNativeToken(intent: Intent, runtime: SessionRuntime) {
         val nativeToken = intent.getStringExtra(LumenBoxMessagingBridge.EXTRA_NATIVE_TOKEN)
             ?.trim()
             ?.takeIf { it.isNotEmpty() }
@@ -317,9 +297,7 @@ class LumenBoxMessagingService : Service() {
         val channelRaw = intent.getStringExtra(LumenBoxMessagingBridge.EXTRA_PUSH_CHANNEL).orEmpty()
         val channel = PushChannelKind.fromWire(channelRaw)
 
-        val appCtx = applicationContext
-        val store = AppInstallationStore.get(appCtx)
-        val orgCoordinator = buildBackgroundOrganisationCoordinator(appCtx, store)
+        val store = runtime.store
         val gatewayClient = PushGatewayClient(store = store)
         val syncCoordinator = DevicePushSyncCoordinator(
             store = store,
@@ -332,7 +310,7 @@ class LumenBoxMessagingService : Service() {
             transportForConnection = { connId ->
                 val conn = store.findById(connId)
                 if (conn?.kind == InstallationConnection.Kind.ORGANISATION) {
-                    orgCoordinator.transportForOrganisation(connId)
+                    runtime.organisation.transportForOrganisation(connId, conn.connId)
                 } else {
                     null
                 }
@@ -341,26 +319,6 @@ class LumenBoxMessagingService : Service() {
         runCatching {
             syncCoordinator.ensureCapabilityToken()
             syncCoordinator.syncAllConnections()
-        }
-    }
-
-    private suspend fun resolveBackgroundTransport(
-        appCtx: Context,
-        store: InstallationStore,
-        orgCoordinator: OrganisationSessionCoordinator,
-        conn: InstallationConnection,
-        onPersonalCoordinatorCreated: (PersonalMacSessionCoordinator) -> Unit,
-    ): ApiTransport? {
-        return when (conn.kind) {
-            InstallationConnection.Kind.ORGANISATION ->
-                orgCoordinator.transportForOrganisation(conn.id)
-
-            InstallationConnection.Kind.PERSONAL_MAC -> {
-                val personal = buildBackgroundPersonalCoordinator(appCtx, store)
-                onPersonalCoordinatorCreated(personal)
-                runCatching { personal.reconnect() }.getOrNull() ?: return null
-                personal.activeApiTransport()
-            }
         }
     }
 
@@ -388,35 +346,6 @@ class LumenBoxMessagingService : Service() {
     }
 }
 
-internal fun buildBackgroundOrganisationCoordinator(
-    appContext: Context,
-    store: InstallationStore,
-): OrganisationSessionCoordinator {
-    val vault = AndroidKeyStoreVault(appContext)
-    val lockDir = File(appContext.noBackupFilesDir, "locks")
-    val request = OrganisationSessionCoordinator.Companion::defaultHttpsRoundTrip
-    val oauthClient = PkceOAuthClient(
-        unauthenticatedRoundTrip = { origin, req -> request(origin, req, req.headersWithIdempotencyKey()) },
-    )
-    val tokenManager = OrganisationTokenManager(
-        store = store,
-        vault = vault,
-        lockDirectory = lockDir,
-        refreshRoundTrip = { origin, req -> request(origin, req, req.headersWithIdempotencyKey()) },
-    )
-    return OrganisationSessionCoordinator(store = store, vault = vault, oauthClient = oauthClient, tokenManager = tokenManager)
-}
-
-internal fun buildBackgroundPersonalCoordinator(
-    appContext: Context,
-    store: InstallationStore,
-): PersonalMacSessionCoordinator = PersonalMacSessionCoordinator(
-    store = store,
-    connector = WebSocketRelayConnector(lanDiscovery = NsdLanDiscoveryProvider(appContext)),
-    vault = AndroidKeyStoreVault(appContext),
-    lockDirectory = File(appContext.noBackupFilesDir, "locks"),
-)
-
 internal suspend fun PersonalMacSessionCoordinator.reconnectPairedPushTransport(
     connection: InstallationConnection,
     store: InstallationStore,
@@ -437,6 +366,3 @@ internal suspend fun <T> withPairedPushReconnectDeadline(reconnect: suspend () -
         currentCoroutineContext().ensureActive()
         null
     }
-
-private fun TransportRequest.headersWithIdempotencyKey(): Map<String, String> =
-    idempotencyKey?.let { headers + ("Idempotency-Key" to it) } ?: headers

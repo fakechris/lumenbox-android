@@ -11,22 +11,15 @@ import androidx.work.Operation
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
-import com.lumenopen.lumenbox.app.AppInstallationStore
 import androidx.work.workDataOf
-import com.lumenopen.lumenbox.app.NsdLanDiscoveryProvider
-import com.lumenopen.lumenbox.app.security.AndroidKeyStoreVault
-import com.lumenopen.lumenbox.auth.OrganisationTokenManager
-import com.lumenopen.lumenbox.auth.PkceOAuthClient
+import com.lumenopen.lumenbox.app.SessionRuntime
 import com.lumenopen.lumenbox.contract.ApiEnvelopeException
 import com.lumenopen.lumenbox.conversation.ConversationAndBoardCoordinator
 import com.lumenopen.lumenbox.conversation.LightManagementCoordinator
 import com.lumenopen.lumenbox.inbox.NeedsYouInboxCoordinator
-import com.lumenopen.lumenbox.relay.WebSocketRelayConnector
-import com.lumenopen.lumenbox.session.OrganisationSessionCoordinator
-import com.lumenopen.lumenbox.session.PersonalMacSessionCoordinator
 import com.lumenopen.lumenbox.storage.InstallationConnection
 import kotlinx.coroutines.CancellationException
-import java.io.File
+import kotlinx.coroutines.ensureActive
 import java.util.concurrent.TimeUnit
 
 /**
@@ -41,35 +34,12 @@ class OutboundSyncWorker(
     params: WorkerParameters,
 ) : CoroutineWorker(appContext, params) {
 
-    override suspend fun doWork(): Result {
-        val targetConnectionId = inputData.getString(KEY_CONNECTION_ID)
-        val vault = AndroidKeyStoreVault(applicationContext)
-        val store = AppInstallationStore.get(applicationContext)
-        val lockDir = File(applicationContext.noBackupFilesDir, "locks")
-        val tokenManager = OrganisationTokenManager(
-            store = store,
-            vault = vault,
-            lockDirectory = lockDir,
-            refreshRoundTrip = { baseOrigin, req ->
-                val headers = LinkedHashMap(req.headers)
-                req.idempotencyKey?.let { headers["Idempotency-Key"] = it }
-                OrganisationSessionCoordinator.defaultHttpsRoundTrip(baseOrigin, req, headers)
-            },
-        )
-        val oauthClient = PkceOAuthClient(
-            unauthenticatedRoundTrip = { baseOrigin, req ->
-                val headers = LinkedHashMap(req.headers)
-                req.idempotencyKey?.let { headers["Idempotency-Key"] = it }
-                OrganisationSessionCoordinator.defaultHttpsRoundTrip(baseOrigin, req, headers)
-            },
-        )
-        val orgCoordinator = OrganisationSessionCoordinator(
-            store = store,
-            vault = vault,
-            oauthClient = oauthClient,
-            tokenManager = tokenManager,
-        )
+    override suspend fun doWork(): Result =
+        SessionRuntime.acquire(applicationContext).use { sync(it.runtime) }
 
+    private suspend fun sync(runtime: SessionRuntime): Result {
+        val targetConnectionId = inputData.getString(KEY_CONNECTION_ID)
+        val store = runtime.store
         val candidates = if (!targetConnectionId.isNullOrBlank()) {
             listOfNotNull(store.findById(targetConnectionId))
         } else {
@@ -78,37 +48,12 @@ class OutboundSyncWorker(
 
         var shouldRetry = false
         for (conn in candidates) {
-            val personalCoordinator = if (conn.kind == InstallationConnection.Kind.PERSONAL_MAC) {
-                PersonalMacSessionCoordinator(
-                    store = store,
-                    connector = WebSocketRelayConnector(
-                        lanDiscovery = NsdLanDiscoveryProvider(applicationContext),
-                    ),
-                    vault = vault,
-                    lockDirectory = lockDir,
-                )
-            } else {
-                null
-            }
             try {
-                val transport = when (conn.kind) {
-                    InstallationConnection.Kind.PERSONAL_MAC -> {
-                        val macCoord = personalCoordinator!!
-                        val session = runCatching { macCoord.reconnect() }.getOrNull()
-                        if (session == null) {
-                            shouldRetry = true
-                            continue
-                        }
-                        macCoord.activeApiTransport() ?: run {
-                            if (store.findById(conn.id)?.connId == conn.connId) shouldRetry = true
-                            null
-                        }
-                    }
-                    InstallationConnection.Kind.ORGANISATION ->
-                        orgCoordinator.transportForOrganisation(conn.id, conn.connId)
+                val transport = runtime.transport(conn)
+                if (transport == null) {
+                    if (store.findById(conn.id)?.connId == conn.connId) shouldRetry = true
+                    continue
                 }
-
-                if (transport == null) continue
                 val inboxCoordinator = NeedsYouInboxCoordinator(
                     connectionId = conn.id,
                     store = store,
@@ -137,15 +82,14 @@ class OutboundSyncWorker(
                     shouldRetry = true
                 }
             } catch (err: CancellationException) {
-                throw err
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                if (store.findById(conn.id)?.connId == conn.connId) throw err
             } catch (err: ApiEnvelopeException) {
                 if (!err.envelope.isAccessRemoved) {
                     shouldRetry = true
                 }
             } catch (_: Throwable) {
                 shouldRetry = true
-            } finally {
-                personalCoordinator?.closeActiveSession()
             }
         }
 
