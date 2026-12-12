@@ -52,14 +52,14 @@ class OutboxCarryingWiringTest {
             "and WorkManager is asked once, in one place",
         )
         assertEquals(
-            mapOf("ShareReceiverActivity.kt" to 2, "ConversationAndBoardSection.kt" to 6, "NotificationQuickActions.kt" to 1),
+            mapOf("ShareReceiverActivity.kt" to 2, "ConversationAndBoardSection.kt" to 1, "NotificationQuickActions.kt" to 1),
             linesSaying("OutboundSyncWorker.carryOutbox(").groupingBy { it.substringBefore(":") }.eachCount(),
-            "the share's send and its asking again, the conversation's five places and its asking again, and the notification's allow-once",
+            "the share's send and its asking again, the conversation's one asking that its five places go by, and the notification's allow-once",
         )
     }
 
     @Test
-    fun `the conversation's five places that ask for the outbox keep whether it was taken`() {
+    fun `the conversation asks for the outbox by one rule, which says whether the notice stands`() {
         val section = read("$main/ui/ConversationAndBoardSection.kt")
         assertTrue(
             section.contains("    var outboxNotCarried by remember(connectionId, selectedConversationId) { mutableStateOf(false) }\n"),
@@ -67,46 +67,43 @@ class OutboxCarryingWiringTest {
         )
         assertTrue(
             section.contains(
-                "                                notCarried = !OutboundSyncWorker.carryOutbox(context, connectionId)\n" +
-                    "                            }\n" +
-                    "                            outboxNotCarried = notCarried\n",
+                "    suspend fun carryOutboxNow(somethingToCarry: Boolean) {\n" +
+                    "        outboxNotCarried = outboxNotCarriedAfter(OutboundSyncWorker.carryOutbox(context, connectionId), somethingToCarry, outboxNotCarried)\n" +
+                    "    }\n",
             ),
-            "a conversation that could not be opened and was kept: asked for only where there is a draft to carry, and said as it was answered",
+            "every asking of the outbox goes by one rule: taken, the notice goes; not taken, with something to carry, it stands; not taken, with nothing, as it stood",
+        )
+        assertTrue(
+            section.contains(
+                "                            if (startsInMainConversation && err is ConversationCreationUndelivered &&\n" +
+                    "                                lightManagementCoordinator.hasAutomaticallyRetriableConversationDrafts()\n" +
+                    "                            ) carryOutboxNow(somethingToCarry = true)\n",
+            ),
+            "a conversation that could not be opened and was kept: asked for only where there is a draft to carry — and said of nowhere else",
         )
         assertEquals(
             2,
-            times(
-                section,
-                "outboxNotCarried = coordinator.hasAutomaticallyRetriablePrompts() &&\n" +
-                    "                            !OutboundSyncWorker.carryOutbox(context, connectionId)\n",
-            ),
-            "a message sent or one answered again, with something left that goes by itself: asked for only then, and said as it was answered",
+            times(section, "                        if (coordinator.hasAutomaticallyRetriablePrompts()) carryOutboxNow(somethingToCarry = true)\n"),
+            "a message sent, and a prompt waiting that was answered again: asked for only where something is left that goes by itself",
+        )
+        assertTrue(
+            section.contains("                            carryOutboxNow(somethingToCarry = true)\n                            feedback = err.failureText(context)\n"),
+            "a card's action that did not go: the action is in the outbox, and the notice stands unless WorkManager takes the asking",
         )
         assertTrue(
             section.contains(
-                "                            outboxNotCarried = !OutboundSyncWorker.carryOutbox(context, connectionId)\n" +
-                    "                            feedback = err.failureText(context)\n",
-            ),
-            "a card's action that did not go: said of the outbox beside whatever else is said",
-        )
-        assertTrue(
-            section.contains(
-                "                        outboxNotCarried = !OutboundSyncWorker.carryOutbox(context, connectionId)\n" +
+                "                        carryOutboxNow(somethingToCarry = coordinator.hasAutomaticallyRetriablePrompts())\n" +
                     "                        messages = coordinator.readCachedMessages(selectedConversationId)\n",
             ),
-            "a message that did not go",
+            "a message whose sending stopped: nothing is said to be saved where nothing was — only where a prompt is left that goes by itself",
         )
     }
 
     @Test
-    fun `the conversation's page says it where the outbox was not taken, and the asking may be made again`() {
+    fun `the conversation's page says it where the outbox was not taken, asks again on the person's word, and takes it down once a sync sent it all`() {
         val section = read("$main/ui/ConversationAndBoardSection.kt")
         assertTrue(
-            section.contains(
-                "    val carryOutbox: () -> Unit = {\n" +
-                    "        scope.launch { if (OutboundSyncWorker.carryOutbox(context, connectionId)) outboxNotCarried = false }\n" +
-                    "    }\n",
-            ),
+            section.contains("    val carryOutbox: () -> Unit = {\n        scope.launch { carryOutboxNow(somethingToCarry = true) }\n    }\n"),
             "asked for again on the person's word, and said no more once WorkManager has taken it",
         )
         assertEquals(2, times(section, "outboxNotCarried = outboxNotCarried, onCarryOutbox = carryOutbox,"), "given to the page a conversation is on, and to the directory")
@@ -116,6 +113,18 @@ class OutboxCarryingWiringTest {
         assertTrue(
             conversation.contains("        if (outboxNotCarried) OutboxNotCarriedNotice(onCarryOutbox, Modifier.padding(horizontal = 16.dp, vertical = 6.dp))\n"),
             "and on the page of a conversation",
+        )
+        assertTrue(
+            section.contains(
+                "                coordinator.syncDurableChanges()\n" +
+                    "                // The outbox is sent straight from here, so what the notice was said of is gone — unless\n" +
+                    "                // a prompt, a draft or a card's action is still waiting there (`INV-2964`).\n" +
+                    "                outboxNotCarried = outboxNotCarried &&\n" +
+                    "                    (coordinator.hasAutomaticallyRetriablePrompts() || lightManagementCoordinator?.hasAutomaticallyRetriableConversationDrafts() == true ||\n" +
+                    "                        coordinator.hasQueuedCardActions())\n" +
+                    "                conversations = coordinator.refreshConversations(requireConnection = true)\n",
+            ),
+            "a sync that sends the outbox straight from the page takes the notice down, unless a prompt, a draft or a card's action is still waiting there",
         )
     }
 
