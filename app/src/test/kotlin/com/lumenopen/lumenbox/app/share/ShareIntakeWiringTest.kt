@@ -203,10 +203,13 @@ class ShareIntakeWiringTest {
         assertTrue(mine.contains("val cameOfIt = attempt.state"), "what came of the send — going, or not sent and why — is kept by the attempt, which outlives the pane too")
         assertFalse(pane.contains("rememberSaveable"), "nothing the covering could take away is kept in the pane")
         assertFalse(pane.contains("rememberCoroutineScope"), "and the send does not run in a scope the pane takes with it as it goes")
-        assertTrue(pane.contains("enabled = form.canSend(ready.draft.isEmpty) && !sending"), "a send is not started under one that is going — not in a pane made anew either")
+        assertTrue(
+            pane.contains("enabled = form.canSend(ready.draft.isEmpty) && !sending && !notCarried"),
+            "a send is not started under one that is going — not in a pane made anew either — nor over one that went and whose outbox was not taken",
+        )
         assertTrue(
             sheet.contains(
-                "stage is ShareStage.Ready -> ReadyPane(stage, kept, allOfWhatWasLeftOut, cameOfIt == ShareSendAttempt.State.Sending, (cameOfIt as? ShareSendAttempt.State.NotSent)?.problem, onKept = { kept = it }, onProblem = { attempt.seen() }, onAllOfWhatWasLeftOut = { allOfWhatWasLeftOut = it })",
+                "stage is ShareStage.Ready -> ReadyPane(stage, kept, allOfWhatWasLeftOut, cameOfIt == ShareSendAttempt.State.Sending, (cameOfIt as? ShareSendAttempt.State.NotSent)?.problem, onKept = { kept = it }, onProblem = { attempt.seen() }, onAllOfWhatWasLeftOut = { allOfWhatWasLeftOut = it }, notCarried = (cameOfIt as? ShareSendAttempt.State.Went)?.carried == false, onCarryAgain = { attempt.carryAgain(onCarryAgain) })",
             ),
             "the pane is given all of it, as it is when it comes back",
         )
@@ -221,7 +224,10 @@ class ShareIntakeWiringTest {
             "no second send while one is going, nor after one went — and under way, on the main thread the sheet is drawn on, before anything is asked of the send",
         )
         assertTrue(attempt.contains("            val came = withContext(NonCancellable) {\n"), "which goes to its end though every sheet goes away under it")
-        assertTrue(attempt.contains("State.Went(waiting = send(), place = place)"), "the share's text with the note under it, and where it goes")
+        assertTrue(
+            attempt.contains("                    val sent = send()\n                    State.Went(waiting = sent.waiting, place = place, connectionId = sent.connectionId, carried = sent.carried)\n"),
+            "the share's text with the note under it, and where it goes — and, for the outbox, whether WorkManager took the asking to carry it",
+        )
         assertTrue(attempt.contains("state = if (sheetsUp.get() == 0) saidOutLoud(came) else came"), "what comes of it is kept for a sheet that is up to show it in, and said out loud with none")
         assertTrue(attempt.contains("Toast.makeText(context, said, Toast.LENGTH_LONG).show()"), "said out loud once there is no sheet to show it in")
 
@@ -235,6 +241,40 @@ class ShareIntakeWiringTest {
             "and nothing is done over a send that is only going: the sheet stays until it says how it went",
         )
         assertFalse(mine.contains("sendStarted"), "the sheet no longer closes over a send that the sheet there was before started")
+    }
+
+    @Test
+    fun `a send saved whose outbox WorkManager would not carry is not closed over`() {
+        val sheet = read("$main/share/ShareIntakeSheet.kt")
+        val mine = sheetOf(sheet)
+        assertTrue(
+            mine.contains("    onSend: suspend (ShareChoice, String) -> ShareSent,\n    onCarryAgain: suspend (String) -> Boolean,\n"),
+            "the send says whether WorkManager took the asking to carry the outbox, and the sheet has the asking again",
+        )
+        assertTrue(
+            between(mine, "is ShareSendAttempt.State.Went -> {", "                if (!came.saidOutLoud) {\n").contains("                if (!came.carried) return@LaunchedEffect\n"),
+            "not carried, the sheet is not told to close over it — before anything is said of where it went: it stays",
+        )
+        assertTrue(
+            between(sheet, "private fun ReadyPane(", "/** How many of the things left out").contains("    if (notCarried) OutboxNotCarriedNotice(onCarryAgain)\n"),
+            "and says so where it stands, with the asking again",
+        )
+
+        val attempt = read("$main/share/ShareSendAttempt.kt")
+        assertTrue(attempt.contains("        if (went.carried || askingAgain) return\n"), "asked again only where WorkManager did not take the asking, and once at a time")
+        assertTrue(
+            attempt.contains(
+                "            if (taken) {\n" +
+                    "                val came = State.Went(went.waiting, went.place, went.connectionId, carried = true)\n" +
+                    "                state = if (sheetsUp.get() == 0) saidOutLoud(came) else came\n" +
+                    "            }\n",
+            ),
+            "taken, it is as any other send that went: said — out loud, with no sheet up — and closed over",
+        )
+        assertTrue(
+            attempt.contains("is State.Went -> State.Went(came.waiting, came.place, came.connectionId, came.carried, saidOutLoud = true)"),
+            "and said out loud does not make it carried: a sheet made after the saying still finds the outbox not taken",
+        )
     }
 
     @Test
@@ -282,8 +322,14 @@ class ShareIntakeWiringTest {
         assertTrue(sheet.contains("came.waiting -> context.getString(R.string.share_queued, came.place)"), "to a sheet that is not covered, the name is said")
         val attempt = read("$main/share/ShareSendAttempt.kt")
         assertTrue(
-            attempt.contains("is State.Went -> context.getString(if (came.waiting) R.string.share_queued_unnamed else R.string.share_sent_unnamed)"),
-            "and with no sheet up there is nobody who was unlocked for it: said without the name",
+            attempt.contains(
+                "                when {\n" +
+                    "                    !came.carried -> R.string.outbox_not_carried_said\n" +
+                    "                    came.waiting -> R.string.share_queued_unnamed\n" +
+                    "                    else -> R.string.share_sent_unnamed\n",
+            ),
+            "and with no sheet up there is nobody who was unlocked for it: said without the name — and said first, where WorkManager would not carry it, " +
+                "that it was saved and is not set to go",
         )
     }
 

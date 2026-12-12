@@ -67,7 +67,7 @@ internal object NotificationQuickActions {
             appLockOn = MeAppLockController.lockIsOn(app),
             phoneLocked = phoneLocked,
         ) { connectionId ->
-            OutboundSyncWorker.enqueueForConnection(app, connectionId)
+            OutboundSyncWorker.carryOutbox(app, connectionId)
         }
     } catch (cancelled: CancellationException) {
         throw cancelled
@@ -80,14 +80,14 @@ internal object NotificationQuickActions {
      * The approval is looked up in the cache and asked again, as it was when the action was
      * offered: the card may have changed while the notice waited. It then goes into the outbox —
      * nothing is asked of the server here — and [setOutboxGoing] makes the outbox go for that
-     * installation.
+     * installation, saying whether WorkManager took the asking (`INV-2955`).
      */
     internal suspend fun allowOnce(
         store: InstallationStore,
         action: NotificationQuickAction,
         appLockOn: Boolean = false,
         phoneLocked: Boolean = false,
-        setOutboxGoing: (String) -> Unit,
+        setOutboxGoing: suspend (String) -> Boolean,
     ): Outcome {
         // The app's credential, and on an older system the phone's, are the app's to ask for.
         if (phoneLocked) return Outcome.PHONE_LOCKED
@@ -105,7 +105,8 @@ internal object NotificationQuickActions {
         // No transport and no authenticator: a proof can never be made here, and none is needed.
         val delivered = NeedsYouInboxCoordinator(connectionId = action.connectionId, store = store, transportProvider = { null })
             .submitToolApproval(approval, ToolApprovalDecision.Allow(ApprovalGrantScope.ONCE))
-        if (!delivered) setOutboxGoing(action.connectionId)
+        // In the outbox: said as going only where WorkManager took the asking to carry it.
+        if (!delivered && !setOutboxGoing(action.connectionId)) return Outcome.SAVED_NOT_CARRIED
         return Outcome.ALLOWED
     }
 
@@ -116,6 +117,12 @@ internal object NotificationQuickActions {
     enum class Outcome {
         /** In the outbox, going when the installation can be reached. */
         ALLOWED,
+
+        /**
+         * In the outbox, and WorkManager would not take the asking to carry it (`INV-2955`): nothing is
+         * set to go. It goes when the person next syncs in the app.
+         */
+        SAVED_NOT_CARRIED,
 
         /** The card is gone: answered elsewhere, or no longer this phone's to see. */
         CARD_GONE,

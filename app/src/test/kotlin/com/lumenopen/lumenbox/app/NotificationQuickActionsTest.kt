@@ -90,7 +90,7 @@ class NotificationQuickActionsTest {
         cached(approval(stepUpRequired = false))
         val setGoing = mutableListOf<String>()
 
-        val outcome = NotificationQuickActions.allowOnce(store, action, setOutboxGoing = { setGoing += it })
+        val outcome = NotificationQuickActions.allowOnce(store, action, setOutboxGoing = { setGoing += it; true })
 
         assertEquals(NotificationQuickActions.Outcome.ALLOWED, outcome)
         assertEquals(listOf("org-q"), setGoing, "the outbox goes for the installation the card is on")
@@ -101,11 +101,24 @@ class NotificationQuickActionsTest {
     }
 
     @Test
+    fun `allow once saved where WorkManager would not take the outbox is said so, and not as going`() = runBlocking {
+        cached(approval(stepUpRequired = false))
+        val setGoing = mutableListOf<String>()
+
+        val outcome = NotificationQuickActions.allowOnce(store, action, setOutboxGoing = { setGoing += it; false })
+
+        assertEquals(NotificationQuickActions.Outcome.SAVED_NOT_CARRIED, outcome, "the tap was not lost, and nothing is set to carry it: said as neither allowed-and-going nor not done")
+        assertEquals(listOf("org-q"), setGoing, "asked of the installation the card is on")
+        assertEquals(listOf("tool_approval"), queued(), "the approval is in the outbox")
+        assertEquals(emptyList<String>(), cards(), "and off this phone as answered, all the same")
+    }
+
+    @Test
     fun `a card that came to need a proof is left for the app`() = runBlocking {
         cached(approval(stepUpRequired = true))
         var setGoing = 0
 
-        val outcome = NotificationQuickActions.allowOnce(store, action, setOutboxGoing = { setGoing++ })
+        val outcome = NotificationQuickActions.allowOnce(store, action, setOutboxGoing = { setGoing++; true })
 
         assertEquals(NotificationQuickActions.Outcome.NEEDS_THE_APP, outcome)
         assertEquals(0, setGoing)

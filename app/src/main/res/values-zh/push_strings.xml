@@ -4,6 +4,7 @@
     <string name="push_channel_name">LumenBox 需要你与任务唤醒</string>
     <string name="push_channel_description">零明文唤醒后由手机直连服务器拉取的需要你确认与完成提醒</string>
     <string name="notification_action_later">稍后</string>
+    <string name="notification_allowed_not_carried">已允许一次，也存下了，但还没安排发送。下次在 LumenBox 里同步时会再试。</string>
 
     <!-- 零明文唤醒推送设置区。 -->
     <string name="push_wake_only_title">零明文唤醒推送 (Wake-Only Push)</string>

@@ -81,9 +81,18 @@ class NotificationActionWiringTest {
         assertTrue(receiver.contains("LumenBoxMessagingBridge.ACTION_LATER -> LumenBoxMessagingBridge.cancelNotification(context, notice)"))
         val afterTap = receiver.substringAfter("when (NotificationQuickActions.allowOnce(context, action))")
         val outcomes = Regex("""Outcome\.(\w+)""")
-        val takenDown = afterTap.substringBefore("-> LumenBoxMessagingBridge.cancelNotification(context, notice)")
-        val leftStanding = afterTap.substringAfter("-> LumenBoxMessagingBridge.cancelNotification(context, notice)").substringBefore("-> Unit")
-        assertEquals(listOf("ALLOWED", "CARD_GONE"), outcomes.findAll(takenDown).map { it.groupValues[1] }.toList(), "only an answered card, or none left, takes the notice down")
+        val notCarried = "NotificationQuickActions.Outcome.SAVED_NOT_CARRIED -> {"
+        val takenDown = afterTap.substringBefore(notCarried)
+        val leftStanding = afterTap.substringAfter(notCarried).substringBefore("-> Unit")
+        assertEquals(
+            listOf("ALLOWED", "CARD_GONE"),
+            outcomes.findAll(takenDown).map { it.groupValues[1] }.toList(),
+            "only an answered card, or none left, takes the notice down",
+        )
+        assertTrue(
+            afterTap.contains("$notCarried\n                        LumenBoxMessagingBridge.cancelNotification(context, notice)\n"),
+            "and so does one answered and saved with nothing set to carry it yet: a second tap has nothing left to answer",
+        )
         assertEquals(listOf("NEEDS_THE_APP", "PHONE_LOCKED", "NOT_DONE"), outcomes.findAll(leftStanding).map { it.groupValues[1] }.toList(), "what was not answered leaves the notice, which opens the app")
         assertFalse(receiver.contains("dismissItem"), "later is not an answer: the card waits in the app")
     }

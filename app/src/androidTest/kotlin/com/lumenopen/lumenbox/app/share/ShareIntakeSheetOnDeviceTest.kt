@@ -141,8 +141,9 @@ class ShareIntakeSheetOnDeviceTest {
         stage: ShareStage,
         locked: () -> Boolean,
         unlock: () -> Boolean,
-        onSend: suspend (ShareChoice, String) -> Boolean,
+        onSend: suspend (ShareChoice, String) -> ShareSent,
         store: InstallationStore? = null,
+        onCarryAgain: suspend (String) -> Boolean = { _ -> true },
         onDone: () -> Unit,
     ) {
         composeRule.runOnUiThread {
@@ -160,6 +161,7 @@ class ShareIntakeSheetOnDeviceTest {
                     },
                     onOpenApp = {},
                     onSend = onSend,
+                    onCarryAgain = onCarryAgain,
                     onLookAgain = {
                         // As the share activity has it look again: the places as they are now, into the stage.
                         if (store != null) {
@@ -305,12 +307,48 @@ class ShareIntakeSheetOnDeviceTest {
     }
 
     @Test
+    fun aShareSavedWhoseOutboxWorkManagerWouldNotCarryIsSaidInTheSheetThatStaysAndAsksAgain() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val store = seededStore(learnedHowToStart = true)
+        val stage = read(context, store)
+        val dones = AtomicInteger(0)
+        val askings = AtomicInteger(0)
+        // Saved, and waiting for a connection — and WorkManager would not take the asking to carry the
+        // outbox. It takes it when the person asks again.
+        show(
+            stage = stage,
+            locked = { false },
+            unlock = { false },
+            onSend = { _, _ -> ShareSent(waiting = true, connectionId = stage.connectionId, carried = false) },
+            store = store,
+            onCarryAgain = { connectionId -> askings.incrementAndGet() == 1 && connectionId == stage.connectionId },
+            onDone = { dones.incrementAndGet() },
+        )
+        waitUntil { tagged("share-send") }
+        click("share-target-ada")
+        click("share-send")
+
+        // The sheet is not closed over it: it stays, and says that it is saved and not set to go, where
+        // the asking may be made again — and nothing is sent a second time.
+        waitUntil { tagged("outbox-not-carried") }
+        composeRule.onNodeWithText(context.getString(R.string.outbox_not_carried)).assertIsDisplayed()
+        composeRule.onNodeWithTag("share-send").assertIsNotEnabled()
+        composeRule.runOnIdle { assertEquals("the sheet stays over a send whose outbox nothing carries", 0, dones.get()) }
+
+        click("outbox-carry-again")
+        await("the sheet closes once the asking is taken") { dones.get() == 1 }
+        composeRule.waitForIdle()
+        assertEquals("closed once, not a second time over the same asking", 1, dones.get())
+        assertEquals("asked again once, for the installation the share is on", 1, askings.get())
+    }
+
+    @Test
     fun whileTheAppIsLockedTheSheetNamesNoOneUntilTheCredentialIsGiven() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val store = seededStore(learnedHowToStart = true)
         val stage = read(context, store)
         val credentialGiven = AtomicBoolean(false)
-        show(stage = stage, locked = { true }, unlock = { credentialGiven.get() }, onSend = { _, _ -> false }, onDone = {})
+        show(stage = stage, locked = { true }, unlock = { credentialGiven.get() }, onSend = { _, _ -> ShareSent.GONE }, onDone = {})
 
         waitUntil { composeRule.onAllNodesWithTag("share-unlock").fetchSemanticsNodes().isNotEmpty() }
         composeRule.onNodeWithText(context.getString(R.string.share_locked)).assertIsDisplayed()
@@ -475,7 +513,7 @@ class ShareIntakeSheetOnDeviceTest {
             ),
             ShareDraft(text = "", attachments = listOf(fixtureFile()), rejections = emptyList()),
         )
-        show(stage = ownMac, locked = { false }, unlock = { false }, onSend = { _, _ -> false }, onDone = {})
+        show(stage = ownMac, locked = { false }, unlock = { false }, onSend = { _, _ -> ShareSent.GONE }, onDone = {})
 
         await("the agent to be listed") { tagged("share-target-ada") }
         click("share-target-ada")
@@ -500,7 +538,8 @@ class ShareIntakeSheetOnDeviceTest {
                     locked = false,
                     onUnlock = { false },
                     onOpenApp = {},
-                    onSend = { _, _ -> false },
+                    onSend = { _, _ -> ShareSent.GONE },
+                    onCarryAgain = { _ -> true },
                     onRetry = {
                         shown = ShareStage.Looking
                         tries.incrementAndGet()
@@ -531,7 +570,15 @@ class ShareIntakeSheetOnDeviceTest {
         fun putUp() {
             composeRule.activity.setContent {
                 MeTheme(MeAppearanceState(context.applicationContext)) {
-                    ShareIntakeSheet(stage = stage, locked = false, onUnlock = { false }, onOpenApp = {}, onSend = { _, _ -> false }, onDone = {})
+                    ShareIntakeSheet(
+                    stage = stage,
+                    locked = false,
+                    onUnlock = { false },
+                    onOpenApp = {},
+                    onSend = { _, _ -> ShareSent.GONE },
+                    onCarryAgain = { _ -> true },
+                    onDone = {},
+                )
                 }
             }
         }
@@ -558,9 +605,17 @@ class ShareIntakeSheetOnDeviceTest {
         // The send is under way and not back yet.
         val answer = CompletableDeferred<Unit>()
         val madeAgain = SheetMadeAgain { onSend, onDone ->
-            ShareIntakeSheet(stage = stage, locked = false, onUnlock = { false }, onOpenApp = {}, onSend = onSend, onDone = onDone)
+            ShareIntakeSheet(
+                stage = stage,
+                locked = false,
+                onUnlock = { false },
+                onOpenApp = {},
+                onSend = onSend,
+                onCarryAgain = { _ -> true },
+                onDone = onDone,
+            )
         }
-        madeAgain.putUp(onSend = { _, _ -> sends.incrementAndGet(); answer.await(); true }, onDone = { dones.incrementAndGet() })
+        madeAgain.putUp(onSend = { _, _ -> sends.incrementAndGet(); answer.await(); ShareSent(waiting = true) }, onDone = { dones.incrementAndGet() })
         await("the places are listed") { tagged("share-target-ada") }
 
         click("share-target-ada")
@@ -591,7 +646,15 @@ class ShareIntakeSheetOnDeviceTest {
         val dones = AtomicInteger(0)
         val answer = CompletableDeferred<Unit>()
         val madeAgain = SheetMadeAgain { onSend, onDone ->
-            ShareIntakeSheet(stage = stage, locked = false, onUnlock = { false }, onOpenApp = {}, onSend = onSend, onDone = onDone)
+            ShareIntakeSheet(
+                stage = stage,
+                locked = false,
+                onUnlock = { false },
+                onOpenApp = {},
+                onSend = onSend,
+                onCarryAgain = { _ -> true },
+                onDone = onDone,
+            )
         }
         madeAgain.putUp(
             onSend = { _, _ ->
@@ -626,9 +689,17 @@ class ShareIntakeSheetOnDeviceTest {
         val store = seededStore(learnedHowToStart = true)
         val stage = read(InstrumentationRegistry.getInstrumentation().targetContext, store)
         val underTheLock = SheetUnderTheLock { locked, onSend, onDone ->
-            ShareIntakeSheet(stage = stage, locked = locked, onUnlock = { false }, onOpenApp = {}, onSend = onSend, onDone = onDone)
+            ShareIntakeSheet(
+                stage = stage,
+                locked = locked,
+                onUnlock = { false },
+                onOpenApp = {},
+                onSend = onSend,
+                onCarryAgain = { _ -> true },
+                onDone = onDone,
+            )
         }
-        underTheLock.putUp(onSend = { _, _ -> false }, onDone = {})
+        underTheLock.putUp(onSend = { _, _ -> ShareSent.GONE }, onDone = {})
         await("the places are listed") { tagged("share-target-ada") }
 
         click("share-target-ada")
@@ -653,9 +724,17 @@ class ShareIntakeSheetOnDeviceTest {
         // The send is under way and not back yet — it waits for the outbox, say.
         val answer = CompletableDeferred<Unit>()
         val underTheLock = SheetUnderTheLock { locked, onSend, onDone ->
-            ShareIntakeSheet(stage = stage, locked = locked, onUnlock = { false }, onOpenApp = {}, onSend = onSend, onDone = onDone)
+            ShareIntakeSheet(
+                stage = stage,
+                locked = locked,
+                onUnlock = { false },
+                onOpenApp = {},
+                onSend = onSend,
+                onCarryAgain = { _ -> true },
+                onDone = onDone,
+            )
         }
-        underTheLock.putUp(onSend = { _, _ -> sends.incrementAndGet(); answer.await(); true }, onDone = { dones.incrementAndGet() })
+        underTheLock.putUp(onSend = { _, _ -> sends.incrementAndGet(); answer.await(); ShareSent(waiting = true) }, onDone = { dones.incrementAndGet() })
         await("the places are listed") { tagged("share-target-ada") }
 
         click("share-target-ada")
@@ -685,9 +764,9 @@ class ShareIntakeSheetOnDeviceTest {
      * the person leaves the app from under it, and comes back and gives the credential. The pane
      * with somewhere to send is gone while it is covered, and made anew when it is not.
      */
-    private inner class SheetUnderTheLock(private val sheet: @Composable (locked: Boolean, onSend: suspend (ShareChoice, String) -> Boolean, onDone: () -> Unit) -> Unit) {
+    private inner class SheetUnderTheLock(private val sheet: @Composable (locked: Boolean, onSend: suspend (ShareChoice, String) -> ShareSent, onDone: () -> Unit) -> Unit) {
         private var locked by mutableStateOf(false)
-        private var onSend: suspend (ShareChoice, String) -> Boolean = { _, _ -> false }
+        private var onSend: suspend (ShareChoice, String) -> ShareSent = { _, _ -> ShareSent.GONE }
         private var onDone: () -> Unit = {}
 
         @Composable
@@ -695,7 +774,7 @@ class ShareIntakeSheetOnDeviceTest {
             sheet(locked, onSend, onDone)
         }
 
-        fun putUp(onSend: suspend (ShareChoice, String) -> Boolean, onDone: () -> Unit) {
+        fun putUp(onSend: suspend (ShareChoice, String) -> ShareSent, onDone: () -> Unit) {
             this.onSend = onSend
             this.onDone = onDone
             composeRule.runOnUiThread { composeRule.activity.setContent { showing() } }
@@ -713,11 +792,11 @@ class ShareIntakeSheetOnDeviceTest {
      * doing so: what is kept is kept under the keys the sheet's parts had, and a changed `key` would
      * change them.
      */
-    private inner class SheetMadeAgain(private val sheet: @Composable (onSend: suspend (ShareChoice, String) -> Boolean, onDone: () -> Unit) -> Unit) {
+    private inner class SheetMadeAgain(private val sheet: @Composable (onSend: suspend (ShareChoice, String) -> ShareSent, onDone: () -> Unit) -> Unit) {
         private var kept: Map<String, List<Any?>>? = null
         private var registry: SaveableStateRegistry? = null
         private var up by mutableStateOf(false)
-        private var onSend: suspend (ShareChoice, String) -> Boolean = { _, _ -> false }
+        private var onSend: suspend (ShareChoice, String) -> ShareSent = { _, _ -> ShareSent.GONE }
         private var onDone: () -> Unit = {}
 
         @Composable
@@ -726,7 +805,7 @@ class ShareIntakeSheetOnDeviceTest {
             if (up) CompositionLocalProvider(LocalSaveableStateRegistry provides made) { sheet(onSend, onDone) }
         }
 
-        fun putUp(onSend: suspend (ShareChoice, String) -> Boolean, onDone: () -> Unit) {
+        fun putUp(onSend: suspend (ShareChoice, String) -> ShareSent, onDone: () -> Unit) {
             this.onSend = onSend
             this.onDone = onDone
             composeRule.runOnUiThread {

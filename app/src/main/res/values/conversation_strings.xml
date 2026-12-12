@@ -13,6 +13,10 @@
         <item quantity="other">%1$d to sync</item>
     </plurals>
     <string name="conversation_sync">Sync</string>
+    <!-- What is said where WorkManager would not take the asking to carry the outbox (INV-2955). -->
+    <string name="outbox_not_carried">Saved, but not set to go yet.</string>
+    <string name="outbox_not_carried_said">Saved, but not set to go yet. It is tried again the next time you sync in LumenBox.</string>
+    <string name="outbox_carry_again">Try again</string>
     <string name="conversation_no_history">No conversations yet.</string>
     <string name="conversation_running_chip">Working</string>
     <string name="conversation_disconnected_paused_chip">Paused (disconnected)</string>
