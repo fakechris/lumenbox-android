@@ -542,6 +542,69 @@ class ConversationStreamingSyncAndUploadTest {
     // ---- 2. The change ledger ----
 
     @Test
+    fun `a page of 26 deliverables without work records retries the entire page after interruption`() = runTest {
+        val root = Files.createTempDirectory("deliverable-page").toFile()
+        try {
+            val store = InstallationStore(InMemoryKeyStoreVault(), root)
+            store.addConnection(connection("org", InstallationConnection.Kind.ORGANISATION, "https://org.example"))
+            val records = (1L..26L).map { change(it, "deliverable", "d_$it", workId = "wrk_1") }
+            var interrupt = true
+            val transport = ApiTransport { req ->
+                if (req.path == "/api/v1/changes?since=0") {
+                    ok(Changes.serializer(), Changes(items = records, durableSeq = 26, hasMore = false, reset = false))
+                } else {
+                    assertTrue(req.path.startsWith("/api/v1/deliverables/"))
+                    val id = req.path.substringAfterLast('/')
+                    if (interrupt && id == "d_26") throw java.io.IOException()
+                    ok(Deliverable.serializer(), deliverable(id, "wrk_1", "$id.txt", "link", at(1_764_280_000L)))
+                }
+            }
+            val sync = ConversationAndBoardCoordinator(connectionId = "org", store = store, transportProvider = { transport })
+            assertTrue(runCatching { sync.syncDurableChanges() }.exceptionOrNull() is java.io.IOException)
+            assertEquals(0L, sync.currentDurableSeq())
+            interrupt = false
+            assertEquals(26L, sync.syncDurableChanges())
+            assertEquals(records.map { it.id }.toSet(), sync.readCachedDeliverables().map { it.id }.toSet())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `an interrupted change cannot advance the stream past the last applied event`() = runTest {
+        val root = Files.createTempDirectory("event-interrupted").toFile()
+        try {
+            val store = InstallationStore(InMemoryKeyStoreVault(), root)
+            store.addConnection(connection("org", InstallationConnection.Kind.ORGANISATION, "https://org.example"))
+            val cursors = mutableListOf<String?>()
+            val frame = SseFrame(id = "7", event = "change",
+                data = json.encodeToString(ChangeRecord.serializer(), change(7, "deliverable", "d_7", workId = "wrk_1")))
+            val events = LiveSseConnector { _, _, last ->
+                cursors += last
+                kotlinx.coroutines.flow.flow {
+                    if (last == null) emit(SseFrame(id = "6", event = "ready", data = ""))
+                    if (last != "7") emit(frame)
+                }
+            }
+            var transport: ApiTransport? = ApiTransport { throw java.io.IOException() }
+            val sync = ConversationAndBoardCoordinator(connectionId = "org", store = store,
+                transportProvider = { transport }, sseConnectorProvider = { events })
+            assertTrue(runCatching { sync.collectGlobalEventsStream() }.exceptionOrNull() is java.io.IOException)
+            assertEquals(6L, sync.currentDurableSeq())
+            transport = null
+            assertTrue(runCatching { sync.collectGlobalEventsStream() }.exceptionOrNull() is java.io.IOException)
+            transport = ApiTransport { ok(Deliverable.serializer(), deliverable("d_7", "wrk_1", "seven", "link", at(1_764_280_000L))) }
+            sync.collectGlobalEventsStream()
+            sync.collectGlobalEventsStream()
+            assertEquals(listOf(null, "6", "6", "7"), cursors)
+            assertEquals(7L, sync.currentDurableSeq())
+            assertEquals("d_7", sync.readCachedDeliverables().single().id)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
     fun `catch-up follows each change record to its content before the watermark moves`() = runTest {
         val tmpDir = Files.createTempDirectory("lumenbox-inv2257-changes").toFile()
         try {
