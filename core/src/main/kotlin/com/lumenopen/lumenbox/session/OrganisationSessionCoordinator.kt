@@ -311,8 +311,11 @@ class OrganisationSessionCoordinator(
         return outcome
     }
 
-    fun transportForOrganisation(connectionId: String, sessionId: String? = null): ApiTransport =
-        tokenManager.createAuthenticatedTransport(connectionId, sessionId, roundTrip = authenticatedRoundTrip)
+    fun transportForOrganisation(connectionId: String, sessionId: String? = null): ApiTransport {
+        val device = sessionId ?: store.findById(connectionId)?.connId
+            ?: return ApiTransport { throw OrganisationAuthException(AuthProblem.CONNECTION_MISSING) }
+        return tokenManager.createAuthenticatedTransport(connectionId, device, roundTrip = authenticatedRoundTrip)
+    }
 
     suspend fun fetchMemberName(connectionId: String, sessionId: String): String? {
         fun isCurrentSession() = store.findById(connectionId)?.connId == sessionId

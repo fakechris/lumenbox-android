@@ -17,10 +17,7 @@ import com.lumenopen.lumenbox.app.security.MeAppLockController
 import com.lumenopen.lumenbox.contract.WakePayload
 import com.lumenopen.lumenbox.push.PushNotificationLevel
 import com.lumenopen.lumenbox.push.WakeNotificationCoordinator
-import com.lumenopen.lumenbox.session.PersonalMacSessionCoordinator
 import com.lumenopen.lumenbox.storage.InstallationConnection
-import com.lumenopen.lumenbox.storage.InstallationStore
-import com.lumenopen.lumenbox.transport.ApiTransport
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -77,11 +74,11 @@ class FcmWakeWorker(context: Context, parameters: WorkerParameters) : CoroutineW
         }
         val preferences = AppPushProvider.coordinator(applicationContext, store) { null }
         if (preferences.readPreferences(connection.id).level == PushNotificationLevel.OFF) return@withContext Result.success()
-        val transports = FcmDeviceTransports(applicationContext, store)
+        val transports = SessionRuntime.acquire(applicationContext)
         try {
             WakeNotificationCoordinator(
                 store,
-                transportForConnection = { transports.forConnection(it) },
+                transportForConnection = { transports.runtime.transport(it, pairedOnly = true) },
                 fallbackBody = applicationContext.getString(R.string.push_item_pending),
                 quickActionFor = { connection, transport, itemId ->
                     NotificationQuickActions.forWake(store, connection, transport, itemId, appLockOn = MeAppLockController.lockIsOn(applicationContext))
@@ -106,12 +103,12 @@ class FcmWakeWorker(context: Context, parameters: WorkerParameters) : CoroutineW
 class FcmRegistrationWorker(context: Context, parameters: WorkerParameters) : CoroutineWorker(context, parameters) {
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         val store = AppInstallationStore.get(applicationContext)
-        val transports = FcmDeviceTransports(applicationContext, store)
+        val transports = SessionRuntime.acquire(applicationContext)
         var retry = false
         try {
             for (connection in store.listConnections().filter { it.supportsFcmWake() }) {
                 try {
-                    val transport = transports.forConnection(connection)
+                    val transport = transports.runtime.transport(connection, pairedOnly = true)
                     val push = AppPushProvider.coordinator(applicationContext, store) { id ->
                         transport.takeIf { id == connection.id && store.findById(id)?.connId == connection.connId }
                     }
@@ -136,23 +133,6 @@ class FcmRegistrationWorker(context: Context, parameters: WorkerParameters) : Co
 
 internal fun InstallationConnection.supportsFcmWake(): Boolean =
     kind == InstallationConnection.Kind.ORGANISATION || personalMetadata?.signedIn == true
-
-private class FcmDeviceTransports(private val app: Context, private val store: InstallationStore) {
-    private val organisation by lazy { buildBackgroundOrganisationCoordinator(app, store) }
-    private var personal: PersonalMacSessionCoordinator? = null
-
-    suspend fun forConnection(connection: InstallationConnection): ApiTransport? =
-        when (connection.kind) {
-            InstallationConnection.Kind.ORGANISATION ->
-                organisation.transportForOrganisation(connection.id, connection.connId)
-            InstallationConnection.Kind.PERSONAL_MAC -> {
-                val coordinator = personal ?: buildBackgroundPersonalCoordinator(app, store).also { personal = it }
-                coordinator.reconnectPairedPushTransport(connection, store, publishPresence = false)
-            }
-        }
-
-    fun close() = personal?.closeActiveSession()
-}
 
 private val fcmConnectionId = Regex("[A-Za-z0-9._:-]{4,128}")
 

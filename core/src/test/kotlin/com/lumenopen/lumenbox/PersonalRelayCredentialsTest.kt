@@ -82,6 +82,28 @@ class PersonalRelayCredentialsTest {
     private val json = LumenBoxJson.default
 
     @Test
+    fun `shared background users keep the live mux and cannot reopen it after final release`() = runTest {
+        val (fixture, owner) = paired()
+        try {
+            val id = fixture.store.findPersonalInstallation()!!.connId
+            val live = requireNotNull(owner.activeRelayMux())
+            assertNull(owner.reconnectForDevice("retired-device"))
+            assertNotNull(owner.reconnectForDevice(id))
+            assertNotNull(owner.reconnectPairedDeviceTransport(id))
+            assertTrue(live === owner.activeRelayMux())
+            assertFalse(live.isClosed)
+            owner.shutdown()
+            assertTrue(live.isClosed)
+            assertNull(owner.reconnectForDevice(id))
+            assertNull(owner.activeRelayMux())
+            assertEquals(id, fixture.store.findPersonalInstallation()?.connId)
+        } finally {
+            owner.shutdown()
+            fixture.close()
+        }
+    }
+
+    @Test
     fun `pairing is the sign-in, so the answer's token pair is kept, the step-up key is registered, and requests carry the bearer`() = runTest {
         val (fixture, coordinator) = paired()
         try {
