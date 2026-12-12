@@ -308,11 +308,38 @@ class PersonalRelayCredentialsTest {
     }
 
     @Test
-    fun `a retained push transport cannot call a replacement pairing under the same local id`() = runTest {
+    fun `a delayed removal on a worker connection cannot wipe the new pairing`() = runTest {
+        val (fixture, worker) = paired()
+        try {
+            val first = fixture.store.findPersonalInstallation()!!
+            val api = worker.activeApiTransport()!!
+            val replacement = first.copy(connId = "replacement")
+            fixture.host.beforeReply = {
+                fixture.store.wipeConnection(first.id)
+                fixture.store.addConnection(replacement)
+                fixture.store.saveRefreshToken(first.id, "new-credential")
+                fixture.store.openOfflineStore(first.id).putText("drafts", "1", "pending")
+            }
+            fixture.host.deviceRemoved = true
+            assertThrows(CancellationException::class.java) {
+                kotlinx.coroutines.runBlocking { api.send(TransportRequest(method = "GET", path = "/api/v1/me")) }
+            }
+            assertEquals(replacement.connId, fixture.store.findPersonalInstallation()?.connId)
+            assertEquals("new-credential", fixture.store.readRefreshToken(first.id))
+            assertEquals("pending", fixture.store.openOfflineStore(first.id).getText("drafts", "1"))
+        } finally {
+            worker.closeActiveSession()
+            fixture.close()
+        }
+    }
+
+    @Test
+    fun `retained API and push transports cannot call a replacement pairing under the same local id`() = runTest {
         val (fixture, coordinator) = paired()
         try {
             val first = fixture.store.findPersonalInstallation()!!
             val stale = coordinator.activePairedDeviceTransport(first.connId)!!
+            val api = coordinator.activeApiTransport()!!
             coordinator.unpairLocalMac()
             val fresh = secret(0x66)
             fixture.host.showNewSecret(fresh)
@@ -323,6 +350,9 @@ class PersonalRelayCredentialsTest {
             val requestCount = fixture.host.requests.size
             assertThrows(CancellationException::class.java) {
                 kotlinx.coroutines.runBlocking { stale.send(TransportRequest(method = "GET", path = "/api/v1/notifications/73")) }
+            }
+            assertThrows(CancellationException::class.java) {
+                kotlinx.coroutines.runBlocking { api.send(TransportRequest(method = "GET", path = "/api/v1/me")) }
             }
             assertNull(coordinator.activePairedDeviceTransport(first.connId))
             assertEquals(requestCount, fixture.host.requests.size)
@@ -592,7 +622,7 @@ class PersonalRelayCredentialsTest {
     }
 
     @Test
-    fun `a refusal that arrives for a pairing since replaced does not touch the one that stands`() = runTest {
+    fun `a retained stream cannot contact the replacement pairing`() = runTest {
         val (fixture, coordinator) = paired()
         try {
             // A connector made for the first pairing, then the person unpaired and paired again.
@@ -603,9 +633,7 @@ class PersonalRelayCredentialsTest {
             kotlinx.coroutines.runBlocking { coordinator.pairAndConnect(fixture.offerUriFor(fresh), "Studio MacBook Pro", "Pixel 9 Pro") }
             assertEquals("dev_2", (coordinator.state.value as PersonalMacSessionState.Online).deviceId)
 
-            // The refusal the stale connector reports is for a pairing that no longer stands.
-            fixture.host.deviceRemoved = true
-            assertThrows(ApiEnvelopeException::class.java) {
+            assertThrows(CancellationException::class.java) {
                 kotlinx.coroutines.runBlocking { stale.openSseStream(StreamTarget.EVENTS, "/api/v1/events", null).toList() }
             }
             assertTrue(fixture.store.hasPersonalInstallation())
@@ -828,9 +856,12 @@ class PersonalRelayCredentialsTest {
             return true
         }
 
+        var beforeReply: (() -> Unit)? = null
+
         val handlers: HostMuxHandlers = object : HostMuxHandlers {
             override suspend fun onHttpRequest(req: VirtualHttpRequest, deviceId: String?): VirtualHttpResponse {
                 requests.add(SeenRequest(req.method, req.path, req.headers, req.body?.copyOf()))
+                beforeReply?.invoke()
                 val path = req.path
                 return when {
                     req.method == "POST" && path == "/api/v1/auth/refresh" -> {
