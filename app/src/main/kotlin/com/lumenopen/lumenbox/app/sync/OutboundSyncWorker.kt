@@ -99,12 +99,16 @@ class OutboundSyncWorker(
                             shouldRetry = true
                             continue
                         }
-                        macCoord.activeApiTransport()
+                        macCoord.activeApiTransport() ?: run {
+                            if (store.findById(conn.id)?.connId == conn.connId) shouldRetry = true
+                            null
+                        }
                     }
                     InstallationConnection.Kind.ORGANISATION ->
                         orgCoordinator.transportForOrganisation(conn.id, conn.connId)
                 }
 
+                if (transport == null) continue
                 val inboxCoordinator = NeedsYouInboxCoordinator(
                     connectionId = conn.id,
                     store = store,

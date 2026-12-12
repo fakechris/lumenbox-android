@@ -4,6 +4,7 @@ import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import com.lumenopen.lumenbox.storage.KeyStoreVault
+import com.lumenopen.lumenbox.storage.VaultReadException
 import java.io.File
 import java.io.FileOutputStream
 import java.nio.charset.StandardCharsets
@@ -62,21 +63,27 @@ class AndroidKeyStoreVault(
         }
     }
 
-    override fun read(namespace: String, key: String): ByteArray? = synchronized(lock) {
-        val target = File(namespaceDir(namespace), "${sha256Hex(key)}.gcm")
-        if (!target.exists()) return null
-        val raw = target.readBytes()
-        if (raw.size < GCM_IV_BYTES + GCM_TAG_BITS / 8) return null
-        return runCatching {
+    override fun read(namespace: String, key: String): ByteArray? = try {
+        readChecked(namespace, key)
+    } catch (_: VaultReadException) {
+        null
+    }
+
+    override fun readChecked(namespace: String, key: String): ByteArray? = synchronized(lock) {
+        try {
+            val target = File(namespaceDir(namespace), "${sha256Hex(key)}.gcm")
+            if (Files.notExists(target.toPath())) return null
+            val raw = target.readBytes()
+            require(raw.size >= GCM_IV_BYTES + GCM_TAG_BITS / 8)
+            // Reading an existing ciphertext must never create a replacement master key.
+            val master = checkNotNull(keyStore.getKey(keyAlias, null) as? SecretKey)
             val cipher = Cipher.getInstance(TRANSFORMATION)
-            cipher.init(
-                Cipher.DECRYPT_MODE,
-                getOrCreateSecretKey(),
-                GCMParameterSpec(GCM_TAG_BITS, raw, 0, GCM_IV_BYTES),
-            )
+            cipher.init(Cipher.DECRYPT_MODE, master, GCMParameterSpec(GCM_TAG_BITS, raw, 0, GCM_IV_BYTES))
             cipher.updateAAD(aadBytes(namespace, key))
             cipher.doFinal(raw, GCM_IV_BYTES, raw.size - GCM_IV_BYTES)
-        }.getOrNull()
+        } catch (failure: Exception) {
+            throw VaultReadException(failure)
+        }
     }
 
     override fun deleteNamespace(namespace: String) {

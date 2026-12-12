@@ -24,6 +24,7 @@ import com.lumenopen.lumenbox.storage.InstallationStore
 import com.lumenopen.lumenbox.storage.OfflineCacheCorruptedException
 import com.lumenopen.lumenbox.storage.PersonalInstallationAlreadyExistsException
 import com.lumenopen.lumenbox.storage.KeyStoreVault
+import com.lumenopen.lumenbox.storage.VaultReadException
 import com.lumenopen.lumenbox.storage.PersonalMacPairingMetadata
 import com.lumenopen.lumenbox.security.StepUpSigner
 import com.lumenopen.lumenbox.transport.ApiTransport
@@ -329,7 +330,7 @@ class PersonalMacSessionCoordinator(
     suspend fun reconnectPairedDeviceTransport(connId: String, publishPresence: Boolean = true): ApiTransport? = reconnectMutex.withLock {
         activePairedDeviceTransport(connId)?.let { return@withLock it }
         val pairing = store.findPersonalInstallation()?.takeIf { it.connId == connId } ?: return@withLock null
-        if (pairing.personalMetadata?.signedIn != true || store.readRefreshToken(pairing.id) == null) return@withLock null
+        if (pairing.personalMetadata?.signedIn != true || credential(pairing) != Credential.BEARER) return@withLock null
         connectPairedMac(expectedConnId = connId, publishPresence = publishPresence)
         activePairedDeviceTransport(connId)
     }
@@ -475,6 +476,7 @@ class PersonalMacSessionCoordinator(
     fun activeApiTransport(): ApiTransport? {
         val (connId, session, generation) = activeBinding() ?: return null
         return when (credential()) {
+            Credential.UNAVAILABLE -> null
             Credential.NONE -> {
                 val legacy = EncryptedRelayTransport.overMux(session.mux)
                 ApiTransport { request ->
@@ -511,7 +513,7 @@ class PersonalMacSessionCoordinator(
             activeSession?.takeIf { activeSessionConnId == connId && !it.mux.isClosed }
         } ?: return null
         if (pairing.personalMetadata?.let { it.signedIn && it.deviceId == session.deviceId } != true) return null
-        if (store.readRefreshToken(pairing.id) == null) return null
+        if (credential(pairing) != Credential.BEARER) return null
 
         val transport = boundTransport(connId, session)
         return ApiTransport { request ->
@@ -574,17 +576,19 @@ class PersonalMacSessionCoordinator(
     fun activeRelayMux(): com.lumenopen.lumenbox.relay.RelayMux? = activeSession?.mux?.takeUnless { it.isClosed }
 
     /** How this Mac is talked to, by what the phone holds for it. */
-    private enum class Credential { BEARER, NONE, LOST }
+    private enum class Credential { BEARER, NONE, LOST, UNAVAILABLE }
 
-    private fun credential(): Credential {
-        val personal = store.findPersonalInstallation() ?: return Credential.NONE
-        return when {
+    private fun credential(personal: InstallationConnection? = store.findPersonalInstallation()): Credential = try {
+        when {
+            personal == null -> Credential.UNAVAILABLE
             store.readRefreshToken(personal.id) != null -> Credential.BEARER
             // It signed this device in, and the credential is gone: nothing can be asked of it until it is paired again.
             personal.personalMetadata?.signedIn == true -> Credential.LOST
             // A Mac from before the pairing was a sign-in, which asks for no bearer.
             else -> Credential.NONE
         }
+    } catch (_: VaultReadException) {
+        Credential.UNAVAILABLE
     }
 
     private suspend fun accessTokenForStreams(
@@ -593,6 +597,7 @@ class PersonalMacSessionCoordinator(
         checkPairing(connId)
         val personal = store.findPersonalInstallation() ?: return null
         return when (credential()) {
+            Credential.UNAVAILABLE -> throw java.io.IOException("credential_unavailable")
             Credential.NONE -> null
             Credential.LOST -> {
                 onPairingLost(generation, connId)
