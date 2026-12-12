@@ -114,7 +114,7 @@ class OrganisationTokenManager(
     suspend fun validAccessToken(connectionId: String, forceRefresh: Boolean = false): String =
         validAccessToken(connectionId, forceRefresh, sessionId = null)
 
-    private suspend fun validAccessToken(
+    internal suspend fun validAccessToken(
         connectionId: String,
         forceRefresh: Boolean,
         sessionId: String?,
