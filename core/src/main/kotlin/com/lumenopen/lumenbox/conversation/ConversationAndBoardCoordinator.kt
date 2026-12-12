@@ -399,6 +399,10 @@ class ConversationAndBoardCoordinator(
         return stagedPromptsInOrder(offline).distinctBy { it.conversationId }.any { it.uploadProblem == null }
     }
 
+    /** Whether a card's action waits in the outbox to be sent. */
+    fun hasQueuedCardActions(): Boolean =
+        openStoreOrNull()?.pendingOutboundActions()?.any { it.kind == "conversation_card_action" } == true
+
     private fun stagedPromptsInOrder(offline: ConnectionOfflineStore): List<StagedPromptBundle> =
         offline.rowKeys(STAGED_BUNDLES_TABLE)
             .mapNotNull { key -> offline.getJson(STAGED_BUNDLES_TABLE, key, StagedPromptBundle.serializer()) }

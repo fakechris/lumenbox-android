@@ -287,8 +287,12 @@ fun ConversationsSection(
     // WorkManager would not take the asking to carry what was saved (`INV-2955`): said while it stands,
     // and no more once an asking is taken.
     var outboxNotCarried by remember(connectionId, selectedConversationId) { mutableStateOf(false) }
+    // Every asking of the outbox goes by this: what is said after it is one rule's (`INV-2964`).
+    suspend fun carryOutboxNow(somethingToCarry: Boolean) {
+        outboxNotCarried = outboxNotCarriedAfter(OutboundSyncWorker.carryOutbox(context, connectionId), somethingToCarry, outboxNotCarried)
+    }
     val carryOutbox: () -> Unit = {
-        scope.launch { if (OutboundSyncWorker.carryOutbox(context, connectionId)) outboxNotCarried = false }
+        scope.launch { carryOutboxNow(somethingToCarry = true) }
     }
     var directoryLoad by remember(connectionId, isOnline) {
         mutableStateOf(if (isOnline) ConversationLoad.Loading else ConversationLoad.Offline)
@@ -357,6 +361,11 @@ fun ConversationsSection(
                 lightManagementCoordinator?.flushPendingConversationCreations()
                 coordinator.flushPendingConversationsQueue()
                 coordinator.syncDurableChanges()
+                // The outbox is sent straight from here, so what the notice was said of is gone — unless
+                // a prompt, a draft or a card's action is still waiting there (`INV-2964`).
+                outboxNotCarried = outboxNotCarried &&
+                    (coordinator.hasAutomaticallyRetriablePrompts() || lightManagementCoordinator?.hasAutomaticallyRetriableConversationDrafts() == true ||
+                        coordinator.hasQueuedCardActions())
                 conversations = coordinator.refreshConversations(requireConnection = true)
                 directoryLoad = ConversationLoad.Loaded
                 lightManagementCoordinator?.let { lm ->
@@ -546,14 +555,10 @@ fun ConversationsSection(
                             if (err is CancellationException) throw err
                             showNewConversationSheet = false
                             onConsumeNewConversationRequest()
-                            // Asked for only where there is a draft to carry, and said as WorkManager answered (`INV-2955`).
-                            var notCarried = false
+                            // Asked for only where there is a draft to carry (`INV-2955`).
                             if (startsInMainConversation && err is ConversationCreationUndelivered &&
                                 lightManagementCoordinator.hasAutomaticallyRetriableConversationDrafts()
-                            ) {
-                                notCarried = !OutboundSyncWorker.carryOutbox(context, connectionId)
-                            }
-                            outboxNotCarried = notCarried
+                            ) carryOutboxNow(somethingToCarry = true)
                             feedback = when (err) {
                                 is LightManagementException -> err.reason.text(context, err.argument)
                                 is OrganisationAuthException -> err.failureText(context)
@@ -631,9 +636,8 @@ fun ConversationsSection(
                     try {
                         if (retry) coordinator.retryUndeliveredMessage(selectedConversationId, clientMessageId)
                         else coordinator.deleteUndeliveredMessage(selectedConversationId, clientMessageId)
-                        // Asked for only where something is left that goes by itself, and said as WorkManager answered (`INV-2955`).
-                        outboxNotCarried = coordinator.hasAutomaticallyRetriablePrompts() &&
-                            !OutboundSyncWorker.carryOutbox(context, connectionId)
+                        // Asked for only where something is left that goes by itself (`INV-2955`).
+                        if (coordinator.hasAutomaticallyRetriablePrompts()) carryOutboxNow(somethingToCarry = true)
                     } catch (err: Exception) {
                         if (err is CancellationException) throw err
                         if (err is ApiEnvelopeException && err.envelope.isAccessRemoved) onAccessRemoved?.invoke()
@@ -676,8 +680,8 @@ fun ConversationsSection(
                         if (err is ApiEnvelopeException && err.envelope.isAccessRemoved) {
                             onAccessRemoved?.invoke()
                         } else {
-                            // The card's action is in the outbox: said as carried only as WorkManager answered (`INV-2955`).
-                            outboxNotCarried = !OutboundSyncWorker.carryOutbox(context, connectionId)
+                            // The card's action is in the outbox (`INV-2955`).
+                            carryOutboxNow(somethingToCarry = true)
                             feedback = err.failureText(context)
                         }
                     }
@@ -693,9 +697,8 @@ fun ConversationsSection(
                             attachments = stagedFiles,
                         )
                         messages = coordinator.readCachedMessages(selectedConversationId)
-                        // Asked for only where something is left that goes by itself, and said as WorkManager answered (`INV-2955`).
-                        outboxNotCarried = coordinator.hasAutomaticallyRetriablePrompts() &&
-                            !OutboundSyncWorker.carryOutbox(context, connectionId)
+                        // Asked for only where something is left that goes by itself (`INV-2955`).
+                        if (coordinator.hasAutomaticallyRetriablePrompts()) carryOutboxNow(somethingToCarry = true)
                     } catch (err: ApiEnvelopeException) {
                         if (err.envelope.isAccessRemoved) {
                             onAccessRemoved?.invoke()
@@ -704,8 +707,8 @@ fun ConversationsSection(
                             feedback = context.getString(R.string.conversation_send_failed, err.envelope.code, err.envelope.error)
                         }
                     } catch (err: Throwable) {
-                        // What was written is in the outbox still: said as carried only as WorkManager answered (`INV-2955`).
-                        outboxNotCarried = !OutboundSyncWorker.carryOutbox(context, connectionId)
+                        // Nothing is said to be saved where nothing was: only where a prompt is left that goes by itself (`INV-2964`).
+                        carryOutboxNow(somethingToCarry = coordinator.hasAutomaticallyRetriablePrompts())
                         messages = coordinator.readCachedMessages(selectedConversationId)
                         feedback = when (err) {
                             is ConversationBoardException -> err.reason.text(context)
