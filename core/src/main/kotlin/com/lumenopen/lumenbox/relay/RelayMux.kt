@@ -8,6 +8,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -116,6 +118,7 @@ class RelayMux(
     private val maxRecordBytes: Int = RecordFramer.DEFAULT_MAX_RECORD_BYTES,
     private val autoReplenishStreamWindow: Boolean = true,
     private val onHostSleeping: ((HostSleepingInfo) -> Unit)? = null,
+    private val stallMillis: Long = 60_000,
     private val onProtocolError: ((Throwable) -> Unit)? = null,
 ) {
     enum class Role { CLIENT, HOST }
@@ -236,6 +239,29 @@ class RelayMux(
         runCatching { sendControlJson(obj) }
     }
 
+    /** Time only blocked client operations. A quiet open SSE stream has no deadline. */
+    private suspend fun <T : Any> awaitProgress(
+        result: CompletableDeferred<T>,
+        progress: () -> Int = { 0 },
+    ): T {
+        if (role != Role.CLIENT || result.isCompleted) return result.await()
+        var previous = progress()
+        while (true) {
+            // Keep the deadline on the same dispatcher as mux processing, independent of UI scheduling.
+            withContext(Dispatchers.Default) {
+                withTimeoutOrNull(stallMillis) { result.await() }
+            }?.let { return it }
+            if (result.isCompleted) return result.await()
+            val current = progress()
+            if (current == previous) {
+                val failure = NoiseRelayException("relay_timeout", "No relay progress")
+                close(failure)
+                throw failure
+            }
+            previous = current
+        }
+    }
+
     private suspend fun sendFlowControlled(streamId: Long, data: ByteArray, kind: Int) {
         if (data.isEmpty()) return
         var offset = 0
@@ -259,7 +285,7 @@ class RelayMux(
             val pendingWaiter = waiter
             if (pendingWaiter != null) {
                 try {
-                    pendingWaiter.await()
+                    awaitProgress(pendingWaiter)
                 } catch (ce: CancellationException) {
                     synchronized(stateLock) {
                         credits[streamId]?.waiters?.remove(pendingWaiter)
@@ -323,7 +349,9 @@ class RelayMux(
                 )
             }
             requestFullySent = true
-            return deferred.await()
+            return awaitProgress(deferred) {
+                synchronized(stateLock) { pendingHttp[streamId]?.bodyBuffer?.size() ?: 0 }
+            }
         } catch (err: Throwable) {
             val removed = synchronized(stateLock) {
                 val p = pendingHttp.remove(streamId)
@@ -365,7 +393,7 @@ class RelayMux(
                     }
                 }
             )
-            state.opened.await()
+            awaitProgress(state.opened)
             return buildStreamHandle(streamId, state)
         } catch (err: Throwable) {
             val wasRegistered = synchronized(stateLock) {

@@ -2,6 +2,10 @@ package com.lumenopen.lumenbox
 
 import com.lumenopen.lumenbox.conversation.LiveSseConnector
 import com.lumenopen.lumenbox.relay.HostMuxHandlers
+import com.lumenopen.lumenbox.relay.NoiseRelayException
+import com.lumenopen.lumenbox.relay.VirtualHttpRequest
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeoutOrNull
 import com.lumenopen.lumenbox.relay.NoiseCipherState
 import com.lumenopen.lumenbox.relay.NoiseTransportSession
 import com.lumenopen.lumenbox.relay.RelayMux
@@ -33,6 +37,43 @@ class RelayStreamWindowTest {
 
     /** One phone's mux and one host's mux over a pair of transport ciphers, wired in memory. */
     private class Pair(val client: RelayMux, val host: RelayMux)
+
+    private fun silentClient() = RelayMux(
+        role = RelayMux.Role.CLIENT,
+        session = NoiseTransportSession(send = NoiseCipherState(keyClientToHost), receive = NoiseCipherState(keyHostToClient)),
+        sendWire = {},
+        initialWindowBytes = 4,
+        stallMillis = 500,
+    )
+
+    @Test
+    fun `silent responses stream opens and blocked uploads close the connection and wake its owner`() = runTest {
+        val waits = listOf<suspend (RelayMux) -> Unit>(
+            { it.request(VirtualHttpRequest("GET", "/api/v1/me")) },
+            { it.openStream(VirtualStreamRequest(StreamTarget.EVENTS, "/api/v1/events")) },
+            { it.request(VirtualHttpRequest("POST", "/upload", body = ByteArray(8))) },
+        )
+        for (wait in waits) {
+            val client = silentClient()
+            var closures = 0
+            client.onClosed { closures++ }
+            val failure = runCatching { wait(client) }.exceptionOrNull()
+            assertEquals("relay_timeout", (failure as? NoiseRelayException)?.code)
+            assertTrue(client.isClosed)
+            assertEquals(1, closures)
+        }
+    }
+
+    @Test
+    fun `a caller giving up earlier leaves the shared mux open`() = runTest {
+        val client = silentClient()
+        try {
+            assertEquals(null, withTimeoutOrNull(10) { client.request(VirtualHttpRequest("GET", "/api/v1/me")) })
+            assertTrue(!client.isClosed)
+        } finally {
+            client.close()
+        }
+    }
 
     private fun pair(window: Int, hostHandlers: HostMuxHandlers): Pair {
         lateinit var clientMux: RelayMux
