@@ -34,6 +34,7 @@ import com.lumenopen.lumenbox.storage.InstallationConnection
 import com.lumenopen.lumenbox.storage.InMemoryKeyStoreVault
 import com.lumenopen.lumenbox.storage.InstallationStore
 import com.lumenopen.lumenbox.storage.KeyStoreVault
+import com.lumenopen.lumenbox.storage.VaultReadException
 import com.lumenopen.lumenbox.conversation.SseFrame
 import kotlinx.coroutines.async
 import kotlinx.coroutines.CancellationException
@@ -480,6 +481,28 @@ class PersonalRelayCredentialsTest {
     }
 
     @Test
+    fun `unreadable credentials preserve the pairing and drafts until the vault recovers`() = runTest {
+        val (fixture, coordinator) = paired()
+        try {
+            val pairing = fixture.store.findPersonalInstallation()!!
+            val offline = fixture.store.openOfflineStore(pairing.id)
+            offline.putText("drafts", "pending", "kept")
+            val requests = fixture.host.requests.size
+            fixture.vault.unavailable = true
+            assertNull(coordinator.activeApiTransport())
+            assertNull(coordinator.activePairedDeviceTransport(pairing.connId))
+            assertEquals(requests, fixture.host.requests.size)
+            assertEquals(pairing.connId, fixture.store.findPersonalInstallation()?.connId)
+            fixture.vault.unavailable = false
+            assertEquals("kept", fixture.store.openOfflineStore(pairing.id).getText("drafts", "pending"))
+            assertEquals(200, coordinator.activeApiTransport()!!.send(TransportRequest("GET", "/api/v1/me")).statusCode)
+        } finally {
+            coordinator.closeActiveSession()
+            fixture.close()
+        }
+    }
+
+    @Test
     fun `a pairing that signed in, whose credential is gone, is forgotten rather than talked to without a bearer`() = runTest {
         val (fixture, coordinator) = paired()
         try {
@@ -747,6 +770,11 @@ class PersonalRelayCredentialsTest {
             inner.write(namespace, key, value)
         }
 
+        var unavailable = false
+        override fun readChecked(namespace: String, key: String): ByteArray? {
+            if (unavailable && key == "refreshToken") throw VaultReadException(java.security.KeyStoreException())
+            return inner.read(namespace, key)
+        }
         override fun read(namespace: String, key: String): ByteArray? = inner.read(namespace, key)
 
         override fun deleteNamespace(namespace: String) = inner.deleteNamespace(namespace)

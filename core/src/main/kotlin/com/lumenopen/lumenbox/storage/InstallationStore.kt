@@ -15,9 +15,14 @@ import java.nio.charset.StandardCharsets
 import java.security.SecureRandom
 import java.util.concurrent.ConcurrentHashMap
 
+/** An existing entry could not be opened. It must not be treated as a deleted credential. */
+class VaultReadException(cause: Exception) : java.io.IOException("vault_read_failed", cause)
+
 interface KeyStoreVault {
     fun write(namespace: String, key: String, value: ByteArray)
     fun read(namespace: String, key: String): ByteArray?
+    /** Use for decisions that would discard or overwrite local data. Only absence returns null. */
+    fun readChecked(namespace: String, key: String): ByteArray? = read(namespace, key)
     fun deleteNamespace(namespace: String)
 }
 
@@ -225,7 +230,7 @@ class InstallationStore(
 
     /** The device's refresh token, or null when it has none: an emptied entry is none. */
     fun readRefreshToken(connectionId: String): String? =
-        vault.read("conn.$connectionId", "refreshToken")?.toString(StandardCharsets.UTF_8)?.takeIf { it.isNotEmpty() }
+        vault.readChecked("conn.$connectionId", "refreshToken")?.toString(StandardCharsets.UTF_8)?.takeIf { it.isNotEmpty() }
 
     fun getOrCreatePushInstallationDeviceId(): String = synchronized(lock) {
         val existing = vault.read("push.gateway", "deviceId")?.toString(StandardCharsets.UTF_8)
