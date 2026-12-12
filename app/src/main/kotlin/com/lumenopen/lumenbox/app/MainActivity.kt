@@ -38,7 +38,11 @@ import com.lumenopen.lumenbox.storage.InstallationStore
 import java.io.File
 import kotlinx.coroutines.launch
 
+private const val PAIR_OFFER_HANDLED = "pair_offer_handled"
+
 class MainActivity : ComponentActivity() {
+    private var pairOfferHandled = false
+
     /** The app lock's asking of the lock credential (INV-2763), on this activity's behalf. */
     private val lockCredential = LockCredentialAsker(this)
 
@@ -120,7 +124,9 @@ class MainActivity : ComponentActivity() {
         )
         LumenBoxMessagingBridge.ensureNotificationChannel(applicationContext)
 
-        routeIncomingDeepLink(intent)
+        // Android may restore the original launch intent after process death. Never save its secret.
+        pairOfferHandled = savedInstanceState?.getBoolean(PAIR_OFFER_HANDLED) == true
+        if (!pairOfferHandled) routeIncomingDeepLink(intent)
 
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) { personalCoordinator.maintainConnection() }
@@ -147,6 +153,9 @@ class MainActivity : ComponentActivity() {
                         appLock = appLock,
                         pendingDeepLinkPairUri = pendingPairUri,
                         onConsumeDeepLinkPairUri = { pendingPairUri = null },
+                        onPairOfferHandled = { uri ->
+                            if (intent?.dataString == uri) pairOfferHandled = true
+                        },
                         pendingOAuthCallbackUri = pendingOAuthCallbackUri,
                         onConsumeOAuthCallbackUri = { pendingOAuthCallbackUri = null },
                         pendingOpenDeepLinkTarget = pendingOpenTarget,
@@ -206,8 +215,14 @@ class MainActivity : ComponentActivity() {
     /** Single credential prompt path for both unlock and enabling app lock (API 28 included). */
     private suspend fun askLockCredential(): Boolean = lockCredential.ask()
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(PAIR_OFFER_HANDLED, pairOfferHandled)
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        pairOfferHandled = false
         setIntent(intent)
         routeIncomingDeepLink(intent)
     }

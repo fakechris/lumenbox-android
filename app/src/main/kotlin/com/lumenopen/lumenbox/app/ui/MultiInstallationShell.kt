@@ -213,6 +213,7 @@ fun MultiInstallationShell(
     appLock: MeAppLockController? = null,
     pendingDeepLinkPairUri: String?,
     onConsumeDeepLinkPairUri: () -> Unit,
+    onPairOfferHandled: (String) -> Unit = {},
     pendingOAuthCallbackUri: String?,
     onConsumeOAuthCallbackUri: () -> Unit,
     pendingOpenDeepLinkTarget: OpenDeepLinkTarget? = null,
@@ -538,6 +539,7 @@ fun MultiInstallationShell(
                                         displayName = macName,
                                         deviceName = devName,
                                     )
+                                    onPairOfferHandled(qrUri)
                                     activeModal = ActiveModal.None
                                     pairInitialUri = null
                                 } catch (_: PersonalInstallationAlreadyExistsException) {
@@ -552,6 +554,7 @@ fun MultiInstallationShell(
                             }
                         },
                         onCancel = {
+                            pairInitialUri?.let(onPairOfferHandled)
                             activeModal = ActiveModal.None
                             pairInitialUri = null
                             pairingError = null

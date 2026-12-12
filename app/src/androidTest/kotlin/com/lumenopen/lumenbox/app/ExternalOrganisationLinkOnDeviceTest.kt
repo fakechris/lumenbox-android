@@ -167,6 +167,24 @@ class ExternalOrganisationLinkOnDeviceTest {
         }
     }
 
+    @Test
+    fun cancelledPairingStaysClosedAfterRecreationButANewIntentCanOpenIt() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val uri = personalPairingUri()
+        val title = context.getString(R.string.pairing_confirm)
+        launchDeepLink(uri).use { scenario ->
+            assertTextVisible(title)
+            clickText(context.getString(R.string.pairing_cancel))
+            assertHomeScreen(context)
+            scenario.recreate()
+            assertHomeScreen(context)
+            assertTextNotVisible(title)
+            dispatchWarmIntent(scenario, uri)
+            assertTextVisible(title)
+            assertNoPersistedInstallationData(context)
+        }
+    }
+
     private fun launchDeepLink(uri: String): ActivityScenario<MainActivity> =
         ActivityScenario.launch<MainActivity>(viewIntent(uri)).also { composeRule.waitForIdle() }
 
