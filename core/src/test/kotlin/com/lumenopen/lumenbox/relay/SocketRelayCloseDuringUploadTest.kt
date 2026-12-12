@@ -66,6 +66,31 @@ class SocketRelayCloseDuringUploadTest {
             }
         }
 
+    @Test
+    fun `an idle socket survives pong and disconnects if the next probe goes unanswered`() = runBlocking {
+        ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { server ->
+            server.soTimeout = 5_000
+            val peer = async(Dispatchers.IO) {
+                server.accept().use { socket ->
+                    val input = upgrade(socket)
+                    assertEquals(0x89, readFrame(input).first)
+                    socket.getOutputStream().apply {
+                        write(byteArrayOf(0x8a.toByte(), 0))
+                        flush()
+                    }
+                    assertEquals(0x89, readFrame(input).first)
+                    assertEquals(-1, input.read())
+                }
+            }
+            val closed = CompletableDeferred<Int>()
+            val socket = SocketRelayWebSocketFactory(heartbeatMillis = 400)
+                .connect("ws://127.0.0.1:${server.localPort}/ws", 5_000)
+            socket.onClose { code, _ -> closed.complete(code) }
+            assertEquals(1006, withTimeout(8_000) { closed.await() })
+            peer.await()
+        }
+    }
+
     private fun upgrade(peer: Socket): DataInputStream {
         peer.soTimeout = 10_000
         val input = DataInputStream(peer.getInputStream())

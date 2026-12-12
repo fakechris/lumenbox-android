@@ -16,6 +16,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
@@ -72,6 +73,7 @@ fun interface RelayWebSocketFactory {
 class SocketRelayWebSocketFactory(
     private val sslSocketFactory: SSLSocketFactory = SSLSocketFactory.getDefault() as SSLSocketFactory,
     private val startOnBinary: Boolean = false,
+    private val heartbeatMillis: Long = 30_000,
 ) : RelayWebSocketFactory {
     companion object {
         private const val MAX_MESSAGE_BYTES: Long = 32L * 1024L * 1024L
@@ -159,7 +161,7 @@ class SocketRelayWebSocketFactory(
                     }, secKey)
                     socket.soTimeout = 0
 
-                    createWebSocket(input, out, socket::close)
+                    createWebSocket(input, out, socket::close, heartbeat = true)
                 } catch (inner: Throwable) {
                     runCatching { socket.close() }
                     throw inner
@@ -265,6 +267,7 @@ class SocketRelayWebSocketFactory(
         input: InputStream,
         out: OutputStream,
         closeTransport: () -> Unit,
+        heartbeat: Boolean = false,
     ): RelayWebSocket {
         val textListeners = CopyOnWriteArrayList<(String) -> Unit>()
         val binaryListeners = CopyOnWriteArrayList<(ByteArray) -> Unit>()
@@ -273,9 +276,12 @@ class SocketRelayWebSocketFactory(
         val pendingPong = AtomicReference<ByteArray?>(null)
         val pongReady = OutboundFrame(0xA, byteArrayOf())
         val closed = AtomicReference<CloseState?>(null)
+        val stopped = CompletableDeferred<Unit>()
+        val received = AtomicBoolean(false)
 
         fun notifyCloseOnce(code: Int, reason: String, reply: ByteArray? = null) {
             if (closed.compareAndSet(null, CloseState(code, reason, reply))) {
+                stopped.complete(Unit)
                 outbound.cancel()
                 pendingPong.set(null)
                 if (reply == null) runCatching(closeTransport)
@@ -338,6 +344,21 @@ class SocketRelayWebSocketFactory(
             }
         }
 
+        // Only the physical socket needs a heartbeat. A nested desktop stream uses its parent.
+        if (heartbeat) CoroutineScope(Dispatchers.IO).launch {
+            var probing = false
+            while (withTimeoutOrNull(heartbeatMillis) { stopped.await() } == null) {
+                if (received.getAndSet(false)) {
+                    probing = false
+                } else if (probing || outbound.trySend(OutboundFrame(0x9, byteArrayOf())).isFailure) {
+                    notifyCloseOnce(1006, "WebSocket heartbeat timed out")
+                    break
+                } else {
+                    probing = true
+                }
+            }
+        }
+
         val reader = thread(start = !startOnBinary, isDaemon = true, name = "lumenbox-ws-reader") {
             var fragOpcode = -1
             val fragBuffer = ByteArrayOutputStream()
@@ -381,6 +402,7 @@ class SocketRelayWebSocketFactory(
                         }
                     }
 
+                    received.set(true)
                     when (opcode) {
                         0x0 -> { // Continuation
                             if (fragOpcode < 0) {
