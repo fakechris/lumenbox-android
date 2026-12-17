@@ -356,7 +356,8 @@ class DevicePushSyncCoordinator(
             }.getOrNull() ?: continue
             // Save the restored preference before deleting what was remembered of it:
             // interrupted in between, the next try still finds the remembered preference.
-            savePreferencesLocal(connection.id, remembered)
+            val current = readPreferences(connection.id)
+            savePreferencesLocal(connection.id, current.copy(level = remembered.level))
             offline.deleteRow(PREFS_TABLE, REMEMBERED_ROW)
         }
         onLocalSaved()

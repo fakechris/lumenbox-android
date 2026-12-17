@@ -179,6 +179,30 @@ class PushMasterSwitchTest {
     }
 
     @Test
+    fun `restoring the level keeps quiet hours edited or cleared while notifications were off`() = runTest {
+        val tmpDir = Files.createTempDirectory("lumenbox-push-switch-quiet-hours").toFile()
+        try {
+            val host = host(tmpDir)
+            val coordinator = host.coordinator
+            val old = com.lumenopen.lumenbox.push.QuietHoursPreference("22:00", "07:00", "UTC")
+            val updated = old.copy(startLocalTime = "21:00")
+            for (id in listOf("org-a", "org-b")) {
+                coordinator.savePreferencesLocal(id, coordinator.readPreferences(id).copy(quietHours = old))
+            }
+            coordinator.turnAllOff()
+            coordinator.savePreferencesLocal("org-a", coordinator.readPreferences("org-a").copy(quietHours = updated))
+            coordinator.savePreferencesLocal("org-b", coordinator.readPreferences("org-b").copy(quietHours = null))
+
+            coordinator.restoreAll()
+
+            assertEquals(updated, coordinator.readPreferences("org-a").quietHours)
+            assertEquals(null, coordinator.readPreferences("org-b").quietHours)
+        } finally {
+            tmpDir.deleteRecursively()
+        }
+    }
+
+    @Test
     fun `restoring before anything was switched off changes nothing`() = runTest {
         val tmpDir = Files.createTempDirectory("lumenbox-push-switch-nothing").toFile()
         try {
