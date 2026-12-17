@@ -244,6 +244,7 @@ fun ConversationsSection(
     onAccessRemoved: (() -> Unit)? = null,
     onReconnect: () -> Unit,
     onAttachmentSignIn: (() -> Unit)? = null,
+    onAttachmentRepairPairing: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     isOrganisation: Boolean = false,
     enableOrganisationStreamRecovery: Boolean = false,
@@ -739,6 +740,7 @@ fun ConversationsSection(
             onAccessRemoved = onAccessRemoved,
             onAttachmentSignIn = onAttachmentSignIn,
             onAttachmentReconnect = onReconnect,
+            onAttachmentRepairPairing = onAttachmentRepairPairing,
             modifier = modifier,
         )
     }
@@ -1000,6 +1002,7 @@ internal fun ImmersiveStreamingConversationScreen(
     onAccessRemoved: (() -> Unit)? = null,
     onAttachmentSignIn: (() -> Unit)? = null,
     onAttachmentReconnect: (() -> Unit)? = null,
+    onAttachmentRepairPairing: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     scrollToLatestOnOpen: Boolean = false,
     onConsumedScrollToLatest: () -> Unit = {},
@@ -1643,6 +1646,7 @@ internal fun ImmersiveStreamingConversationScreen(
                                     onAccessRemoved = onAccessRemoved,
                                     onAttachmentSignIn = onAttachmentSignIn,
                                     onAttachmentReconnect = onAttachmentReconnect,
+                                    onAttachmentRepairPairing = onAttachmentRepairPairing,
                                     attachmentPreviews = attachmentPreviews,
                                     agentWork = agentWork,
                                     onOpenWorkId = { workId -> openWorkDetail(workId) },
@@ -2125,6 +2129,7 @@ private fun CommittedMessageBubble(
     onAccessRemoved: (() -> Unit)?,
     onAttachmentSignIn: (() -> Unit)?,
     onAttachmentReconnect: (() -> Unit)?,
+    onAttachmentRepairPairing: (() -> Unit)?,
     attachmentPreviews: AttachmentPreviewCache,
     agentWork: List<WorkItemSummary> = emptyList(),
     onOpenWorkId: (String) -> Unit = {},
@@ -2224,6 +2229,7 @@ private fun CommittedMessageBubble(
                                     onAccessRemoved = onAccessRemoved,
                                     onSignIn = onAttachmentSignIn,
                                     onReconnect = onAttachmentReconnect,
+                                    onRepairPairing = onAttachmentRepairPairing,
                                     onOpenDeliverable = onOpenDeliverableId.takeIf { deliverableId != null },
                                     cache = attachmentPreviews,
                                 )

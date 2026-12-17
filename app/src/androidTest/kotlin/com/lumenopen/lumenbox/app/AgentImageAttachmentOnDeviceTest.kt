@@ -123,6 +123,34 @@ class AgentImageAttachmentOnDeviceTest {
     }
 
     @Test
+    fun personalMacAuthFailureOffersPairingInsteadOfReconnect() {
+        val attachment = image("personal")
+        var pairings = 0
+        var reconnects = 0
+        val load: AttachmentImageLoader = { _, _, _ -> AttachmentImage.SignInRequired }
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                MaterialTheme {
+                    AgentImageAttachment(
+                        "conv", attachment, 1.5f, load, onAccessRemoved = null,
+                        onReconnect = { reconnects++ },
+                        onRepairPairing = { pairings++ },
+                    )
+                }
+            }
+        }
+        val pairAgain = compose.activity.getString(R.string.conversation_image_pair_again)
+        compose.waitUntil(5_000) { compose.onAllNodesWithText(pairAgain).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText(compose.activity.getString(R.string.conversation_image_connection_required, attachment.name)).assertExists()
+        compose.onNodeWithText(compose.activity.getString(R.string.shell_reconnect)).assertDoesNotExist()
+        compose.onNodeWithText(pairAgain).performClick()
+        compose.runOnIdle {
+            assertEquals(1, pairings)
+            assertEquals(0, reconnects)
+        }
+    }
+
+    @Test
     fun previewIsReusedOnlyAfterAuthorizationAndEvictedOnDenial() {
         val shown = mutableStateOf(true)
         val attachment = image("cached")
