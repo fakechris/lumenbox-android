@@ -96,7 +96,7 @@
     <string name="conversation_image_missing">Image no longer available: %1$s</string>
     <string name="conversation_image_denied">You don’t have access to this image: %1$s. Ask the sender or your administrator for access.</string>
     <string name="conversation_image_sign_in">Your session could not be verified. Sign in again to view %1$s.</string>
-    <string name="conversation_image_connection_required">Your pairing could not be verified. If retrying doesn’t help, pair your phone with this Mac again to view %1$s.</string>
+    <string name="conversation_image_connection_required">Can’t load %1$s. The connection to this Mac needs attention. Try again.</string>
     <string name="conversation_image_network_error">Couldn’t load %1$s. Check your connection and try again.</string>
     <string name="conversation_image_retry">Retry</string>
     <string name="conversation_voice_attachment">Voice memo · %1$s%2$s</string>
