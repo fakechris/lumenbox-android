@@ -1,5 +1,7 @@
 package com.lumenopen.lumenbox.conversation
 
+import com.lumenopen.lumenbox.auth.AuthProblem
+import com.lumenopen.lumenbox.auth.OrganisationAuthException
 import com.lumenopen.lumenbox.contract.LumenBoxJson
 import com.lumenopen.lumenbox.generated.models.Message
 import com.lumenopen.lumenbox.transport.ApiTransport
@@ -10,6 +12,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import java.io.IOException
 import java.security.MessageDigest
 
 class AttachmentImagesTest {
@@ -91,17 +94,33 @@ class AttachmentImagesTest {
 
     @Test
     fun `only a missing snapshot permits the explicit deliverable fallback`() = runTest {
-        for ((status, code) in listOf(401 to "access-removed", 403 to "forbidden", 404 to "api-not-found", 410 to "link-expired", 404 to "attachment-missing")) {
+        for ((status, code, expected) in listOf(
+            Triple(401, "access-removed", AttachmentImage.Denied),
+            Triple(401, "api-credential-expired", AttachmentImage.SignInRequired),
+            Triple(401, "", AttachmentImage.SignInRequired),
+            Triple(403, "api-scope-needed", AttachmentImage.Denied),
+            Triple(404, "api-not-found", AttachmentImage.Denied),
+            Triple(410, "link-expired", AttachmentImage.Denied),
+            Triple(404, "attachment-missing", AttachmentImage.Missing),
+            Triple(503, "api-internal", AttachmentImage.Retryable),
+        )) {
             for (afterTicket in listOf(false, true)) {
                 val transport = ApiTransport { request ->
                     if (afterTicket && request.path == base("one")) ticket("one", byteArrayOf(1))
                     else TransportResponse(status, body = """{"code":"$code","error":"Fixture","requestId":"fixture"}""".toByteArray())
                 }
-                val expected = if (code == "attachment-missing") AttachmentImage.Missing else AttachmentImage.Unavailable
                 val attachment = image("one").copy(deliverableId = "dl_explicit")
                 assertEquals(expected, fetchAttachmentImage({ transport }, "conv", attachment))
             }
         }
+    }
+
+    @Test
+    fun `network failure can retry but a refused refresh needs sign in`() = runTest {
+        val offline = ApiTransport { throw IOException("offline") }
+        val expired = ApiTransport { throw OrganisationAuthException(AuthProblem.REFRESH_DENIED_HTTP) }
+        assertEquals(AttachmentImage.Retryable, fetchAttachmentImage({ offline }, "conv", image("one")))
+        assertEquals(AttachmentImage.SignInRequired, fetchAttachmentImage({ expired }, "conv", image("one")))
     }
 
     private fun message(fields: String): CommittedMessage =

@@ -1,15 +1,18 @@
 package com.lumenopen.lumenbox.app.ui
 
 import android.graphics.BitmapFactory
+import android.util.LruCache
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -19,18 +22,20 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.lumenopen.lumenbox.app.R
 import com.lumenopen.lumenbox.contract.ApiEnvelopeException
 import com.lumenopen.lumenbox.conversation.AttachmentImage
 import com.lumenopen.lumenbox.conversation.AttachmentSummary
+import com.lumenopen.lumenbox.conversation.attachmentImageFailure
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Semaphore
@@ -40,11 +45,23 @@ import kotlinx.coroutines.withContext
 private const val MAX_PREVIEW_EDGE = 1024
 private val imageLoads = Semaphore(2)
 
+internal class AttachmentPreviewCache {
+    data class Key(val conversationId: String, val attachmentId: String, val edge: Int)
+
+    private val bitmaps = object : LruCache<Key, ImageBitmap>(16 * 1024 * 1024) {
+        override fun sizeOf(key: Key, value: ImageBitmap): Int = value.width * value.height * 4
+    }
+
+    operator fun get(key: Key): ImageBitmap? = bitmaps.get(key)
+    operator fun set(key: Key, bitmap: ImageBitmap) {
+        bitmaps.put(key, bitmap)
+    }
+}
+
 private sealed interface ImagePreview {
     data class Ready(val bitmap: ImageBitmap) : ImagePreview
     data object Loading : ImagePreview
-    data object Missing : ImagePreview
-    data object Unavailable : ImagePreview
+    data class Failed(val reason: AttachmentImage) : ImagePreview
 }
 
 @Composable
@@ -54,67 +71,130 @@ internal fun AgentImageAttachment(
     aspectRatio: Float,
     loadImage: (suspend (String, AttachmentSummary) -> AttachmentImage)?,
     onAccessRemoved: (() -> Unit)?,
-    fallback: (@Composable () -> Unit)? = null,
+    onSignIn: (() -> Unit)? = null,
+    onReconnect: (() -> Unit)? = null,
+    onOpenDeliverable: ((String) -> Unit)? = null,
+    cache: AttachmentPreviewCache? = null,
 ) {
-    var preview by remember(conversationId, attachment, loadImage) {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val previewHeight = minOf(maxWidth / aspectRatio, 180.dp)
+        val targetEdge = with(LocalDensity.current) {
+            maxOf(maxWidth, previewHeight).roundToPx().coerceIn(1, MAX_PREVIEW_EDGE)
+        }
+        AgentImagePreview(
+            conversationId, attachment, previewHeight, loadImage, onAccessRemoved, onSignIn,
+            onReconnect, onOpenDeliverable, cache, targetEdge,
+        )
+    }
+}
+
+@Composable
+private fun AgentImagePreview(
+    conversationId: String,
+    attachment: AttachmentSummary,
+    previewHeight: Dp,
+    loadImage: (suspend (String, AttachmentSummary) -> AttachmentImage)?,
+    onAccessRemoved: (() -> Unit)?,
+    onSignIn: (() -> Unit)?,
+    onReconnect: (() -> Unit)?,
+    onOpenDeliverable: ((String) -> Unit)?,
+    cache: AttachmentPreviewCache?,
+    targetEdge: Int,
+) {
+    val cacheKey = attachment.attachmentId?.let { AttachmentPreviewCache.Key(conversationId, it, targetEdge) }
+    var attempt by remember(conversationId, attachment, loadImage) { mutableStateOf(0) }
+    var preview by remember(conversationId, attachment, loadImage, cache, cacheKey, attempt) {
         mutableStateOf<ImagePreview>(
             when {
-                attachment.unavailable -> ImagePreview.Missing
-                loadImage == null -> ImagePreview.Unavailable
-                else -> ImagePreview.Loading
+                attachment.unavailable -> ImagePreview.Failed(AttachmentImage.Missing)
+                loadImage == null -> ImagePreview.Failed(AttachmentImage.Retryable)
+                else -> cacheKey?.let { cache?.get(it) }?.let(ImagePreview::Ready) ?: ImagePreview.Loading
             },
         )
     }
     val accessRemoved by rememberUpdatedState(onAccessRemoved)
-    LaunchedEffect(conversationId, attachment, loadImage) {
-        if (attachment.unavailable || loadImage == null) return@LaunchedEffect
+    LaunchedEffect(conversationId, attachment, loadImage, cache, cacheKey, attempt) {
+        if (loadImage == null || preview != ImagePreview.Loading) return@LaunchedEffect
         preview = try {
             imageLoads.withPermit {
-                when (val result = loadImage(conversationId, attachment)) {
-                    is AttachmentImage.Available -> decodeAttachmentPreview(result.bytes)?.let(ImagePreview::Ready)
-                        ?: ImagePreview.Unavailable
-                    AttachmentImage.Missing -> ImagePreview.Missing
-                    AttachmentImage.Unavailable -> ImagePreview.Unavailable
+                val result = loadImage(conversationId, attachment)
+                if (result is AttachmentImage.Available) {
+                    val bitmap = decodeAttachmentPreview(result.bytes, targetEdge)
+                    if (bitmap == null) ImagePreview.Failed(AttachmentImage.Unavailable) else {
+                        if (cacheKey != null) cache?.set(cacheKey, bitmap)
+                        ImagePreview.Ready(bitmap)
+                    }
+                } else {
+                    ImagePreview.Failed(result)
                 }
             }
         } catch (err: CancellationException) {
             throw err
         } catch (err: Exception) {
-            if (err is ApiEnvelopeException && err.envelope.isAccessRemoved) accessRemoved?.invoke()
-            ImagePreview.Unavailable
+            if (err is ApiEnvelopeException) {
+                if (err.envelope.isAccessRemoved) accessRemoved?.invoke()
+                ImagePreview.Failed(attachmentImageFailure(err.statusCode, err.envelope.code))
+            } else ImagePreview.Failed(AttachmentImage.Unavailable)
         }
     }
 
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceVariant,
-        shape = RoundedCornerShape(10.dp),
-        modifier = Modifier.fillMaxWidth().heightIn(max = 180.dp).aspectRatio(aspectRatio),
-    ) {
-        val current = preview
-        if (current is ImagePreview.Ready) {
+    val current = preview
+    if (current is ImagePreview.Ready) {
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            shape = RoundedCornerShape(10.dp),
+            modifier = Modifier.fillMaxWidth().height(previewHeight),
+        ) {
             Image(current.bitmap, attachment.name, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
-        } else {
-            Box(modifier = Modifier.padding(12.dp), contentAlignment = Alignment.BottomStart) {
+        }
+    } else {
+        val failure = (current as? ImagePreview.Failed)?.reason
+        Column {
+            Column(Modifier.heightIn(min = if (failure == null) previewHeight else 0.dp).padding(12.dp)) {
                 val sizeSuffix = attachment.sizeBytes?.let { " · ${LocalFormats.byteSize(LocalContext.current, it)}" }.orEmpty()
                 Text(
-                    if (current == ImagePreview.Loading) stringResource(R.string.conversation_image_attachment, attachment.name, sizeSuffix)
-                    else stringResource(R.string.conversation_image_unavailable, attachment.name),
+                    when (failure) {
+                        null -> stringResource(R.string.conversation_image_attachment, attachment.name, sizeSuffix)
+                        AttachmentImage.Missing -> stringResource(R.string.conversation_image_missing, attachment.name)
+                        AttachmentImage.Denied -> stringResource(R.string.conversation_image_denied, attachment.name)
+                        AttachmentImage.SignInRequired -> stringResource(
+                            if (onSignIn != null) R.string.conversation_image_sign_in
+                            else R.string.conversation_image_connection_required,
+                            attachment.name,
+                        )
+                        AttachmentImage.Retryable -> stringResource(R.string.conversation_image_network_error, attachment.name)
+                        else -> stringResource(R.string.conversation_image_unavailable, attachment.name)
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                when {
+                    failure == AttachmentImage.SignInRequired && onSignIn != null ->
+                        OutlinedButton(onClick = onSignIn) { Text(stringResource(R.string.me_action_sign_in_again)) }
+                    failure == AttachmentImage.SignInRequired && onReconnect != null ->
+                        OutlinedButton(onClick = onReconnect) { Text(stringResource(R.string.shell_reconnect)) }
+                    failure == AttachmentImage.Retryable ->
+                        OutlinedButton(onClick = { if (loadImage == null) onReconnect?.invoke() else attempt++ },
+                            enabled = loadImage != null || onReconnect != null) {
+                            Text(stringResource(R.string.conversation_image_retry))
+                        }
+                }
+            }
+            val deliverableId = attachment.deliverableId?.takeIf { it.isNotBlank() }
+            if (failure == AttachmentImage.Missing && deliverableId != null && onOpenDeliverable != null) {
+                InlineDeliverableCard(deliverableId, onOpenDeliverable, title = attachment.name)
             }
         }
     }
-    if (preview == ImagePreview.Missing) fallback?.invoke()
 }
 
-internal suspend fun decodeAttachmentPreview(bytes: ByteArray): ImageBitmap? = withContext(Dispatchers.IO) {
+internal suspend fun decodeAttachmentPreview(bytes: ByteArray, targetEdge: Int = MAX_PREVIEW_EDGE): ImageBitmap? = withContext(Dispatchers.IO) {
     val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
     val edge = maxOf(options.outWidth, options.outHeight)
     if (options.outWidth <= 0 || options.outHeight <= 0) return@withContext null
     var sample = 1
-    while ((edge - 1) / sample >= MAX_PREVIEW_EDGE) sample *= 2
+    while ((edge - 1) / sample >= targetEdge) sample *= 2
     options.inJustDecodeBounds = false
     options.inSampleSize = sample
     BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)?.asImageBitmap()

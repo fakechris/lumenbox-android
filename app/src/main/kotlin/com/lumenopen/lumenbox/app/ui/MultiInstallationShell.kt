@@ -2009,6 +2009,11 @@ fun InstallationPane(
                                     },
                                     onAccessRemoved = onPaneAccessRemoved,
                                     onReconnect = onPaneReconnect,
+                                    onAttachmentSignIn = if (installation is InstallationContext.Organisation) {
+                                        store.findById(connectionId)?.serverOriginOrRelayUrl?.let { origin ->
+                                            { onMeOrganisationSignInAgain(origin) }
+                                        }
+                                    } else null,
                                     // The desktop watches over this tab; an agent with one shows the icon (INV-2760).
                                     onOpenDesktop = { agentId ->
                                         desktopViewerAgentId = agentId

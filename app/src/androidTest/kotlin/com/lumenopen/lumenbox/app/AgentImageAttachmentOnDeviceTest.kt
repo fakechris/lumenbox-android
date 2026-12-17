@@ -4,7 +4,6 @@ import android.graphics.Bitmap
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
@@ -16,8 +15,10 @@ import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.lumenopen.lumenbox.app.ui.AgentImageAttachment
+import com.lumenopen.lumenbox.app.ui.AttachmentPreviewCache
 import com.lumenopen.lumenbox.app.ui.decodeAttachmentPreview
 import com.lumenopen.lumenbox.conversation.AttachmentImage
 import com.lumenopen.lumenbox.conversation.AttachmentSummary
@@ -64,35 +65,96 @@ class AgentImageAttachmentOnDeviceTest {
 
     @Test
     fun missingSnapshotShowsFallbackButDeniedImageDoesNot() {
-        val missing = image("missing").copy(name = "historical.png", unavailable = true, deliverableId = "dl_one")
+        val missing = image("missing").copy(name = "historical.png", deliverableId = "dl_one")
         val denied = image("denied").copy(name = "denied.png", deliverableId = "dl_two")
         val load: suspend (String, AttachmentSummary) -> AttachmentImage = { _, request ->
-            assertEquals(denied.attachmentId, request.attachmentId)
-            AttachmentImage.Unavailable
+            if (request.attachmentId == missing.attachmentId) AttachmentImage.Missing else AttachmentImage.Denied
         }
+        var opened: String? = null
+        val open: (String) -> Unit = { opened = it }
         compose.runOnUiThread {
             compose.activity.setContent {
                 MaterialTheme {
                     Column {
-                        AgentImageAttachment("conv", missing, 1.5f, load, onAccessRemoved = null) { Text("Explicit fallback") }
-                        AgentImageAttachment("conv", denied, 1.5f, load, onAccessRemoved = null) { Text("Forbidden fallback") }
+                        AgentImageAttachment("conv", missing, 1.5f, load, onAccessRemoved = null, onOpenDeliverable = open)
+                        AgentImageAttachment("conv", denied, 1.5f, load, onAccessRemoved = null, onOpenDeliverable = open)
                     }
                 }
             }
         }
-        val deniedLabel = compose.activity.getString(R.string.conversation_image_unavailable, denied.name)
-        compose.waitUntil(5_000) { compose.onAllNodesWithText(deniedLabel).fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithText(compose.activity.getString(R.string.conversation_image_unavailable, missing.name)).assertExists()
-        compose.onNodeWithText("Explicit fallback").assertExists()
-        compose.onNodeWithText("Forbidden fallback").assertDoesNotExist()
+        val deniedLabel = compose.activity.getString(R.string.conversation_image_denied, denied.name)
+        val missingLabel = compose.activity.getString(R.string.conversation_image_missing, missing.name)
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithText(deniedLabel).fetchSemanticsNodes().isNotEmpty() &&
+                compose.onAllNodesWithText(missingLabel).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText(compose.activity.getString(R.string.conversation_deliverable_card_preview)).performClick()
+        compose.runOnIdle { assertEquals("dl_one", opened) }
         compose.onNodeWithContentDescription(denied.name).assertDoesNotExist()
     }
 
     @Test
+    fun networkFailureRetriesButExpiredSessionOpensSignIn() {
+        val attachment = image("remote")
+        var calls = 0
+        var signIns = 0
+        val load: suspend (String, AttachmentSummary) -> AttachmentImage = { _, _ ->
+            if (++calls == 1) AttachmentImage.Retryable else AttachmentImage.SignInRequired
+        }
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                MaterialTheme {
+                    AgentImageAttachment("conv", attachment, 1.5f, load, onAccessRemoved = null, onSignIn = { signIns++ })
+                }
+            }
+        }
+        val retry = compose.activity.getString(R.string.conversation_image_retry)
+        val signIn = compose.activity.getString(R.string.me_action_sign_in_again)
+        compose.waitUntil(5_000) { compose.onAllNodesWithText(retry).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText(compose.activity.getString(R.string.conversation_image_network_error, attachment.name)).assertExists()
+        compose.onNodeWithText(retry).performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText(signIn).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText(compose.activity.getString(R.string.conversation_image_sign_in, attachment.name)).assertExists()
+        compose.onNodeWithText(retry).assertDoesNotExist()
+        compose.onNodeWithText(signIn).performClick()
+        compose.runOnIdle { assertEquals(1, signIns) }
+    }
+
+    @Test
+    fun previewIsReusedWhenTheTimelineItemLeavesComposition() {
+        val shown = mutableStateOf(true)
+        val attachment = image("cached")
+        val bytes = png(Color.Green)
+        val cache = AttachmentPreviewCache()
+        var calls = 0
+        val load: suspend (String, AttachmentSummary) -> AttachmentImage = { _, _ ->
+            calls++
+            AttachmentImage.Available(bytes)
+        }
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                MaterialTheme {
+                    if (shown.value) {
+                        AgentImageAttachment("conv", attachment, 1.5f, load, onAccessRemoved = null, cache = cache)
+                    }
+                }
+            }
+        }
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithContentDescription(attachment.name).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.runOnIdle { shown.value = false }
+        compose.onNodeWithContentDescription(attachment.name).assertDoesNotExist()
+        compose.runOnIdle { shown.value = true }
+        compose.onNodeWithContentDescription(attachment.name).assertExists()
+        compose.runOnIdle { assertEquals(1, calls) }
+    }
+
+    @Test
     fun largeBitmapIsSampledBeforeAllocation() = runBlocking {
-        val bitmap = decodeAttachmentPreview(png(Color.Green, width = 4096, height = 2048))!!
-        assertEquals(1024, bitmap.width)
-        assertEquals(512, bitmap.height)
+        val bitmap = decodeAttachmentPreview(png(Color.Green, width = 4096, height = 2048), targetEdge = 768)!!
+        assertEquals(512, bitmap.width)
+        assertEquals(256, bitmap.height)
     }
 
     private fun image(id: String) = AttachmentSummary(id, "same.png", "image/png", attachmentId = id)

@@ -245,6 +245,7 @@ fun ConversationsSection(
     onInboxItemsChanged: (List<InboxDecisionItem>) -> Unit = {},
     onAccessRemoved: (() -> Unit)? = null,
     onReconnect: () -> Unit,
+    onAttachmentSignIn: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     isOrganisation: Boolean = false,
     enableOrganisationStreamRecovery: Boolean = false,
@@ -738,6 +739,8 @@ fun ConversationsSection(
             },
             conversationCoordinator = coordinator,
             onAccessRemoved = onAccessRemoved,
+            onAttachmentSignIn = onAttachmentSignIn,
+            onAttachmentReconnect = onReconnect,
             modifier = modifier,
         )
     }
@@ -997,6 +1000,8 @@ internal fun ImmersiveStreamingConversationScreen(
     // INV-2762: the task's detail reads, decides and reloads over the coordinators themselves.
     conversationCoordinator: ConversationAndBoardCoordinator? = null,
     onAccessRemoved: (() -> Unit)? = null,
+    onAttachmentSignIn: (() -> Unit)? = null,
+    onAttachmentReconnect: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     scrollToLatestOnOpen: Boolean = false,
     onConsumedScrollToLatest: () -> Unit = {},
@@ -1082,6 +1087,9 @@ internal fun ImmersiveStreamingConversationScreen(
     val pinSummary = remember(agentWork) { AgentWork.summary(agentWork) }
     val loadAttachmentImage = remember(conversationCoordinator) {
         conversationCoordinator?.let { it::loadAttachmentImage }
+    }
+    val attachmentPreviews = remember(conversationCoordinator, conversationId, isHostReachable) {
+        AttachmentPreviewCache()
     }
     val agentInboxItems = remember(needItems, agentId) {
         if (agentId == null) emptyList() else needItems.filter { it.agentId == agentId }
@@ -1635,6 +1643,9 @@ internal fun ImmersiveStreamingConversationScreen(
                                     isHostReachable = isHostReachable,
                                     loadAttachmentImage = loadAttachmentImage,
                                     onAccessRemoved = onAccessRemoved,
+                                    onAttachmentSignIn = onAttachmentSignIn,
+                                    onAttachmentReconnect = onAttachmentReconnect,
+                                    attachmentPreviews = attachmentPreviews,
                                     agentWork = agentWork,
                                     onOpenWorkId = { workId -> openWorkDetail(workId) },
                                 )
@@ -2114,6 +2125,9 @@ private fun CommittedMessageBubble(
     isHostReachable: Boolean,
     loadAttachmentImage: (suspend (String, AttachmentSummary) -> AttachmentImage)?,
     onAccessRemoved: (() -> Unit)?,
+    onAttachmentSignIn: (() -> Unit)?,
+    onAttachmentReconnect: (() -> Unit)?,
+    attachmentPreviews: AttachmentPreviewCache,
     agentWork: List<WorkItemSummary> = emptyList(),
     onOpenWorkId: (String) -> Unit = {},
 ) {
@@ -2210,11 +2224,10 @@ private fun CommittedMessageBubble(
                                     aspectRatio = ratio,
                                     loadImage = loadAttachmentImage.takeIf { isHostReachable },
                                     onAccessRemoved = onAccessRemoved,
-                                    fallback = {
-                                        if (deliverableId != null) {
-                                            InlineDeliverableCard(deliverableId, title = att.name, onOpenDeliverableId = onOpenDeliverableId)
-                                        }
-                                    },
+                                    onSignIn = onAttachmentSignIn,
+                                    onReconnect = onAttachmentReconnect,
+                                    onOpenDeliverable = onOpenDeliverableId.takeIf { deliverableId != null },
+                                    cache = attachmentPreviews,
                                 )
                             } else {
                                 FixedAspectAttachmentFrame(att.name, kind, att.sizeBytes, ratio)
@@ -2366,7 +2379,7 @@ private fun FixedAspectAttachmentFrame(
 }
 
 @Composable
-private fun InlineDeliverableCard(
+internal fun InlineDeliverableCard(
     deliverableId: String,
     onOpenDeliverableId: (String) -> Unit,
     title: String? = null,
