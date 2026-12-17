@@ -368,6 +368,12 @@ class StepUpPolicyCoordinator(
                 if (policy.requireSystemScreenLock) {
                     throw StepUpScreenLockRequiredException(settingsActionHint = settingsActionHint)
                 }
+                if (capability != DeviceAuthCapability.UNSECURED) {
+                    throw StepUpAuthenticationException(
+                        StepUpProblem.KEY_ENTRY_MISSING,
+                        detail = "Device now has a screen lock; re-pair to register a lock-protected step-up key",
+                    )
+                }
                 authorizeWithExplicitChallenge(title, subtitle, challenge)
             }
 

@@ -370,5 +370,21 @@ class StepUpSignerTest {
             bioFailedWithoutSwap = err.problem == StepUpProblem.AUTHENTICATION_FAILED
         }
         assertTrue(bioFailedWithoutSwap)
+
+        // An UNSECURED_EXPLICIT-registered installation must not accept the 2-digit code after a screen lock is enrolled.
+        capability = DeviceAuthCapability.DEVICE_CREDENTIAL_ONLY
+        var unsecuredBlockedAfterLock = false
+        try {
+            coordinator.authorizeAndSign(
+                title = "Confirm",
+                subtitle = "Draft",
+                challenge = ch,
+                policy = StepUpSecurityPolicy.PERSONAL_DEFAULT,
+                registeredSlot = StepUpKeySlot.UNSECURED_EXPLICIT,
+            )
+        } catch (err: StepUpAuthenticationException) {
+            unsecuredBlockedAfterLock = err.problem == StepUpProblem.KEY_ENTRY_MISSING
+        }
+        assertTrue(unsecuredBlockedAfterLock)
     }
 }
