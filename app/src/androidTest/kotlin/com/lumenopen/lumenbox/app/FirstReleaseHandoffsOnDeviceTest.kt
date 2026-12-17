@@ -5,6 +5,8 @@ import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.Text
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -12,6 +14,7 @@ import androidx.compose.ui.test.performClick
 import com.lumenopen.lumenbox.app.ui.DeliverableMetadataRow
 import com.lumenopen.lumenbox.app.ui.InstallationReadFailure
 import com.lumenopen.lumenbox.app.ui.QuietHoursEditor
+import com.lumenopen.lumenbox.app.ui.QuietHoursSync
 import com.lumenopen.lumenbox.app.ui.ReviewHandoff
 import com.lumenopen.lumenbox.app.ui.WorkCardRow
 import com.lumenopen.lumenbox.contract.InboxDecisionItem
@@ -99,8 +102,10 @@ class FirstReleaseHandoffsOnDeviceTest {
         var syncs = 0
         compose.runOnUiThread {
             compose.activity.setContent {
+                val scope = rememberCoroutineScope()
+                val scheduler = remember(scope) { QuietHoursSync(scope) }
                 Column {
-                    QuietHoursEditor("office", null, saveLocal = { saved = it }, sync = { ++syncs > 1 })
+                    QuietHoursEditor("office", null, scheduler, saveLocal = { saved = it }, sync = { ++syncs > 1 })
                 }
             }
         }
@@ -117,21 +122,33 @@ class FirstReleaseHandoffsOnDeviceTest {
     }
 
     @Test
-    fun quietHoursAreKeptWhenLeavingBeforeSync() {
+    fun quietHoursAreKeptAndSyncedWhenLeavingBeforeSync() {
         val showEditor = mutableStateOf(true)
         var saved: QuietHoursPreference? = null
+        val synced = mutableStateOf<QuietHoursPreference?>(null)
         compose.runOnUiThread {
             compose.activity.setContent {
-                if (showEditor.value) QuietHoursEditor("office", saved, saveLocal = { saved = it }, sync = { true })
+                val scope = rememberCoroutineScope()
+                val scheduler = remember(scope) { QuietHoursSync(scope) }
+                if (showEditor.value) QuietHoursEditor(
+                    "office",
+                    saved,
+                    scheduler,
+                    saveLocal = {
+                        saved = it
+                        showEditor.value = false
+                    },
+                    sync = {
+                        synced.value = saved
+                        true
+                    },
+                )
             }
         }
-        compose.mainClock.autoAdvance = false
         compose.onNodeWithTag("quiet-hours-switch").performClick()
-        compose.runOnUiThread { showEditor.value = false }
-        compose.mainClock.advanceTimeByFrame()
         compose.onNodeWithTag("quiet-hours-switch").assertDoesNotExist()
         assertEquals("22:00", saved?.startLocalTime)
-        compose.mainClock.autoAdvance = true
+        compose.waitUntil(timeoutMillis = 5_000) { synced.value == saved }
     }
 
     @Test

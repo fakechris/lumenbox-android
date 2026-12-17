@@ -1212,6 +1212,7 @@ fun InstallationPane(
     var segment by rememberSaveable(connectionId, stateSaver = mattersSegmentSaver) { mutableStateOf(MattersSegment.BOARD_DELIVERABLES) }
     val destinationStateHolder = rememberSaveableStateHolder()
     val composerAttachmentDrafts = remember(connectionId) { ConversationComposerAttachmentDrafts(connectionId) }
+    val quietHoursSync = remember(connectionId, scope) { QuietHoursSync(scope) }
     var highlightedInboxId by remember(connectionId) { mutableStateOf<String?>(null) }
     var notificationItemUnavailable by remember(connectionId) { mutableStateOf(false) }
     var notificationWorkUnavailable by remember(connectionId) { mutableStateOf(false) }
@@ -2243,6 +2244,7 @@ fun InstallationPane(
                         appearance = appearanceState,
                         appLock = appLock,
                         connectionFailure = orgConnectionFailure,
+                        quietHoursSync = quietHoursSync,
                         onAddPersonalPairing = onMeAddPersonalPairing,
                         onAddOrganisation = onMeAddOrganisation,
                         onOrganisationSignInAgain = onMeOrganisationSignInAgain,

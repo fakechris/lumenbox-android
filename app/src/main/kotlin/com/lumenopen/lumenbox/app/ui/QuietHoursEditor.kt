@@ -10,11 +10,9 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -25,7 +23,10 @@ import androidx.compose.ui.unit.dp
 import com.lumenopen.lumenbox.app.R
 import com.lumenopen.lumenbox.push.QuietHoursPreference
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.time.LocalTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -34,24 +35,41 @@ import java.time.format.FormatStyle
 internal fun quietHoursPreference(start: LocalTime, end: LocalTime, zone: ZoneId): QuietHoursPreference? =
     if (start == end) null else QuietHoursPreference(start.toString(), end.toString(), zone.id)
 
-private class QuietHoursEdit(val retry: Boolean)
+internal class QuietHoursSync(private val scope: CoroutineScope) {
+    private var pending: Job? = null
+
+    fun schedule(retry: Boolean, sync: suspend () -> Boolean, complete: (Boolean) -> Unit) {
+        pending?.cancel()
+        pending = scope.launch {
+            if (!retry) delay(500)
+            val ok = try {
+                sync()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                false
+            }
+            complete(ok)
+        }
+    }
+}
 
 @Composable
 internal fun QuietHoursEditor(
     connectionId: String,
     initial: QuietHoursPreference?,
+    scheduler: QuietHoursSync,
     saveLocal: (QuietHoursPreference?) -> Unit,
     sync: suspend () -> Boolean,
 ) {
     val context = LocalContext.current
-    val latestSync by rememberUpdatedState(sync)
     var enabled by remember(connectionId) { mutableStateOf(initial != null) }
     var start by remember(connectionId) { mutableStateOf(parseQuietTime(initial?.startLocalTime, LocalTime.of(22, 0))) }
     var end by remember(connectionId) { mutableStateOf(parseQuietTime(initial?.endLocalTime, LocalTime.of(7, 0))) }
     val zone = remember(connectionId) {
         initial?.timezone?.let { runCatching { ZoneId.of(it) }.getOrNull() } ?: ZoneId.systemDefault()
     }
-    var pending by remember(connectionId) { mutableStateOf<QuietHoursEdit?>(null) }
+    var saving by remember(connectionId) { mutableStateOf(false) }
     var failed by remember(connectionId) { mutableStateOf(false) }
     var saved by remember(connectionId) { mutableStateOf(false) }
 
@@ -59,29 +77,18 @@ internal fun QuietHoursEditor(
         failed = false
         saved = false
         val value = if (enabled) quietHoursPreference(start, end, zone) else null
-        pending = null
         if (enabled && value == null) return
         try {
             saveLocal(value)
-            pending = QuietHoursEdit(retry)
+            saving = true
+            scheduler.schedule(retry, sync) { ok ->
+                failed = !ok
+                saved = ok
+                saving = false
+            }
         } catch (_: Exception) {
             failed = true
         }
-    }
-
-    LaunchedEffect(connectionId, pending) {
-        val edit = pending ?: return@LaunchedEffect
-        if (!edit.retry) delay(500)
-        val ok = try {
-            latestSync()
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            false
-        }
-        failed = !ok
-        saved = ok
-        pending = null
     }
 
     Row(
@@ -124,7 +131,7 @@ internal fun QuietHoursEditor(
         OutlinedButton(onClick = { edited(retry = true) }) {
             Text(stringResource(R.string.organisation_discovery_retry))
         }
-    } else if (pending != null) {
+    } else if (saving) {
         Text(stringResource(R.string.push_quiet_saving), style = MaterialTheme.typography.bodySmall)
     } else if (saved) {
         Text(stringResource(R.string.push_quiet_saved), style = MaterialTheme.typography.bodySmall)
