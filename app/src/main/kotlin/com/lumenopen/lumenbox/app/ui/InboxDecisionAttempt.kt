@@ -50,8 +50,8 @@ internal fun promptStillAsked(
 ): InboxDecisionItem.SecretPrompt? = prompt?.takeIf { stillAsked(it.id, items) }
 
 /**
- * The sentence of a failure that is to outlive the dock (`INV-2584`). The dock leaves with its
- * card and would take the sentence with it — and a card that left after "save" looks saved.
+ * The sentence of a failure that is to outlive its card (`INV-2584`). The conversation page
+ * shows it whether the dock leaves with the card or stays to show another one.
  * Nothing when the card is still in the cache: the dock is there to say it itself. Nothing when
  * the cache could not be read: whether the card left is not known. Nothing when nothing failed.
  */

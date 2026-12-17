@@ -66,6 +66,7 @@ import android.util.Log
 import com.lumenopen.lumenbox.app.R
 import com.lumenopen.lumenbox.app.security.DeviceAuthCapabilityProbe
 import com.lumenopen.lumenbox.app.words.buttonTextOrNull
+import com.lumenopen.lumenbox.app.words.draftDecisionFailureRes
 import com.lumenopen.lumenbox.app.words.text
 import com.lumenopen.lumenbox.app.words.verb
 import com.lumenopen.lumenbox.contract.ApiEnvelopeException
@@ -81,6 +82,7 @@ import com.lumenopen.lumenbox.inbox.InboxKind
 import com.lumenopen.lumenbox.inbox.InboxLanding
 import com.lumenopen.lumenbox.inbox.InboxRefusedException
 import com.lumenopen.lumenbox.inbox.NeedsYouInboxCoordinator
+import com.lumenopen.lumenbox.inbox.NeedsYouInboxCoordinator.Companion.MAX_OUTBOX_REJECTION_REASON_LENGTH
 import com.lumenopen.lumenbox.inbox.ReconnectedInbox
 import com.lumenopen.lumenbox.inbox.ToolApprovalDecision
 import com.lumenopen.lumenbox.inbox.WorkDecisionRefusedException
@@ -176,7 +178,7 @@ fun NeedsYouInboxSection(
         }
     }
 
-    fun executeDecision(itemId: String, block: suspend () -> Unit) {
+    fun executeDecision(itemId: String, draftDecision: Boolean = false, block: suspend () -> Unit) {
         val reconnectReadAtStart = reconnectInboxRead
         busyItemId = itemId
         actionFeedback = null
@@ -216,6 +218,8 @@ fun NeedsYouInboxSection(
             } catch (err: ApiEnvelopeException) {
                 if (err.envelope.isAccessRemoved) {
                     onAccessRemoved?.invoke()
+                } else if (draftDecision) {
+                    actionFeedback = InboxFeedback(context.getString(draftDecisionFailureRes(err)))
                 } else {
                     actionFeedback = InboxFeedback(
                         context.getString(R.string.inbox_submit_failed, err.envelope.code, err.envelope.error),
@@ -225,12 +229,28 @@ fun NeedsYouInboxSection(
                 if (err is CancellationException) throw err
                 Log.w(TAG_INBOX_SECTION, "inbox decision failed: " + failureName(err))
                 actionFeedback = InboxFeedback(
-                    actionFailedFeedback,
+                    if (draftDecision) context.getString(draftDecisionFailureRes(err)) else actionFailedFeedback,
                     itemId = itemId,
                     reconnectReadAtDecisionStart = reconnectReadAtStart,
                 )
             } finally {
                 busyItemId = null
+            }
+        }
+    }
+
+    fun executeDraftDecision(itemId: String, approving: Boolean = false, block: suspend () -> Boolean) {
+        val reconnectReadAtStart = reconnectInboxRead
+        executeDecision(itemId, draftDecision = true) {
+            val delivered = block()
+            approvalConfirmed = delivered && approving
+            if (!delivered) {
+                actionFeedback = InboxFeedback(
+                    decisionQueuedFeedback,
+                    itemId = itemId,
+                    queued = true,
+                    reconnectReadAtDecisionStart = reconnectReadAtStart,
+                )
             }
         }
     }
@@ -406,17 +426,23 @@ fun NeedsYouInboxSection(
                                     }
                                 }
                             },
-                            onOutboxDecision = { approve ->
+                            onApproveDraft = {
                                 (item as? InboxDecisionItem.OutboxDraft)?.let { draft ->
-                                    executeDecision(draft.id) {
-                                        val delivered = coordinator.decideOutboxDraft(draft, approve)
-                                        approvalConfirmed = delivered && approve
+                                    executeDraftDecision(draft.id, approving = true) {
+                                        coordinator.decideOutboxDraft(draft, approveSend = true)
+                                    }
+                                }
+                            },
+                            onRejectDraft = { reason ->
+                                (item as? InboxDecisionItem.OutboxDraft)?.let { draft ->
+                                    executeDraftDecision(draft.id) {
+                                        coordinator.decideOutboxDraft(draft, approveSend = false, rejectionReason = reason)
                                     }
                                 }
                             },
                             onEditDraft = { newBody ->
                                 (item as? InboxDecisionItem.OutboxDraft)?.let { draft ->
-                                    executeDecision(draft.id) { coordinator.editOutboxDraft(draft, newBody) }
+                                    executeDraftDecision(draft.id) { coordinator.editOutboxDraft(draft, newBody) }
                                 }
                             },
                             onAnswer = { answer, accepted ->
@@ -535,7 +561,8 @@ private fun InboxGroupRow(
     mainConversationOf: (agentId: String) -> String?,
     onOpenLanding: (InboxLanding) -> Unit,
     onToolApproval: (ToolApprovalDecision) -> Unit,
-    onOutboxDecision: (Boolean) -> Unit,
+    onApproveDraft: () -> Unit,
+    onRejectDraft: (String) -> Unit,
     onEditDraft: (String) -> Unit,
     onAnswer: (String, () -> Unit) -> Unit,
     onOpenSecretSheet: () -> Unit,
@@ -641,7 +668,8 @@ private fun InboxGroupRow(
             busy = busy,
             isOnline = isOnline,
             onToolApproval = onToolApproval,
-            onOutboxDecision = onOutboxDecision,
+            onApproveDraft = onApproveDraft,
+            onRejectDraft = onRejectDraft,
             onEditDraft = onEditDraft,
             onAnswer = onAnswer,
             onOpenSecretSheet = onOpenSecretSheet,
@@ -703,7 +731,8 @@ private fun InboxRowActions(
     busy: Boolean,
     isOnline: Boolean,
     onToolApproval: (ToolApprovalDecision) -> Unit,
-    onOutboxDecision: (Boolean) -> Unit,
+    onApproveDraft: () -> Unit,
+    onRejectDraft: (String) -> Unit,
     onEditDraft: (String) -> Unit,
     onAnswer: (String, () -> Unit) -> Unit,
     onOpenSecretSheet: () -> Unit,
@@ -747,14 +776,20 @@ private fun InboxRowActions(
                 InboxAction.ANSWER -> AnswerInRow(item = item, busy = busy, onAnswer = onAnswer)
 
                 InboxAction.APPROVE -> if (item is InboxDecisionItem.OutboxDraft) {
-                    Button(onClick = { onOutboxDecision(true) }, enabled = !busy) {
+                    Button(onClick = onApproveDraft, enabled = !busy) {
                         Text(if (item.stepUpRequired) stringResource(R.string.inbox_confirm_sending_step_up) else stringResource(R.string.inbox_confirm_sending))
                     }
                 }
 
                 InboxAction.REJECT -> if (item is InboxDecisionItem.OutboxDraft) {
-                    OutlinedButton(onClick = { onOutboxDecision(false) }, enabled = !busy) {
-                        Text(stringResource(R.string.inbox_refuse_sending))
+                    var rejecting by remember(item.id) { mutableStateOf(false) }
+                    RejectDraftButton(enabled = !busy, onClick = { rejecting = true })
+                    if (rejecting) {
+                        RejectDraftDialog(
+                            enabled = !busy,
+                            onDismiss = { rejecting = false },
+                            onReject = onRejectDraft,
+                        )
                     }
                 }
 
@@ -991,7 +1026,8 @@ internal fun SecretPromptCard(
 internal fun OutboxDraftCard(
     item: InboxDecisionItem.OutboxDraft,
     busy: Boolean,
-    onApprove: (Boolean) -> Unit,
+    onApprove: () -> Unit,
+    onOpenRejectDialog: () -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(stringResource(R.string.inbox_outbox_title, item.channel), style = MaterialTheme.typography.titleSmall)
@@ -1004,17 +1040,59 @@ internal fun OutboxDraftCard(
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (item.may("approve")) {
-                Button(onClick = { onApprove(true) }, enabled = !busy) {
+                Button(onClick = onApprove, enabled = !busy) {
                     Text(if (item.stepUpRequired) stringResource(R.string.inbox_confirm_sending_step_up) else stringResource(R.string.inbox_confirm_sending))
                 }
             }
             if (item.may("reject")) {
-                OutlinedButton(onClick = { onApprove(false) }, enabled = !busy) {
-                    Text(stringResource(R.string.inbox_refuse_sending))
-                }
+                RejectDraftButton(enabled = !busy, onClick = onOpenRejectDialog)
             }
         }
     }
+}
+
+@Composable
+private fun RejectDraftButton(enabled: Boolean, onClick: () -> Unit) {
+    OutlinedButton(onClick = onClick, enabled = enabled) {
+        Text(stringResource(R.string.inbox_refuse_sending))
+    }
+}
+
+@Composable
+internal fun RejectDraftDialog(enabled: Boolean, onDismiss: () -> Unit, onReject: (String) -> Unit) {
+    var reason by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.inbox_refuse_sending)) },
+        text = {
+            OutlinedTextField(
+                value = reason,
+                onValueChange = {
+                    if (it.codePointCount(0, it.length) <= MAX_OUTBOX_REJECTION_REASON_LENGTH) reason = it
+                },
+                label = { Text(stringResource(R.string.inbox_rejection_reason)) },
+                supportingText = { Text(stringResource(R.string.inbox_problem_rejection_reason_too_long)) },
+                maxLines = 4,
+                modifier = Modifier.fillMaxWidth().testTag("outbox-rejection-reason"),
+            )
+        },
+        confirmButton = {
+            Button(
+                enabled = enabled && reason.isNotBlank(),
+                onClick = {
+                    onDismiss()
+                    onReject(reason.trim())
+                },
+            ) {
+                Text(stringResource(R.string.inbox_refuse))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.pairing_cancel))
+            }
+        },
+    )
 }
 
 @OptIn(ExperimentalLayoutApi::class)

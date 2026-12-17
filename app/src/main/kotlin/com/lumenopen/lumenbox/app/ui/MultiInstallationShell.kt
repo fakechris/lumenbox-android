@@ -46,12 +46,14 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
@@ -222,6 +224,7 @@ fun MultiInstallationShell(
     onConsumeExternalOrganisationUri: () -> Unit = {},
 ) {
     val context = LocalContext.current
+    val decisionLanguageTag by rememberUpdatedState(LocalConfiguration.current.locales[0].toLanguageTag())
     val projections by store.projections.collectAsState()
     val activeId by store.activeInstallationId.collectAsState()
     val personalState by personalCoordinator.state.collectAsState()
@@ -685,6 +688,7 @@ fun MultiInstallationShell(
                                         transportProvider = { personalCoordinator.activeApiTransport() },
                                         stepUpAuthenticator = personalStepUpAuthenticator,
                                         deviceIdProvider = { store.findById(selectedProjection.installationId)?.personalMetadata?.deviceId },
+                                        decisionLanguageTag = { decisionLanguageTag },
                                     )
                                 }
                                 is InstallationContext.Organisation -> {
@@ -702,6 +706,7 @@ fun MultiInstallationShell(
                                             },
                                             stepUpAuthenticator = organisationStepUpAuthenticator,
                                             organisationSessionId = boundSessionId,
+                                            decisionLanguageTag = { decisionLanguageTag },
                                         )
                                     }
                                 }

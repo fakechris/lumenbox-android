@@ -109,6 +109,12 @@ enum class InboxRefusal {
     /** The draft does not offer `reject`, so refusing it is not asked for here. */
     REJECT_NOT_OFFERED,
 
+    /** Refusing a draft requires a reason. */
+    REJECTION_REASON_REQUIRED,
+
+    /** The reason is longer than the inbox answer contract accepts. */
+    REJECTION_REASON_TOO_LONG,
+
     /** The draft does not offer `edit`, so rewriting it is not asked for here. */
     EDIT_NOT_OFFERED,
 
@@ -169,8 +175,11 @@ class NeedsYouInboxCoordinator(
     /** This device's credential id, the `deviceId` of its sign-in: the first line the step-up text binds. */
     private val deviceIdProvider: () -> String? = { null },
     private val organisationSessionId: String? = null,
+    private val decisionLanguageTag: () -> String? = { null },
 ) {
     companion object {
+        const val MAX_OUTBOX_REJECTION_REASON_LENGTH = 1_000
+
         private const val INBOX_ETAG_TABLE = "inboxSnapshot"
         private const val INBOX_ETAG_ROW = "etag"
         private const val ORG_META_TABLE = "orgMeta"
@@ -178,9 +187,6 @@ class NeedsYouInboxCoordinator(
         private const val INBOX_PAGE = 100
         private const val MAX_INBOX_PAGES = 5
         private const val DEFAULT_PUT_OFF_SECONDS = 24L * 3600
-
-        /** Neutral English sent as a denial's `reason` when the caller gives none; the app may pass a localized one. */
-        private const val DEFAULT_REJECTION_REASON = "Refused on the phone"
 
         /**
          * Another installation's cached inbox, read without building a coordinator of its own
@@ -359,21 +365,20 @@ class NeedsYouInboxCoordinator(
         } else {
             if (!item.may("reject")) throw InboxRefusedException(InboxRefusal.REJECT_NOT_OFFERED)
             val reason = rejectionReason?.trim().orEmpty()
+            if (reason.isEmpty()) throw InboxRefusedException(InboxRefusal.REJECTION_REASON_REQUIRED)
+            if (reason.codePointCount(0, reason.length) > MAX_OUTBOX_REJECTION_REASON_LENGTH) {
+                throw InboxRefusedException(InboxRefusal.REJECTION_REASON_TOO_LONG)
+            }
             InboxAnswer(action = "reject", reason = reason)
         }
-        return submitDurableAction(
-            itemIdToRemove = item.id,
-            kind = "outbox_decision",
-            path = "/api/v1/inbox/${urlEncodePath(item.id)}/answer",
-            payloadJson = encode(InboxAnswer.serializer(), request),
-        )
+        return submitOutboxDecision(item, request)
     }
 
     /** Sends other words in the draft's place (`InboxAnswer { action: edit, body }`); always stepped up, over the words' digest. */
     suspend fun editOutboxDraft(
         item: InboxDecisionItem.OutboxDraft,
         newBody: String,
-    ) {
+    ): Boolean {
         val words = newBody.trim()
         require(words.isNotEmpty()) { "An edit has words" }
         if (!item.may("edit")) throw InboxRefusedException(InboxRefusal.EDIT_NOT_OFFERED)
@@ -382,12 +387,30 @@ class NeedsYouInboxCoordinator(
             body = words,
             stepUp = proofFor(item, itemId = item.id, decision = "edit", detail = StepUpChallenge.wordsDigest(words)),
         )
-        submitDurableAction(
-            itemIdToRemove = item.id,
-            kind = "outbox_decision",
-            path = "/api/v1/inbox/${urlEncodePath(item.id)}/answer",
-            payloadJson = encode(InboxAnswer.serializer(), request),
-        )
+        return submitOutboxDecision(item, request)
+    }
+
+    private suspend fun submitOutboxDecision(item: InboxDecisionItem.OutboxDraft, request: InboxAnswer): Boolean {
+        val session = store.findById(connectionId)
+        return try {
+            submitDurableAction(
+                itemIdToRemove = item.id,
+                kind = "outbox_decision",
+                path = "/api/v1/inbox/${urlEncodePath(item.id)}/answer",
+                payloadJson = encode(InboxAnswer.serializer(), request),
+            )
+        } catch (err: ApiEnvelopeException) {
+            if (err.statusCode == 404 && err.envelope.code == "api-not-found" && session != null) {
+                try {
+                    refreshInbox(session = session)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (refreshError: Exception) {
+                    err.addSuppressed(refreshError)
+                }
+            }
+            throw err
+        }
     }
 
     /** Decides about the work an item is of (`WorkDecision`): done, keep open, put off until [until], or stop. */
@@ -609,10 +632,7 @@ class NeedsYouInboxCoordinator(
                     TransportRequest(
                         method = "POST",
                         path = pending.path,
-                        headers = mapOf(
-                            "Content-Type" to "application/json",
-                            "Accept" to "application/json",
-                        ),
+                        headers = decisionHeaders(),
                         body = pending.payloadJson.toByteArray(StandardCharsets.UTF_8),
                         idempotencyKey = pending.idempotencyKey,
                     )
@@ -723,7 +743,7 @@ class NeedsYouInboxCoordinator(
                 TransportRequest(
                     method = "POST",
                     path = path,
-                    headers = mapOf("Content-Type" to "application/json", "Accept" to "application/json"),
+                    headers = decisionHeaders(),
                     body = payloadJson.toByteArray(StandardCharsets.UTF_8),
                     idempotencyKey = idempotencyKey,
                 )
@@ -760,6 +780,12 @@ class NeedsYouInboxCoordinator(
         val offline = runCatching { store.openOfflineStore(connectionId) }.getOrNull() ?: return
         val remaining = InboxCache.remove(offline, itemId)
         store.updateNeedsYouCount(connectionId, remaining.size)
+    }
+
+    private fun decisionHeaders(): Map<String, String> = buildMap {
+        put("Content-Type", "application/json")
+        put("Accept", "application/json")
+        decisionLanguageTag()?.takeIf { it.isNotBlank() }?.let { put("Accept-Language", it) }
     }
 
     /**

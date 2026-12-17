@@ -179,6 +179,7 @@ class NeedsYouInboxCoordinatorTest {
             }
 
             var userCancelsBiometrics = false
+            var decisionLanguage = "zh-CN"
             val coordinator = NeedsYouInboxCoordinator(
                 connectionId = "org-sec",
                 store = store,
@@ -191,6 +192,7 @@ class NeedsYouInboxCoordinatorTest {
                 },
                 clockEpochSeconds = { 1_795_800_123L },
                 deviceIdProvider = { deviceId },
+                decisionLanguageTag = { decisionLanguage },
             )
 
             // 1. The inbox is read; a kind this client does not know is kept as itself, by its title.
@@ -349,9 +351,31 @@ class NeedsYouInboxCoordinatorTest {
             assertEquals(0, store.openOfflineStore("org-sec").pendingOutboundCount())
 
             // 5. The other answers wait for the network, then go once each under the key they were given.
-            isOnline = false
             val question = items[4] as InboxDecisionItem.Question
             val draft = items[3] as InboxDecisionItem.OutboxDraft
+            val requestsBeforeInvalidRejection = recordedRequests.size
+            val blank = InboxRefusal.REJECTION_REASON_REQUIRED
+            val tooLong = InboxRefusal.REJECTION_REASON_TOO_LONG
+            val overLimit = "🚀".repeat(1_001)
+            for ((online, reason, expected) in listOf(
+                Triple(true, null, blank),
+                Triple(true, " \t\n", blank),
+                Triple(false, " \t\n", blank),
+                Triple(true, overLimit, tooLong),
+                Triple(false, overLimit, tooLong),
+            )) {
+                isOnline = online
+                val refused = assertThrows(InboxRefusedException::class.java) {
+                    kotlinx.coroutines.runBlocking {
+                        coordinator.decideOutboxDraft(draft, approveSend = false, rejectionReason = reason)
+                    }
+                }
+                assertEquals(expected, refused.reason)
+                assertEquals(requestsBeforeInvalidRejection, recordedRequests.size)
+                assertEquals(0, store.openOfflineStore("org-sec").pendingOutboundCount())
+                assertTrue(kotlinx.coroutines.runBlocking { coordinator.readCachedItems() }.any { it.id == draft.id })
+            }
+            isOnline = false
             coordinator.answerQuestion(question, "ap-east-1")
             assertFalse(coordinator.decideOutboxDraft(draft, approveSend = true))
             coordinator.resolveWorkItem("close-proposal:cls_1", "wrk_10", WorkResolutionKind.COUNT_AS_DONE)
@@ -373,6 +397,7 @@ class NeedsYouInboxCoordinatorTest {
                 sent.map { it.path },
             )
             assertTrue(sent.all { !it.idempotencyKey.isNullOrBlank() && it.idempotencyKey.length in 8..128 })
+            assertEquals("zh-CN", sent[1].headers["Accept-Language"])
             assertTrue(sent.map { it.idempotencyKey }.toSet().size == 4)
 
             val answer = LumenBoxJson.default.decodeFromString(InboxAnswer.serializer(), sent[0].body!!.toString(StandardCharsets.UTF_8))
@@ -391,10 +416,18 @@ class NeedsYouInboxCoordinatorTest {
             assertEquals(OffsetDateTime.parse("2026-11-29T09:00:00Z"), putOff.until)
 
             // 6. Rejecting a draft needs a reason and no proof; editing one is stepped up over the new words.
-            coordinator.decideOutboxDraft(draft, approveSend = false, rejectionReason = "Not this week")
+            decisionLanguage = "en-US"
+            coordinator.decideOutboxDraft(draft, approveSend = false, rejectionReason = "  Not this week  ")
+            assertEquals("en-US", recordedRequests.last().headers["Accept-Language"])
             assertEquals(setOf("action", "reason"), bodies.last().keys)
+            assertEquals("reject", bodies.last()["action"].toString().trim('"'))
             assertNull(LumenBoxJson.default.decodeFromString(InboxAnswer.serializer(), recordedRequests.last().body!!.toString(StandardCharsets.UTF_8)).stepUp)
             assertEquals("Not this week", LumenBoxJson.default.decodeFromString(InboxAnswer.serializer(), recordedRequests.last().body!!.toString(StandardCharsets.UTF_8)).reason)
+
+            val atLimit = "🚀".repeat(1_000)
+            assertTrue(coordinator.decideOutboxDraft(draft, approveSend = false, rejectionReason = " $atLimit "))
+            val boundary = LumenBoxJson.default.decodeFromString(InboxAnswer.serializer(), recordedRequests.last().body!!.toString(StandardCharsets.UTF_8))
+            assertEquals(atLimit, boundary.reason)
 
             coordinator.editOutboxDraft(draft, "2.3.1 is out instead")
             val edit = LumenBoxJson.default.decodeFromString(InboxAnswer.serializer(), recordedRequests.last().body!!.toString(StandardCharsets.UTF_8))

@@ -68,6 +68,7 @@
     <string name="inbox_confirm_sending">确认发送</string>
     <string name="inbox_confirm_sending_step_up">验证身份 · 确认发送</string>
     <string name="inbox_refuse_sending">拒绝发送</string>
+    <string name="inbox_rejection_reason">拒绝理由</string>
 
     <!-- 等你回答的问题。 -->
     <string name="inbox_question_title">等你回答</string>

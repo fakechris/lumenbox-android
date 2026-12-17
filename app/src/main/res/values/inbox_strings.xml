@@ -69,6 +69,7 @@
     <string name="inbox_confirm_sending">Confirm sending</string>
     <string name="inbox_confirm_sending_step_up">Verify identity · Confirm sending</string>
     <string name="inbox_refuse_sending">Refuse sending</string>
+    <string name="inbox_rejection_reason">Reason for refusing</string>
 
     <!-- A question that waits for an answer. -->
     <string name="inbox_question_title">Waiting for your answer</string>
