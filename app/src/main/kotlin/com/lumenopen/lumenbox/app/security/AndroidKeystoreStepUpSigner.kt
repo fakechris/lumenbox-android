@@ -13,6 +13,7 @@ import android.provider.Settings
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
+import android.security.keystore.UserNotAuthenticatedException
 import com.lumenopen.lumenbox.contract.OpenEnum
 import com.lumenopen.lumenbox.contract.StepUpAssuranceLevel
 import com.lumenopen.lumenbox.contract.StepUpProof
@@ -170,11 +171,11 @@ class AndroidKeystoreStepUpSigner(
             )
         return when (slot) {
             StepUpKeySlot.BIOMETRIC_STRONG -> {
-                ensureKey()
+                ensureValidKey(alias) { ensureKey() }
                 StepUpRegisteredKey(keyId = keyId, publicKeySpki = keyStore.getCertificate(alias).publicKey.encoded)
             }
             StepUpKeySlot.DEVICE_CREDENTIAL -> {
-                ensureDeviceCredentialKey()
+                ensureValidKey(credentialAlias) { ensureDeviceCredentialKey() }
                 StepUpRegisteredKey(
                     keyId = credentialAlias,
                     publicKeySpki = keyStore.getCertificate(credentialAlias).publicKey.encoded,
@@ -187,6 +188,18 @@ class AndroidKeystoreStepUpSigner(
                     publicKeySpki = keyStore.getCertificate(unsecuredAlias).publicKey.encoded,
                 )
             }
+        }
+    }
+
+    private fun ensureValidKey(targetAlias: String, ensurePresent: () -> Unit) {
+        ensurePresent()
+        try {
+            Signature.getInstance(JcaP256StepUpSigner.SIGNATURE_ALGORITHM).initSign(loadPrivateKey(targetAlias))
+        } catch (_: UserNotAuthenticatedException) {
+            // Expected for a valid screen-lock-gated key before the user unlocks via PIN/biometric.
+        } catch (_: KeyPermanentlyInvalidatedException) {
+            keyStore.deleteEntry(targetAlias)
+            ensurePresent()
         }
     }
 
