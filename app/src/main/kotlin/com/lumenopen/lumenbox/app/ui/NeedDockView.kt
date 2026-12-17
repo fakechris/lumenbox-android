@@ -88,7 +88,7 @@ internal fun InboxDecisionCard(
     onToolApproval: (ToolApprovalDecision) -> Unit,
     onOpenSecretSheet: () -> Unit,
     onApproveDraft: () -> Unit,
-    onRejectDraft: (String) -> Unit,
+    onOpenRejectDraftDialog: () -> Unit,
     onAnswer: (String) -> Unit,
     onResolveWork: (WorkResolutionKind) -> Unit,
     answerDraft: String? = null,
@@ -104,7 +104,7 @@ internal fun InboxDecisionCard(
             onOpenSecureSheet = onOpenSecretSheet,
         )
         is InboxDecisionItem.OutboxDraft ->
-            OutboxDraftCard(item = item, busy = busy, onApprove = onApproveDraft, onReject = onRejectDraft)
+            OutboxDraftCard(item = item, busy = busy, onApprove = onApproveDraft, onOpenRejectDialog = onOpenRejectDraftDialog)
         is InboxDecisionItem.Question -> QuestionCard(
             item = item,
             busy = busy,
@@ -163,6 +163,7 @@ internal fun ConversationNeedDock(
     var feedback by remember { mutableStateOf<String?>(null) }
     var showEnrollScreenLockCta by remember { mutableStateOf(false) }
     var activeSecretPrompt by remember { mutableStateOf<InboxDecisionItem.SecretPrompt?>(null) }
+    var rejectingDraft by remember(item.id) { mutableStateOf(false) }
 
     val cancelledText = stringResource(R.string.need_dock_step_up_cancelled)
     val failedText = stringResource(R.string.need_dock_action_failed)
@@ -368,11 +369,7 @@ internal fun ConversationNeedDock(
                                     execute(item.id) { coordinator.decideOutboxDraft(draft, approveSend = true) }
                                 }
                             },
-                            onRejectDraft = { reason ->
-                                (item as? InboxDecisionItem.OutboxDraft)?.let { draft ->
-                                    execute(item.id) { coordinator.decideOutboxDraft(draft, approveSend = false, rejectionReason = reason) }
-                                }
-                            },
+                            onOpenRejectDraftDialog = { rejectingDraft = true },
                             onAnswer = { answer ->
                                 (item as? InboxDecisionItem.Question)?.let { question ->
                                     execute(item.id) { coordinator.answerQuestion(question, answer) }
@@ -427,6 +424,16 @@ internal fun ConversationNeedDock(
                 NeedDockLayout.Height.NONE -> Unit
             }
         }
+    }
+
+    if (rejectingDraft && item is InboxDecisionItem.OutboxDraft && item.may("reject")) {
+        RejectDraftDialog(
+            enabled = !busy,
+            onDismiss = { rejectingDraft = false },
+            onReject = { reason ->
+                execute(item.id) { coordinator.decideOutboxDraft(item, approveSend = false, rejectionReason = reason) }
+            },
+        )
     }
 
     activeSecretPrompt?.let { prompt ->

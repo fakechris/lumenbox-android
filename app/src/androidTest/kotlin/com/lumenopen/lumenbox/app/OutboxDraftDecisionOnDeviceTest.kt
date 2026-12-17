@@ -109,12 +109,13 @@ class OutboxDraftDecisionOnDeviceTest {
                 },
             )
             val items = mutableStateOf(runBlocking { coordinator.refreshInbox() })
+            val keyboardUp = mutableStateOf(false)
             compose.runOnUiThread {
                 compose.activity.setContent {
                     if (inDock) {
                         ConversationNeedDock(
                             item = items.value.singleOrNull(),
-                            layout = NeedDockLayout.resolve(items.value.size, opened = true, keyboardUp = false, scrolling = false),
+                            layout = NeedDockLayout.resolve(items.value.size, opened = true, keyboardUp = keyboardUp.value),
                             opened = true,
                             onOpenedChange = {},
                             isOnline = true,
@@ -155,7 +156,13 @@ class OutboxDraftDecisionOnDeviceTest {
 
                 open.performClick()
                 confirm.assertIsNotEnabled()
-                reason.performTextInput("  Not this week  ")
+                reason.performTextInput("  Not ")
+                if (inDock) {
+                    compose.runOnIdle { keyboardUp.value = true }
+                    compose.onNodeWithTag("need-dock-collapse").assertDoesNotExist()
+                    reason.assertIsDisplayed()
+                }
+                reason.performTextInput("this week  ")
                 confirm.performClick()
             } else {
                 button(R.string.inbox_confirm_sending_step_up).performClick()

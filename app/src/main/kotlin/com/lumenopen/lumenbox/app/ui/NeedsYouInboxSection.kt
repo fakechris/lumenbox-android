@@ -762,7 +762,15 @@ private fun InboxRowActions(
                 }
 
                 InboxAction.REJECT -> if (item is InboxDecisionItem.OutboxDraft) {
-                    RejectDraftButton(item.id, enabled = !busy, onReject = onRejectDraft)
+                    var rejecting by remember(item.id) { mutableStateOf(false) }
+                    RejectDraftButton(enabled = !busy, onClick = { rejecting = true })
+                    if (rejecting) {
+                        RejectDraftDialog(
+                            enabled = !busy,
+                            onDismiss = { rejecting = false },
+                            onReject = onRejectDraft,
+                        )
+                    }
                 }
 
                 InboxAction.EDIT -> if (item is InboxDecisionItem.OutboxDraft) {
@@ -999,7 +1007,7 @@ internal fun OutboxDraftCard(
     item: InboxDecisionItem.OutboxDraft,
     busy: Boolean,
     onApprove: () -> Unit,
-    onReject: (String) -> Unit,
+    onOpenRejectDialog: () -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(stringResource(R.string.inbox_outbox_title, item.channel), style = MaterialTheme.typography.titleSmall)
@@ -1017,50 +1025,51 @@ internal fun OutboxDraftCard(
                 }
             }
             if (item.may("reject")) {
-                RejectDraftButton(item.id, enabled = !busy, onReject = onReject)
+                RejectDraftButton(enabled = !busy, onClick = onOpenRejectDialog)
             }
         }
     }
 }
 
 @Composable
-private fun RejectDraftButton(itemId: String, enabled: Boolean, onReject: (String) -> Unit) {
-    var askingForReason by remember(itemId) { mutableStateOf(false) }
-    OutlinedButton(onClick = { askingForReason = true }, enabled = enabled) {
+private fun RejectDraftButton(enabled: Boolean, onClick: () -> Unit) {
+    OutlinedButton(onClick = onClick, enabled = enabled) {
         Text(stringResource(R.string.inbox_refuse_sending))
     }
-    if (askingForReason) {
-        var reason by remember { mutableStateOf("") }
-        AlertDialog(
-            onDismissRequest = { askingForReason = false },
-            title = { Text(stringResource(R.string.inbox_refuse_sending)) },
-            text = {
-                OutlinedTextField(
-                    value = reason,
-                    onValueChange = { reason = it },
-                    label = { Text(stringResource(R.string.inbox_rejection_reason)) },
-                    maxLines = 4,
-                    modifier = Modifier.fillMaxWidth().testTag("outbox-rejection-reason"),
-                )
-            },
-            confirmButton = {
-                Button(
-                    enabled = enabled && reason.isNotBlank(),
-                    onClick = {
-                        askingForReason = false
-                        onReject(reason.trim())
-                    },
-                ) {
-                    Text(stringResource(R.string.inbox_refuse))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { askingForReason = false }) {
-                    Text(stringResource(R.string.pairing_cancel))
-                }
-            },
-        )
-    }
+}
+
+@Composable
+internal fun RejectDraftDialog(enabled: Boolean, onDismiss: () -> Unit, onReject: (String) -> Unit) {
+    var reason by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.inbox_refuse_sending)) },
+        text = {
+            OutlinedTextField(
+                value = reason,
+                onValueChange = { reason = it },
+                label = { Text(stringResource(R.string.inbox_rejection_reason)) },
+                maxLines = 4,
+                modifier = Modifier.fillMaxWidth().testTag("outbox-rejection-reason"),
+            )
+        },
+        confirmButton = {
+            Button(
+                enabled = enabled && reason.isNotBlank(),
+                onClick = {
+                    onDismiss()
+                    onReject(reason.trim())
+                },
+            ) {
+                Text(stringResource(R.string.inbox_refuse))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.pairing_cancel))
+            }
+        },
+    )
 }
 
 @OptIn(ExperimentalLayoutApi::class)
