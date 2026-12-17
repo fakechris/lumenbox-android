@@ -82,7 +82,6 @@ internal fun AgentImageAttachment(
     onAccessRemoved: (() -> Unit)?,
     onSignIn: (() -> Unit)? = null,
     onReconnect: (() -> Unit)? = null,
-    onRepairPairing: (() -> Unit)? = null,
     onOpenDeliverable: ((String) -> Unit)? = null,
     cache: AttachmentPreviewCache? = null,
 ) {
@@ -93,7 +92,7 @@ internal fun AgentImageAttachment(
         }
         AgentImagePreview(
             conversationId, attachment, previewHeight, loadImage, onAccessRemoved, onSignIn,
-            onReconnect, onRepairPairing, onOpenDeliverable, cache, targetEdge,
+            onReconnect, onOpenDeliverable, cache, targetEdge,
         )
     }
 }
@@ -107,7 +106,6 @@ private fun AgentImagePreview(
     onAccessRemoved: (() -> Unit)?,
     onSignIn: (() -> Unit)?,
     onReconnect: (() -> Unit)?,
-    onRepairPairing: (() -> Unit)?,
     onOpenDeliverable: ((String) -> Unit)?,
     cache: AttachmentPreviewCache?,
     targetEdge: Int,
@@ -193,9 +191,7 @@ private fun AgentImagePreview(
                 when {
                     failure == AttachmentImage.SignInRequired && onSignIn != null ->
                         OutlinedButton(onClick = onSignIn) { Text(stringResource(R.string.me_action_sign_in_again)) }
-                    failure == AttachmentImage.SignInRequired && onRepairPairing != null ->
-                        OutlinedButton(onClick = onRepairPairing) { Text(stringResource(R.string.conversation_image_pair_again)) }
-                    failure == AttachmentImage.Retryable ->
+                    failure == AttachmentImage.Retryable || failure == AttachmentImage.SignInRequired ->
                         OutlinedButton(onClick = { if (loadImage == null) onReconnect?.invoke() else attempt++ },
                             enabled = loadImage != null || onReconnect != null) {
                             Text(stringResource(R.string.conversation_image_retry))

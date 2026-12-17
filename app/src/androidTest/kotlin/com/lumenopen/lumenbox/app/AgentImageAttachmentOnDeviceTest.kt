@@ -123,29 +123,32 @@ class AgentImageAttachmentOnDeviceTest {
     }
 
     @Test
-    fun personalMacAuthFailureOffersPairingInsteadOfReconnect() {
+    fun personalMacAuthRetryMakesAnotherAuthenticatedImageRequest() {
         val attachment = image("personal")
-        var pairings = 0
+        var requests = 0
         var reconnects = 0
-        val load: AttachmentImageLoader = { _, _, _ -> AttachmentImage.SignInRequired }
+        val bytes = png(Color.Green)
+        val load: AttachmentImageLoader = { _, _, _ ->
+            if (++requests == 1) AttachmentImage.SignInRequired else AttachmentImage.Available(bytes)
+        }
         compose.runOnUiThread {
             compose.activity.setContent {
                 MaterialTheme {
                     AgentImageAttachment(
                         "conv", attachment, 1.5f, load, onAccessRemoved = null,
                         onReconnect = { reconnects++ },
-                        onRepairPairing = { pairings++ },
                     )
                 }
             }
         }
-        val pairAgain = compose.activity.getString(R.string.conversation_image_pair_again)
-        compose.waitUntil(5_000) { compose.onAllNodesWithText(pairAgain).fetchSemanticsNodes().isNotEmpty() }
+        val retry = compose.activity.getString(R.string.conversation_image_retry)
+        compose.waitUntil(5_000) { compose.onAllNodesWithText(retry).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText(compose.activity.getString(R.string.conversation_image_connection_required, attachment.name)).assertExists()
         compose.onNodeWithText(compose.activity.getString(R.string.shell_reconnect)).assertDoesNotExist()
-        compose.onNodeWithText(pairAgain).performClick()
+        compose.onNodeWithText(retry).performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithContentDescription(attachment.name).fetchSemanticsNodes().isNotEmpty() }
         compose.runOnIdle {
-            assertEquals(1, pairings)
+            assertEquals(2, requests)
             assertEquals(0, reconnects)
         }
     }
