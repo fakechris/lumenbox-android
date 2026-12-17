@@ -4,9 +4,9 @@ import android.app.KeyguardManager
 import android.app.admin.DevicePolicyManager
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.hardware.biometrics.BiometricManager
 import android.hardware.biometrics.BiometricPrompt
+import android.hardware.fingerprint.FingerprintManager
 import android.os.Build
 import android.os.CancellationSignal
 import android.provider.Settings
@@ -14,6 +14,7 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
 import android.security.keystore.UserNotAuthenticatedException
+import androidx.annotation.RequiresApi
 import com.lumenopen.lumenbox.contract.OpenEnum
 import com.lumenopen.lumenbox.contract.StepUpAssuranceLevel
 import com.lumenopen.lumenbox.contract.StepUpProof
@@ -60,7 +61,10 @@ object DeviceAuthCapabilityProbe {
             @Suppress("DEPRECATION")
             bm?.canAuthenticate() == BiometricManager.BIOMETRIC_SUCCESS
         } else {
-            context.packageManager.hasSystemFeature(PackageManager.FEATURE_FINGERPRINT) && isDeviceSecure
+            @Suppress("DEPRECATION")
+            val fingerprints = context.getSystemService(FingerprintManager::class.java)
+            @Suppress("DEPRECATION")
+            fingerprints?.isHardwareDetected == true && fingerprints.hasEnrolledFingerprints()
         }
 
         return when {
@@ -308,7 +312,10 @@ fun interface ExplicitChallengeUiDialog {
  * Suspend gateway over `android.hardware.biometrics.BiometricPrompt` + `DEVICE_CREDENTIAL` fallback
  * + personal-mode explicit confirmation (`INV-2253` & `INV-2273`).
  */
-class StepUpBiometricGateway(private val signer: AndroidKeystoreStepUpSigner) {
+class StepUpBiometricGateway(
+    private val signer: AndroidKeystoreStepUpSigner,
+    private val askSystemCredential: suspend (String, String) -> Boolean,
+) {
 
     suspend fun signWithStepUp(
         context: Context,
@@ -333,7 +340,14 @@ class StepUpBiometricGateway(private val signer: AndroidKeystoreStepUpSigner) {
                 title: String,
                 subtitle: String,
                 challenge: StepUpChallenge,
-            ): StepUpProof = promptDeviceCredential(context, title, subtitle, challenge)
+            ): StepUpProof {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    return promptDeviceCredential(context, title, subtitle, challenge)
+                }
+                signer.ensureDeviceCredentialKey()
+                if (!askSystemCredential(title, subtitle)) throw StepUpCancelledException("User cancelled")
+                return signer.signAfterDeviceCredentialUnlock(challenge)
+            }
 
             override suspend fun promptAndSignExplicitChallenge(
                 title: String,
@@ -436,6 +450,7 @@ class StepUpBiometricGateway(private val signer: AndroidKeystoreStepUpSigner) {
      * without passing a `CryptoObject` (which Android forbids alongside `DEVICE_CREDENTIAL`), then
      * signs immediately inside the 15-second hardware key unlock window!
      */
+    @RequiresApi(Build.VERSION_CODES.Q)
     private suspend fun promptDeviceCredential(
         context: Context,
         title: String,
@@ -454,15 +469,9 @@ class StepUpBiometricGateway(private val signer: AndroidKeystoreStepUpSigner) {
                 BiometricManager.Authenticators.BIOMETRIC_STRONG or
                     BiometricManager.Authenticators.DEVICE_CREDENTIAL,
             )
-        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        } else {
             @Suppress("DEPRECATION")
             builder.setDeviceCredentialAllowed(true)
-        } else {
-            builder.setNegativeButton(context.getString(android.R.string.cancel), executor) { _, _ ->
-                if (continuation.context.isActive) {
-                    continuation.resumeWith(Result.failure(StepUpCancelledException("User cancelled")))
-                }
-            }
         }
         val prompt = builder.build()
         prompt.authenticate(

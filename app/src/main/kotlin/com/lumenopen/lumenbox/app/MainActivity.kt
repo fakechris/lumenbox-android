@@ -39,6 +39,9 @@ class MainActivity : ComponentActivity() {
 
     /** The app lock's asking of the lock credential (INV-2763), on this activity's behalf. */
     private val lockCredential = LockCredentialAsker(this)
+    private val stepUpCredential = LockCredentialAsker(this) {
+        if (activityStarted) appLock.unlock()
+    }
 
     private lateinit var lease: SessionRuntime.Lease
     private lateinit var installationStore: InstallationStore
@@ -64,7 +67,7 @@ class MainActivity : ComponentActivity() {
         installationStore = runtime.store
         personalCoordinator = runtime.personal
         organisationCoordinator = runtime.organisation
-        val stepUpGateway = runtime.signer?.let { StepUpBiometricGateway(it) }
+        val stepUpGateway = runtime.signer?.let { StepUpBiometricGateway(it, stepUpCredential::askSystemCredential) }
         pushSyncCoordinator = AppPushProvider.coordinator(
             context = applicationContext,
             store = installationStore,

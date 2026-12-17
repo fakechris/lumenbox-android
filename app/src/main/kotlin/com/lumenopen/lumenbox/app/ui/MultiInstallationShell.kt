@@ -2284,20 +2284,20 @@ fun InstallationPane(
 }
 
 @Composable
-private fun SegmentSelectorRow(
+internal fun SegmentSelectorRow(
     selected: MattersSegment,
     onSelect: (MattersSegment) -> Unit,
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         for (mode in MattersSegment.entries) {
             FilterChip(
                 selected = selected == mode,
                 onClick = { onSelect(mode) },
-                label = { Text(stringResource(mode.label)) },
+                label = { Text(stringResource(mode.label), maxLines = 1, softWrap = false) },
                 modifier = Modifier.testTag("matters-segment-${mode.tag}"),
             )
         }

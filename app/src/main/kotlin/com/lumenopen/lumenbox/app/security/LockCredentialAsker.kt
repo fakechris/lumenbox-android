@@ -15,13 +15,10 @@ import kotlinx.coroutines.suspendCancellableCoroutine
  * when the credential was given. Null on a phone without a lock credential.
  */
 @Suppress("DEPRECATION")
-internal fun lockCredentialIntent(context: Context): Intent? {
+internal fun lockCredentialIntent(context: Context, title: String, subtitle: String): Intent? {
     val keyguard = context.getSystemService(KeyguardManager::class.java) ?: return null
     if (!keyguard.isDeviceSecure) return null
-    return keyguard.createConfirmDeviceCredentialIntent(
-        context.getString(com.lumenopen.lumenbox.app.R.string.me_app_lock_prompt_title),
-        context.getString(com.lumenopen.lumenbox.app.R.string.me_app_lock_prompt_subtitle),
-    )
+    return keyguard.createConfirmDeviceCredentialIntent(title, subtitle)
 }
 
 /**
@@ -30,7 +27,10 @@ internal fun lockCredentialIntent(context: Context): Intent? {
  * the launcher this owns. The main activity asks it to uncover the app; the share sheet asks it before
  * it shows where a share may go (`INV-2276`). Made while the activity is being built, as a launcher must be.
  */
-internal class LockCredentialAsker(private val activity: ComponentActivity) {
+internal class LockCredentialAsker(
+    private val activity: ComponentActivity,
+    private val onCredentialConfirmed: () -> Unit = {},
+) {
     private var answer: ((Boolean) -> Unit)? = null
 
     private val confirmCredential =
@@ -45,15 +45,26 @@ internal class LockCredentialAsker(private val activity: ComponentActivity) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             promptAppLockUnlock(activity)
         } else {
-            suspendCancellableCoroutine { continuation ->
-                val intent = lockCredentialIntent(activity)
-                if (intent == null) {
-                    continuation.resume(false)
-                    return@suspendCancellableCoroutine
-                }
-                answer = { given -> if (continuation.isActive) continuation.resume(given) }
-                continuation.invokeOnCancellation { answer = null }
-                confirmCredential.launch(intent)
+            askSystemCredential(
+                activity.getString(com.lumenopen.lumenbox.app.R.string.me_app_lock_prompt_title),
+                activity.getString(com.lumenopen.lumenbox.app.R.string.me_app_lock_prompt_subtitle),
+            )
+        }
+
+    suspend fun askSystemCredential(title: String, subtitle: String): Boolean =
+        suspendCancellableCoroutine { continuation ->
+            val intent = lockCredentialIntent(activity, title, subtitle)
+            if (intent == null) {
+                continuation.resume(false)
+                return@suspendCancellableCoroutine
             }
+            answer = { given ->
+                if (continuation.isActive) {
+                    if (given) onCredentialConfirmed()
+                    continuation.resume(given)
+                }
+            }
+            continuation.invokeOnCancellation { answer = null }
+            confirmCredential.launch(intent)
         }
 }
