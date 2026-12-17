@@ -1,11 +1,14 @@
 package com.lumenopen.lumenbox.app
 
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.MutableState
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertCountEquals
@@ -17,11 +20,16 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.lumenopen.lumenbox.app.ui.InstallationContext
 import com.lumenopen.lumenbox.app.ui.InstallationPane
+import com.lumenopen.lumenbox.app.ui.MattersSegment
 import com.lumenopen.lumenbox.app.ui.NeedsYouInboxSection
+import com.lumenopen.lumenbox.app.ui.SegmentSelectorRow
 import com.lumenopen.lumenbox.contract.LumenBoxJson
 import com.lumenopen.lumenbox.conversation.ConversationAndBoardCoordinator
 import com.lumenopen.lumenbox.conversation.LightManagementCoordinator
@@ -52,6 +60,7 @@ import com.lumenopen.lumenbox.transport.TransportRequest
 import com.lumenopen.lumenbox.transport.TransportResponse
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -317,6 +326,30 @@ class MattersOnDeviceTest {
     private fun openMattersSegment() {
         composeRule.onNodeWithTag("shell-tab-matters").performClick()
         composeRule.waitForIdle()
+    }
+
+    @Test
+    fun mattersTabsShowTheirFullLabelsOnOneLineAt320Dp() {
+        composeRule.runOnUiThread {
+            composeRule.activity.setContent {
+                MaterialTheme {
+                    Box(Modifier.width(288.dp)) {
+                        SegmentSelectorRow(selected = MattersSegment.BOARD_DELIVERABLES, onSelect = {})
+                    }
+                }
+            }
+        }
+        for (segment in MattersSegment.entries) {
+            val label = composeRule.activity.getString(segment.label)
+            composeRule.onNodeWithText(label, useUnmergedTree = true)
+                .assertIsDisplayed()
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { action ->
+                    val layouts = mutableListOf<TextLayoutResult>()
+                    assertTrue(action(layouts))
+                    assertEquals(1, layouts.single().lineCount)
+                    assertEquals(label.length, layouts.single().getLineEnd(0, visibleEnd = true))
+                }
+        }
     }
 
     @Test
