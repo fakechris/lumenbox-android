@@ -224,9 +224,11 @@ internal fun ConversationNeedDock(
                 feedback = if (draftDecision) context.getString(draftDecisionFailureRes(err)) else failedText
             } finally {
                 busyItemId = null
-                // A failure about a card that left the cache goes to the page (`INV-2584`): the dock
-                // is about to leave with the card.
-                settled?.let { cached -> sentenceForAGoneCard(itemId, cached, feedback)?.let(onCardGoneFeedback) }
+                sentenceForAGoneCard(itemId, settled, feedback)?.let { message ->
+                    feedback = null
+                    showEnrollScreenLockCta = false
+                    onCardGoneFeedback(message)
+                }
             }
         }
     }

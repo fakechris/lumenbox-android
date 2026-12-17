@@ -1692,8 +1692,7 @@ internal fun ImmersiveStreamingConversationScreen(
                 onSeeInNeedsYou = { itemId -> onOpenQuestionInbox(itemId) },
                 onRequestKeyboardDown = { focusManager.clearFocus() },
                 onAccessRemoved = onAccessRemoved,
-                // The page's own error line: the dock is about to leave with its card (INV-2584). It
-                // stays until this conversation is left, as the dock's would have while it was there.
+                // The page keeps feedback about a card that left, even if the dock shows another one.
                 onCardGoneFeedback = { goneCardFeedback = it },
                 answerDraft = if (dockAnswerItemId == dockItem?.id) dockAnswerDraft else "",
                 onAnswerDraftChange = { text ->

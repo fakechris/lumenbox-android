@@ -2,17 +2,20 @@ package com.lumenopen.lumenbox.app
 
 import android.content.res.Configuration
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -24,6 +27,7 @@ import com.lumenopen.lumenbox.app.ui.NeedsYouInboxSection
 import com.lumenopen.lumenbox.contract.LumenBoxJson
 import com.lumenopen.lumenbox.contract.StepUpProof
 import com.lumenopen.lumenbox.generated.models.InboxAnswer
+import com.lumenopen.lumenbox.inbox.NeedDock
 import com.lumenopen.lumenbox.inbox.NeedDockLayout
 import com.lumenopen.lumenbox.inbox.NeedsYouInboxCoordinator
 import com.lumenopen.lumenbox.storage.InMemoryKeyStoreVault
@@ -68,10 +72,18 @@ class OutboxDraftDecisionOnDeviceTest {
     fun staleRejectFromConversationDockShowsChineseFeedbackAndRefreshesInbox() =
         exercise(inDock = true, reject = true, stale = true)
 
-    private fun exercise(inDock: Boolean, reject: Boolean, stale: Boolean = false) {
+    @Test
+    fun staleRejectShowsOneMessageWhenAnotherItemKeepsTheDockOpen() =
+        exercise(inDock = true, reject = true, stale = true, keepDockOpen = true)
+
+    private fun exercise(inDock: Boolean, reject: Boolean, stale: Boolean = false, keepDockOpen: Boolean = false) {
         val root = Files.createTempDirectory(compose.activity.cacheDir.toPath(), "draft-decision").toFile()
         try {
-            val locale = if (inDock && stale) Locale.SIMPLIFIED_CHINESE else Locale.US
+            val locale = when {
+                keepDockOpen -> compose.activity.resources.configuration.locales[0]
+                inDock && stale -> Locale.SIMPLIFIED_CHINESE
+                else -> Locale.US
+            }
             val configuration = Configuration(compose.activity.resources.configuration).apply { setLocale(locale) }
             val localized = compose.activity.createConfigurationContext(configuration)
             fun button(id: Int) = compose.onNodeWithText(localized.getString(id))
@@ -82,6 +94,16 @@ class OutboxDraftDecisionOnDeviceTest {
                     "Example", "https://lumenbox.example"),
             )
             val draftId = "outbox:fixture"
+            val otherId = "question:next"
+            val otherItem = """{"id":"$otherId","kind":"question","title":"Another pending question",
+                "detail":"","decision":true,"actions":["answer"],"stepUpRequired":false,
+                "agentId":"agent","conversationId":"conversation","question":{"options":["Staging"]}}"""
+            val draftItem = """{"id":"$draftId","kind":"outbox","title":"Release update",
+                "detail":"","decision":true,"actions":["approve","reject"],
+                "stepUpRequired":true,"agentId":"agent","conversationId":"conversation",
+                "draft":{"kind":"message","target":"#team","body":"The release is ready.","why":"Notify the team"}}"""
+            val remainingItems = if (keepDockOpen) listOf(otherItem) else emptyList()
+            fun inboxPage(items: List<String>) = """{"items":[${items.joinToString(",")}]}""".toByteArray()
             val requests = CopyOnWriteArrayList<InboxAnswer>()
             val proofs = CopyOnWriteArrayList<String>()
             val inboxReads = AtomicInteger()
@@ -92,15 +114,11 @@ class OutboxDraftDecisionOnDeviceTest {
                     ApiTransport { request ->
                         when (request.method) {
                             "GET" -> if (inboxReads.incrementAndGet() > 1 && stale) {
-                                TransportResponse(200, emptyMap(), """{"items":[]}""".toByteArray())
+                                TransportResponse(200, emptyMap(), inboxPage(remainingItems))
                             } else TransportResponse(
                                 200,
                                 emptyMap(),
-                                """{"items":[{"id":"$draftId","kind":"outbox","title":"Release update",
-                                   "detail":"","decision":true,"actions":["approve","reject"],
-                                   "stepUpRequired":true,"agentId":"agent","conversationId":"conversation",
-                                   "draft":{"kind":"message","target":"#team","body":"The release is ready.","why":"Notify the team"}}]}"""
-                                    .toByteArray(),
+                                inboxPage(listOf(draftItem) + remainingItems),
                             )
                             "POST" -> {
                                 assertEquals("/api/v1/inbox/outbox%3Afixture/answer", request.path)
@@ -145,19 +163,21 @@ class OutboxDraftDecisionOnDeviceTest {
                 compose.activity.setContent {
                     CompositionLocalProvider(LocalContext provides localized, LocalConfiguration provides configuration) {
                         if (inDock) {
-                            ConversationNeedDock(
-                                item = items.value.singleOrNull(),
-                                layout = NeedDockLayout.resolve(items.value.size, opened = true, keyboardUp = keyboardUp.value),
-                                opened = true,
-                                onOpenedChange = {},
-                                isOnline = true,
-                                coordinator = coordinator,
-                                onItemsChanged = { items.value = it },
-                                onSeeInNeedsYou = {},
-                                onRequestKeyboardDown = {},
-                                onCardGoneFeedback = { goneCardFeedback.value = it },
-                            )
-                            goneCardFeedback.value?.let { Text(it) }
+                            Column {
+                                goneCardFeedback.value?.let { Text(it) }
+                                ConversationNeedDock(
+                                    item = NeedDock.cardOf("conversation", "agent", items.value, draftId),
+                                    layout = NeedDockLayout.resolve(items.value.size, opened = true, keyboardUp = keyboardUp.value),
+                                    opened = true,
+                                    onOpenedChange = {},
+                                    isOnline = true,
+                                    coordinator = coordinator,
+                                    onItemsChanged = { items.value = it },
+                                    onSeeInNeedsYou = {},
+                                    onRequestKeyboardDown = {},
+                                    onCardGoneFeedback = { goneCardFeedback.value = it },
+                                )
+                            }
                         } else {
                             NeedsYouInboxSection(
                                 items = items.value,
@@ -191,7 +211,8 @@ class OutboxDraftDecisionOnDeviceTest {
                 reason.assertDoesNotExist()
                 card.assertIsDisplayed()
                 assertTrue(requests.isEmpty())
-                assertEquals(listOf(draftId), runBlocking { coordinator.readCachedItems() }.map { it.id })
+                val expectedIds = if (keepDockOpen) setOf(draftId, otherId) else setOf(draftId)
+                assertEquals(expectedIds, runBlocking { coordinator.readCachedItems() }.map { it.id }.toSet())
                 assertEquals(0, store.openOfflineStore("org").pendingOutboundCount())
 
                 open.performClick()
@@ -207,8 +228,16 @@ class OutboxDraftDecisionOnDeviceTest {
             } else {
                 button(R.string.inbox_confirm_sending_step_up).performClick()
             }
-            compose.waitUntil(timeoutMillis = 10_000) { items.value.isEmpty() }
-            card.assertDoesNotExist()
+            if (keepDockOpen) {
+                compose.waitUntil(timeoutMillis = 10_000) { items.value.singleOrNull()?.id == otherId }
+                compose.runOnIdle { keyboardUp.value = false }
+                card.assertIsDisplayed()
+                compose.onNodeWithTag("need-dock-collapse").assertIsDisplayed()
+                compose.onAllNodesWithText(localized.getString(R.string.inbox_draft_already_handled)).assertCountEquals(1)
+            } else {
+                compose.waitUntil(timeoutMillis = 10_000) { items.value.isEmpty() }
+                card.assertDoesNotExist()
+            }
 
             if (stale) {
                 assertEquals(2, inboxReads.get())
