@@ -16,6 +16,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.lumenopen.lumenbox.app.R
@@ -70,7 +71,7 @@ internal fun InstallationReadFailure(
 internal fun OfflineInstallationRemoval(installation: NeedsYouProjection, onRemove: () -> Unit) {
     val personal = installation.kind == InstallationConnection.Kind.PERSONAL_MAC
     var confirm by remember(installation.installationId) { mutableStateOf(false) }
-    OutlinedButton(onClick = { confirm = true }) {
+    OutlinedButton(onClick = { confirm = true }, modifier = Modifier.testTag("offline-installation-remove")) {
         Text(stringResource(if (personal) R.string.shell_unpair_personal_mac_button else R.string.me_org_sign_out))
     }
     if (confirm) {
@@ -84,10 +85,13 @@ internal fun OfflineInstallationRemoval(installation: NeedsYouProjection, onRemo
             },
             text = { Text(stringResource(if (personal) R.string.shell_unpair_message else R.string.me_org_sign_out_confirm_message)) },
             confirmButton = {
-                Button(onClick = {
-                    confirm = false
-                    onRemove()
-                }) { Text(stringResource(if (personal) R.string.shell_unpair_confirm else R.string.me_org_sign_out_confirm_yes)) }
+                Button(
+                    onClick = {
+                        confirm = false
+                        onRemove()
+                    },
+                    modifier = Modifier.testTag("offline-installation-remove-confirm"),
+                ) { Text(stringResource(if (personal) R.string.shell_unpair_confirm else R.string.me_org_sign_out_confirm_yes)) }
             },
             dismissButton = {
                 OutlinedButton(onClick = { confirm = false }) { Text(stringResource(R.string.pairing_cancel)) }

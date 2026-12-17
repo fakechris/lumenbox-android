@@ -2,6 +2,8 @@ package com.lumenopen.lumenbox.app
 
 import androidx.activity.compose.setContent
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import com.lumenopen.lumenbox.app.ui.InstallationReadFailure
@@ -38,12 +40,13 @@ class OfflineInstallationRemovalOnDeviceTest {
                 )
             }
         }
-        compose.onNodeWithText(activity.getString(action)).performClick()
+        val remove = compose.onNodeWithTag("offline-installation-remove")
+        remove.assertTextEquals(activity.getString(action)).performClick()
         assertEquals(0, removals)
         compose.onNodeWithText(activity.getString(R.string.pairing_cancel)).performClick()
         assertEquals(0, removals)
-        compose.onNodeWithText(activity.getString(action)).performClick()
-        compose.onNodeWithText(activity.getString(confirm)).performClick()
+        remove.performClick()
+        compose.onNodeWithTag("offline-installation-remove-confirm").assertTextEquals(activity.getString(confirm)).performClick()
         assertEquals(1, removals)
     }
 }
