@@ -66,6 +66,7 @@ import android.util.Log
 import com.lumenopen.lumenbox.app.R
 import com.lumenopen.lumenbox.app.security.DeviceAuthCapabilityProbe
 import com.lumenopen.lumenbox.app.words.buttonTextOrNull
+import com.lumenopen.lumenbox.app.words.draftDecisionFailureRes
 import com.lumenopen.lumenbox.app.words.text
 import com.lumenopen.lumenbox.app.words.verb
 import com.lumenopen.lumenbox.contract.ApiEnvelopeException
@@ -177,7 +178,7 @@ fun NeedsYouInboxSection(
         }
     }
 
-    fun executeDecision(itemId: String, block: suspend () -> Unit) {
+    fun executeDecision(itemId: String, draftDecision: Boolean = false, block: suspend () -> Unit) {
         val reconnectReadAtStart = reconnectInboxRead
         busyItemId = itemId
         actionFeedback = null
@@ -217,6 +218,8 @@ fun NeedsYouInboxSection(
             } catch (err: ApiEnvelopeException) {
                 if (err.envelope.isAccessRemoved) {
                     onAccessRemoved?.invoke()
+                } else if (draftDecision) {
+                    actionFeedback = InboxFeedback(context.getString(draftDecisionFailureRes(err)))
                 } else {
                     actionFeedback = InboxFeedback(
                         context.getString(R.string.inbox_submit_failed, err.envelope.code, err.envelope.error),
@@ -226,12 +229,28 @@ fun NeedsYouInboxSection(
                 if (err is CancellationException) throw err
                 Log.w(TAG_INBOX_SECTION, "inbox decision failed: " + failureName(err))
                 actionFeedback = InboxFeedback(
-                    actionFailedFeedback,
+                    if (draftDecision) context.getString(draftDecisionFailureRes(err)) else actionFailedFeedback,
                     itemId = itemId,
                     reconnectReadAtDecisionStart = reconnectReadAtStart,
                 )
             } finally {
                 busyItemId = null
+            }
+        }
+    }
+
+    fun executeDraftDecision(itemId: String, approving: Boolean = false, block: suspend () -> Boolean) {
+        val reconnectReadAtStart = reconnectInboxRead
+        executeDecision(itemId, draftDecision = true) {
+            val delivered = block()
+            approvalConfirmed = delivered && approving
+            if (!delivered) {
+                actionFeedback = InboxFeedback(
+                    decisionQueuedFeedback,
+                    itemId = itemId,
+                    queued = true,
+                    reconnectReadAtDecisionStart = reconnectReadAtStart,
+                )
             }
         }
     }
@@ -409,21 +428,21 @@ fun NeedsYouInboxSection(
                             },
                             onApproveDraft = {
                                 (item as? InboxDecisionItem.OutboxDraft)?.let { draft ->
-                                    executeDecision(draft.id) {
-                                        approvalConfirmed = coordinator.decideOutboxDraft(draft, approveSend = true)
+                                    executeDraftDecision(draft.id, approving = true) {
+                                        coordinator.decideOutboxDraft(draft, approveSend = true)
                                     }
                                 }
                             },
                             onRejectDraft = { reason ->
                                 (item as? InboxDecisionItem.OutboxDraft)?.let { draft ->
-                                    executeDecision(draft.id) {
+                                    executeDraftDecision(draft.id) {
                                         coordinator.decideOutboxDraft(draft, approveSend = false, rejectionReason = reason)
                                     }
                                 }
                             },
                             onEditDraft = { newBody ->
                                 (item as? InboxDecisionItem.OutboxDraft)?.let { draft ->
-                                    executeDecision(draft.id) { coordinator.editOutboxDraft(draft, newBody) }
+                                    executeDraftDecision(draft.id) { coordinator.editOutboxDraft(draft, newBody) }
                                 }
                             },
                             onAnswer = { answer, accepted ->

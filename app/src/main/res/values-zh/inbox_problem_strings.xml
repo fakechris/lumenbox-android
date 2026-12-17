@@ -8,6 +8,11 @@
     <string name="inbox_problem_reject_not_offered">这里做不了：这条草稿不能在这里拒绝发送。什么都没有改动。</string>
     <string name="inbox_problem_rejection_reason_required">请输入拒绝发送的理由。什么都没有改动。</string>
     <string name="inbox_problem_rejection_reason_too_long">拒绝理由不能超过 1000 个字符。</string>
+    <string name="inbox_draft_already_handled">这条草稿已处理，无需再操作。</string>
+    <string name="inbox_draft_decision_invalid">服务器未能接受这项决定。请刷新「需要你」，查看草稿后再试。</string>
+    <string name="inbox_draft_device_verification_failed">无法验证这台设备。请重新登录或重新配对手机后再试。</string>
+    <string name="inbox_draft_connection_failed">无法连接服务器确认这项决定。请检查网络连接，再同步「需要你」。</string>
+    <string name="inbox_draft_decision_failed">无法确认这项决定。请刷新「需要你」，查看草稿是否仍待处理。</string>
     <string name="inbox_problem_edit_not_offered">这里做不了：这条草稿不能在这里改写。什么都没有改动。</string>
     <string name="inbox_problem_dismiss_not_offered">这里做不了：这一条不能在这里标为看过。什么都没有改动。</string>
     <string name="inbox_problem_secret_empty">密钥内容不能为空。</string>

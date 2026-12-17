@@ -179,6 +179,7 @@ class NeedsYouInboxCoordinatorTest {
             }
 
             var userCancelsBiometrics = false
+            var decisionLanguage = "zh-CN"
             val coordinator = NeedsYouInboxCoordinator(
                 connectionId = "org-sec",
                 store = store,
@@ -191,6 +192,7 @@ class NeedsYouInboxCoordinatorTest {
                 },
                 clockEpochSeconds = { 1_795_800_123L },
                 deviceIdProvider = { deviceId },
+                decisionLanguageTag = { decisionLanguage },
             )
 
             // 1. The inbox is read; a kind this client does not know is kept as itself, by its title.
@@ -395,6 +397,7 @@ class NeedsYouInboxCoordinatorTest {
                 sent.map { it.path },
             )
             assertTrue(sent.all { !it.idempotencyKey.isNullOrBlank() && it.idempotencyKey.length in 8..128 })
+            assertEquals("zh-CN", sent[1].headers["Accept-Language"])
             assertTrue(sent.map { it.idempotencyKey }.toSet().size == 4)
 
             val answer = LumenBoxJson.default.decodeFromString(InboxAnswer.serializer(), sent[0].body!!.toString(StandardCharsets.UTF_8))
@@ -413,7 +416,9 @@ class NeedsYouInboxCoordinatorTest {
             assertEquals(OffsetDateTime.parse("2026-11-29T09:00:00Z"), putOff.until)
 
             // 6. Rejecting a draft needs a reason and no proof; editing one is stepped up over the new words.
+            decisionLanguage = "en-US"
             coordinator.decideOutboxDraft(draft, approveSend = false, rejectionReason = "  Not this week  ")
+            assertEquals("en-US", recordedRequests.last().headers["Accept-Language"])
             assertEquals(setOf("action", "reason"), bodies.last().keys)
             assertEquals("reject", bodies.last()["action"].toString().trim('"'))
             assertNull(LumenBoxJson.default.decodeFromString(InboxAnswer.serializer(), recordedRequests.last().body!!.toString(StandardCharsets.UTF_8)).stepUp)

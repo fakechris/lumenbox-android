@@ -8,6 +8,11 @@
     <string name="inbox_problem_reject_not_offered">This cannot be done here: this draft cannot be refused here. Nothing was changed.</string>
     <string name="inbox_problem_rejection_reason_required">Enter a reason to refuse sending. Nothing was changed.</string>
     <string name="inbox_problem_rejection_reason_too_long">Use no more than 1,000 characters for the reason.</string>
+    <string name="inbox_draft_already_handled">This draft was already handled. It is no longer waiting for you.</string>
+    <string name="inbox_draft_decision_invalid">The server could not accept this decision. Refresh Needs You and review the draft before trying again.</string>
+    <string name="inbox_draft_device_verification_failed">Couldn’t verify this device. Sign in again or pair your phone again, then try again.</string>
+    <string name="inbox_draft_connection_failed">Couldn’t reach the server to confirm your decision. Check your connection and sync Needs You.</string>
+    <string name="inbox_draft_decision_failed">Couldn’t confirm your decision. Refresh Needs You and check whether the draft is still waiting.</string>
     <string name="inbox_problem_edit_not_offered">This cannot be done here: this draft cannot be edited here. Nothing was changed.</string>
     <string name="inbox_problem_dismiss_not_offered">This cannot be done here: this item cannot be marked as read here. Nothing was changed.</string>
     <string name="inbox_problem_secret_empty">The secret cannot be empty.</string>

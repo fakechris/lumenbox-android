@@ -1,12 +1,15 @@
 package com.lumenopen.lumenbox.app.words
 
 import com.lumenopen.lumenbox.app.R
+import com.lumenopen.lumenbox.contract.ApiEnvelopeException
+import com.lumenopen.lumenbox.contract.ApiErrorEnvelope
 import com.lumenopen.lumenbox.desktop.DesktopWatchProblem
 import com.lumenopen.lumenbox.inbox.InboxRefusal
 import com.lumenopen.lumenbox.security.StepUpProblem
 import com.lumenopen.lumenbox.session.MacSessionProblem
 import com.lumenopen.lumenbox.app.i18n.ResourceEntry
 import com.lumenopen.lumenbox.app.i18n.StringResources
+import java.net.UnknownHostException
 import java.nio.file.Path
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -33,6 +36,19 @@ class WordsCatalogTest {
     @Test
     fun `every step-up problem has its sentence in both languages`() {
         assertCovered(StepUpProblem.entries) { it.res() }
+    }
+
+    @Test
+    fun `draft decision failures use actionable app resources instead of the host message`() {
+        fun refusal(status: Int, code: String) = ApiEnvelopeException(status, ApiErrorEnvelope(code, "host detail"))
+        val cases = listOf(
+            refusal(404, "api-not-found") to R.string.inbox_draft_already_handled,
+            refusal(404, "other") to R.string.inbox_draft_decision_failed,
+            refusal(400, "inbox-answer-invalid") to R.string.inbox_draft_decision_invalid,
+            refusal(403, "step-up-invalid") to R.string.inbox_draft_device_verification_failed,
+            UnknownHostException() to R.string.inbox_draft_connection_failed,
+        )
+        cases.forEach { (failure, resource) -> assertEquals(resource, draftDecisionFailureRes(failure)) }
     }
 
     @Test

@@ -61,17 +61,20 @@ import com.lumenopen.lumenbox.contract.OpenEnum
 import com.lumenopen.lumenbox.conversation.AgentWork
 import com.lumenopen.lumenbox.conversation.WorkItemSummary
 import com.lumenopen.lumenbox.conversation.WorkStateKind
+import com.lumenopen.lumenbox.inbox.InboxDecisionQueuedException
 import com.lumenopen.lumenbox.inbox.InboxRefusedException
 import com.lumenopen.lumenbox.inbox.NeedDockLayout
 import com.lumenopen.lumenbox.inbox.NeedsYouInboxCoordinator
 import com.lumenopen.lumenbox.inbox.ToolApprovalDecision
 import com.lumenopen.lumenbox.inbox.WorkDecisionRefusedException
 import com.lumenopen.lumenbox.inbox.WorkResolutionKind
+import com.lumenopen.lumenbox.app.words.draftDecisionFailureRes
 import com.lumenopen.lumenbox.app.words.text
 import com.lumenopen.lumenbox.security.StepUpAuthenticationException
 import com.lumenopen.lumenbox.security.StepUpCancelledException
 import com.lumenopen.lumenbox.security.StepUpScreenLockRequiredException
 import android.util.Log
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import java.time.OffsetDateTime
 
@@ -168,7 +171,9 @@ internal fun ConversationNeedDock(
     val cancelledText = stringResource(R.string.need_dock_step_up_cancelled)
     val failedText = stringResource(R.string.need_dock_action_failed)
 
-    fun execute(itemId: String, block: suspend () -> Unit) {
+    val queuedText = stringResource(R.string.inbox_decision_queued)
+
+    fun execute(itemId: String, draftDecision: Boolean = false, block: suspend () -> Unit) {
         busyItemId = itemId
         feedback = null
         showEnrollScreenLockCta = false
@@ -187,6 +192,8 @@ internal fun ConversationNeedDock(
                     },
                     attempt = block,
                 )
+            } catch (_: InboxDecisionQueuedException) {
+                feedback = if (draftDecision) queuedText else failedText
             } catch (_: StepUpCancelledException) {
                 feedback = cancelledText
             } catch (err: StepUpScreenLockRequiredException) {
@@ -202,6 +209,8 @@ internal fun ConversationNeedDock(
             } catch (err: ApiEnvelopeException) {
                 if (err.envelope.isAccessRemoved) {
                     onAccessRemoved?.invoke()
+                } else if (draftDecision) {
+                    feedback = context.getString(draftDecisionFailureRes(err))
                 } else {
                     feedback = context.getString(
                         R.string.need_dock_submit_failed,
@@ -211,13 +220,20 @@ internal fun ConversationNeedDock(
                 }
             } catch (err: Throwable) {
                 Log.w(TAG_NEED_DOCK, "need dock decision failed: " + failureName(err))
-                feedback = failedText
+                if (err is CancellationException) throw err
+                feedback = if (draftDecision) context.getString(draftDecisionFailureRes(err)) else failedText
             } finally {
                 busyItemId = null
                 // A failure about a card that left the cache goes to the page (`INV-2584`): the dock
                 // is about to leave with the card.
                 settled?.let { cached -> sentenceForAGoneCard(itemId, cached, feedback)?.let(onCardGoneFeedback) }
             }
+        }
+    }
+
+    fun executeDraftDecision(itemId: String, block: suspend () -> Boolean) {
+        execute(itemId, draftDecision = true) {
+            if (!block()) feedback = queuedText
         }
     }
 
@@ -366,7 +382,7 @@ internal fun ConversationNeedDock(
                             onOpenSecretSheet = { activeSecretPrompt = item as? InboxDecisionItem.SecretPrompt },
                             onApproveDraft = {
                                 (item as? InboxDecisionItem.OutboxDraft)?.let { draft ->
-                                    execute(item.id) { coordinator.decideOutboxDraft(draft, approveSend = true) }
+                                    executeDraftDecision(item.id) { coordinator.decideOutboxDraft(draft, approveSend = true) }
                                 }
                             },
                             onOpenRejectDraftDialog = { rejectingDraft = true },
@@ -431,7 +447,7 @@ internal fun ConversationNeedDock(
             enabled = !busy,
             onDismiss = { rejectingDraft = false },
             onReject = { reason ->
-                execute(item.id) { coordinator.decideOutboxDraft(item, approveSend = false, rejectionReason = reason) }
+                executeDraftDecision(item.id) { coordinator.decideOutboxDraft(item, approveSend = false, rejectionReason = reason) }
             },
         )
     }

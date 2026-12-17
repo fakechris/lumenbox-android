@@ -5,8 +5,11 @@ import androidx.annotation.StringRes
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.res.stringResource
 import com.lumenopen.lumenbox.app.R
+import com.lumenopen.lumenbox.contract.ApiEnvelopeException
 import com.lumenopen.lumenbox.inbox.InboxRefusal
+import com.lumenopen.lumenbox.relay.NoiseRelayException
 import com.lumenopen.lumenbox.security.StepUpProblem
+import java.io.IOException
 
 /**
  * The words for the inbox's and step-up's typed reasons (`INV-2764`): core gives the kind, the
@@ -37,6 +40,18 @@ internal fun InboxRefusal.res(): Int = when (this) {
     InboxRefusal.SECRET_NOT_OFFERED_HERE -> R.string.inbox_handle_on_page_admin
     InboxRefusal.SECRET_EMPTY -> R.string.inbox_problem_secret_empty
     InboxRefusal.SECRET_OFFLINE -> R.string.inbox_problem_secret_offline
+}
+
+@StringRes
+internal fun draftDecisionFailureRes(failure: Throwable): Int = when (failure) {
+    is ApiEnvelopeException -> when (failure.envelope.code) {
+        "api-not-found" -> if (failure.statusCode == 404) R.string.inbox_draft_already_handled else R.string.inbox_draft_decision_failed
+        "inbox-answer-invalid", "api-param-invalid" -> R.string.inbox_draft_decision_invalid
+        "step-up-invalid", "step-up-required" -> R.string.inbox_draft_device_verification_failed
+        else -> R.string.inbox_draft_decision_failed
+    }
+    is IOException, is NoiseRelayException -> R.string.inbox_draft_connection_failed
+    else -> R.string.inbox_draft_decision_failed
 }
 
 /** The sentence for why a high-risk answer could not be confirmed, as the Compose UI reads it. */

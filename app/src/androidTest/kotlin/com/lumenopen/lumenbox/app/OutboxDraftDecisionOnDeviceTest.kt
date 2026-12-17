@@ -1,11 +1,17 @@
 package com.lumenopen.lumenbox.app
 
+import android.content.res.Configuration
 import androidx.activity.compose.setContent
+import androidx.compose.material3.Text
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -26,7 +32,9 @@ import com.lumenopen.lumenbox.storage.InstallationStore
 import com.lumenopen.lumenbox.transport.ApiTransport
 import com.lumenopen.lumenbox.transport.TransportResponse
 import java.nio.file.Files
+import java.util.Locale
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -52,9 +60,22 @@ class OutboxDraftDecisionOnDeviceTest {
     @Test
     fun approveFromConversationDock() = exercise(inDock = true, reject = false)
 
-    private fun exercise(inDock: Boolean, reject: Boolean) {
+    @Test
+    fun staleRejectFromNeedsYouShowsEnglishFeedbackAndRefreshesInbox() =
+        exercise(inDock = false, reject = true, stale = true)
+
+    @Test
+    fun staleRejectFromConversationDockShowsChineseFeedbackAndRefreshesInbox() =
+        exercise(inDock = true, reject = true, stale = true)
+
+    private fun exercise(inDock: Boolean, reject: Boolean, stale: Boolean = false) {
         val root = Files.createTempDirectory(compose.activity.cacheDir.toPath(), "draft-decision").toFile()
         try {
+            val locale = if (inDock && stale) Locale.SIMPLIFIED_CHINESE else Locale.US
+            val configuration = Configuration(compose.activity.resources.configuration).apply { setLocale(locale) }
+            val localized = compose.activity.createConfigurationContext(configuration)
+            fun button(id: Int) = compose.onNodeWithText(localized.getString(id))
+            fun dialogButton(id: Int) = compose.onNode(hasText(localized.getString(id)) or hasText(compose.activity.getString(id)))
             val store = InstallationStore(InMemoryKeyStoreVault(), root)
             store.addConnection(
                 InstallationConnection("org", "conn", InstallationConnection.Kind.ORGANISATION,
@@ -63,13 +84,16 @@ class OutboxDraftDecisionOnDeviceTest {
             val draftId = "outbox:fixture"
             val requests = CopyOnWriteArrayList<InboxAnswer>()
             val proofs = CopyOnWriteArrayList<String>()
+            val inboxReads = AtomicInteger()
             val coordinator = NeedsYouInboxCoordinator(
                 connectionId = "org",
                 store = store,
                 transportProvider = {
                     ApiTransport { request ->
                         when (request.method) {
-                            "GET" -> TransportResponse(
+                            "GET" -> if (inboxReads.incrementAndGet() > 1 && stale) {
+                                TransportResponse(200, emptyMap(), """{"items":[]}""".toByteArray())
+                            } else TransportResponse(
                                 200,
                                 emptyMap(),
                                 """{"items":[{"id":"$draftId","kind":"outbox","title":"Release update",
@@ -84,6 +108,10 @@ class OutboxDraftDecisionOnDeviceTest {
                                     InboxAnswer.serializer(), request.body!!.decodeToString(),
                                 )
                                 requests += answer
+                                if (stale) return@ApiTransport TransportResponse(
+                                    404, emptyMap(),
+                                    """{"code":"api-not-found","error":"HOST_ONLY_DETAIL"}""".toByteArray(),
+                                )
                                 val outcome = when (answer.action) {
                                     "approve" -> "approved"
                                     "reject" -> if (answer.reason.isNullOrBlank()) {
@@ -112,27 +140,32 @@ class OutboxDraftDecisionOnDeviceTest {
             )
             val items = mutableStateOf(runBlocking { coordinator.refreshInbox() })
             val keyboardUp = mutableStateOf(false)
+            val goneCardFeedback = mutableStateOf<String?>(null)
             compose.runOnUiThread {
                 compose.activity.setContent {
-                    if (inDock) {
-                        ConversationNeedDock(
-                            item = items.value.singleOrNull(),
-                            layout = NeedDockLayout.resolve(items.value.size, opened = true, keyboardUp = keyboardUp.value),
-                            opened = true,
-                            onOpenedChange = {},
-                            isOnline = true,
-                            coordinator = coordinator,
-                            onItemsChanged = { items.value = it },
-                            onSeeInNeedsYou = {},
-                            onRequestKeyboardDown = {},
-                        )
-                    } else {
-                        NeedsYouInboxSection(
-                            items = items.value,
-                            isOnline = true,
-                            coordinator = coordinator,
-                            onItemsChanged = { items.value = it },
-                        )
+                    CompositionLocalProvider(LocalContext provides localized, LocalConfiguration provides configuration) {
+                        if (inDock) {
+                            ConversationNeedDock(
+                                item = items.value.singleOrNull(),
+                                layout = NeedDockLayout.resolve(items.value.size, opened = true, keyboardUp = keyboardUp.value),
+                                opened = true,
+                                onOpenedChange = {},
+                                isOnline = true,
+                                coordinator = coordinator,
+                                onItemsChanged = { items.value = it },
+                                onSeeInNeedsYou = {},
+                                onRequestKeyboardDown = {},
+                                onCardGoneFeedback = { goneCardFeedback.value = it },
+                            )
+                            goneCardFeedback.value?.let { Text(it) }
+                        } else {
+                            NeedsYouInboxSection(
+                                items = items.value,
+                                isOnline = true,
+                                coordinator = coordinator,
+                                onItemsChanged = { items.value = it },
+                            )
+                        }
                     }
                 }
             }
@@ -140,7 +173,7 @@ class OutboxDraftDecisionOnDeviceTest {
             card.assertIsDisplayed()
             if (reject) {
                 val open = button(R.string.inbox_refuse_sending)
-                val confirm = button(R.string.inbox_refuse)
+                val confirm = dialogButton(R.string.inbox_refuse)
                 val reason = compose.onNodeWithTag("outbox-rejection-reason")
                 open.performClick()
                 confirm.assertIsNotEnabled()
@@ -154,7 +187,7 @@ class OutboxDraftDecisionOnDeviceTest {
                 reason.assertTextContains(atLimit)
                 reason.performTextInput("x")
                 reason.assertTextContains(atLimit)
-                button(R.string.pairing_cancel).performClick()
+                dialogButton(R.string.pairing_cancel).performClick()
                 reason.assertDoesNotExist()
                 card.assertIsDisplayed()
                 assertTrue(requests.isEmpty())
@@ -177,6 +210,13 @@ class OutboxDraftDecisionOnDeviceTest {
             compose.waitUntil(timeoutMillis = 10_000) { items.value.isEmpty() }
             card.assertDoesNotExist()
 
+            if (stale) {
+                assertEquals(2, inboxReads.get())
+                assertEquals(0, store.openOfflineStore("org").pendingOutboundCount())
+                button(R.string.inbox_draft_already_handled).assertIsDisplayed()
+                compose.onNodeWithText("api-not-found", substring = true).assertDoesNotExist()
+                compose.onNodeWithText("HOST_ONLY_DETAIL", substring = true).assertDoesNotExist()
+            }
             val answer = requests.single()
             if (reject) {
                 assertEquals("reject", answer.action)
@@ -196,6 +236,4 @@ class OutboxDraftDecisionOnDeviceTest {
             root.deleteRecursively()
         }
     }
-
-    private fun button(id: Int) = compose.onNodeWithText(compose.activity.getString(id))
 }

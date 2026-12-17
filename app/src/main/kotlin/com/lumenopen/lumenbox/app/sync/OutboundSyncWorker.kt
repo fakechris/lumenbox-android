@@ -59,6 +59,7 @@ class OutboundSyncWorker(
                     store = store,
                     transportProvider = { transport },
                     organisationSessionId = conn.connId.takeIf { conn.kind == InstallationConnection.Kind.ORGANISATION },
+                    decisionLanguageTag = { applicationContext.resources.configuration.locales[0].toLanguageTag() },
                 )
                 val conversationCoordinator = ConversationAndBoardCoordinator(
                     connectionId = conn.id,
