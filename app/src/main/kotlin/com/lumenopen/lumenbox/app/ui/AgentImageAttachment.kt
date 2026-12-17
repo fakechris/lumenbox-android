@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -30,6 +29,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.lumenopen.lumenbox.app.R
 import com.lumenopen.lumenbox.contract.ApiEnvelopeException
@@ -48,7 +48,7 @@ private val imageLoads = Semaphore(2)
 internal typealias AttachmentImageLoader = suspend (String, AttachmentSummary, String?) -> AttachmentImage
 
 internal class AttachmentPreviewCache {
-    data class Key(val conversationId: String, val attachmentId: String, val edge: Int)
+    data class Key(val conversationId: String, val attachmentId: String, val target: IntSize)
     data class Entry(val bitmap: ImageBitmap, val sha256: String)
 
     private val bitmaps = object : LruCache<Key, Entry>(16 * 1024 * 1024) {
@@ -87,12 +87,15 @@ internal fun AgentImageAttachment(
 ) {
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val previewHeight = minOf(maxWidth / aspectRatio, 180.dp)
-        val targetEdge = with(LocalDensity.current) {
-            maxOf(maxWidth, previewHeight).roundToPx().coerceIn(1, MAX_PREVIEW_EDGE)
+        val target = with(LocalDensity.current) {
+            IntSize(
+                maxWidth.roundToPx().coerceIn(1, MAX_PREVIEW_EDGE),
+                previewHeight.roundToPx().coerceIn(1, MAX_PREVIEW_EDGE),
+            )
         }
         AgentImagePreview(
             conversationId, attachment, previewHeight, loadImage, onAccessRemoved, onSignIn,
-            onReconnect, onOpenDeliverable, cache, targetEdge,
+            onReconnect, onOpenDeliverable, cache, target,
         )
     }
 }
@@ -108,11 +111,11 @@ private fun AgentImagePreview(
     onReconnect: (() -> Unit)?,
     onOpenDeliverable: ((String) -> Unit)?,
     cache: AttachmentPreviewCache?,
-    targetEdge: Int,
+    target: IntSize,
 ) {
-    val cacheKey = attachment.attachmentId?.let { AttachmentPreviewCache.Key(conversationId, it, targetEdge) }
-    var attempt by remember(conversationId, attachment, loadImage) { mutableStateOf(0) }
-    var preview by remember(conversationId, attachment, loadImage, cache, cacheKey, attempt) {
+    val cacheKey = attachment.attachmentId?.let { AttachmentPreviewCache.Key(conversationId, it, target) }
+    var attempt by remember(conversationId, attachment.attachmentId, loadImage) { mutableStateOf(0) }
+    var preview by remember(cacheKey, attachment.unavailable, attachment.kind, attachment.mimeType, loadImage, cache, attempt) {
         mutableStateOf<ImagePreview>(
             when {
                 attachment.unavailable -> ImagePreview.Failed(AttachmentImage.Missing)
@@ -122,7 +125,7 @@ private fun AgentImagePreview(
         )
     }
     val accessRemoved by rememberUpdatedState(onAccessRemoved)
-    LaunchedEffect(conversationId, attachment, loadImage, cache, cacheKey, attempt) {
+    LaunchedEffect(cacheKey, attachment.unavailable, attachment.kind, attachment.mimeType, loadImage, cache, attempt) {
         if (attachment.unavailable && cacheKey != null) cache?.evictAttachment(cacheKey)
         if (loadImage == null || preview != ImagePreview.Loading) return@LaunchedEffect
         preview = try {
@@ -132,7 +135,7 @@ private fun AgentImagePreview(
                     AttachmentImage.Revalidated -> cached?.bitmap?.let(ImagePreview::Ready)
                         ?: ImagePreview.Failed(AttachmentImage.Unavailable)
                     is AttachmentImage.Available -> {
-                        val bitmap = decodeAttachmentPreview(result.bytes, targetEdge)
+                        val bitmap = decodeAttachmentPreview(result.bytes, target)
                         val digest = result.sha256
                         if (bitmap == null) ImagePreview.Failed(AttachmentImage.Unavailable) else {
                             if (cacheKey != null && digest != null) {
@@ -170,7 +173,11 @@ private fun AgentImagePreview(
     } else {
         val failure = (current as? ImagePreview.Failed)?.reason
         Column {
-            Column(Modifier.heightIn(min = if (failure == null) previewHeight else 0.dp).padding(12.dp)) {
+            Column(
+                Modifier.fillMaxWidth()
+                    .then(if (failure == null) Modifier.height(previewHeight) else Modifier)
+                    .padding(12.dp),
+            ) {
                 val sizeSuffix = attachment.sizeBytes?.let { " · ${LocalFormats.byteSize(LocalContext.current, it)}" }.orEmpty()
                 Text(
                     when (failure) {
@@ -207,14 +214,18 @@ private fun AgentImagePreview(
     }
 }
 
-internal suspend fun decodeAttachmentPreview(bytes: ByteArray, targetEdge: Int = MAX_PREVIEW_EDGE): ImageBitmap? = withContext(Dispatchers.IO) {
+internal suspend fun decodeAttachmentPreview(bytes: ByteArray, target: IntSize): ImageBitmap? = withContext(Dispatchers.IO) {
     val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
-    val edge = maxOf(options.outWidth, options.outHeight)
     if (options.outWidth <= 0 || options.outHeight <= 0) return@withContext null
     var sample = 1
-    while ((edge - 1) / sample >= targetEdge) sample *= 2
+    while ((options.outWidth - 1) / sample >= target.width || (options.outHeight - 1) / sample >= target.height) {
+        sample *= 2
+    }
     options.inJustDecodeBounds = false
     options.inSampleSize = sample
-    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)?.asImageBitmap()
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)?.let { bitmap ->
+        bitmap.prepareToDraw()
+        bitmap.asImageBitmap()
+    }
 }

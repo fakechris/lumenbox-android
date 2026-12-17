@@ -16,6 +16,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.IntSize
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.lumenopen.lumenbox.app.ui.AgentImageAttachment
 import com.lumenopen.lumenbox.app.ui.AttachmentImageLoader
@@ -241,9 +242,13 @@ class AgentImageAttachmentOnDeviceTest {
 
     @Test
     fun largeBitmapIsSampledBeforeAllocation() = runBlocking {
-        val bitmap = decodeAttachmentPreview(png(Color.Green, width = 4096, height = 2048), targetEdge = 768)!!
-        assertEquals(512, bitmap.width)
-        assertEquals(256, bitmap.height)
+        val bytes = png(Color.Green, width = 4096, height = 2048)
+        val widthLimited = decodeAttachmentPreview(bytes, target = IntSize(768, 512))!!
+        assertEquals(512, widthLimited.width)
+        assertEquals(256, widthLimited.height)
+        val heightLimited = decodeAttachmentPreview(bytes, target = IntSize(1024, 200))!!
+        assertEquals(256, heightLimited.width)
+        assertEquals(128, heightLimited.height)
     }
 
     private fun image(id: String) = AttachmentSummary(id, "same.png", "image/png", attachmentId = id)

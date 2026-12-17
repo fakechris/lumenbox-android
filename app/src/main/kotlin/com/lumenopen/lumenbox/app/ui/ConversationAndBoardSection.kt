@@ -76,6 +76,7 @@ import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -2216,17 +2217,19 @@ private fun CommittedMessageBubble(
                                 ?: ConversationNoiseReducer.defaultAspectRatioForAttachment(kind)
                             val deliverableId = att.deliverableId?.takeIf { isAssistant && it.isNotBlank() && it !in message.deliverableIds }
                             if (isAssistant && kind == AttachmentMediaKind.IMAGE && att.attachmentId != null) {
-                                AgentImageAttachment(
-                                    conversationId = message.conversationId,
-                                    attachment = att,
-                                    aspectRatio = ratio,
-                                    loadImage = loadAttachmentImage.takeIf { isHostReachable },
-                                    onAccessRemoved = onAccessRemoved,
-                                    onSignIn = onAttachmentSignIn,
-                                    onReconnect = onAttachmentReconnect,
-                                    onOpenDeliverable = onOpenDeliverableId.takeIf { deliverableId != null },
-                                    cache = attachmentPreviews,
-                                )
+                                key(att.attachmentId) {
+                                    AgentImageAttachment(
+                                        conversationId = message.conversationId,
+                                        attachment = att,
+                                        aspectRatio = ratio,
+                                        loadImage = loadAttachmentImage.takeIf { isHostReachable },
+                                        onAccessRemoved = onAccessRemoved,
+                                        onSignIn = onAttachmentSignIn,
+                                        onReconnect = onAttachmentReconnect,
+                                        onOpenDeliverable = onOpenDeliverableId.takeIf { deliverableId != null },
+                                        cache = attachmentPreviews,
+                                    )
+                                }
                             } else {
                                 FixedAspectAttachmentFrame(att.name, kind, att.sizeBytes, ratio)
                                 if (deliverableId != null) {
