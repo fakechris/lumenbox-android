@@ -29,6 +29,7 @@ import com.lumenopen.lumenbox.generated.models.Changes
 import com.lumenopen.lumenbox.generated.models.Conversation
 import com.lumenopen.lumenbox.generated.models.ConversationPage
 import com.lumenopen.lumenbox.generated.models.Deliverable
+import com.lumenopen.lumenbox.generated.models.DeliverableRef
 import com.lumenopen.lumenbox.generated.models.InboxPage
 import com.lumenopen.lumenbox.generated.models.Message
 import com.lumenopen.lumenbox.generated.models.MessagePage
@@ -1542,7 +1543,13 @@ class ConversationStreamingSyncAndUploadTest {
                         Board.serializer(),
                         Board(
                             columns = listOf(
-                                BoardColumn(id = "review", title = "待验收", total = 2, cards = listOf(work("wrk_9", "Audit report", "review", waitsOnMe = true, deliverableIds = listOf("dlv_42")))),
+                                BoardColumn(id = "review", title = "待验收", total = 2, cards = listOf(
+                                    work("wrk_9", "Audit report", "review", waitsOnMe = true, deliverableIds = listOf("dlv_42"))
+                                        .copy(deliverables = listOf(DeliverableRef(
+                                            id = "dlv_42", name = "audit-summary.md", sizeBytes = 20L,
+                                            at = now.atOffset(ZoneOffset.UTC),
+                                        ))),
+                                )),
                                 BoardColumn(id = "dropped", title = "已放弃", total = 0, cards = emptyList()),
                             )
                         ),
@@ -1574,7 +1581,8 @@ class ConversationStreamingSyncAndUploadTest {
             assertTrue(board.columns.first().cards.single().waitsOnMe)
 
             // `Deliverable.url` is a path on the server; with the origin known it is made absolute for the browser.
-            val firstTicket = coordinator.resolveDeliverablePreview("dlv_42")
+            val boardFile = board.columns.first().cards.single().deliverables.single()
+            val firstTicket = coordinator.resolveDeliverablePreview(boardFile.id)
             assertEquals("https://board.lumenbox.example/api/v1/deliverables/dlv_42/content?link=tok_1", firstTicket.url)
             assertEquals("audit-summary.md", firstTicket.title)
             assertEquals(1, ticketCounter)

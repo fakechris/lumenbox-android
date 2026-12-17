@@ -49,6 +49,7 @@ class WakeNotificationCoordinator(
      */
     private val quickActionFor: suspend (InstallationConnection, ApiTransport, String) -> NotificationQuickAction? =
         { _, _, _ -> null },
+    private val fallbackTitle: String = FALLBACK_TITLE,
     private val postOrUpdateNotification: (DisplayedNotification) -> Unit,
 ) {
     companion object {
@@ -62,7 +63,7 @@ class WakeNotificationCoordinator(
     }
 
     fun postFallback(wake: WakePayload): DisplayedNotification = store.withConnectionByConnId(wake.connId) { connection ->
-        val initialTitle = connection?.displayName ?: FALLBACK_TITLE
+        val initialTitle = connection?.displayName ?: fallbackTitle
         val fallbackDeepLink = LumenBoxDeepLinkRouter.buildNotificationOpenUri(
             connId = wake.connId,
             seq = wake.seq,
@@ -92,7 +93,7 @@ class WakeNotificationCoordinator(
                 seq = wake.seq,
                 inboxId = summary.inboxId,
                 conversationId = null,
-                workId = summary.workId,
+                workId = summary.targetWorkId,
             )
             // Re-read after the fetch and hold the setting stable until the notification is posted.
             val notice = store.withConnectionByConnId(wake.connId) { current ->

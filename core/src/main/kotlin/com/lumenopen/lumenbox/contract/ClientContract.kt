@@ -237,6 +237,7 @@ data class WakeNotification(
 ) {
     /** The inbox item to open, when the wake is about one. */
     val inboxId: String? get() = itemId.takeIf { kind != "work" }
+    val targetWorkId: String? get() = if (kind == "work") workId?.takeIf { it.isNotBlank() } ?: itemId else workId
 }
 
 @Serializable

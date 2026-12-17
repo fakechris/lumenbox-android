@@ -53,6 +53,11 @@
     <string name="inbox_allow_repeats_confirm">Allow repeats</string>
     <string name="inbox_refuse">Refuse</string>
     <string name="inbox_handle_on_page">This cannot be done here: this kind of item can only be handled on the web. Nothing was changed.</string>
+    <string name="inbox_review_open_web">Open review on the web</string>
+    <string name="inbox_review_open_task">Open task on this phone</string>
+    <string name="inbox_review_no_web_address">This installation has no browser address for the review. Open the item here to find it, then finish the review on the computer.</string>
+    <string name="inbox_review_browser_unavailable">The browser could not open the review. Open the task here to find it, then finish the review on the computer.</string>
+    <string name="inbox_review_find_on_board">This reminder has no task link. Look for its title on the task board for this installation, then finish the review on the computer.</string>
 
     <!-- A secret that waits to be provided into the vault. -->
     <string name="inbox_secret_request_title">Waiting for you to provide · %1$s</string>

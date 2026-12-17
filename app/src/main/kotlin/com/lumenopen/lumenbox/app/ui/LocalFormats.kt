@@ -5,6 +5,9 @@ import android.text.format.DateUtils
 import android.text.format.Formatter
 import java.time.Instant
 import java.time.OffsetDateTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
 
 /**
  * A time and a size the way this phone writes them (`INV-2764`): in the app's language, by the system's
@@ -12,6 +15,17 @@ import java.time.OffsetDateTime
  * product's. `LocalizedFormatsTest` keeps the rest of the app from naming one either.
  */
 object LocalFormats {
+    internal fun conversationInstant(at: String?): Instant? =
+        at?.let { runCatching { OffsetDateTime.parse(it).toInstant() }.getOrNull() }
+
+    fun conversationMoment(context: Context, at: String?): String? =
+        conversationInstant(at)?.let {
+            DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT)
+                .withLocale(context.resources.configuration.locales[0])
+                .withZone(ZoneId.systemDefault())
+                .format(it)
+        }
+
     /**
      * A moment as the person writes it — `2001年1月14日 20:30`, `Jan 14, 2001, 8:30 PM` — in the phone's time
      * zone, with the month short enough for one line of a card.

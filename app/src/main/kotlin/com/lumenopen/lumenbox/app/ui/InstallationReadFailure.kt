@@ -1,0 +1,55 @@
+package com.lumenopen.lumenbox.app.ui
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import com.lumenopen.lumenbox.app.R
+import com.lumenopen.lumenbox.roster.OthersInboxRead
+import com.lumenopen.lumenbox.storage.InstallationPresence
+import com.lumenopen.lumenbox.storage.InstallationStore
+import com.lumenopen.lumenbox.storage.NeedsYouProjection
+
+internal fun canOpenOfflineData(store: InstallationStore, installationId: String): Boolean =
+    try {
+        store.openOfflineStore(installationId)
+        true
+    } catch (_: Exception) {
+        false
+    }
+
+internal suspend fun refreshOtherInstallationInboxes(
+    projections: List<NeedsYouProjection>,
+    activeId: String?,
+    refresh: suspend (NeedsYouProjection) -> Boolean,
+): Set<String> = buildSet {
+    for (projection in projections) {
+        val reachable = projection.presence is InstallationPresence.OnlineDirect ||
+            projection.presence is InstallationPresence.OnlineRelay
+        if (projection.installationId != activeId && reachable &&
+            OthersInboxRead.read { refresh(projection) }.getOrNull() != true
+        ) {
+            add(projection.installationId)
+        }
+    }
+}
+
+@Composable
+internal fun InstallationReadFailure(message: String, onRetry: () -> Unit) {
+    Surface(color = MaterialTheme.colorScheme.errorContainer, modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(message, color = MaterialTheme.colorScheme.onErrorContainer)
+            OutlinedButton(onClick = onRetry) {
+                Text(stringResource(R.string.organisation_discovery_retry))
+            }
+        }
+    }
+}

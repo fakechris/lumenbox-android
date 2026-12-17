@@ -102,6 +102,24 @@ class PushWakeAndDeepLinkTest {
     }
 
     @Test
+    fun `completed work keeps the task id without creating an inbox target`() = runTest {
+        val reply = ApiTransport {
+            TransportResponse(
+                200, emptyMap(),
+                """{"seq":1,"kind":"work","itemId":"task/1","title":"Done","body":"Test","at":"2026-11-28T10:00:00Z"}""".encodeToByteArray(),
+            )
+        }
+        val notification = requireNotNull(fetchWakeNotification(reply, 1))
+        assertNull(notification.inboxId)
+        assertEquals("task/1", notification.targetWorkId)
+        val target = requireNotNull(LumenBoxDeepLinkRouter.parseOpenUri(
+            LumenBoxDeepLinkRouter.buildNotificationOpenUri("c_org", 1, workId = notification.targetWorkId),
+        ))
+        assertEquals(OpenDeepLinkTarget.FocusTab.BOARD_DELIVERABLES, target.preferredTab)
+        assertEquals("task/1", target.workId)
+    }
+
+    @Test
     fun `PushGatewayClient exchanges FCM or domestic vendor token for LumenPushToken capability, honours AGENTBOX_PUSH_GATEWAY_URL, and syncs PUT and DELETE self push`() = runTest {
         val tmpDir = Files.createTempDirectory("lumenbox-inv2259-push-sync").toFile()
         try {

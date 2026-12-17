@@ -1624,8 +1624,8 @@ class ConversationAndBoardCoordinator(
         }
 
     /** `GET /api/v1/work/{id}`: one piece of work, as a change record is followed to it. */
-    suspend fun getWork(workId: String): WorkItemSummary? {
-        val transport = transportProvider() ?: return readCachedWorkItems().firstOrNull { it.id == workId }
+    suspend fun getWork(workId: String, transportOverride: ApiTransport? = null): WorkItemSummary? {
+        val transport = transportOverride ?: transportProvider() ?: return readCachedWorkItems().firstOrNull { it.id == workId }
         val work = fetch(transport, "/api/v1/work/${urlEncodePath(workId)}", Work.serializer()) ?: return null
         upsertWork(store.openOfflineStore(connectionId), transport, workId)
         return work.toDomain()
@@ -1723,7 +1723,10 @@ class ConversationAndBoardCoordinator(
             ?: throw ConversationBoardException(ConversationBoardProblem.DELIVERABLE_DOWNLOAD_OFFLINE)
         val path = serverOriginProvider()?.trimEnd('/')?.let { origin -> ticket.url.removePrefix(origin) } ?: ticket.url
         val res = transport.send(TransportRequest(method = "GET", path = path, headers = mapOf("Accept" to "*/*")))
-        if (res.statusCode == 410) throw ConversationBoardException(ConversationBoardProblem.DELIVERABLE_LINK_EXPIRED)
+        when (res.statusCode) {
+            404 -> throw ConversationBoardException(ConversationBoardProblem.DELIVERABLE_MISSING)
+            410 -> throw ConversationBoardException(ConversationBoardProblem.DELIVERABLE_LINK_EXPIRED)
+        }
         throwIfError(res.statusCode, res.body)
         return res.body
     }

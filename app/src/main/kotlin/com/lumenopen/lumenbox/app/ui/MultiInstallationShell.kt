@@ -78,6 +78,7 @@ import com.lumenopen.lumenbox.conversation.LightManagementCoordinator
 import com.lumenopen.lumenbox.conversation.ConversationHapticMoment
 import com.lumenopen.lumenbox.conversation.ConversationHapticTriggerDetector
 import com.lumenopen.lumenbox.conversation.HapticObservationSnapshot
+import com.lumenopen.lumenbox.conversation.WorkItemSummary
 import com.lumenopen.lumenbox.desktop.DesktopBinaryStreamOpener
 import com.lumenopen.lumenbox.desktop.ReadOnlyDesktopSessionCoordinator
 import com.lumenopen.lumenbox.inbox.InboxLanding
@@ -345,11 +346,12 @@ fun MultiInstallationShell(
     // shown. Best effort: an installation this phone cannot reach keeps what its cache has and
     // is named under the box instead of counted.
     var othersInboxRevision by remember { mutableIntStateOf(0) }
-    // The installations whose inbox this phone did not get through to on the last round
-    // (`INV-2760`). Their presence may still say online, but what is cached of their inbox may be
-    // long old, so the box names them instead of counting them — until a read gets through again.
-    // An installation that answered with an error of its own was reached: it is not on this list.
     var othersUnreachable by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var othersRefreshFailed by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var offlineStoreRetry by remember { mutableIntStateOf(0) }
+    val offlineStoreReady = remember(selectedProjection?.installationId, offlineStoreRetry) {
+        selectedProjection?.let { canOpenOfflineData(store, it.installationId) } ?: true
+    }
     // Bumped once a round of reads is done, so the totals below read the caches the round refilled.
     var othersCacheRevision by remember { mutableIntStateOf(0) }
     LaunchedEffect(
@@ -359,29 +361,23 @@ fun MultiInstallationShell(
     ) {
         // What the round finds of the installations it reads; the active one's inbox is read by
         // its own pane, which says of it itself.
-        var unreachable = emptySet<String>()
-        for (projection in projections) {
+        val failed = refreshOtherInstallationInboxes(projections, activeId) { projection ->
             val id = projection.installationId
-            val reachable = projection.presence is InstallationPresence.OnlineDirect ||
-                projection.presence is InstallationPresence.OnlineRelay
-            if (id == activeId || !reachable) continue
             val transport = when (projection.kind) {
                 InstallationConnection.Kind.PERSONAL_MAC -> personalCoordinator.activeApiTransport()
                 InstallationConnection.Kind.ORGANISATION -> organisationCoordinator.transportForOrganisation(id)
             }
-            // A round that is cancelled says nothing: cancellation is passed on, and what was
-            // said before stands.
-            val read = OthersInboxRead.read {
+            if (transport == null) false else {
                 NeedsYouInboxCoordinator(connectionId = id, store = store, transportProvider = { transport }).refreshInbox()
+                true
             }
-            val notThrough = read.exceptionOrNull()?.let(OthersInboxRead::unreachableAfter) == true
-            if (transport == null || notThrough) unreachable = unreachable + id
         }
         // A round that was cancelled while it read says nothing. What it publishes is what it
         // found, and for the active installation what its own pane says now: a read of its own
         // that did not get through while this round read the others is not overwritten.
         coroutineContext.ensureActive()
-        othersUnreachable = OthersInboxRead.published(unreachable, othersUnreachable, activeId)
+        othersUnreachable = OthersInboxRead.published(failed, othersUnreachable, activeId)
+        othersRefreshFailed = failed
         othersCacheRevision += 1
     }
 
@@ -621,8 +617,18 @@ fun MultiInstallationShell(
                                 projections = projections,
                                 activeInstallationId = activeId,
                                 onSelectInstallation = { id -> store.selectActiveInstallation(id) },
+                                unavailableCounts = othersRefreshFailed,
                             )
                             HorizontalDivider()
+                        }
+                        val failedOthers = projections.filter {
+                            it.installationId in othersRefreshFailed && it.installationId != selectedProjection?.installationId
+                        }
+                        if (!isImmersiveConversationOpen && failedOthers.isNotEmpty()) {
+                            InstallationReadFailure(
+                                stringResource(R.string.shell_other_inboxes_failed, failedOthers.joinToString(" · ") { it.displayName }),
+                                onRetry = { othersInboxRevision += 1 },
+                            )
                         }
 
                         if (selectedProjection == null) {
@@ -637,6 +643,11 @@ fun MultiInstallationShell(
                                     organisationCoordinator.resetOnboarding()
                                     activeModal = ActiveModal.AddOrganisation()
                                 },
+                            )
+                        } else if (!offlineStoreReady) {
+                            InstallationReadFailure(
+                                stringResource(R.string.shell_offline_store_failed, selectedProjection.displayName),
+                                onRetry = { offlineStoreRetry += 1 },
                             )
                         } else {
                             val installation: InstallationContext = when (selectedProjection.kind) {
@@ -945,6 +956,7 @@ fun TopLevelInstallationSwitcherBar(
     projections: List<NeedsYouProjection>,
     activeInstallationId: String?,
     onSelectInstallation: (String) -> Unit,
+    unavailableCounts: Set<String> = emptySet(),
 ) {
     if (projections.isEmpty()) return
     val organisationKindTag = stringResource(R.string.shell_installation_kind_organisation)
@@ -1012,7 +1024,7 @@ fun TopLevelInstallationSwitcherBar(
                                 color = presenceColor(item.presence),
                             )
                             Text("${item.displayName} ($kindTag)", maxLines = 1)
-                            if (item.needsYouCount > 0) {
+                            if (item.needsYouCount > 0 && item.installationId !in unavailableCounts) {
                                 Badge {
                                     Text(item.needsYouCount.toString())
                                 }
@@ -1190,8 +1202,11 @@ fun InstallationPane(
     val composerAttachmentDrafts = remember(connectionId) { ConversationComposerAttachmentDrafts(connectionId) }
     var highlightedInboxId by remember(connectionId) { mutableStateOf<String?>(null) }
     var notificationItemUnavailable by remember(connectionId) { mutableStateOf(false) }
+    var notificationWorkUnavailable by remember(connectionId) { mutableStateOf(false) }
     // INV-2762: the task whose detail stands over this pane, opened from a row of 需要你 or of 任务.
     var taskDetailWorkId by remember(connectionId) { mutableStateOf<String?>(null) }
+    var taskDetailReadOnly by remember(connectionId) { mutableStateOf(false) }
+    var notificationWork by remember(connectionId) { mutableStateOf<WorkItemSummary?>(null) }
     // Bumped after a decision made in the detail, so the task list reads what changed.
     var taskListRevision by remember(connectionId) { mutableIntStateOf(0) }
     var selectedConversationId by rememberSaveable(connectionId) { mutableStateOf<String?>(null) }
@@ -1442,8 +1457,9 @@ fun InstallationPane(
         WorkDetailDialog(
             workId = detailWorkId,
             coordinator = conversationCoordinator,
-            inboxCoordinator = inboxCoordinator,
+            inboxCoordinator = inboxCoordinator.takeUnless { taskDetailReadOnly },
             isOnline = isOnline,
+            initialWork = notificationWork?.takeIf { it.id == detailWorkId },
             resolveDeliverablePreview = { deliverableId, forceRefresh ->
                 conversationCoordinator.resolveDeliverablePreview(deliverableId, forceRefresh = forceRefresh)
             },
@@ -1455,7 +1471,11 @@ fun InstallationPane(
             onOpenWork = { workIdToOpen -> taskDetailWorkId = workIdToOpen },
             onInboxItemsChanged = { inboxItems = it },
             onWorkChanged = { taskListRevision += 1 },
-            onDismiss = { taskDetailWorkId = null },
+            onDismiss = {
+                taskDetailWorkId = null
+                taskDetailReadOnly = false
+                notificationWork = null
+            },
         )
     }
 
@@ -1488,20 +1508,45 @@ fun InstallationPane(
         val resolved = LumenBoxDeepLinkRouter.resolveTargetConnection(store, target)
         if (resolved?.id != connectionId) return@LaunchedEffect
         notificationItemUnavailable = false
+        notificationWorkUnavailable = false
+        notificationWork = null
+        taskDetailReadOnly = false
         val org = installation as? InstallationContext.Organisation
         val personalTransport = (installation as? InstallationContext.PersonalMac)?.notificationTransport
         val seq = target.seq
+        fun showWorkBoard() {
+            taskDetailWorkId = null
+            selectedConversationId = null
+            desktopViewerOpen = false
+            segment = MattersSegment.BOARD_DELIVERABLES
+            activeDest = WorkspacePrimaryDestination.MATTERS
+        }
+        suspend fun showNotificationWork(id: String, transport: ApiTransport? = null) {
+            showWorkBoard()
+            val read = OthersInboxRead.read { conversationCoordinator.getWork(id, transport) }
+            if (activeDest == WorkspacePrimaryDestination.MATTERS && segment == MattersSegment.BOARD_DELIVERABLES) {
+                notificationWork = read.getOrNull()?.takeIf { it.id == id }
+                taskDetailWorkId = notificationWork?.id
+                notificationWorkUnavailable = taskDetailWorkId == null
+            }
+        }
+        val hintedWork = target.preferredTab == OpenDeepLinkTarget.FocusTab.BOARD_DELIVERABLES
         if (seq != null && seq >= 0 && target.connId == resolved.connId &&
-            (personalTransport != null || (org != null && target.preferredTab == OpenDeepLinkTarget.FocusTab.NEEDS_YOU))
+            (personalTransport != null || org != null)
         ) {
             // Open the inbox immediately, but do not highlight a cached or unverified approval.
             taskDetailWorkId = null
             val unverified = target.copy(inboxId = null, workId = null, conversationId = null)
-            applyFocusTab(unverified)
+            if (hintedWork) showWorkBoard() else applyFocusTab(unverified)
             try {
                 val transport = org?.coordinator?.transportForOrganisation(connectionId, resolved.connId)
                     ?: personalTransport?.invoke(resolved)
                 val summary = transport?.let { fetchWakeNotification(it, seq) }
+                if (summary?.kind == "work" && store.findByConnId(resolved.connId)?.id == connectionId) {
+                    summary.targetWorkId?.let { showNotificationWork(it, transport) }
+                    onConsumeRoutedOpenTarget()
+                    return@LaunchedEffect
+                }
                 val focusedTarget = summary?.let {
                     unverified.copy(inboxId = it.inboxId, workId = it.workId)
                 }
@@ -1512,14 +1557,14 @@ fun InstallationPane(
                     refreshed?.let { inboxItems = it; onInboxRead() }
                     if (activeDest == WorkspacePrimaryDestination.MATTERS && segment == MattersSegment.NEEDS_YOU) {
                         val pending = refreshed.orEmpty().any { it.id == focusedTarget?.inboxId }
-                        val workUpdate = summary?.kind != "approval" && focusedTarget?.workId != null
-                        if (focusedTarget != null && (pending || workUpdate)) {
+                        if (focusedTarget != null && pending) {
                             applyFocusTab(focusedTarget)
                         } else {
                             notificationItemUnavailable = true
                         }
                     }
                 }
+                if (hintedWork && summary == null) notificationWorkUnavailable = true
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: ApiEnvelopeException) {
@@ -1527,9 +1572,15 @@ fun InstallationPane(
                 if (error.envelope.isAccessRemoved && personalTransport != null) {
                     LumenBoxMessagingBridge.cancelConnectionNotifications(context, resolved.connId)
                 }
-                notificationItemUnavailable = true
+                if (hintedWork) notificationWorkUnavailable = true else notificationItemUnavailable = true
             } catch (_: Exception) {
-                notificationItemUnavailable = true
+                if (hintedWork) notificationWorkUnavailable = true else notificationItemUnavailable = true
+            }
+        } else if (hintedWork) {
+            if (seq == null) target.workId?.let { showNotificationWork(it) }
+            else {
+                showWorkBoard()
+                notificationWorkUnavailable = true
             }
         } else applyFocusTab(target)
         onConsumeRoutedOpenTarget()
@@ -2098,6 +2149,8 @@ fun InstallationPane(
                                         0
                                     },
                                     coordinator = inboxCoordinator,
+                                    reviewOrganisationOrigin = (installation as? InstallationContext.Organisation)
+                                        ?.let { store.findById(connectionId)?.serverOriginOrRelayUrl },
                                     highlightedInboxId = highlightedInboxId,
                                     onClearHighlightedInboxId = { highlightedInboxId = null },
                                     onItemsChanged = { inboxItems = it },
@@ -2113,7 +2166,10 @@ fun InstallationPane(
                                                 applyBoxRowOpen(
                                                     BoxRowOpen.InConversation(connectionId, landing.inboxId, landing.conversationId),
                                                 )
-                                            is InboxLanding.TaskDetail -> taskDetailWorkId = landing.workId
+                                            is InboxLanding.TaskDetail -> {
+                                                taskDetailReadOnly = landing.readOnly
+                                                taskDetailWorkId = landing.workId
+                                            }
                                             is InboxLanding.InPlace -> Unit
                                         }
                                     },
@@ -2126,6 +2182,12 @@ fun InstallationPane(
                             }
 
                             MattersSegment.BOARD_DELIVERABLES -> {
+                                if (notificationWorkUnavailable) {
+                                    Text(
+                                        stringResource(R.string.board_push_task_unavailable),
+                                        style = MaterialTheme.typography.bodySmall,
+                                    )
+                                }
                                 WorkBoardAndDeliverablesSection(
                                     connectionId = connectionId,
                                     isOnline = isOnline,
@@ -2140,7 +2202,7 @@ fun InstallationPane(
                                     // INV-2762: the list above the board and the detail its rows
                                     // and cards open.
                                     taskListRevision = taskListRevision,
-                                    onOpenTaskDetail = { taskDetailWorkId = it },
+                                    onOpenTaskDetail = { taskDetailReadOnly = false; taskDetailWorkId = it },
                                 )
                             }
 

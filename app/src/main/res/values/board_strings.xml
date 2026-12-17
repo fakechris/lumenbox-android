@@ -1,4 +1,5 @@
 <resources>
+    <string name="board_push_task_unavailable">This notification’s task could not be opened. Look for it on the task board below, or refresh the board and try again.</string>
     <!-- The work board and its states. -->
     <string name="board_title">Work board</string>
     <string name="board_waits_on_me_filter">Waiting on me</string>

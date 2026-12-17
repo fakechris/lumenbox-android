@@ -274,6 +274,8 @@ class LumenBoxMessagingService : Service() {
         val wakeCoordinator = WakeNotificationCoordinator(
             store = store,
             transportForConnection = { conn -> runtime.transport(conn) },
+            fallbackBody = wakeFallbackBody(appCtx),
+            fallbackTitle = appCtx.getString(R.string.app_name),
             postOrUpdateNotification = { displayed ->
                 LumenBoxMessagingBridge.postSystemNotification(appCtx, displayed, onlyIfAlreadyPosted = displayed.quickAction != null)
             },
@@ -345,6 +347,8 @@ class LumenBoxMessagingService : Service() {
         }
     }
 }
+
+internal fun wakeFallbackBody(context: Context): String = context.getString(R.string.push_wake_fallback_body)
 
 internal suspend fun PersonalMacSessionCoordinator.reconnectPairedPushTransport(
     connection: InstallationConnection,

@@ -1,4 +1,13 @@
 <resources>
+    <string name="push_wake_fallback_body">An item needs your attention</string>
+    <string name="push_quiet_hours">Quiet hours</string>
+    <string name="push_quiet_start">Start: %1$s</string>
+    <string name="push_quiet_end">End: %1$s</string>
+    <string name="push_quiet_zone">Time zone: %1$s</string>
+    <string name="push_quiet_invalid">Choose different start and end times.</string>
+    <string name="push_quiet_saving">Saving quiet hours…</string>
+    <string name="push_quiet_saved">Quiet hours saved.</string>
+    <string name="push_quiet_failed">Could not apply quiet hours. Try again when this installation is online.</string>
     <string name="push_item_pending">An item needs your attention</string>
     <!-- A notification's "Later" (INV-2276): the notice goes, the card waits in the app. "Allow once" is the inbox's own words. -->
     <string name="notification_action_later">Later</string>

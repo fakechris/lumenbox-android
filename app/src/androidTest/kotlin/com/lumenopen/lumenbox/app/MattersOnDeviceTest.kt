@@ -280,6 +280,40 @@ class MattersOnDeviceTest {
         return TransportResponse(200, emptyMap(), "{}".toByteArray(StandardCharsets.UTF_8))
     }
 
+    @Test
+    fun workNotificationOpensTheAuthoritativeTaskOrExplainsTheBoardFallback() {
+        fun target(seq: Long) = LumenBoxDeepLinkRouter.parseOpenUri(
+            LumenBoxDeepLinkRouter.buildNotificationOpenUri("c_matters", seq, workId = "hint"),
+        )
+        val open = mutableStateOf(target(90))
+        val work = Work(
+            id = "actual", title = "The completed task", state = "done", topLevelId = "actual",
+            waitsOnMe = false, deliverableIds = emptyList(),
+            createdAt = OffsetDateTime.now(), updatedAt = OffsetDateTime.now(),
+        )
+        seededPane(
+            inbox = emptyList(),
+            work = emptyList(),
+            workById = { work.takeIf { row -> row.id == it } },
+            wakeTarget = open,
+            notificationAnswer = { request ->
+                val found = request.path.endsWith("/90")
+                val seq = if (found) 90 else 91
+                val id = if (found) "actual" else "deleted"
+                TransportResponse(
+                    200,
+                    body = """{"seq":$seq,"kind":"work","itemId":"$id","title":"Completed task","body":"Fixture","at":"2026-11-28T10:00:00Z"}""".encodeToByteArray(),
+                )
+            },
+            postAnswer = { TransportResponse(404) },
+        )
+        composeRule.onNodeWithTag("task-detail").assertExists()
+        composeRule.onNodeWithText(work.title).assertExists()
+        composeRule.runOnIdle { open.value = target(91) }
+        composeRule.onNodeWithTag("task-detail").assertDoesNotExist()
+        composeRule.onNodeWithText(composeRule.activity.getString(R.string.board_push_task_unavailable)).assertExists()
+    }
+
     private fun openMattersSegment() {
         composeRule.onNodeWithTag("shell-tab-matters").performClick()
         composeRule.waitForIdle()

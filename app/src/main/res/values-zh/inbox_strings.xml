@@ -1,4 +1,9 @@
 <resources>
+    <string name="inbox_review_open_web">在网页上打开验收</string>
+    <string name="inbox_review_open_task">在此手机上打开任务</string>
+    <string name="inbox_review_no_web_address">此安装没有可在浏览器中打开的验收地址。请在此处打开事项以定位，再到网页上完成验收。</string>
+    <string name="inbox_review_browser_unavailable">浏览器无法打开验收。请在此处打开任务以定位，再到网页上完成验收。</string>
+    <string name="inbox_review_find_on_board">此提醒没有任务链接。请在此安装的任务看板中按标题查找，再到网页上完成验收。</string>
     <string name="inbox_reply_title">回复发送待确认</string>
     <string name="inbox_reply_review">查看回复</string>
     <string name="inbox_reply_close">关闭</string>

@@ -68,6 +68,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -789,6 +790,7 @@ internal fun ConversationDirectoryScreen(
     startsInMainConversation: Boolean = false,
     ownBoxAgentIds: Set<String> = emptySet(),
 ) {
+    val context = LocalContext.current
     val listState = rememberLazyListState()
     val firstDraftKey = undeliveredConversations.firstOrNull()?.key
     LaunchedEffect(firstDraftKey) {
@@ -913,7 +915,11 @@ internal fun ConversationDirectoryScreen(
                                 else -> null
                             }
                             Text(
-                                listOfNotNull(conv.agentName ?: conv.agentId, kindTag, conv.updatedAt).joinToString(" · "),
+                                listOfNotNull(
+                                    conv.agentName ?: conv.agentId,
+                                    kindTag,
+                                    LocalFormats.conversationMoment(context, conv.updatedAt),
+                                ).joinToString(" · "),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -2815,30 +2821,34 @@ fun WorkBoardAndDeliverablesSection(
     var errorMessage by remember(connectionId) { mutableStateOf<String?>(null) }
     // What went wrong with the preview open now (INV-2762): said in the preview, not behind it.
     var previewErrorOfBoard by remember { mutableStateOf<String?>(null) }
+    var failedDeliverableId by remember(connectionId) { mutableStateOf<String?>(null) }
     // Whether the task list was read whole (`INV-2762`): a read that failed, or stopped short,
     // leaves what was kept before it on screen and says so above it.
     var taskListNotWhole by remember(connectionId) { mutableStateOf(false) }
 
-    fun openDeliverablePreview(deliverableId: String, forceRefresh: Boolean = false) {
+    fun openDeliverablePreview(deliverableId: String) {
         busyDeliverableId = deliverableId
-        errorMessage = null
-        // A renewal starts with nothing said against it.
+        failedDeliverableId = null
         previewErrorOfBoard = null
         scope.launch {
             try {
-                activePreview = coordinator.resolveDeliverablePreview(deliverableId, forceRefresh = forceRefresh)
+                activePreview = coordinator.resolveDeliverablePreview(deliverableId, forceRefresh = true)
+            } catch (err: CancellationException) {
+                throw err
             } catch (err: ApiEnvelopeException) {
                 if (err.envelope.isAccessRemoved) {
                     onAccessRemoved?.invoke()
                 } else {
-                    errorMessage = context.getString(R.string.board_open_deliverable_failed, err.envelope.code, err.envelope.error)
+                    previewErrorOfBoard = context.getString(R.string.board_open_deliverable_failed, err.envelope.code, err.envelope.error)
+                    failedDeliverableId = deliverableId
                 }
             } catch (err: Throwable) {
-                errorMessage = when (err) {
+                previewErrorOfBoard = when (err) {
                     is ConversationBoardException -> err.reason.text(context)
                     is OrganisationAuthException -> err.failureText(context)
-                    else -> err.message ?: context.getString(R.string.board_signed_link_unavailable)
+                    else -> context.getString(R.string.board_signed_link_unavailable)
                 }
+                failedDeliverableId = deliverableId
             } finally {
                 busyDeliverableId = null
             }
@@ -3037,13 +3047,30 @@ fun WorkBoardAndDeliverablesSection(
         }
     }
 
+    if (activePreview == null) failedDeliverableId?.let { id ->
+        AlertDialog(
+            onDismissRequest = { failedDeliverableId = null },
+            text = { Text(previewErrorOfBoard.orEmpty()) },
+            confirmButton = {
+                TextButton(onClick = { openDeliverablePreview(id) }) {
+                    Text(stringResource(R.string.organisation_discovery_retry))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { failedDeliverableId = null }) {
+                    Text(stringResource(R.string.board_close))
+                }
+            },
+        )
+    }
     activePreview?.let { ticket ->
         DeliverablePreviewDialog(
             ticket = ticket,
-            onRefreshTicket = { openDeliverablePreview(ticket.id, forceRefresh = true) },
+            onRefreshTicket = { openDeliverablePreview(ticket.id) },
             onOpenExternalUrl = { openOutsideApp(coordinator, ticket, context) { previewErrorOfBoard = it } },
             onDismiss = {
                 activePreview = null
+                failedDeliverableId = null
                 previewErrorOfBoard = null
             },
             error = previewErrorOfBoard,
@@ -3053,7 +3080,7 @@ fun WorkBoardAndDeliverablesSection(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun WorkCardRow(
+internal fun WorkCardRow(
     item: WorkItemSummary,
     busyDeliverableId: String?,
     onJumpToConversation: (String) -> Unit,
@@ -3090,10 +3117,10 @@ private fun WorkCardRow(
                         Text(stringResource(R.string.board_open_conversation))
                     }
                 }
-                for (delivId in item.deliverableIds) {
+                for (deliverable in item.deliverables) {
                     Button(
-                        onClick = { onPreviewDeliverable(delivId) },
-                        enabled = busyDeliverableId != delivId,
+                        onClick = { onPreviewDeliverable(deliverable.id) },
+                        enabled = busyDeliverableId != deliverable.id,
                     ) {
                         Text(stringResource(R.string.board_view_deliverable))
                     }
@@ -3177,7 +3204,7 @@ private fun TaskListRow(item: WorkItemSummary, onOpenTaskDetail: (String) -> Uni
 }
 
 @Composable
-private fun DeliverableMetadataRow(
+internal fun DeliverableMetadataRow(
     item: DeliverableMetadata,
     busy: Boolean,
     isOnline: Boolean,
