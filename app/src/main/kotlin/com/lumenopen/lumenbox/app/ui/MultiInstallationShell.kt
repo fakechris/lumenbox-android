@@ -296,7 +296,7 @@ fun MultiInstallationShell(
         }
     }
 
-    val personalStepUpAuthenticator: StepUpChallengeAuthenticator? = remember(stepUpGateway, context) {
+    val personalStepUpAuthenticator: StepUpChallengeAuthenticator? = remember(stepUpGateway, context, personalCoordinator) {
         stepUpGateway?.let { gw ->
             StepUpChallengeAuthenticator { challenge, _ ->
                 gw.signWithStepUp(
@@ -306,22 +306,26 @@ fun MultiInstallationShell(
                     challenge = challenge,
                     policy = StepUpSecurityPolicy.PERSONAL_DEFAULT,
                     explicitDialog = explicitChallengeDialog,
+                    registeredKeyId = personalCoordinator.registeredStepUpKeyId(),
                 )
             }
         }
     }
 
-    val organisationStepUpAuthenticator: StepUpChallengeAuthenticator? = remember(stepUpGateway, context) {
-        stepUpGateway?.let { gw ->
-            StepUpChallengeAuthenticator { challenge, _ ->
-                gw.signWithStepUp(
-                    context = context,
-                    title = context.getString(R.string.step_up_prompt_title),
-                    subtitle = context.getString(R.string.step_up_prompt_subtitle),
-                    challenge = challenge,
-                    policy = StepUpSecurityPolicy.ORGANISATION_DEFAULT,
-                    explicitDialog = explicitChallengeDialog,
-                )
+    val organisationStepUpAuthenticatorFor: (String) -> StepUpChallengeAuthenticator? = remember(stepUpGateway, context, organisationCoordinator) {
+        { connectionId ->
+            stepUpGateway?.let { gw ->
+                StepUpChallengeAuthenticator { challenge, _ ->
+                    gw.signWithStepUp(
+                        context = context,
+                        title = context.getString(R.string.step_up_prompt_title),
+                        subtitle = context.getString(R.string.step_up_prompt_subtitle),
+                        challenge = challenge,
+                        policy = StepUpSecurityPolicy.ORGANISATION_DEFAULT,
+                        explicitDialog = explicitChallengeDialog,
+                        registeredKeyId = organisationCoordinator.registeredStepUpKeyId(connectionId),
+                    )
+                }
             }
         }
     }
@@ -697,14 +701,14 @@ fun MultiInstallationShell(
                                         store.observeOrganisationSession(id)
                                     }.collectAsState(initial = store.findById(id)?.connId)
                                     val boundSessionId = sessionId
-                                    remember(id, boundSessionId, organisationStepUpAuthenticator) {
+                                    remember(id, boundSessionId, organisationStepUpAuthenticatorFor) {
                                         NeedsYouInboxCoordinator(
                                             connectionId = id,
                                             store = store,
                                             transportProvider = {
                                                 boundSessionId?.let { organisationCoordinator.transportForOrganisation(id, it) }
                                             },
-                                            stepUpAuthenticator = organisationStepUpAuthenticator,
+                                            stepUpAuthenticator = organisationStepUpAuthenticatorFor(id),
                                             organisationSessionId = boundSessionId,
                                             decisionLanguageTag = { decisionLanguageTag },
                                         )

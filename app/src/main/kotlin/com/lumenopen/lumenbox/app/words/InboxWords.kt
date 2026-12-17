@@ -43,11 +43,16 @@ internal fun InboxRefusal.res(): Int = when (this) {
 }
 
 @StringRes
+internal fun stepUpEnvelopeFailureResOrNull(failure: ApiEnvelopeException): Int? = when (failure.envelope.code) {
+    "step-up-invalid", "step-up-required" -> R.string.inbox_draft_device_verification_failed
+    else -> null
+}
+
+@StringRes
 internal fun draftDecisionFailureRes(failure: Throwable): Int = when (failure) {
-    is ApiEnvelopeException -> when (failure.envelope.code) {
+    is ApiEnvelopeException -> stepUpEnvelopeFailureResOrNull(failure) ?: when (failure.envelope.code) {
         "api-not-found" -> if (failure.statusCode == 404) R.string.inbox_draft_already_handled else R.string.inbox_draft_decision_failed
         "inbox-answer-invalid", "api-param-invalid" -> R.string.inbox_draft_decision_invalid
-        "step-up-invalid", "step-up-required" -> R.string.inbox_draft_device_verification_failed
         else -> R.string.inbox_draft_decision_failed
     }
     is IOException, is NoiseRelayException -> R.string.inbox_draft_connection_failed

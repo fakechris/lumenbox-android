@@ -263,4 +263,128 @@ class StepUpSignerTest {
         assertTrue(StepUpVerifier.verify(pub, ch, personalProof))
         assertFalse(StepUpVerifier.verify(pub, ch, personalProof.copy(challengeConfirmationCode = "00")))
     }
+
+    @Test
+    fun `selectStepUpKeySlot and pinned registeredSlot keep registered keyId and signing key consistent`() = runTest {
+        assertEquals(
+            StepUpKeySlot.BIOMETRIC_STRONG,
+            selectStepUpKeySlot(DeviceAuthCapability.BIOMETRIC_STRONG, StepUpSecurityPolicy.ORGANISATION_DEFAULT),
+        )
+        assertEquals(
+            StepUpKeySlot.DEVICE_CREDENTIAL,
+            selectStepUpKeySlot(DeviceAuthCapability.DEVICE_CREDENTIAL_ONLY, StepUpSecurityPolicy.ORGANISATION_DEFAULT),
+        )
+        assertNull(
+            selectStepUpKeySlot(DeviceAuthCapability.UNSECURED, StepUpSecurityPolicy.ORGANISATION_DEFAULT),
+        )
+        assertEquals(
+            StepUpKeySlot.UNSECURED_EXPLICIT,
+            selectStepUpKeySlot(DeviceAuthCapability.UNSECURED, StepUpSecurityPolicy.PERSONAL_DEFAULT),
+        )
+
+        val (bioSigner, bioPub) = JcaP256StepUpSigner.generate("com.lumenopen.lumenbox.stepup.p256")
+        val (credSigner, credPub) = JcaP256StepUpSigner.generate("com.lumenopen.lumenbox.stepup.cred.p256")
+        val ch = challenge(itemId = "outbox:draft-1", decision = "approve")
+
+        var capability = DeviceAuthCapability.DEVICE_CREDENTIAL_ONLY
+        var bioFails = false
+        var credCancelled = false
+        val gate = object : StepUpPlatformGate {
+            override fun probeCapability(): DeviceAuthCapability = capability
+            override suspend fun signWithStrongBiometric(title: String, subtitle: String, challenge: StepUpChallenge): StepUpProof {
+                if (bioFails) throw StepUpAuthenticationException(StepUpProblem.AUTHENTICATION_FAILED, "lockout")
+                return bioSigner.signWithMetadata(challenge, StepUpAssuranceLevel.HARDWARE_BIOMETRIC)
+            }
+            override suspend fun signWithDeviceCredential(title: String, subtitle: String, challenge: StepUpChallenge): StepUpProof {
+                if (credCancelled) throw StepUpCancelledException("User cancelled PIN")
+                return credSigner.signWithMetadata(challenge, StepUpAssuranceLevel.DEVICE_CREDENTIAL)
+            }
+            override suspend fun promptAndSignExplicitChallenge(title: String, subtitle: String, expectedCode: String, challenge: StepUpChallenge): StepUpProof =
+                error("unexpected explicit challenge")
+        }
+        val coordinator = StepUpPolicyCoordinator(gate)
+
+        // PIN-only device registered credential slot -> signs with credential keyId & public key.
+        val pinProof = coordinator.authorizeAndSign(
+            title = "Confirm",
+            subtitle = "Draft",
+            challenge = ch,
+            policy = StepUpSecurityPolicy.ORGANISATION_DEFAULT,
+            registeredSlot = StepUpKeySlot.DEVICE_CREDENTIAL,
+        )
+        assertEquals(credSigner.keyId, pinProof.keyId)
+        assertTrue(StepUpVerifier.verify(credPub, ch, pinProof))
+        assertFalse(StepUpVerifier.verify(bioPub, ch, pinProof))
+
+        // Even if biometrics are enrolled later, a DEVICE_CREDENTIAL-registered installation signs with the registered credential key.
+        capability = DeviceAuthCapability.BIOMETRIC_STRONG
+        val afterEnrollProof = coordinator.authorizeAndSign(
+            title = "Confirm",
+            subtitle = "Draft",
+            challenge = ch,
+            policy = StepUpSecurityPolicy.ORGANISATION_DEFAULT,
+            registeredSlot = StepUpKeySlot.DEVICE_CREDENTIAL,
+        )
+        assertEquals(credSigner.keyId, afterEnrollProof.keyId)
+        assertTrue(StepUpVerifier.verify(credPub, ch, afterEnrollProof))
+
+        // Cancelled PIN never returns a proof.
+        credCancelled = true
+        var pinCancelled = false
+        try {
+            coordinator.authorizeAndSign(
+                title = "Confirm",
+                subtitle = "Draft",
+                challenge = ch,
+                policy = StepUpSecurityPolicy.ORGANISATION_DEFAULT,
+                registeredSlot = StepUpKeySlot.DEVICE_CREDENTIAL,
+            )
+        } catch (_: StepUpCancelledException) {
+            pinCancelled = true
+        }
+        assertTrue(pinCancelled)
+        credCancelled = false
+
+        // A BIOMETRIC_STRONG-registered installation signs with biometric key and does NOT silently swap to credential key on failure.
+        val bioProof = coordinator.authorizeAndSign(
+            title = "Confirm",
+            subtitle = "Draft",
+            challenge = ch,
+            policy = StepUpSecurityPolicy.ORGANISATION_DEFAULT,
+            registeredSlot = StepUpKeySlot.BIOMETRIC_STRONG,
+        )
+        assertEquals(bioSigner.keyId, bioProof.keyId)
+        assertTrue(StepUpVerifier.verify(bioPub, ch, bioProof))
+
+        bioFails = true
+        var bioFailedWithoutSwap = false
+        try {
+            coordinator.authorizeAndSign(
+                title = "Confirm",
+                subtitle = "Draft",
+                challenge = ch,
+                policy = StepUpSecurityPolicy.ORGANISATION_DEFAULT,
+                registeredSlot = StepUpKeySlot.BIOMETRIC_STRONG,
+            )
+        } catch (err: StepUpAuthenticationException) {
+            bioFailedWithoutSwap = err.problem == StepUpProblem.AUTHENTICATION_FAILED
+        }
+        assertTrue(bioFailedWithoutSwap)
+
+        // An UNSECURED_EXPLICIT-registered installation must not accept the 2-digit code after a screen lock is enrolled.
+        capability = DeviceAuthCapability.DEVICE_CREDENTIAL_ONLY
+        var unsecuredBlockedAfterLock = false
+        try {
+            coordinator.authorizeAndSign(
+                title = "Confirm",
+                subtitle = "Draft",
+                challenge = ch,
+                policy = StepUpSecurityPolicy.PERSONAL_DEFAULT,
+                registeredSlot = StepUpKeySlot.UNSECURED_EXPLICIT,
+            )
+        } catch (err: StepUpAuthenticationException) {
+            unsecuredBlockedAfterLock = err.problem == StepUpProblem.KEY_ENTRY_MISSING
+        }
+        assertTrue(unsecuredBlockedAfterLock)
+    }
 }

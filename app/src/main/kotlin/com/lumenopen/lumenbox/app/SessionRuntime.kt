@@ -3,6 +3,7 @@ package com.lumenopen.lumenbox.app
 import android.content.Context
 import com.lumenopen.lumenbox.app.security.AndroidKeyStoreVault
 import com.lumenopen.lumenbox.app.security.AndroidKeystoreStepUpSigner
+import com.lumenopen.lumenbox.app.security.DeviceAuthCapabilityProbe
 import com.lumenopen.lumenbox.auth.OrganisationTokenManager
 import com.lumenopen.lumenbox.auth.PkceOAuthClient
 import com.lumenopen.lumenbox.relay.WebSocketRelayConnector
@@ -19,7 +20,9 @@ internal class SessionRuntime private constructor(app: Context) {
     val store = AppInstallationStore.get(app)
     private val vault = AndroidKeyStoreVault(app)
     private val locks = File(app.noBackupFilesDir, "locks")
-    val signer = runCatching { AndroidKeystoreStepUpSigner() }.getOrNull()
+    val signer = runCatching {
+        AndroidKeystoreStepUpSigner(capabilityProbe = { DeviceAuthCapabilityProbe.probe(app) })
+    }.getOrNull()
     val personal = PersonalMacSessionCoordinator(
         store = store,
         connector = WebSocketRelayConnector(lanDiscovery = NsdLanDiscoveryProvider(app)),

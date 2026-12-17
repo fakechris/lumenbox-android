@@ -69,6 +69,7 @@ import com.lumenopen.lumenbox.inbox.ToolApprovalDecision
 import com.lumenopen.lumenbox.inbox.WorkDecisionRefusedException
 import com.lumenopen.lumenbox.inbox.WorkResolutionKind
 import com.lumenopen.lumenbox.app.words.draftDecisionFailureRes
+import com.lumenopen.lumenbox.app.words.stepUpEnvelopeFailureResOrNull
 import com.lumenopen.lumenbox.app.words.text
 import com.lumenopen.lumenbox.security.StepUpAuthenticationException
 import com.lumenopen.lumenbox.security.StepUpCancelledException
@@ -212,11 +213,16 @@ internal fun ConversationNeedDock(
                 } else if (draftDecision) {
                     feedback = context.getString(draftDecisionFailureRes(err))
                 } else {
-                    feedback = context.getString(
-                        R.string.need_dock_submit_failed,
-                        err.envelope.code,
-                        err.envelope.error,
-                    )
+                    val stepUpRes = stepUpEnvelopeFailureResOrNull(err)
+                    feedback = if (stepUpRes != null) {
+                        context.getString(stepUpRes)
+                    } else {
+                        context.getString(
+                            R.string.need_dock_submit_failed,
+                            err.envelope.code,
+                            err.envelope.error,
+                        )
+                    }
                 }
             } catch (err: Throwable) {
                 Log.w(TAG_NEED_DOCK, "need dock decision failed: " + failureName(err))
