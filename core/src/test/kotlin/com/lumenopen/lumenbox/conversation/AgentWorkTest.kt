@@ -3,13 +3,11 @@ package com.lumenopen.lumenbox.conversation
 import com.lumenopen.lumenbox.contract.OpenEnum
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
-import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 /**
- * What else a conversation stands on (INV-2761): the bar of the agent's unfinished work, the
- * deliverable a file it sent is, and the tasks its words name.
+ * What else a conversation stands on (INV-2761): the bar of the agent's unfinished work and the tasks its words name.
  */
 class AgentWorkTest {
     private fun state(kind: WorkStateKind) = OpenEnum.Known(kind, kind.wireName)
@@ -63,70 +61,6 @@ class AgentWorkTest {
 
         assertEquals(0, summary.underway)
         assertTrue(summary.isQuiet)
-    }
-
-    @Test
-    fun `a file is matched by the last part of its name, wherever it was put`() {
-        val work = listOf(
-            workItem(
-                id = "wrk_1",
-                conversationId = "conv-a",
-                deliverables = listOf(deliverable(id = "dlv_1", title = "out/q3-summary.md")),
-            ),
-        )
-
-        assertEquals("dlv_1", AgentWork.handedOver("reports/q3-summary.md", work, "conv-a")?.id)
-    }
-
-    @Test
-    fun `this conversation's own deliverable wins over another conversation's newer one`() {
-        val work = listOf(
-            workItem(
-                id = "wrk_elsewhere",
-                conversationId = "conv-b",
-                deliverables = listOf(deliverable(id = "dlv_newer", title = "q3-summary.md", createdAt = "2026-11-29T09:00:00Z")),
-            ),
-            workItem(
-                id = "wrk_here",
-                conversationId = "conv-a",
-                deliverables = listOf(deliverable(id = "dlv_here", title = "q3-summary.md", createdAt = "2026-11-28T09:00:00Z")),
-            ),
-        )
-
-        assertEquals("dlv_here", AgentWork.handedOver("q3-summary.md", work, "conv-a")?.id)
-    }
-
-    @Test
-    fun `among equals the newest deliverable wins`() {
-        val work = listOf(
-            workItem(
-                id = "wrk_1",
-                conversationId = "conv-a",
-                deliverables = listOf(deliverable(id = "dlv_old", title = "q3-summary.md", createdAt = "2026-11-28T09:00:00Z")),
-            ),
-            workItem(
-                id = "wrk_2",
-                conversationId = "conv-a",
-                deliverables = listOf(deliverable(id = "dlv_new", title = "q3-summary.md", createdAt = "2026-11-29T09:00:00Z")),
-            ),
-        )
-
-        assertEquals("dlv_new", AgentWork.handedOver("q3-summary.md", work, "conv-a")?.id)
-    }
-
-    @Test
-    fun `a file nothing handed over under that name cannot be opened from here`() {
-        val work = listOf(
-            workItem(
-                id = "wrk_1",
-                conversationId = "conv-a",
-                deliverables = listOf(deliverable(id = "dlv_1", title = "q3-summary.md")),
-            ),
-        )
-
-        assertNull(AgentWork.handedOver("notes.txt", work, "conv-a"))
-        assertNull(AgentWork.handedOver("", work, "conv-a"))
-        assertNull(AgentWork.handedOver("q3-summary.md", emptyList(), "conv-a"))
     }
 
     @Test

@@ -123,6 +123,10 @@ data class AttachmentSummary(
     val mimeType: String,
     val kind: String = AttachmentMediaKind.infer(null, mimeType).wireName,
     val sizeBytes: Long? = null,
+    val attachmentId: String? = null,
+    val deliverableId: String? = null,
+    val unavailable: Boolean = false,
+    val unavailableReason: String? = null,
 )
 
 @Serializable

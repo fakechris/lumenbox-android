@@ -92,6 +92,7 @@
     <string name="conversation_remove_from_queue">Remove from queue</string>
     <string name="conversation_delete">Delete</string>
     <string name="conversation_image_attachment">Image attachment · %1$s%2$s</string>
+    <string name="conversation_image_unavailable">Image unavailable · %1$s</string>
     <string name="conversation_voice_attachment">Voice memo · %1$s%2$s</string>
     <string name="conversation_file_attachment">File · %1$s%2$s</string>
 
