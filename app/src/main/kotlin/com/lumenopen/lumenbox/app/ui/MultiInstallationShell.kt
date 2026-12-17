@@ -341,6 +341,14 @@ fun MultiInstallationShell(
     val selectedProjection = projections.firstOrNull { it.installationId == activeId }
         ?: projections.firstOrNull()
 
+    fun unpairLocalMac() {
+        val connId = store.findPersonalInstallation()?.connId
+        personalCoordinator.unpairLocalMac()
+        if (AppPushProvider.personalWakeSupported && connId != null) {
+            LumenBoxMessagingBridge.cancelConnectionNotifications(context, connId)
+        }
+    }
+
     // The box adds every installation's share up from its own read (INV-2760): while the app is
     // open, each installation's inbox is fetched whenever the one shown is — not only the one
     // shown. Best effort: an installation this phone cannot reach keeps what its cache has and
@@ -647,6 +655,16 @@ fun MultiInstallationShell(
                         } else if (!offlineStoreReady) {
                             InstallationReadFailure(
                                 stringResource(R.string.shell_offline_store_failed, selectedProjection.displayName),
+                                recoveryAction = {
+                                    OfflineInstallationRemoval(selectedProjection) {
+                                        when (selectedProjection.kind) {
+                                            InstallationConnection.Kind.PERSONAL_MAC -> unpairLocalMac()
+                                            InstallationConnection.Kind.ORGANISATION -> scope.launch {
+                                                organisationCoordinator.signOut(selectedProjection.installationId)
+                                            }
+                                        }
+                                    }
+                                },
                                 onRetry = { offlineStoreRetry += 1 },
                             )
                         } else {
@@ -677,13 +695,7 @@ fun MultiInstallationShell(
                                             }
                                         }
                                     },
-                                    onUnpairMac = {
-                                        val connId = store.findPersonalInstallation()?.connId
-                                        personalCoordinator.unpairLocalMac()
-                                        if (AppPushProvider.personalWakeSupported && connId != null) {
-                                            LumenBoxMessagingBridge.cancelConnectionNotifications(context, connId)
-                                        }
-                                    },
+                                    onUnpairMac = ::unpairLocalMac,
                                 )
                                 InstallationConnection.Kind.ORGANISATION -> InstallationContext.Organisation(
                                     projection = selectedProjection,
