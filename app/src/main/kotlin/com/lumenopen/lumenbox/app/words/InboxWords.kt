@@ -29,6 +29,7 @@ internal fun InboxRefusal.res(): Int = when (this) {
     InboxRefusal.ANSWER_NOT_OFFERED -> R.string.inbox_problem_answer_not_offered
     InboxRefusal.APPROVE_NOT_OFFERED -> R.string.inbox_problem_approve_not_offered
     InboxRefusal.REJECT_NOT_OFFERED -> R.string.inbox_problem_reject_not_offered
+    InboxRefusal.REJECTION_REASON_REQUIRED -> R.string.inbox_problem_rejection_reason_required
     InboxRefusal.EDIT_NOT_OFFERED -> R.string.inbox_problem_edit_not_offered
     InboxRefusal.DISMISS_NOT_OFFERED -> R.string.inbox_problem_dismiss_not_offered
     // Same sentence as the screen's own line for admin-only secrets.

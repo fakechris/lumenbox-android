@@ -87,7 +87,8 @@ internal fun InboxDecisionCard(
     isOnline: Boolean,
     onToolApproval: (ToolApprovalDecision) -> Unit,
     onOpenSecretSheet: () -> Unit,
-    onOutboxDecision: (Boolean) -> Unit,
+    onApproveDraft: () -> Unit,
+    onRejectDraft: (String) -> Unit,
     onAnswer: (String) -> Unit,
     onResolveWork: (WorkResolutionKind) -> Unit,
     answerDraft: String? = null,
@@ -102,7 +103,8 @@ internal fun InboxDecisionCard(
             isOnline = isOnline,
             onOpenSecureSheet = onOpenSecretSheet,
         )
-        is InboxDecisionItem.OutboxDraft -> OutboxDraftCard(item = item, busy = busy, onApprove = onOutboxDecision)
+        is InboxDecisionItem.OutboxDraft ->
+            OutboxDraftCard(item = item, busy = busy, onApprove = onApproveDraft, onReject = onRejectDraft)
         is InboxDecisionItem.Question -> QuestionCard(
             item = item,
             busy = busy,
@@ -361,9 +363,14 @@ internal fun ConversationNeedDock(
                                 }
                             },
                             onOpenSecretSheet = { activeSecretPrompt = item as? InboxDecisionItem.SecretPrompt },
-                            onOutboxDecision = { approve ->
+                            onApproveDraft = {
                                 (item as? InboxDecisionItem.OutboxDraft)?.let { draft ->
-                                    execute(item.id) { coordinator.decideOutboxDraft(draft, approve) }
+                                    execute(item.id) { coordinator.decideOutboxDraft(draft, approveSend = true) }
+                                }
+                            },
+                            onRejectDraft = { reason ->
+                                (item as? InboxDecisionItem.OutboxDraft)?.let { draft ->
+                                    execute(item.id) { coordinator.decideOutboxDraft(draft, approveSend = false, rejectionReason = reason) }
                                 }
                             },
                             onAnswer = { answer ->

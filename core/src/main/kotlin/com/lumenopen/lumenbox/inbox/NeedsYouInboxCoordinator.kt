@@ -109,6 +109,9 @@ enum class InboxRefusal {
     /** The draft does not offer `reject`, so refusing it is not asked for here. */
     REJECT_NOT_OFFERED,
 
+    /** Refusing a draft requires a reason. */
+    REJECTION_REASON_REQUIRED,
+
     /** The draft does not offer `edit`, so rewriting it is not asked for here. */
     EDIT_NOT_OFFERED,
 
@@ -178,9 +181,6 @@ class NeedsYouInboxCoordinator(
         private const val INBOX_PAGE = 100
         private const val MAX_INBOX_PAGES = 5
         private const val DEFAULT_PUT_OFF_SECONDS = 24L * 3600
-
-        /** Neutral English sent as a denial's `reason` when the caller gives none; the app may pass a localized one. */
-        private const val DEFAULT_REJECTION_REASON = "Refused on the phone"
 
         /**
          * Another installation's cached inbox, read without building a coordinator of its own
@@ -359,6 +359,7 @@ class NeedsYouInboxCoordinator(
         } else {
             if (!item.may("reject")) throw InboxRefusedException(InboxRefusal.REJECT_NOT_OFFERED)
             val reason = rejectionReason?.trim().orEmpty()
+            if (reason.isEmpty()) throw InboxRefusedException(InboxRefusal.REJECTION_REASON_REQUIRED)
             InboxAnswer(action = "reject", reason = reason)
         }
         return submitDurableAction(

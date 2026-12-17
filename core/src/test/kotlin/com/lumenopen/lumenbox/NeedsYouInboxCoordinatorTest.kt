@@ -349,9 +349,22 @@ class NeedsYouInboxCoordinatorTest {
             assertEquals(0, store.openOfflineStore("org-sec").pendingOutboundCount())
 
             // 5. The other answers wait for the network, then go once each under the key they were given.
-            isOnline = false
             val question = items[4] as InboxDecisionItem.Question
             val draft = items[3] as InboxDecisionItem.OutboxDraft
+            val requestsBeforeBlankRejection = recordedRequests.size
+            for ((online, reason) in listOf(true to null, true to " \t\n", false to " \t\n")) {
+                isOnline = online
+                val refused = assertThrows(InboxRefusedException::class.java) {
+                    kotlinx.coroutines.runBlocking {
+                        coordinator.decideOutboxDraft(draft, approveSend = false, rejectionReason = reason)
+                    }
+                }
+                assertEquals(InboxRefusal.REJECTION_REASON_REQUIRED, refused.reason)
+                assertEquals(requestsBeforeBlankRejection, recordedRequests.size)
+                assertEquals(0, store.openOfflineStore("org-sec").pendingOutboundCount())
+                assertTrue(kotlinx.coroutines.runBlocking { coordinator.readCachedItems() }.any { it.id == draft.id })
+            }
+            isOnline = false
             coordinator.answerQuestion(question, "ap-east-1")
             assertFalse(coordinator.decideOutboxDraft(draft, approveSend = true))
             coordinator.resolveWorkItem("close-proposal:cls_1", "wrk_10", WorkResolutionKind.COUNT_AS_DONE)
@@ -391,8 +404,9 @@ class NeedsYouInboxCoordinatorTest {
             assertEquals(OffsetDateTime.parse("2026-11-29T09:00:00Z"), putOff.until)
 
             // 6. Rejecting a draft needs a reason and no proof; editing one is stepped up over the new words.
-            coordinator.decideOutboxDraft(draft, approveSend = false, rejectionReason = "Not this week")
+            coordinator.decideOutboxDraft(draft, approveSend = false, rejectionReason = "  Not this week  ")
             assertEquals(setOf("action", "reason"), bodies.last().keys)
+            assertEquals("reject", bodies.last()["action"].toString().trim('"'))
             assertNull(LumenBoxJson.default.decodeFromString(InboxAnswer.serializer(), recordedRequests.last().body!!.toString(StandardCharsets.UTF_8)).stepUp)
             assertEquals("Not this week", LumenBoxJson.default.decodeFromString(InboxAnswer.serializer(), recordedRequests.last().body!!.toString(StandardCharsets.UTF_8)).reason)
 

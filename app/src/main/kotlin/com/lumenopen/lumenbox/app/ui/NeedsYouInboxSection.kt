@@ -406,11 +406,17 @@ fun NeedsYouInboxSection(
                                     }
                                 }
                             },
-                            onOutboxDecision = { approve ->
+                            onApproveDraft = {
                                 (item as? InboxDecisionItem.OutboxDraft)?.let { draft ->
                                     executeDecision(draft.id) {
-                                        val delivered = coordinator.decideOutboxDraft(draft, approve)
-                                        approvalConfirmed = delivered && approve
+                                        approvalConfirmed = coordinator.decideOutboxDraft(draft, approveSend = true)
+                                    }
+                                }
+                            },
+                            onRejectDraft = { reason ->
+                                (item as? InboxDecisionItem.OutboxDraft)?.let { draft ->
+                                    executeDecision(draft.id) {
+                                        coordinator.decideOutboxDraft(draft, approveSend = false, rejectionReason = reason)
                                     }
                                 }
                             },
@@ -535,7 +541,8 @@ private fun InboxGroupRow(
     mainConversationOf: (agentId: String) -> String?,
     onOpenLanding: (InboxLanding) -> Unit,
     onToolApproval: (ToolApprovalDecision) -> Unit,
-    onOutboxDecision: (Boolean) -> Unit,
+    onApproveDraft: () -> Unit,
+    onRejectDraft: (String) -> Unit,
     onEditDraft: (String) -> Unit,
     onAnswer: (String, () -> Unit) -> Unit,
     onOpenSecretSheet: () -> Unit,
@@ -641,7 +648,8 @@ private fun InboxGroupRow(
             busy = busy,
             isOnline = isOnline,
             onToolApproval = onToolApproval,
-            onOutboxDecision = onOutboxDecision,
+            onApproveDraft = onApproveDraft,
+            onRejectDraft = onRejectDraft,
             onEditDraft = onEditDraft,
             onAnswer = onAnswer,
             onOpenSecretSheet = onOpenSecretSheet,
@@ -703,7 +711,8 @@ private fun InboxRowActions(
     busy: Boolean,
     isOnline: Boolean,
     onToolApproval: (ToolApprovalDecision) -> Unit,
-    onOutboxDecision: (Boolean) -> Unit,
+    onApproveDraft: () -> Unit,
+    onRejectDraft: (String) -> Unit,
     onEditDraft: (String) -> Unit,
     onAnswer: (String, () -> Unit) -> Unit,
     onOpenSecretSheet: () -> Unit,
@@ -747,15 +756,13 @@ private fun InboxRowActions(
                 InboxAction.ANSWER -> AnswerInRow(item = item, busy = busy, onAnswer = onAnswer)
 
                 InboxAction.APPROVE -> if (item is InboxDecisionItem.OutboxDraft) {
-                    Button(onClick = { onOutboxDecision(true) }, enabled = !busy) {
+                    Button(onClick = onApproveDraft, enabled = !busy) {
                         Text(if (item.stepUpRequired) stringResource(R.string.inbox_confirm_sending_step_up) else stringResource(R.string.inbox_confirm_sending))
                     }
                 }
 
                 InboxAction.REJECT -> if (item is InboxDecisionItem.OutboxDraft) {
-                    OutlinedButton(onClick = { onOutboxDecision(false) }, enabled = !busy) {
-                        Text(stringResource(R.string.inbox_refuse_sending))
-                    }
+                    RejectDraftButton(item.id, enabled = !busy, onReject = onRejectDraft)
                 }
 
                 InboxAction.EDIT -> if (item is InboxDecisionItem.OutboxDraft) {
@@ -991,7 +998,8 @@ internal fun SecretPromptCard(
 internal fun OutboxDraftCard(
     item: InboxDecisionItem.OutboxDraft,
     busy: Boolean,
-    onApprove: (Boolean) -> Unit,
+    onApprove: () -> Unit,
+    onReject: (String) -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(stringResource(R.string.inbox_outbox_title, item.channel), style = MaterialTheme.typography.titleSmall)
@@ -1004,16 +1012,54 @@ internal fun OutboxDraftCard(
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (item.may("approve")) {
-                Button(onClick = { onApprove(true) }, enabled = !busy) {
+                Button(onClick = onApprove, enabled = !busy) {
                     Text(if (item.stepUpRequired) stringResource(R.string.inbox_confirm_sending_step_up) else stringResource(R.string.inbox_confirm_sending))
                 }
             }
             if (item.may("reject")) {
-                OutlinedButton(onClick = { onApprove(false) }, enabled = !busy) {
-                    Text(stringResource(R.string.inbox_refuse_sending))
-                }
+                RejectDraftButton(item.id, enabled = !busy, onReject = onReject)
             }
         }
+    }
+}
+
+@Composable
+private fun RejectDraftButton(itemId: String, enabled: Boolean, onReject: (String) -> Unit) {
+    var askingForReason by remember(itemId) { mutableStateOf(false) }
+    OutlinedButton(onClick = { askingForReason = true }, enabled = enabled) {
+        Text(stringResource(R.string.inbox_refuse_sending))
+    }
+    if (askingForReason) {
+        var reason by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { askingForReason = false },
+            title = { Text(stringResource(R.string.inbox_refuse_sending)) },
+            text = {
+                OutlinedTextField(
+                    value = reason,
+                    onValueChange = { reason = it },
+                    label = { Text(stringResource(R.string.inbox_rejection_reason)) },
+                    maxLines = 4,
+                    modifier = Modifier.fillMaxWidth().testTag("outbox-rejection-reason"),
+                )
+            },
+            confirmButton = {
+                Button(
+                    enabled = enabled && reason.isNotBlank(),
+                    onClick = {
+                        askingForReason = false
+                        onReject(reason.trim())
+                    },
+                ) {
+                    Text(stringResource(R.string.inbox_refuse))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { askingForReason = false }) {
+                    Text(stringResource(R.string.pairing_cancel))
+                }
+            },
+        )
     }
 }
 
