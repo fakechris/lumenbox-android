@@ -34,6 +34,7 @@ import com.lumenopen.lumenbox.storage.InstallationConnection
 import com.lumenopen.lumenbox.storage.InMemoryKeyStoreVault
 import com.lumenopen.lumenbox.storage.InstallationStore
 import com.lumenopen.lumenbox.storage.KeyStoreVault
+import com.lumenopen.lumenbox.storage.OutboundActionDraft
 import com.lumenopen.lumenbox.storage.VaultReadException
 import com.lumenopen.lumenbox.conversation.SseFrame
 import kotlinx.coroutines.async
@@ -667,6 +668,68 @@ class PersonalRelayCredentialsTest {
     }
 
     @Test
+    fun `expired and refused replacement scans keep the standing pairing and outbox`() = runTest {
+        val (fixture, coordinator) = paired()
+        try {
+            val standing = fixture.store.findPersonalInstallation()!!
+            val offline = fixture.store.openOfflineStore(standing.id)
+            val draft = offline.enqueueOutboundAction(
+                OutboundActionDraft("pending-key", "pending-message", "message", "/api/v1/messages", "{}", fixture.clock.get()),
+            )
+            val originalToken = fixture.store.readRefreshToken(standing.id)
+            val expired = "${fixture.offerUri}&exp=1000"
+            val error = assertThrows(NoiseRelayException::class.java) {
+                kotlinx.coroutines.runBlocking { coordinator.pairAndConnect(expired, replaceConnId = standing.connId) }
+            }
+            assertEquals("expired_pairing_offer", error.code)
+            val refused = assertThrows(IllegalStateException::class.java) {
+                kotlinx.coroutines.runBlocking {
+                    coordinator.pairAndConnect(fixture.offerUriFor(secret(0x77)), replaceConnId = standing.connId)
+                }
+            }
+            assertEquals("Pairing secret unknown or already used", refused.message)
+            assertEquals(standing.connId, fixture.store.findPersonalInstallation()?.connId)
+            assertEquals(originalToken, fixture.store.readRefreshToken(standing.id))
+            assertEquals(listOf(draft), offline.pendingOutboundActions())
+            assertEquals("dev_1", (coordinator.state.value as PersonalMacSessionState.Online).deviceId)
+        } finally {
+            fixture.close()
+        }
+    }
+
+    @Test
+    fun `cancelling a replacement before the new session is ready keeps the old pairing and outbox`() = runTest {
+        val (fixture, coordinator) = paired()
+        try {
+            val standing = fixture.store.findPersonalInstallation()!!
+            val offline = fixture.store.openOfflineStore(standing.id)
+            val draft = offline.enqueueOutboundAction(
+                OutboundActionDraft("pending-key", "pending-message", "message", "/api/v1/messages", "{}", fixture.clock.get()),
+            )
+            val fresh = secret(0x66)
+            fixture.host.showNewSecret(fresh)
+            fixture.host.beforeAdmit = { throw CancellationException() }
+            assertThrows(CancellationException::class.java) {
+                kotlinx.coroutines.runBlocking {
+                    coordinator.pairAndConnect(fixture.offerUriFor(fresh), replaceConnId = standing.connId)
+                }
+            }
+            assertEquals(standing.connId, fixture.store.findPersonalInstallation()?.connId)
+            assertEquals(listOf(draft), offline.pendingOutboundActions())
+            assertEquals("dev_1", (coordinator.state.value as PersonalMacSessionState.Online).deviceId)
+
+            val retry = secret(0x67)
+            fixture.host.beforeAdmit = null
+            fixture.host.showNewSecret(retry)
+            val session = coordinator.pairAndConnect(fixture.offerUriFor(retry), replaceConnId = standing.connId)
+            assertEquals("dev_3", session.deviceId)
+            assertEquals("dev_3", fixture.store.findPersonalInstallation()?.personalMetadata?.deviceId)
+        } finally {
+            fixture.close()
+        }
+    }
+
+    @Test
     fun `a retained stream cannot contact the replacement pairing`() = runTest {
         val (fixture, coordinator) = paired()
         try {
@@ -907,6 +970,7 @@ class PersonalRelayCredentialsTest {
         }
 
         var beforeReply: (() -> Unit)? = null
+        var beforeAdmit: (() -> Unit)? = null
 
         val handlers: HostMuxHandlers = object : HostMuxHandlers {
             override suspend fun onHttpRequest(req: VirtualHttpRequest, deviceId: String?): VirtualHttpResponse {
@@ -1080,6 +1144,7 @@ class PersonalRelayCredentialsTest {
         }
 
         private fun admit(message1Base64: String) {
+            host.beforeAdmit?.invoke()
             val msg1 = b64Decoder.decode(message1Base64)
             val sym = NoiseSymmetricState("Noise_IK_25519_ChaChaPoly_SHA256")
             sym.mixHash("lumenbox-relay/1".toByteArray(StandardCharsets.UTF_8))

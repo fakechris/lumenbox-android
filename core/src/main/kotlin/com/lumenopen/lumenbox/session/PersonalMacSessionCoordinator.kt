@@ -249,17 +249,19 @@ class PersonalMacSessionCoordinator(
         qrUri: String,
         displayName: String = "Personal Mac",
         deviceName: String = "Android Phone",
-    ): ConnectedPhoneSession {
+        replaceConnId: String? = null,
+    ): ConnectedPhoneSession = reconnectMutex.withLock {
         // The offer is read first: a bad or expired QR code changes nothing, whatever stands.
         val nowMillis = clock().toEpochMilli()
         val offer = ParsedPairingOffer.parse(qrUri, nowMillis)
-        store.findPersonalInstallation()?.let { standing ->
-            // A pairing whose credential is gone is paired over; any other stands until it is unpaired.
-            if (credential() != Credential.LOST) throw PersonalInstallationAlreadyExistsException()
-            retirePairing(standing)
+        val standing = store.findPersonalInstallation()
+        val generation = pairingGeneration()
+        if (replaceConnId != null && standing?.connId != replaceConnId) throw CancellationException()
+        if (standing != null && replaceConnId == null && credential() != Credential.LOST) {
+            throw PersonalInstallationAlreadyExistsException()
         }
 
-        _state.value = PersonalMacSessionState.Pairing(displayName)
+        if (standing == null) _state.value = PersonalMacSessionState.Pairing(displayName)
         val deviceKeypair = X25519Keypair.generate()
         // The step-up key goes with the pairing, so the device the Mac signs in can be asked for a proof.
         val stepUpSpki = runCatching { stepUpSigner?.publicKeySpki() }.getOrNull()
@@ -273,7 +275,7 @@ class PersonalMacSessionCoordinator(
                 stepUpPublicKey = stepUpSpki?.let { b64Encoder.encodeToString(it) },
             )
         } catch (err: Throwable) {
-            _state.value = PersonalMacSessionState.Unpaired
+            if (standing == null && generation == pairingGeneration()) _state.value = PersonalMacSessionState.Unpaired
             throw err
         }
 
@@ -295,6 +297,28 @@ class PersonalMacSessionCoordinator(
             personalMetadata = metadata,
             presence = InstallationPresence.Disconnected(),
         )
+        val replacement = if (standing != null) {
+            connector.connectPhoneIk(
+                hostPublicKey = offer.hostPublicKey,
+                deviceKeypair = deviceKeypair,
+                relayUrl = offer.relayUrl,
+                routeId = offer.routeId,
+                directUrls = offer.directUrls,
+                onHostSleeping = { info ->
+                    if (store.findById(connection.id)?.connId == connection.connId) onHostSleepingReceived(connection.id, info)
+                },
+            )
+        } else null
+        try {
+            currentCoroutineContext().ensureActive()
+            if (retired || generation != pairingGeneration() ||
+                store.findPersonalInstallation()?.connId != standing?.connId
+            ) throw CancellationException("Personal Mac pairing changed during pairing")
+        } catch (err: Throwable) {
+            replacement?.close()
+            throw err
+        }
+        standing?.let(::retirePairing)
         try {
             store.addConnection(connection)
             store.savePersonalDeviceKeypair(connection.id, deviceKeypair)
@@ -309,6 +333,7 @@ class PersonalMacSessionCoordinator(
                 )
             }
         } catch (err: Throwable) {
+            replacement?.close()
             // Nothing half-paired is left for the next QR code to trip over.
             tokenManager.clearMemoryToken(connection.id)
             store.wipeConnection(connection.id)
@@ -317,7 +342,7 @@ class PersonalMacSessionCoordinator(
         }
 
         synchronized(sessionLock) { pairingGeneration += 1 }
-        return reconnect()
+        connectPairedMac(preconnected = replacement)
     }
 
     /**
@@ -368,7 +393,11 @@ class PersonalMacSessionCoordinator(
     private fun PersonalMacSessionState.needsReconnect(): Boolean =
         this is PersonalMacSessionState.Disconnected || this is PersonalMacSessionState.HostSleeping
 
-    private suspend fun connectPairedMac(expectedConnId: String? = null, publishPresence: Boolean = true): ConnectedPhoneSession {
+    private suspend fun connectPairedMac(
+        expectedConnId: String? = null,
+        publishPresence: Boolean = true,
+        preconnected: ConnectedPhoneSession? = null,
+    ): ConnectedPhoneSession {
         if (retired) throw CancellationException()
         val generation = pairingGeneration()
         val personal = store.findPersonalInstallation()
@@ -388,7 +417,7 @@ class PersonalMacSessionCoordinator(
 
         val hostPub = b64Decoder.decode(metadata.hostPublicKeyBase64Url)
         return try {
-            val session = connector.connectPhoneIk(
+            val session = preconnected ?: connector.connectPhoneIk(
                 hostPublicKey = hostPub,
                 deviceKeypair = deviceKeypair,
                 relayUrl = personal.serverOriginOrRelayUrl,

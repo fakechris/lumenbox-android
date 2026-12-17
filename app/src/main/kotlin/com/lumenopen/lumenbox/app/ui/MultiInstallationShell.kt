@@ -127,7 +127,7 @@ import kotlinx.coroutines.launch
 
 private sealed interface ActiveModal {
     data object None : ActiveModal
-    data object PairPersonalMac : ActiveModal
+    data class PairPersonalMac(val replaceConnId: String? = null) : ActiveModal
     class AddOrganisation(val offerServerUrl: String? = null) : ActiveModal
 }
 
@@ -261,7 +261,7 @@ fun MultiInstallationShell(
         pairInitialUri = uri
         startPairingWithCamera = false
         pairingError = null
-        activeModal = ActiveModal.PairPersonalMac
+        activeModal = ActiveModal.PairPersonalMac()
     }
     var pairedDevices by remember { mutableStateOf<List<PairedDeviceSummary>>(emptyList()) }
     var globalBannerMessage by remember { mutableStateOf<String?>(null) }
@@ -494,7 +494,7 @@ fun MultiInstallationShell(
                                                 pairInitialUri = null
                                                 startPairingWithCamera = false
                                                 pairingError = null
-                                                activeModal = ActiveModal.PairPersonalMac
+                                                activeModal = ActiveModal.PairPersonalMac()
                                             },
                                         )
                                         DropdownMenuItem(
@@ -526,7 +526,7 @@ fun MultiInstallationShell(
                 .padding(innerPadding),
         ) {
             when (val modal = activeModal) {
-                ActiveModal.PairPersonalMac -> {
+                is ActiveModal.PairPersonalMac -> {
                     CameraQrPairingScreen(
                         initialPairingUri = pairInitialUri,
                         startWithCamera = startPairingWithCamera,
@@ -541,6 +541,7 @@ fun MultiInstallationShell(
                                         qrUri = qrUri,
                                         displayName = macName,
                                         deviceName = devName,
+                                        replaceConnId = modal.replaceConnId,
                                     )
                                     onPairOfferHandled(qrUri)
                                     activeModal = ActiveModal.None
@@ -627,7 +628,7 @@ fun MultiInstallationShell(
                                     pairInitialUri = null
                                     pairingError = null
                                     startPairingWithCamera = scan
-                                    activeModal = ActiveModal.PairPersonalMac
+                                    activeModal = ActiveModal.PairPersonalMac()
                                 },
                                 onStartOrganisationSignIn = {
                                     organisationCoordinator.resetOnboarding()
@@ -830,7 +831,15 @@ fun MultiInstallationShell(
                                     pairInitialUri = null
                                     pairingError = null
                                     startPairingWithCamera = scan
-                                    activeModal = ActiveModal.PairPersonalMac
+                                    activeModal = ActiveModal.PairPersonalMac()
+                                },
+                                onRepairPersonalPairing = {
+                                    store.findPersonalInstallation()?.let { standing ->
+                                        pairInitialUri = null
+                                        pairingError = null
+                                        startPairingWithCamera = true
+                                        activeModal = ActiveModal.PairPersonalMac(standing.connId)
+                                    }
                                 },
                                 onMeAddOrganisation = {
                                     organisationCoordinator.resetOnboarding()
@@ -1164,6 +1173,7 @@ fun InstallationPane(
     appearanceState: MeAppearanceState? = null,
     appLock: MeAppLockController? = null,
     onMeAddPersonalPairing: (scan: Boolean) -> Unit = {},
+    onRepairPersonalPairing: () -> Unit = {},
     onMeAddOrganisation: () -> Unit = {},
     onMeOrganisationSignInAgain: (serverOrigin: String) -> Unit = {},
     onMeRemoveOrganisation: (connectionId: String) -> Unit = {},
@@ -1260,26 +1270,19 @@ fun InstallationPane(
     val isPersonalMac = installation is InstallationContext.PersonalMac
 
     var confirmUnpair by remember(connectionId) { mutableStateOf(false) }
-    var pairAgainAfterUnpair by remember(connectionId) { mutableStateOf(false) }
     if (confirmUnpair) {
-        fun dismissUnpair() {
-            confirmUnpair = false
-            pairAgainAfterUnpair = false
-        }
         AlertDialog(
-            onDismissRequest = { dismissUnpair() },
+            onDismissRequest = { confirmUnpair = false },
             title = { Text(stringResource(R.string.shell_unpair_title, installationName)) },
             text = { Text(stringResource(R.string.shell_unpair_message)) },
             confirmButton = {
                 Button(onClick = {
-                    val pairAgain = pairAgainAfterUnpair
-                    dismissUnpair()
+                    confirmUnpair = false
                     (installation as? InstallationContext.PersonalMac)?.let { it.onUnpairMac() }
-                    if (pairAgain) onMeAddPersonalPairing(true)
                 }) { Text(stringResource(R.string.shell_unpair_confirm)) }
             },
             dismissButton = {
-                OutlinedButton(onClick = { dismissUnpair() }) { Text(stringResource(R.string.pairing_cancel)) }
+                OutlinedButton(onClick = { confirmUnpair = false }) { Text(stringResource(R.string.pairing_cancel)) }
             },
         )
     }
@@ -2021,12 +2024,7 @@ fun InstallationPane(
                                             { onMeOrganisationSignInAgain(origin) }
                                         }
                                     } else null,
-                                    onAttachmentRepairPairing = if (isPersonalMac) {
-                                        {
-                                            pairAgainAfterUnpair = true
-                                            confirmUnpair = true
-                                        }
-                                    } else null,
+                                    onAttachmentRepairPairing = onRepairPersonalPairing.takeIf { isPersonalMac },
                                     // The desktop watches over this tab; an agent with one shows the icon (INV-2760).
                                     onOpenDesktop = { agentId ->
                                         desktopViewerAgentId = agentId
