@@ -11,7 +11,9 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.lifecycleScope
 import com.lumenopen.lumenbox.app.R
 import com.lumenopen.lumenbox.app.words.failureText
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 
 /** How a deliverable is opened outside the app (`INV-2762`). */
@@ -55,12 +57,13 @@ internal suspend fun openDeliverableExternally(context: Context, coordinator: Co
             .launchUrl(context, Uri.parse(ticket.url))
         return
     }
-    val bytes = coordinator.downloadDeliverable(ticket)
-    val folder = File(context.cacheDir, "deliverables").apply { mkdirs() }
-    // What was opened before is not kept: a deliverable's bytes belong in the app's memory, not in its cache for long.
-    folder.listFiles()?.forEach { old -> if (old.lastModified() < System.currentTimeMillis() - 3_600_000L) old.delete() }
-    val file = File(folder, deliverableFileName(ticket))
-    file.writeBytes(bytes)
+    val file = withContext(Dispatchers.IO) {
+        val bytes = coordinator.downloadDeliverable(ticket)
+        val folder = File(context.cacheDir, "deliverables").apply { mkdirs() }
+        // What was opened before is not kept: a deliverable's bytes belong in the app's memory, not in its cache for long.
+        folder.listFiles()?.forEach { old -> if (old.lastModified() < System.currentTimeMillis() - 3_600_000L) old.delete() }
+        File(folder, deliverableFileName(ticket)).apply { writeBytes(bytes) }
+    }
     val uri = FileProvider.getUriForFile(context, context.packageName + ".files", file)
     val view = Intent(Intent.ACTION_VIEW)
         .setDataAndType(uri, deliverableViewerType(ticket.mimeType))

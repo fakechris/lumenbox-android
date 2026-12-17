@@ -76,6 +76,7 @@ import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -243,6 +244,7 @@ fun ConversationsSection(
     onInboxItemsChanged: (List<InboxDecisionItem>) -> Unit = {},
     onAccessRemoved: (() -> Unit)? = null,
     onReconnect: () -> Unit,
+    onAttachmentSignIn: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     isOrganisation: Boolean = false,
     enableOrganisationStreamRecovery: Boolean = false,
@@ -312,7 +314,7 @@ fun ConversationsSection(
     }
 
     // INV-2761: what the selected conversation's agent has not finished — the bar at the top of the
-    // page, the deliverable a sent file is, and the tasks its words name. Only this agent's work:
+    // page and the tasks its words name. Only this agent's work:
     // what is kept is every agent's.
     var agentWork by remember(connectionId, selectedConversationId) {
         mutableStateOf(emptyList<WorkItemSummary>())
@@ -736,6 +738,8 @@ fun ConversationsSection(
             },
             conversationCoordinator = coordinator,
             onAccessRemoved = onAccessRemoved,
+            onAttachmentSignIn = onAttachmentSignIn,
+            onAttachmentReconnect = onReconnect,
             modifier = modifier,
         )
     }
@@ -995,6 +999,8 @@ internal fun ImmersiveStreamingConversationScreen(
     // INV-2762: the task's detail reads, decides and reloads over the coordinators themselves.
     conversationCoordinator: ConversationAndBoardCoordinator? = null,
     onAccessRemoved: (() -> Unit)? = null,
+    onAttachmentSignIn: (() -> Unit)? = null,
+    onAttachmentReconnect: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     scrollToLatestOnOpen: Boolean = false,
     onConsumedScrollToLatest: () -> Unit = {},
@@ -1078,6 +1084,12 @@ internal fun ImmersiveStreamingConversationScreen(
     )
     val unfinishedWork = remember(agentWork) { AgentWork.unfinished(agentWork) }
     val pinSummary = remember(agentWork) { AgentWork.summary(agentWork) }
+    val loadAttachmentImage = remember(conversationCoordinator) {
+        conversationCoordinator?.let { it::loadAttachmentImage }
+    }
+    val attachmentPreviews = remember(conversationCoordinator, conversationId, isHostReachable) {
+        AttachmentPreviewCache()
+    }
     val agentInboxItems = remember(needItems, agentId) {
         if (agentId == null) emptyList() else needItems.filter { it.agentId == agentId }
     }
@@ -1628,6 +1640,11 @@ internal fun ImmersiveStreamingConversationScreen(
                                         { retry -> onUndeliveredAction(id, retry) }
                                     },
                                     isHostReachable = isHostReachable,
+                                    loadAttachmentImage = loadAttachmentImage,
+                                    onAccessRemoved = onAccessRemoved,
+                                    onAttachmentSignIn = onAttachmentSignIn,
+                                    onAttachmentReconnect = onAttachmentReconnect,
+                                    attachmentPreviews = attachmentPreviews,
                                     agentWork = agentWork,
                                     onOpenWorkId = { workId -> openWorkDetail(workId) },
                                 )
@@ -2105,25 +2122,17 @@ private fun CommittedMessageBubble(
     onOpenQuestionInbox: (String?) -> Unit,
     onUndeliveredAction: ((Boolean) -> Unit)?,
     isHostReachable: Boolean,
+    loadAttachmentImage: AttachmentImageLoader?,
+    onAccessRemoved: (() -> Unit)?,
+    onAttachmentSignIn: (() -> Unit)?,
+    onAttachmentReconnect: (() -> Unit)?,
+    attachmentPreviews: AttachmentPreviewCache,
     agentWork: List<WorkItemSummary> = emptyList(),
     onOpenWorkId: (String) -> Unit = {},
 ) {
     val message = item.message
     val isUser = (message.role as? OpenEnum.Known)?.value == MessageRole.USER
     val isAssistant = (message.role as? OpenEnum.Known)?.value == MessageRole.ASSISTANT
-    // INV-2761: a file the agent sent opens as the deliverable a piece of this agent's work handed
-    // over under that name (the contract's `Message` carries the name alone), and a task its words
-    // name by id opens that task. A file the person sent is the one they sent, whatever the agent
-    // later handed over under the same name.
-    val handedOverDeliverables = remember(message.attachments, agentWork, message.conversationId, isAssistant) {
-        if (!isAssistant) {
-            emptyList()
-        } else {
-            message.attachments.mapNotNull { attachment ->
-                AgentWork.handedOver(attachment.name, agentWork, message.conversationId)
-            }
-        }
-    }
     val taskMentions = remember(message.text, agentWork) {
         AgentWork.mentions(message.text, agentWork).distinctBy { it.work.id }
     }
@@ -2206,12 +2215,27 @@ private fun CommittedMessageBubble(
                             val kind = AttachmentMediaKind.infer(att.kind, att.mimeType)
                             val ratio = item.fixedAspectSkeletonRatios["att:${att.id}"]
                                 ?: ConversationNoiseReducer.defaultAspectRatioForAttachment(kind)
-                            FixedAspectAttachmentFrame(
-                                name = att.name,
-                                kind = kind,
-                                sizeBytes = att.sizeBytes,
-                                aspectRatio = ratio,
-                            )
+                            val deliverableId = att.deliverableId?.takeIf { isAssistant && it.isNotBlank() && it !in message.deliverableIds }
+                            if (isAssistant && kind == AttachmentMediaKind.IMAGE && att.attachmentId != null) {
+                                key(att.attachmentId) {
+                                    AgentImageAttachment(
+                                        conversationId = message.conversationId,
+                                        attachment = att,
+                                        aspectRatio = ratio,
+                                        loadImage = loadAttachmentImage.takeIf { isHostReachable },
+                                        onAccessRemoved = onAccessRemoved,
+                                        onSignIn = onAttachmentSignIn,
+                                        onReconnect = onAttachmentReconnect,
+                                        onOpenDeliverable = onOpenDeliverableId.takeIf { deliverableId != null },
+                                        cache = attachmentPreviews,
+                                    )
+                                }
+                            } else {
+                                FixedAspectAttachmentFrame(att.name, kind, att.sizeBytes, ratio)
+                                if (deliverableId != null) {
+                                    InlineDeliverableCard(deliverableId, title = att.name, onOpenDeliverableId = onOpenDeliverableId)
+                                }
+                            }
                         }
                     }
                 }
@@ -2232,18 +2256,6 @@ private fun CommittedMessageBubble(
                     }
                 }
 
-                // INV-2761: what the agent sent, as the deliverable it is; and the tasks it named.
-                if (handedOverDeliverables.isNotEmpty()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        for (ref in handedOverDeliverables) {
-                            InlineDeliverableCard(
-                                deliverableId = ref.id,
-                                title = ref.title,
-                                onOpenDeliverableId = onOpenDeliverableId,
-                            )
-                        }
-                    }
-                }
                 if (taskMentions.isNotEmpty()) {
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -2368,7 +2380,7 @@ private fun FixedAspectAttachmentFrame(
 }
 
 @Composable
-private fun InlineDeliverableCard(
+internal fun InlineDeliverableCard(
     deliverableId: String,
     onOpenDeliverableId: (String) -> Unit,
     title: String? = null,

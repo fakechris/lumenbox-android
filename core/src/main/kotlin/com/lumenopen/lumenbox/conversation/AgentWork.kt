@@ -1,15 +1,12 @@
 package com.lumenopen.lumenbox.conversation
 
 import com.lumenopen.lumenbox.contract.OpenEnum
-import com.lumenopen.lumenbox.inbox.parseInstantOrNull
-import java.time.Instant
 
 /**
  * What the agent is working on, as the conversation shows it (INV-2761).
  *
  * The bar at the top of a conversation says what this agent has not finished, and of that what
- * waits on the person; a file in a message opens as the deliverable a piece of work handed over
- * under that name; a task named by its id in a message opens that task.
+ * waits on the person; a task named by its id in a message opens that task.
  */
 object AgentWork {
     /** What is going on: how much work is unfinished, and how much of it waits on the person. */
@@ -43,31 +40,6 @@ object AgentWork {
             underway = open.size,
             waiting = open.count { it.waitsOnMe },
         )
-    }
-
-    /**
-     * The deliverable a file in a message was handed over as.
-     *
-     * A message carries the name of a file and nothing else, so the name is what is matched:
-     * the last part of the path, against the last part of the path of each deliverable's title.
-     * The work of this conversation wins over the work of another one, and among equals the
-     * newest deliverable wins. Nothing matched is nothing to open.
-     */
-    fun handedOver(
-        fileNamed: String,
-        work: List<WorkItemSummary>,
-        conversationId: String?,
-    ): DeliverableMetadata? {
-        val wanted = lastPathSegment(fileNamed)
-        if (wanted.isBlank()) return null
-        val candidates = work.flatMap { item ->
-            item.deliverables.filter { lastPathSegment(it.title) == wanted }.map { item to it }
-        }
-        val best = candidates.maxWithOrNull(
-            compareBy<Pair<WorkItemSummary, DeliverableMetadata>> { it.first.conversationId == conversationId }
-                .thenBy { parseInstantOrNull(it.second.createdAt) ?: Instant.MIN },
-        )
-        return best?.second
     }
 
     /**
@@ -109,9 +81,6 @@ object AgentWork {
      * made of letters only.
      */
     fun readsAsAWord(id: String): Boolean = id.length < 8 && id.all { it.isLetter() }
-
-    /** The last part of a path: what a file is called, wherever it was put. */
-    private fun lastPathSegment(path: String): String = path.substringAfterLast('/')
 
     /**
      * A character that may be part of a task's name. Only the letters a name is written with

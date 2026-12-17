@@ -57,7 +57,20 @@ fun Message.toDomain(): CommittedMessage {
         text = if (isAside) "" else words,
         thinking = if (isAside) words else null,
         createdAt = at.isoInstantOrNull() ?: EARLIEST_INSTANT,
-        attachments = files.orEmpty().map { AttachmentSummary(id = it, name = it, mimeType = "application/octet-stream") },
+        attachments = attachments?.map { file ->
+            AttachmentSummary(
+                id = file.id,
+                name = file.name,
+                mimeType = file.mimeType ?: "application/octet-stream",
+                sizeBytes = file.sizeBytes,
+                attachmentId = file.id,
+                deliverableId = file.deliverableId,
+                unavailable = file.unavailable == true,
+                unavailableReason = file.unavailableReason,
+            )
+        } ?: files.orEmpty().mapIndexed { index, name ->
+            AttachmentSummary(id = "legacy:$index", name = name, mimeType = "application/octet-stream", unavailable = true)
+        },
         toolCalls = if (kind == "steps") {
             steps.orEmpty().mapIndexed { index, line ->
                 ToolTimelineEntry(id = "$id#$index", name = line, status = OpenEnum.Known(ToolRunStatus.COMPLETED, ToolRunStatus.COMPLETED.wireName), summary = line)
