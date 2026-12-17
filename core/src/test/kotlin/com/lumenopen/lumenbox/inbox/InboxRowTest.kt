@@ -45,6 +45,14 @@ class InboxRowTest {
     }
 
     @Test
+    fun `review offers no mobile decision and opens a read-only task when available`() {
+        val review = dockItem("review:1", kind = "review", workId = "t1", actions = listOf("done", "put-off"))
+        assertTrue(InboxActions.isReadOnly(review))
+        assertEquals(InboxLanding.TaskDetail("review:1", "t1", readOnly = true), InboxLanding.of(review))
+        assertEquals(InboxLanding.InPlace("review:2"), InboxLanding.of(dockItem("review:2", kind = "review")))
+    }
+
+    @Test
     fun `a thing in a conversation opens that conversation with its card up`() {
         val landing = InboxLanding.of(dockItem("question:q_1", kind = "question", conversationId = "conv-9", workId = "wrk_1"))
 

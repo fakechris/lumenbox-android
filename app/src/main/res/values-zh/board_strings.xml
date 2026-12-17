@@ -1,4 +1,5 @@
 <resources>
+    <string name="board_push_task_unavailable">无法打开此通知对应的任务。请在下方任务看板中查找，或刷新看板后重试。</string>
     <!-- 工作看板及其状态。 -->
     <string name="board_title">工作看板</string>
     <string name="board_waits_on_me_filter">仅看等我处理</string>

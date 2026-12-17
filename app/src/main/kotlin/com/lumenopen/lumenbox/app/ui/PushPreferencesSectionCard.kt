@@ -35,7 +35,7 @@ import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun PushPreferencesSectionCard(
+internal fun PushPreferencesSectionCard(
     connectionId: String,
     isOnline: Boolean,
     store: InstallationStore,
@@ -50,6 +50,7 @@ fun PushPreferencesSectionCard(
     onLevelSaved: () -> Unit = {},
     modifier: Modifier = Modifier,
     includesNativeChannel: Boolean = AppPushProvider.includesNativeChannel,
+    quietHoursSync: QuietHoursSync? = null,
 ) {
     if (pushSyncCoordinator == null) return
     val scope = rememberCoroutineScope()
@@ -173,6 +174,21 @@ fun PushPreferencesSectionCard(
                     Text(stringResource(R.string.push_sync_now))
                 }
             }
+
+            QuietHoursEditor(
+                connectionId,
+                prefs.quietHours,
+                quietHoursSync ?: remember(connectionId, scope) { QuietHoursSync(scope) },
+                saveLocal = { quietHours ->
+                    val updated = pushSyncCoordinator.readPreferences(connectionId).copy(quietHours = quietHours)
+                    pushSyncCoordinator.savePreferencesLocal(connectionId, updated)
+                    prefs = updated
+                },
+                sync = {
+                    pushSyncCoordinator.readPreferences(connectionId).level == PushNotificationLevel.OFF ||
+                        (isOnline && pushSyncCoordinator.syncConnectionPush(connectionId))
+                },
+            )
 
             syncNotice?.let { msg ->
                 Text(msg, style = MaterialTheme.typography.bodySmall)

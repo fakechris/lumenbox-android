@@ -138,6 +138,7 @@ fun NeedsYouInboxSection(
     // reads the others with it. Only a read calls it; answering a card does not.
     onRefreshed: () -> Unit = {},
     reconnectInboxRead: ReconnectedInbox? = null,
+    reviewOrganisationOrigin: String? = null,
 ) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -424,6 +425,7 @@ fun NeedsYouInboxSection(
                             isOnline = isOnline,
                             mainConversationOf = mainConversationOf,
                             onOpenLanding = onOpenLanding,
+                            reviewOrganisationOrigin = reviewOrganisationOrigin,
                             onToolApproval = { decision ->
                                 (item as? InboxDecisionItem.ToolApproval)?.let { approval ->
                                     executeDecision(approval.id) {
@@ -566,6 +568,7 @@ private fun InboxGroupRow(
     isOnline: Boolean,
     mainConversationOf: (agentId: String) -> String?,
     onOpenLanding: (InboxLanding) -> Unit,
+    reviewOrganisationOrigin: String?,
     onToolApproval: (ToolApprovalDecision) -> Unit,
     onApproveDraft: () -> Unit,
     onRejectDraft: (String) -> Unit,
@@ -668,6 +671,9 @@ private fun InboxGroupRow(
                 }
                 Text(deadline, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
+        }
+        if (item.wire.kind == "review") {
+            ReviewHandoff(item, reviewOrganisationOrigin, landing, onOpenLanding)
         }
         InboxRowActions(
             item = item,

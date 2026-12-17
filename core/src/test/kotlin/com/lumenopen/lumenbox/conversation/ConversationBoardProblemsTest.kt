@@ -105,6 +105,13 @@ class ConversationBoardProblemsTest {
             }
             assertEquals(ConversationBoardProblem.DELIVERABLE_LINK_EXPIRED, expiredError.reason)
 
+            val missingContent = assertThrows(ConversationBoardException::class.java) {
+                kotlinx.coroutines.runBlocking {
+                    coordinator.downloadDeliverable(expiredTicket.copy(url = "/api/v1/deliverables/dlv_deleted/content?link=tok"))
+                }
+            }
+            assertEquals(ConversationBoardProblem.DELIVERABLE_MISSING, missingContent.reason)
+
             val emptyError = assertThrows(ConversationBoardException::class.java) {
                 kotlinx.coroutines.runBlocking {
                     coordinator.sendMessageWithAttachments(conversationId = "conv_1", text = "   ")

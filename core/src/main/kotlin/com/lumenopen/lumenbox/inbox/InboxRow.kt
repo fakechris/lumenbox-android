@@ -58,7 +58,7 @@ object InboxActions {
      * it is read and put aside. An action the phone does not know is not offered as a button.
      */
     fun offered(item: InboxDecisionItem): List<InboxAction> =
-        if (!item.isDecision) {
+        if (!item.isDecision || item.wire.kind == "review") {
             emptyList()
         } else {
             item.actions.mapNotNull(InboxAction::of).distinct()
@@ -80,7 +80,7 @@ sealed interface InboxLanding {
 
     data class Conversation(override val inboxId: String, val conversationId: String) : InboxLanding
 
-    data class TaskDetail(override val inboxId: String, val workId: String) : InboxLanding
+    data class TaskDetail(override val inboxId: String, val workId: String, val readOnly: Boolean = false) : InboxLanding
 
     data class InPlace(override val inboxId: String) : InboxLanding
 
@@ -95,11 +95,16 @@ sealed interface InboxLanding {
         ): InboxLanding {
             if (item.may(InboxAction.READ_REPLY.wireName)) return InPlace(item.id)
             val ownConversation = item.conversationId?.takeIf { it.isNotBlank() }
+            val workId = item.workId?.takeIf { it.isNotBlank() }
+            if (item.wire.kind == "review") {
+                if (workId != null) return TaskDetail(item.id, workId, readOnly = true)
+                if (ownConversation != null) return Conversation(item.id, ownConversation)
+                return InPlace(item.id)
+            }
             val agentConversation = item.agentId?.takeIf { it.isNotBlank() }?.let(mainConversationOf)?.takeIf { it.isNotBlank() }
             val conversationId = ownConversation ?: agentConversation
             if (conversationId != null) return Conversation(item.id, conversationId)
-            val workId = item.workId?.takeIf { it.isNotBlank() } ?: return InPlace(item.id)
-            return TaskDetail(item.id, workId)
+            return if (workId != null) TaskDetail(item.id, workId) else InPlace(item.id)
         }
     }
 }

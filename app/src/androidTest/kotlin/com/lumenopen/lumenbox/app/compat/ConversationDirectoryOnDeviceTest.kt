@@ -5,11 +5,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithText
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.lumenopen.lumenbox.app.MainActivity
 import com.lumenopen.lumenbox.app.R
 import com.lumenopen.lumenbox.app.ui.ConversationDirectoryScreen
+import com.lumenopen.lumenbox.app.ui.LocalFormats
 import com.lumenopen.lumenbox.conversation.ConversationLoad
 import com.lumenopen.lumenbox.conversation.ConversationSummary
 import com.lumenopen.lumenbox.conversation.UndeliveredConversation
@@ -52,6 +54,32 @@ class ConversationDirectoryOnDeviceTest {
         val resources = InstrumentationRegistry.getInstrumentation().targetContext.resources
         assertVisible(resources.getString(R.string.organisation_discovery_retry))
         assertVisible(resources.getString(R.string.conversation_delete))
+    }
+
+    @Test
+    fun directoryRendersTheFormattedTimestampInsteadOfTheWireValue() {
+        val time = "2026-12-01T09:00:00Z"
+        val formatted = LocalFormats.conversationMoment(compose.activity, time)
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                ConversationDirectoryScreen(
+                    conversations = listOf(ConversationSummary("one", "Conversation", "agent", updatedAt = time)),
+                    isHostReachable = true,
+                    pendingPromptCount = 0,
+                    durableSeq = 0,
+                    feedback = null,
+                    load = ConversationLoad.Loaded,
+                    canCreateConversation = false,
+                    undeliveredConversations = emptyList(),
+                    onUndeliveredAction = { _, _ -> },
+                    onStartNewConversation = {},
+                    onRefresh = {},
+                    onOpenConversation = {},
+                )
+            }
+        }
+        assertVisible("agent · $formatted")
+        compose.onNodeWithText(time, substring = true).assertDoesNotExist()
     }
 
     /**

@@ -1,4 +1,6 @@
 <resources>
+    <string name="shell_offline_store_failed">Could not open offline data for %1$s. Retry to load this installation’s data.</string>
+    <string name="shell_other_inboxes_failed">Could not refresh Needs You for %1$s. Their counts are not included until they can be refreshed.</string>
     <!-- The shell's three bottom navigation tabs (INV-2760): Conversations / Matters / Me. -->
     <string name="shell_tab_conversations">Conversations</string>
     <string name="shell_tab_matters">Matters</string>

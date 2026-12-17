@@ -88,7 +88,7 @@ import kotlinx.coroutines.launch
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun MeScreen(
+internal fun MeScreen(
     installationId: String,
     store: InstallationStore,
     projections: List<NeedsYouProjection>,
@@ -98,6 +98,7 @@ fun MeScreen(
     appearance: MeAppearanceState?,
     appLock: MeAppLockController?,
     connectionFailure: ConnectionFailure?,
+    quietHoursSync: QuietHoursSync,
     onAddPersonalPairing: (scan: Boolean) -> Unit = {},
     onAddOrganisation: () -> Unit = {},
     onOrganisationSignInAgain: (serverOrigin: String) -> Unit = {},
@@ -335,6 +336,7 @@ fun MeScreen(
                 isOnline = installation.online,
                 store = store,
                 pushSyncCoordinator = pushSyncCoordinator,
+                quietHoursSync = quietHoursSync,
                 levelsHighlighted = highlightLevels,
                 onLevelsChosen = { highlightLevels = false },
                 revision = pushRevision,
