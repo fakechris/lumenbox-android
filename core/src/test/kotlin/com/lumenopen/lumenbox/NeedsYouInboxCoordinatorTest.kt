@@ -351,16 +351,25 @@ class NeedsYouInboxCoordinatorTest {
             // 5. The other answers wait for the network, then go once each under the key they were given.
             val question = items[4] as InboxDecisionItem.Question
             val draft = items[3] as InboxDecisionItem.OutboxDraft
-            val requestsBeforeBlankRejection = recordedRequests.size
-            for ((online, reason) in listOf(true to null, true to " \t\n", false to " \t\n")) {
+            val requestsBeforeInvalidRejection = recordedRequests.size
+            val blank = InboxRefusal.REJECTION_REASON_REQUIRED
+            val tooLong = InboxRefusal.REJECTION_REASON_TOO_LONG
+            val overLimit = "🚀".repeat(1_001)
+            for ((online, reason, expected) in listOf(
+                Triple(true, null, blank),
+                Triple(true, " \t\n", blank),
+                Triple(false, " \t\n", blank),
+                Triple(true, overLimit, tooLong),
+                Triple(false, overLimit, tooLong),
+            )) {
                 isOnline = online
                 val refused = assertThrows(InboxRefusedException::class.java) {
                     kotlinx.coroutines.runBlocking {
                         coordinator.decideOutboxDraft(draft, approveSend = false, rejectionReason = reason)
                     }
                 }
-                assertEquals(InboxRefusal.REJECTION_REASON_REQUIRED, refused.reason)
-                assertEquals(requestsBeforeBlankRejection, recordedRequests.size)
+                assertEquals(expected, refused.reason)
+                assertEquals(requestsBeforeInvalidRejection, recordedRequests.size)
                 assertEquals(0, store.openOfflineStore("org-sec").pendingOutboundCount())
                 assertTrue(kotlinx.coroutines.runBlocking { coordinator.readCachedItems() }.any { it.id == draft.id })
             }
@@ -409,6 +418,11 @@ class NeedsYouInboxCoordinatorTest {
             assertEquals("reject", bodies.last()["action"].toString().trim('"'))
             assertNull(LumenBoxJson.default.decodeFromString(InboxAnswer.serializer(), recordedRequests.last().body!!.toString(StandardCharsets.UTF_8)).stepUp)
             assertEquals("Not this week", LumenBoxJson.default.decodeFromString(InboxAnswer.serializer(), recordedRequests.last().body!!.toString(StandardCharsets.UTF_8)).reason)
+
+            val atLimit = "🚀".repeat(1_000)
+            assertTrue(coordinator.decideOutboxDraft(draft, approveSend = false, rejectionReason = " $atLimit "))
+            val boundary = LumenBoxJson.default.decodeFromString(InboxAnswer.serializer(), recordedRequests.last().body!!.toString(StandardCharsets.UTF_8))
+            assertEquals(atLimit, boundary.reason)
 
             coordinator.editOutboxDraft(draft, "2.3.1 is out instead")
             val edit = LumenBoxJson.default.decodeFromString(InboxAnswer.serializer(), recordedRequests.last().body!!.toString(StandardCharsets.UTF_8))

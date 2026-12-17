@@ -112,6 +112,9 @@ enum class InboxRefusal {
     /** Refusing a draft requires a reason. */
     REJECTION_REASON_REQUIRED,
 
+    /** The reason is longer than the inbox answer contract accepts. */
+    REJECTION_REASON_TOO_LONG,
+
     /** The draft does not offer `edit`, so rewriting it is not asked for here. */
     EDIT_NOT_OFFERED,
 
@@ -174,6 +177,8 @@ class NeedsYouInboxCoordinator(
     private val organisationSessionId: String? = null,
 ) {
     companion object {
+        const val MAX_OUTBOX_REJECTION_REASON_LENGTH = 1_000
+
         private const val INBOX_ETAG_TABLE = "inboxSnapshot"
         private const val INBOX_ETAG_ROW = "etag"
         private const val ORG_META_TABLE = "orgMeta"
@@ -360,6 +365,9 @@ class NeedsYouInboxCoordinator(
             if (!item.may("reject")) throw InboxRefusedException(InboxRefusal.REJECT_NOT_OFFERED)
             val reason = rejectionReason?.trim().orEmpty()
             if (reason.isEmpty()) throw InboxRefusedException(InboxRefusal.REJECTION_REASON_REQUIRED)
+            if (reason.codePointCount(0, reason.length) > MAX_OUTBOX_REJECTION_REASON_LENGTH) {
+                throw InboxRefusedException(InboxRefusal.REJECTION_REASON_TOO_LONG)
+            }
             InboxAnswer(action = "reject", reason = reason)
         }
         return submitDurableAction(

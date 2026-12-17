@@ -5,11 +5,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.lumenopen.lumenbox.app.ui.ConversationNeedDock
 import com.lumenopen.lumenbox.app.ui.NeedsYouInboxSection
@@ -147,6 +149,11 @@ class OutboxDraftDecisionOnDeviceTest {
                 assertTrue(requests.isEmpty())
                 reason.performTextInput("A reason to discard")
                 confirm.assertIsEnabled()
+                val atLimit = "🚀".repeat(1_000)
+                reason.performTextReplacement(atLimit)
+                reason.assertTextContains(atLimit)
+                reason.performTextInput("x")
+                reason.assertTextContains(atLimit)
                 button(R.string.pairing_cancel).performClick()
                 reason.assertDoesNotExist()
                 card.assertIsDisplayed()

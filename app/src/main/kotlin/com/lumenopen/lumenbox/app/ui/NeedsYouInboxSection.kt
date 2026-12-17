@@ -81,6 +81,7 @@ import com.lumenopen.lumenbox.inbox.InboxKind
 import com.lumenopen.lumenbox.inbox.InboxLanding
 import com.lumenopen.lumenbox.inbox.InboxRefusedException
 import com.lumenopen.lumenbox.inbox.NeedsYouInboxCoordinator
+import com.lumenopen.lumenbox.inbox.NeedsYouInboxCoordinator.Companion.MAX_OUTBOX_REJECTION_REASON_LENGTH
 import com.lumenopen.lumenbox.inbox.ReconnectedInbox
 import com.lumenopen.lumenbox.inbox.ToolApprovalDecision
 import com.lumenopen.lumenbox.inbox.WorkDecisionRefusedException
@@ -1047,8 +1048,11 @@ internal fun RejectDraftDialog(enabled: Boolean, onDismiss: () -> Unit, onReject
         text = {
             OutlinedTextField(
                 value = reason,
-                onValueChange = { reason = it },
+                onValueChange = {
+                    if (it.codePointCount(0, it.length) <= MAX_OUTBOX_REJECTION_REASON_LENGTH) reason = it
+                },
                 label = { Text(stringResource(R.string.inbox_rejection_reason)) },
+                supportingText = { Text(stringResource(R.string.inbox_problem_rejection_reason_too_long)) },
                 maxLines = 4,
                 modifier = Modifier.fillMaxWidth().testTag("outbox-rejection-reason"),
             )
