@@ -27,7 +27,10 @@ internal fun lockCredentialIntent(context: Context, title: String, subtitle: Str
  * the launcher this owns. The main activity asks it to uncover the app; the share sheet asks it before
  * it shows where a share may go (`INV-2276`). Made while the activity is being built, as a launcher must be.
  */
-internal class LockCredentialAsker(private val activity: ComponentActivity) {
+internal class LockCredentialAsker(
+    private val activity: ComponentActivity,
+    private val onCredentialConfirmed: () -> Unit = {},
+) {
     private var answer: ((Boolean) -> Unit)? = null
 
     private val confirmCredential =
@@ -55,7 +58,12 @@ internal class LockCredentialAsker(private val activity: ComponentActivity) {
                 continuation.resume(false)
                 return@suspendCancellableCoroutine
             }
-            answer = { given -> if (continuation.isActive) continuation.resume(given) }
+            answer = { given ->
+                if (continuation.isActive) {
+                    if (given) onCredentialConfirmed()
+                    continuation.resume(given)
+                }
+            }
             continuation.invokeOnCancellation { answer = null }
             confirmCredential.launch(intent)
         }
