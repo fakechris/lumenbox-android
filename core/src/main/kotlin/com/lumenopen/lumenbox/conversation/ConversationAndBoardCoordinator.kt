@@ -1683,8 +1683,8 @@ class ConversationAndBoardCoordinator(
         return snapshot
     }
 
-    suspend fun loadAttachmentImage(conversationId: String, attachment: AttachmentSummary): AttachmentImage =
-        fetchAttachmentImage(transportProvider, conversationId, attachment)
+    suspend fun loadAttachmentImage(conversationId: String, attachment: AttachmentSummary, cachedSha256: String?): AttachmentImage =
+        fetchAttachmentImage(transportProvider, conversationId, attachment, cachedSha256)
 
     /**
      * Resolves a short-lived link from `GET /api/v1/deliverables/{id}` (`docs/106 §4.2`): good for

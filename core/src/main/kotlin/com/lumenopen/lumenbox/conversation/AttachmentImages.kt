@@ -17,7 +17,8 @@ import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 
 sealed interface AttachmentImage {
-    data class Available(val bytes: ByteArray) : AttachmentImage
+    data class Available(val bytes: ByteArray, val sha256: String? = null) : AttachmentImage
+    data object Revalidated : AttachmentImage
     data object Missing : AttachmentImage
     data object Denied : AttachmentImage
     data object SignInRequired : AttachmentImage
@@ -34,6 +35,7 @@ internal suspend fun fetchAttachmentImage(
     transportProvider: () -> ApiTransport?,
     conversationId: String,
     attachment: AttachmentSummary,
+    cachedSha256: String? = null,
 ): AttachmentImage = withContext(Dispatchers.IO) {
     val id = attachment.attachmentId?.takeIf { it.isNotBlank() }
     if (id == null || attachment.unavailable) return@withContext AttachmentImage.Missing
@@ -55,6 +57,7 @@ internal suspend fun fetchAttachmentImage(
     if (ticket.url.substringBefore('?') != contentPath || !linkQuery.matches(ticket.url.substringAfter('?', ""))) {
         return@withContext AttachmentImage.Unavailable
     }
+    if (ticket.sha256 == cachedSha256) return@withContext AttachmentImage.Revalidated
     val content = transport.sendForImage(TransportRequest("GET", ticket.url, mapOf("Accept" to "image/*")))
     if (content == null) return@withContext AttachmentImage.Retryable
     if (content.statusCode != 200) return@withContext content.imageFailure()
@@ -67,7 +70,7 @@ internal suspend fun fetchAttachmentImage(
             append(HEX_DIGITS[byte.toInt() and 15])
         }
     }
-    if (actual == ticket.sha256) AttachmentImage.Available(content.body) else AttachmentImage.Unavailable
+    if (actual == ticket.sha256) AttachmentImage.Available(content.body, actual) else AttachmentImage.Unavailable
 }
 
 private suspend fun ApiTransport.sendForImage(request: TransportRequest): TransportResponse? =

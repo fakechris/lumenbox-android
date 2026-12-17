@@ -123,6 +123,27 @@ class AttachmentImagesTest {
         assertEquals(AttachmentImage.SignInRequired, fetchAttachmentImage({ expired }, "conv", image("one")))
     }
 
+    @Test
+    fun `cached digest still requires authorized matching metadata`() = runTest {
+        val bytes = byteArrayOf(1)
+        val digest = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+        for ((metadata, expected) in listOf(
+            ticket("one", bytes) to AttachmentImage.Revalidated,
+            TransportResponse(401) to AttachmentImage.SignInRequired,
+            TransportResponse(403) to AttachmentImage.Denied,
+            TransportResponse(404, body = """{"code":"attachment-missing","error":"Fixture","requestId":"fixture"}""".toByteArray()) to AttachmentImage.Missing,
+        )) {
+            var requests = 0
+            val transport = ApiTransport {
+                assertEquals(base("one"), it.path)
+                requests++
+                metadata
+            }
+            assertEquals(expected, fetchAttachmentImage({ transport }, "conv", image("one"), digest))
+            assertEquals(1, requests)
+        }
+    }
+
     private fun message(fields: String): CommittedMessage =
         LumenBoxJson.default.decodeFromString(Message.serializer(), """{"id":"m","conversationId":"conv","kind":"agent"$fields}""").toDomain()
 

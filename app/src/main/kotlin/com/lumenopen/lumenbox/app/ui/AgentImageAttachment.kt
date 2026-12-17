@@ -45,16 +45,25 @@ import kotlinx.coroutines.withContext
 private const val MAX_PREVIEW_EDGE = 1024
 private val imageLoads = Semaphore(2)
 
+internal typealias AttachmentImageLoader = suspend (String, AttachmentSummary, String?) -> AttachmentImage
+
 internal class AttachmentPreviewCache {
     data class Key(val conversationId: String, val attachmentId: String, val edge: Int)
+    data class Entry(val bitmap: ImageBitmap, val sha256: String)
 
-    private val bitmaps = object : LruCache<Key, ImageBitmap>(16 * 1024 * 1024) {
-        override fun sizeOf(key: Key, value: ImageBitmap): Int = value.width * value.height * 4
+    private val bitmaps = object : LruCache<Key, Entry>(16 * 1024 * 1024) {
+        override fun sizeOf(key: Key, value: Entry): Int = value.bitmap.width * value.bitmap.height * 4
     }
 
-    operator fun get(key: Key): ImageBitmap? = bitmaps.get(key)
-    operator fun set(key: Key, bitmap: ImageBitmap) {
-        bitmaps.put(key, bitmap)
+    operator fun get(key: Key): Entry? = bitmaps.get(key)
+    operator fun set(key: Key, entry: Entry) {
+        bitmaps.put(key, entry)
+    }
+
+    fun evictAttachment(key: Key) {
+        bitmaps.snapshot().keys.filter {
+            it.conversationId == key.conversationId && it.attachmentId == key.attachmentId
+        }.forEach { bitmaps.remove(it) }
     }
 }
 
@@ -69,7 +78,7 @@ internal fun AgentImageAttachment(
     conversationId: String,
     attachment: AttachmentSummary,
     aspectRatio: Float,
-    loadImage: (suspend (String, AttachmentSummary) -> AttachmentImage)?,
+    loadImage: AttachmentImageLoader?,
     onAccessRemoved: (() -> Unit)?,
     onSignIn: (() -> Unit)? = null,
     onReconnect: (() -> Unit)? = null,
@@ -93,7 +102,7 @@ private fun AgentImagePreview(
     conversationId: String,
     attachment: AttachmentSummary,
     previewHeight: Dp,
-    loadImage: (suspend (String, AttachmentSummary) -> AttachmentImage)?,
+    loadImage: AttachmentImageLoader?,
     onAccessRemoved: (() -> Unit)?,
     onSignIn: (() -> Unit)?,
     onReconnect: (() -> Unit)?,
@@ -108,24 +117,31 @@ private fun AgentImagePreview(
             when {
                 attachment.unavailable -> ImagePreview.Failed(AttachmentImage.Missing)
                 loadImage == null -> ImagePreview.Failed(AttachmentImage.Retryable)
-                else -> cacheKey?.let { cache?.get(it) }?.let(ImagePreview::Ready) ?: ImagePreview.Loading
+                else -> ImagePreview.Loading
             },
         )
     }
     val accessRemoved by rememberUpdatedState(onAccessRemoved)
     LaunchedEffect(conversationId, attachment, loadImage, cache, cacheKey, attempt) {
+        if (attachment.unavailable && cacheKey != null) cache?.evictAttachment(cacheKey)
         if (loadImage == null || preview != ImagePreview.Loading) return@LaunchedEffect
         preview = try {
             imageLoads.withPermit {
-                val result = loadImage(conversationId, attachment)
-                if (result is AttachmentImage.Available) {
-                    val bitmap = decodeAttachmentPreview(result.bytes, targetEdge)
-                    if (bitmap == null) ImagePreview.Failed(AttachmentImage.Unavailable) else {
-                        if (cacheKey != null) cache?.set(cacheKey, bitmap)
-                        ImagePreview.Ready(bitmap)
+                val cached = cacheKey?.let { cache?.get(it) }
+                when (val result = loadImage(conversationId, attachment, cached?.sha256)) {
+                    AttachmentImage.Revalidated -> cached?.bitmap?.let(ImagePreview::Ready)
+                        ?: ImagePreview.Failed(AttachmentImage.Unavailable)
+                    is AttachmentImage.Available -> {
+                        val bitmap = decodeAttachmentPreview(result.bytes, targetEdge)
+                        val digest = result.sha256
+                        if (bitmap == null) ImagePreview.Failed(AttachmentImage.Unavailable) else {
+                            if (cacheKey != null && digest != null) {
+                                cache?.set(cacheKey, AttachmentPreviewCache.Entry(bitmap, digest))
+                            }
+                            ImagePreview.Ready(bitmap)
+                        }
                     }
-                } else {
-                    ImagePreview.Failed(result)
+                    else -> ImagePreview.Failed(result)
                 }
             }
         } catch (err: CancellationException) {
@@ -136,6 +152,10 @@ private fun AgentImagePreview(
                 ImagePreview.Failed(attachmentImageFailure(err.statusCode, err.envelope.code))
             } else ImagePreview.Failed(AttachmentImage.Unavailable)
         }
+        val failure = (preview as? ImagePreview.Failed)?.reason
+        if (cacheKey != null && (failure == AttachmentImage.Missing || failure == AttachmentImage.Denied ||
+                failure == AttachmentImage.SignInRequired)
+        ) cache?.evictAttachment(cacheKey)
     }
 
     val current = preview

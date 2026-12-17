@@ -18,10 +18,12 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.lumenopen.lumenbox.app.ui.AgentImageAttachment
+import com.lumenopen.lumenbox.app.ui.AttachmentImageLoader
 import com.lumenopen.lumenbox.app.ui.AttachmentPreviewCache
 import com.lumenopen.lumenbox.app.ui.decodeAttachmentPreview
 import com.lumenopen.lumenbox.conversation.AttachmentImage
 import com.lumenopen.lumenbox.conversation.AttachmentSummary
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -40,7 +42,7 @@ class AgentImageAttachmentOnDeviceTest {
         val second = image("two")
         val attachment = mutableStateOf(first)
         val images = mapOf("one" to png(Color.Red), "two" to png(Color.Blue))
-        val load: suspend (String, AttachmentSummary) -> AttachmentImage = { conversationId, request ->
+        val load: AttachmentImageLoader = { conversationId, request, _ ->
             assertEquals("conv", conversationId)
             AttachmentImage.Available(images.getValue(request.attachmentId!!))
         }
@@ -67,7 +69,7 @@ class AgentImageAttachmentOnDeviceTest {
     fun missingSnapshotShowsFallbackButDeniedImageDoesNot() {
         val missing = image("missing").copy(name = "historical.png", deliverableId = "dl_one")
         val denied = image("denied").copy(name = "denied.png", deliverableId = "dl_two")
-        val load: suspend (String, AttachmentSummary) -> AttachmentImage = { _, request ->
+        val load: AttachmentImageLoader = { _, request, _ ->
             if (request.attachmentId == missing.attachmentId) AttachmentImage.Missing else AttachmentImage.Denied
         }
         var opened: String? = null
@@ -98,7 +100,7 @@ class AgentImageAttachmentOnDeviceTest {
         val attachment = image("remote")
         var calls = 0
         var signIns = 0
-        val load: suspend (String, AttachmentSummary) -> AttachmentImage = { _, _ ->
+        val load: AttachmentImageLoader = { _, _, _ ->
             if (++calls == 1) AttachmentImage.Retryable else AttachmentImage.SignInRequired
         }
         compose.runOnUiThread {
@@ -121,15 +123,29 @@ class AgentImageAttachmentOnDeviceTest {
     }
 
     @Test
-    fun previewIsReusedWhenTheTimelineItemLeavesComposition() {
+    fun previewIsReusedOnlyAfterAuthorizationAndEvictedOnDenial() {
         val shown = mutableStateOf(true)
         val attachment = image("cached")
         val bytes = png(Color.Green)
         val cache = AttachmentPreviewCache()
+        val recheck = CompletableDeferred<AttachmentImage>()
         var calls = 0
-        val load: suspend (String, AttachmentSummary) -> AttachmentImage = { _, _ ->
-            calls++
-            AttachmentImage.Available(bytes)
+        val load: AttachmentImageLoader = { _, _, digest ->
+            when (++calls) {
+                1 -> AttachmentImage.Available(bytes, "verified")
+                2 -> {
+                    assertEquals("verified", digest)
+                    recheck.await()
+                }
+                3 -> {
+                    assertEquals("verified", digest)
+                    AttachmentImage.Denied
+                }
+                else -> {
+                    assertEquals(null, digest)
+                    AttachmentImage.Denied
+                }
+            }
         }
         compose.runOnUiThread {
             compose.activity.setContent {
@@ -146,8 +162,22 @@ class AgentImageAttachmentOnDeviceTest {
         compose.runOnIdle { shown.value = false }
         compose.onNodeWithContentDescription(attachment.name).assertDoesNotExist()
         compose.runOnIdle { shown.value = true }
+        compose.onNodeWithContentDescription(attachment.name).assertDoesNotExist()
+        recheck.complete(AttachmentImage.Revalidated)
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithContentDescription(attachment.name).fetchSemanticsNodes().isNotEmpty()
+        }
         compose.onNodeWithContentDescription(attachment.name).assertExists()
-        compose.runOnIdle { assertEquals(1, calls) }
+
+        repeat(2) {
+            compose.runOnIdle { shown.value = false }
+            compose.onNodeWithContentDescription(attachment.name).assertDoesNotExist()
+            compose.runOnIdle { shown.value = true }
+            val denied = compose.activity.getString(R.string.conversation_image_denied, attachment.name)
+            compose.waitUntil(5_000) { compose.onAllNodesWithText(denied).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithContentDescription(attachment.name).assertDoesNotExist()
+        }
+        compose.runOnIdle { assertEquals(4, calls) }
     }
 
     @Test

@@ -133,8 +133,6 @@ import com.lumenopen.lumenbox.contract.InboxDecisionItem
 import com.lumenopen.lumenbox.contract.OpenEnum
 import com.lumenopen.lumenbox.conversation.AgentWork
 import com.lumenopen.lumenbox.conversation.AttachmentMediaKind
-import com.lumenopen.lumenbox.conversation.AttachmentImage
-import com.lumenopen.lumenbox.conversation.AttachmentSummary
 import com.lumenopen.lumenbox.conversation.BoardSnapshot
 import com.lumenopen.lumenbox.conversation.ChatScrollAnchorMachine
 import com.lumenopen.lumenbox.conversation.ChatScrollAnchorState
@@ -2123,7 +2121,7 @@ private fun CommittedMessageBubble(
     onOpenQuestionInbox: (String?) -> Unit,
     onUndeliveredAction: ((Boolean) -> Unit)?,
     isHostReachable: Boolean,
-    loadAttachmentImage: (suspend (String, AttachmentSummary) -> AttachmentImage)?,
+    loadAttachmentImage: AttachmentImageLoader?,
     onAccessRemoved: (() -> Unit)?,
     onAttachmentSignIn: (() -> Unit)?,
     onAttachmentReconnect: (() -> Unit)?,
