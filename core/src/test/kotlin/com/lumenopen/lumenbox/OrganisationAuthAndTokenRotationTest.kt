@@ -12,6 +12,11 @@ import com.lumenopen.lumenbox.contract.ApiEnvelopeException
 import com.lumenopen.lumenbox.contract.LumenBoxJson
 import com.lumenopen.lumenbox.contract.OpenEnum
 import com.lumenopen.lumenbox.security.JcaP256StepUpSigner
+import com.lumenopen.lumenbox.security.StepUpChallenge
+import com.lumenopen.lumenbox.security.StepUpRegisteredKey
+import com.lumenopen.lumenbox.security.StepUpSecurityPolicy
+import com.lumenopen.lumenbox.security.StepUpSigner
+import com.lumenopen.lumenbox.security.StepUpVerifier
 import com.lumenopen.lumenbox.session.OrganisationOnboardingState
 import com.lumenopen.lumenbox.session.OrganisationSessionCoordinator
 import com.lumenopen.lumenbox.session.OrganisationDiscoveryError
@@ -42,6 +47,7 @@ import java.io.File
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
+import java.util.Base64
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
@@ -424,6 +430,7 @@ class OrganisationAuthAndTokenRotationTest {
             assertNotNull(registeredStepUpSpki)
 
             val connId = coordinator.deriveOrganisationConnectionId("https://corp.lumenbox.example")
+            assertEquals("key_stepup_android_1", coordinator.registeredStepUpKeyId(connId))
             val savedConn = store.findById(connId)
             assertNotNull(savedConn)
             assertEquals("corp.lumenbox.example", savedConn!!.displayName, "the contract names no organisation: the origin's host is the name")
@@ -577,6 +584,135 @@ class OrganisationAuthAndTokenRotationTest {
             assertNotNull(store.findById("personal-mac"))
             assertNotNull(store.findById("org-keep"))
             assertEquals("rt_keep_1", store.readRefreshToken("org-keep"))
+        } finally {
+            tmpDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `organisation sign-in atomically registers credential-slot keyId and publicKey matching PIN signing`() = runTest {
+        val tmpDir = Files.createTempDirectory("lumenbox-org-pin-stepup").toFile()
+        try {
+            val vault = InMemoryKeyStoreVault()
+            val store = InstallationStore(vault, File(tmpDir, "store"))
+            val (bioSigner, _) = JcaP256StepUpSigner.generate("com.lumenopen.lumenbox.stepup.p256")
+            val (credSigner, _) = JcaP256StepUpSigner.generate("com.lumenopen.lumenbox.stepup.cred.p256")
+            var observedPolicy: StepUpSecurityPolicy? = null
+            val pinOnlySigner = object : StepUpSigner {
+                override val keyId: String = bioSigner.keyId
+                override fun publicKeySpki(): ByteArray = bioSigner.publicKeySpki()
+                override fun registrationKey(policy: StepUpSecurityPolicy): StepUpRegisteredKey {
+                    observedPolicy = policy
+                    return StepUpRegisteredKey(credSigner.keyId, credSigner.publicKeySpki())
+                }
+                override fun sign(challenge: StepUpChallenge) = credSigner.sign(challenge)
+            }
+
+            var registeredKeyId: String? = null
+            var registeredPublicKey: String? = null
+            val redirect = "https://lumenbox.example/oauth/callback"
+            val roundTrip: suspend (String, TransportRequest, Map<String, String>) -> TransportResponse = { _, req, _ ->
+                when (req.path) {
+                    "/api/v1/meta" -> TransportResponse(
+                        200,
+                        emptyMap(),
+                        """
+                        {
+                          "api": "1.7",
+                          "server": "0.4.13",
+                          "installation": {"mode": "organisation"},
+                          "capabilities": ["getMeta", "listAuthProviders", "startOAuth", "exchangeOAuthCode"],
+                          "preview": []
+                        }
+                        """.trimIndent().toByteArray(StandardCharsets.UTF_8),
+                    )
+                    "/api/v1/auth/providers" -> TransportResponse(
+                        200,
+                        emptyMap(),
+                        """{"items":[{"id":"feishu","type":"feishu","displayName":"Feishu"}]}""".toByteArray(StandardCharsets.UTF_8),
+                    )
+                    "/api/v1/auth/oauth/start" -> {
+                        val obj = LumenBoxJson.default.parseToJsonElement(String(req.body!!, StandardCharsets.UTF_8)).jsonObject
+                        val state = obj["state"]!!.jsonPrimitive.content
+                        val provider = obj["provider"]!!.jsonPrimitive.content
+                        TransportResponse(
+                            200,
+                            emptyMap(),
+                            """{"authorizationUrl":"https://login.feishu.example/oauth2/auth?provider=$provider&state=$state","state":"$state","expiresAt":"2099-01-01T00:00:00Z"}"""
+                                .toByteArray(StandardCharsets.UTF_8),
+                        )
+                    }
+                    "/api/v1/auth/oauth/exchange" -> {
+                        val obj = LumenBoxJson.default.parseToJsonElement(String(req.body!!, StandardCharsets.UTF_8)).jsonObject
+                        registeredKeyId = obj["stepUpKeyId"]?.jsonPrimitive?.contentOrNull
+                        registeredPublicKey = obj["stepUpPublicKey"]?.jsonPrimitive?.contentOrNull
+                        TransportResponse(
+                            200,
+                            emptyMap(),
+                            """
+                            {
+                              "status": "authenticated",
+                              "tokens": {
+                                "deviceId": "dev_pin_1",
+                                "tokenType": "Bearer",
+                                "accessToken": "at_1",
+                                "expiresInSeconds": 900,
+                                "accessTokenExpiresAt": "2026-11-28T10:15:00Z",
+                                "refreshToken": "rt_1",
+                                "refreshTokenExpiresAt": "2026-12-28T10:00:00Z",
+                                "scopes": ["work:read", "work:decide", "devices:manage"]
+                              },
+                              "me": {
+                                "id": "p_pin",
+                                "name": "Pin Member",
+                                "role": "member",
+                                "credential": {"id": "dev_pin_1", "kind": "device", "label": "Pixel PIN", "scopes": ["work:read", "work:decide"], "createdAt": "2026-11-28T10:00:00Z", "expiresAt": "2027-11-28T10:00:00Z"}
+                              }
+                            }
+                            """.trimIndent().toByteArray(StandardCharsets.UTF_8),
+                        )
+                    }
+                    else -> error("Unexpected path ${req.path}")
+                }
+            }
+            val oauthClient = PkceOAuthClient(
+                configuredRedirectUri = redirect,
+                unauthenticatedRoundTrip = { base, req -> roundTrip(base, req, req.headers) },
+            )
+            val tokenManager = OrganisationTokenManager(
+                store = store,
+                vault = vault,
+                lockDirectory = File(tmpDir, "locks"),
+                refreshRoundTrip = { base, req -> roundTrip(base, req, req.headers) },
+            )
+            val coordinator = OrganisationSessionCoordinator(
+                store = store,
+                vault = vault,
+                oauthClient = oauthClient,
+                tokenManager = tokenManager,
+                stepUpSigner = pinOnlySigner,
+                authenticatedRoundTrip = roundTrip,
+            )
+
+            coordinator.discoverProviders("https://corp.lumenbox.example")
+            val ready = coordinator.onboardingState.value as OrganisationOnboardingState.ProvidersReady
+            val authUrl = coordinator.beginCustomTabsSignIn(ready.discovery, "feishu")
+            val state = authUrl.substringAfter("state=")
+            val outcome = coordinator.handleOAuthCallback(
+                "$redirect?code=code_pin&state=${URLEncoder.encode(state, "UTF-8")}",
+                deviceName = "Pixel PIN",
+            )
+            assertTrue(outcome is OAuthExchangeOutcome.Authenticated)
+            assertEquals(StepUpSecurityPolicy.ORGANISATION_DEFAULT, observedPolicy)
+            assertEquals(credSigner.keyId, registeredKeyId)
+            val connId = coordinator.deriveOrganisationConnectionId("https://corp.lumenbox.example")
+            assertEquals(credSigner.keyId, coordinator.registeredStepUpKeyId(connId))
+
+            val registeredPub = StepUpVerifier.publicKeyFromSpki(Base64.getUrlDecoder().decode(registeredPublicKey!!))
+            val challenge = StepUpChallenge(deviceId = "dev_pin_1", itemId = "outbox:dr_1", decision = "approve")
+            val proof = credSigner.sign(challenge)
+            assertEquals(registeredKeyId, proof.keyId)
+            assertTrue(StepUpVerifier.verify(registeredPub, challenge, proof))
         } finally {
             tmpDir.deleteRecursively()
         }

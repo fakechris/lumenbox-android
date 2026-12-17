@@ -22,12 +22,15 @@ import com.lumenopen.lumenbox.security.StepUpAuthenticationException
 import com.lumenopen.lumenbox.security.StepUpCancelledException
 import com.lumenopen.lumenbox.security.StepUpChallenge
 import com.lumenopen.lumenbox.security.StepUpExplicitChallengeMismatchException
+import com.lumenopen.lumenbox.security.StepUpKeySlot
 import com.lumenopen.lumenbox.security.StepUpPlatformGate
 import com.lumenopen.lumenbox.security.StepUpPolicyCoordinator
 import com.lumenopen.lumenbox.security.StepUpProblem
+import com.lumenopen.lumenbox.security.StepUpRegisteredKey
 import com.lumenopen.lumenbox.security.StepUpSecurityPolicy
 import com.lumenopen.lumenbox.security.StepUpScreenLockRequiredException
 import com.lumenopen.lumenbox.security.StepUpSigner
+import com.lumenopen.lumenbox.security.selectStepUpKeySlot
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.suspendCancellableCoroutine
 import java.security.KeyPairGenerator
@@ -99,6 +102,7 @@ class AndroidKeystoreStepUpSigner(
     private val alias: String = DEFAULT_KEY_ID,
     private val credentialAlias: String = DEFAULT_CREDENTIAL_KEY_ID,
     private val unsecuredAlias: String = DEFAULT_UNSECURED_KEY_ID,
+    private val capabilityProbe: () -> DeviceAuthCapability = { DeviceAuthCapability.BIOMETRIC_STRONG },
 ) : StepUpSigner {
     private val keyStore: KeyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
 
@@ -152,18 +156,42 @@ class AndroidKeystoreStepUpSigner(
         generator.generateKeyPair()
     }
 
-    override fun publicKeySpki(): ByteArray {
-        return runCatching {
-            ensureKey()
-            keyStore.getCertificate(alias).publicKey.encoded
-        }.recoverCatching {
-            ensureDeviceCredentialKey()
-            keyStore.getCertificate(credentialAlias).publicKey.encoded
-        }.getOrElse {
-            ensureUnsecuredFallbackKey()
-            keyStore.getCertificate(unsecuredAlias).publicKey.encoded
+    fun slotForKeyId(registeredKeyId: String?): StepUpKeySlot? = when (registeredKeyId) {
+        keyId, alias -> StepUpKeySlot.BIOMETRIC_STRONG
+        credentialAlias -> StepUpKeySlot.DEVICE_CREDENTIAL
+        unsecuredAlias -> StepUpKeySlot.UNSECURED_EXPLICIT
+        else -> null
+    }
+
+    override fun registrationKey(policy: StepUpSecurityPolicy): StepUpRegisteredKey {
+        val slot = selectStepUpKeySlot(capabilityProbe(), policy)
+            ?: throw StepUpScreenLockRequiredException(
+                settingsActionHint = DevicePolicyManager.ACTION_SET_NEW_PASSWORD,
+            )
+        return when (slot) {
+            StepUpKeySlot.BIOMETRIC_STRONG -> {
+                ensureKey()
+                StepUpRegisteredKey(keyId = keyId, publicKeySpki = keyStore.getCertificate(alias).publicKey.encoded)
+            }
+            StepUpKeySlot.DEVICE_CREDENTIAL -> {
+                ensureDeviceCredentialKey()
+                StepUpRegisteredKey(
+                    keyId = credentialAlias,
+                    publicKeySpki = keyStore.getCertificate(credentialAlias).publicKey.encoded,
+                )
+            }
+            StepUpKeySlot.UNSECURED_EXPLICIT -> {
+                ensureUnsecuredFallbackKey()
+                StepUpRegisteredKey(
+                    keyId = unsecuredAlias,
+                    publicKeySpki = keyStore.getCertificate(unsecuredAlias).publicKey.encoded,
+                )
+            }
         }
     }
+
+    override fun publicKeySpki(): ByteArray =
+        registrationKey(StepUpSecurityPolicy.ORGANISATION_DEFAULT).publicKeySpki
 
     /**
      * A `Signature` initialized with the strong biometric key, wrapped in `BiometricPrompt.CryptoObject`.
@@ -276,6 +304,7 @@ class StepUpBiometricGateway(private val signer: AndroidKeystoreStepUpSigner) {
         challenge: StepUpChallenge,
         policy: StepUpSecurityPolicy = StepUpSecurityPolicy.ORGANISATION_DEFAULT,
         explicitDialog: ExplicitChallengeUiDialog? = null,
+        registeredKeyId: String? = null,
     ): StepUpProof {
         val gate = object : StepUpPlatformGate {
             override fun probeCapability(): DeviceAuthCapability =
@@ -317,6 +346,7 @@ class StepUpBiometricGateway(private val signer: AndroidKeystoreStepUpSigner) {
             subtitle = subtitle,
             challenge = challenge,
             policy = policy,
+            registeredSlot = signer.slotForKeyId(registeredKeyId),
         )
     }
 

@@ -67,6 +67,7 @@ import com.lumenopen.lumenbox.app.R
 import com.lumenopen.lumenbox.app.security.DeviceAuthCapabilityProbe
 import com.lumenopen.lumenbox.app.words.buttonTextOrNull
 import com.lumenopen.lumenbox.app.words.draftDecisionFailureRes
+import com.lumenopen.lumenbox.app.words.stepUpEnvelopeFailureResOrNull
 import com.lumenopen.lumenbox.app.words.text
 import com.lumenopen.lumenbox.app.words.verb
 import com.lumenopen.lumenbox.contract.ApiEnvelopeException
@@ -221,8 +222,13 @@ fun NeedsYouInboxSection(
                 } else if (draftDecision) {
                     actionFeedback = InboxFeedback(context.getString(draftDecisionFailureRes(err)))
                 } else {
+                    val stepUpRes = stepUpEnvelopeFailureResOrNull(err)
                     actionFeedback = InboxFeedback(
-                        context.getString(R.string.inbox_submit_failed, err.envelope.code, err.envelope.error),
+                        if (stepUpRes != null) {
+                            context.getString(stepUpRes)
+                        } else {
+                            context.getString(R.string.inbox_submit_failed, err.envelope.code, err.envelope.error)
+                        },
                     )
                 }
             } catch (err: Throwable) {

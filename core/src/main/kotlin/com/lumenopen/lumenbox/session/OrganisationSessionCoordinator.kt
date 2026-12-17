@@ -17,6 +17,7 @@ import com.lumenopen.lumenbox.generated.models.DevicePage
 import com.lumenopen.lumenbox.generated.models.InboxPage
 import com.lumenopen.lumenbox.generated.models.Me
 import com.lumenopen.lumenbox.inbox.InboxCache
+import com.lumenopen.lumenbox.security.StepUpSecurityPolicy
 import com.lumenopen.lumenbox.security.StepUpSigner
 import com.lumenopen.lumenbox.storage.InstallationConnection
 import com.lumenopen.lumenbox.storage.InstallationPresence
@@ -130,6 +131,7 @@ class OrganisationSessionCoordinator(
         private const val PENDING_IDEMPOTENCY_KEY = "exchangeIdempotencyKey"
         private const val META_TABLE = "orgMeta"
         private const val DEVICE_ID_ROW = "selfDeviceId"
+        private const val STEP_UP_KEY_ID_ROW = "stepUpKeyId"
         private const val DEVICES_TABLE = "orgDevices"
         private const val DEVICES_ROW = "items"
 
@@ -249,16 +251,17 @@ class OrganisationSessionCoordinator(
                 vault.write(PENDING_OAUTH_NAMESPACE, PENDING_IDEMPOTENCY_KEY, it.toByteArray(StandardCharsets.UTF_8))
             }
 
-        val spki = runCatching { stepUpSigner?.publicKeySpki() }.getOrNull()
-        val keyId = if (spki != null) stepUpSigner?.keyId else null
+        val registeredStepUp = runCatching {
+            stepUpSigner?.registrationKey(StepUpSecurityPolicy.ORGANISATION_DEFAULT)
+        }.getOrNull()
 
         val outcome = try {
             oauthClient.completePkceCallback(
                 pending = pending,
                 callbackUriString = callbackUriString,
                 deviceName = deviceName,
-                stepUpKeyId = keyId,
-                stepUpPublicKeySpki = spki,
+                stepUpKeyId = registeredStepUp?.keyId,
+                stepUpPublicKeySpki = registeredStepUp?.publicKeySpki,
                 idempotencyKey = idempotencyKey,
                 nowEpochMillis = clockMillis(),
             )
@@ -303,13 +306,22 @@ class OrganisationSessionCoordinator(
                     expiresInSeconds = outcome.expiresInSeconds,
                     refreshToken = outcome.refreshToken,
                 )
-                store.openOfflineStore(connectionId).putText(META_TABLE, DEVICE_ID_ROW, outcome.deviceId)
+                val offline = store.openOfflineStore(connectionId)
+                offline.putText(META_TABLE, DEVICE_ID_ROW, outcome.deviceId)
+                if (registeredStepUp != null) {
+                    offline.putText(META_TABLE, STEP_UP_KEY_ID_ROW, registeredStepUp.keyId)
+                } else {
+                    offline.deleteRow(META_TABLE, STEP_UP_KEY_ID_ROW)
+                }
                 store.selectActiveInstallation(connectionId)
                 _onboardingState.value = OrganisationOnboardingState.Idle
             }
         }
         return outcome
     }
+
+    fun registeredStepUpKeyId(connectionId: String): String? =
+        runCatching { store.openOfflineStore(connectionId).getText(META_TABLE, STEP_UP_KEY_ID_ROW) }.getOrNull()
 
     fun transportForOrganisation(connectionId: String, sessionId: String? = null): ApiTransport {
         val device = sessionId ?: store.findById(connectionId)?.connId

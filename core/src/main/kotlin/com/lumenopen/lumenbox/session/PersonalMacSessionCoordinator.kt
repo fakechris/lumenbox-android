@@ -26,6 +26,7 @@ import com.lumenopen.lumenbox.storage.PersonalInstallationAlreadyExistsException
 import com.lumenopen.lumenbox.storage.KeyStoreVault
 import com.lumenopen.lumenbox.storage.VaultReadException
 import com.lumenopen.lumenbox.storage.PersonalMacPairingMetadata
+import com.lumenopen.lumenbox.security.StepUpSecurityPolicy
 import com.lumenopen.lumenbox.security.StepUpSigner
 import com.lumenopen.lumenbox.transport.ApiTransport
 import com.lumenopen.lumenbox.transport.EncryptedRelayTransport
@@ -155,6 +156,8 @@ class PersonalMacSessionCoordinator(
 ) {
     companion object {
         const val PERSONAL_INSTALLATION_ID = "personal-mac"
+        private const val PERSONAL_META_TABLE = "personalMeta"
+        private const val STEP_UP_KEY_ID_ROW = "stepUpKeyId"
         private const val HOST_STATUS_TABLE = "hostStatus"
         private const val HOST_STATUS_ROW = "latest"
         private const val DEVICES_CACHE_TABLE = "pairedDevices"
@@ -262,15 +265,17 @@ class PersonalMacSessionCoordinator(
         _state.value = PersonalMacSessionState.Pairing(displayName)
         val deviceKeypair = X25519Keypair.generate()
         // The step-up key goes with the pairing, so the device the Mac signs in can be asked for a proof.
-        val stepUpSpki = runCatching { stepUpSigner?.publicKeySpki() }.getOrNull()
+        val registeredStepUp = runCatching {
+            stepUpSigner?.registrationKey(StepUpSecurityPolicy.PERSONAL_DEFAULT)
+        }.getOrNull()
         val pairResult = try {
             connector.pairPhoneWithOffer(
                 offer = offer,
                 deviceKeypair = deviceKeypair,
                 deviceName = deviceName,
                 platform = "android",
-                stepUpKeyId = stepUpSpki?.let { stepUpSigner?.keyId },
-                stepUpPublicKey = stepUpSpki?.let { b64Encoder.encodeToString(it) },
+                stepUpKeyId = registeredStepUp?.keyId,
+                stepUpPublicKey = registeredStepUp?.publicKeySpki?.let { b64Encoder.encodeToString(it) },
             )
         } catch (err: Throwable) {
             _state.value = PersonalMacSessionState.Unpaired
@@ -298,6 +303,12 @@ class PersonalMacSessionCoordinator(
         try {
             store.addConnection(connection)
             store.savePersonalDeviceKeypair(connection.id, deviceKeypair)
+            val offline = store.openOfflineStore(connection.id)
+            if (registeredStepUp != null) {
+                offline.putText(PERSONAL_META_TABLE, STEP_UP_KEY_ID_ROW, registeredStepUp.keyId)
+            } else {
+                offline.deleteRow(PERSONAL_META_TABLE, STEP_UP_KEY_ID_ROW)
+            }
             store.selectActiveInstallation(connection.id)
             // The pairing answer's token pair is the device's credential; a server before INV-2327 sends none.
             pairResult.tokens?.let { tokens ->
@@ -319,6 +330,9 @@ class PersonalMacSessionCoordinator(
         synchronized(sessionLock) { pairingGeneration += 1 }
         return reconnect()
     }
+
+    fun registeredStepUpKeyId(connectionId: String = PERSONAL_INSTALLATION_ID): String? =
+        runCatching { store.openOfflineStore(connectionId).getText(PERSONAL_META_TABLE, STEP_UP_KEY_ID_ROW) }.getOrNull()
 
     /**
      * Reconnects the paired Personal Mac over `Noise_IK` (preferring `_lumenbox._tcp` / explicit direct

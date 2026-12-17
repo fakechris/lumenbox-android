@@ -49,6 +49,9 @@ class WordsCatalogTest {
             UnknownHostException() to R.string.inbox_draft_connection_failed,
         )
         cases.forEach { (failure, resource) -> assertEquals(resource, draftDecisionFailureRes(failure)) }
+        assertEquals(R.string.inbox_draft_device_verification_failed, stepUpEnvelopeFailureResOrNull(refusal(403, "step-up-invalid")))
+        assertEquals(R.string.inbox_draft_device_verification_failed, stepUpEnvelopeFailureResOrNull(refusal(403, "step-up-required")))
+        assertEquals(null, stepUpEnvelopeFailureResOrNull(refusal(403, "api-role-needed")))
     }
 
     @Test

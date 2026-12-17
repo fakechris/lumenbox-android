@@ -30,6 +30,7 @@ import com.lumenopen.lumenbox.generated.models.InboxAnswer
 import com.lumenopen.lumenbox.inbox.NeedDock
 import com.lumenopen.lumenbox.inbox.NeedDockLayout
 import com.lumenopen.lumenbox.inbox.NeedsYouInboxCoordinator
+import com.lumenopen.lumenbox.security.StepUpCancelledException
 import com.lumenopen.lumenbox.storage.InMemoryKeyStoreVault
 import com.lumenopen.lumenbox.storage.InstallationConnection
 import com.lumenopen.lumenbox.storage.InstallationStore
@@ -75,6 +76,102 @@ class OutboxDraftDecisionOnDeviceTest {
     @Test
     fun staleRejectShowsOneMessageWhenAnotherItemKeepsTheDockOpen() =
         exercise(inDock = true, reject = true, stale = true, keepDockOpen = true)
+
+    @Test
+    fun stepUpInvalidDraftApprovalShowsReSignInPromptAndKeepsDraftPending() =
+        exerciseStepUpFailure(stepUpInvalid = true, isToolApproval = false)
+
+    @Test
+    fun stepUpCancelledDraftApprovalSendsNothingAndKeepsDraftPending() =
+        exerciseStepUpFailure(stepUpInvalid = false, isToolApproval = false)
+
+    @Test
+    fun stepUpInvalidToolApprovalShowsReSignInPromptAndKeepsApprovalPending() =
+        exerciseStepUpFailure(stepUpInvalid = true, isToolApproval = true)
+
+    private fun exerciseStepUpFailure(stepUpInvalid: Boolean, isToolApproval: Boolean) {
+        val root = Files.createTempDirectory(compose.activity.cacheDir.toPath(), "step-up-failure").toFile()
+        try {
+            val configuration = Configuration(compose.activity.resources.configuration).apply { setLocale(Locale.US) }
+            val localized = compose.activity.createConfigurationContext(configuration)
+            val store = InstallationStore(InMemoryKeyStoreVault(), root)
+            store.addConnection(
+                InstallationConnection("org", "conn", InstallationConnection.Kind.ORGANISATION,
+                    "Example", "https://lumenbox.example"),
+            )
+            val itemId = if (isToolApproval) "approval:apr_stepup" else "outbox:fixture"
+            val itemJson = if (isToolApproval) {
+                """{"id":"$itemId","kind":"approval","title":"Run deploy","detail":"deploy to prod",
+                    "decision":true,"actions":["allow","deny"],"stepUpRequired":true,
+                    "agentId":"agent","conversationId":"conversation",
+                    "approval":{"id":"apr_stepup","action":"run_deploy","description":"deploy to prod","requestedAt":"2026-12-17T08:00:00Z","scopes":["once"]}}"""
+            } else {
+                """{"id":"$itemId","kind":"outbox","title":"Release update","detail":"",
+                    "decision":true,"actions":["approve","reject"],"stepUpRequired":true,
+                    "agentId":"agent","conversationId":"conversation",
+                    "draft":{"kind":"message","target":"#team","body":"The release is ready.","why":"Notify the team"}}"""
+            }
+            val posts = AtomicInteger()
+            val coordinator = NeedsYouInboxCoordinator(
+                connectionId = "org",
+                store = store,
+                transportProvider = {
+                    ApiTransport { request ->
+                        when (request.method) {
+                            "GET" -> TransportResponse(200, emptyMap(), """{"items":[$itemJson]}""".toByteArray())
+                            "POST" -> {
+                                posts.incrementAndGet()
+                                TransportResponse(
+                                    403,
+                                    emptyMap(),
+                                    """{"code":"step-up-invalid","error":"设备步进签名验证失败"}""".toByteArray(),
+                                )
+                            }
+                            else -> error("Unexpected method: ${request.method}")
+                        }
+                    }
+                },
+                deviceIdProvider = { "device" },
+                stepUpAuthenticator = { _, _ ->
+                    if (!stepUpInvalid) throw StepUpCancelledException("User cancelled PIN")
+                    StepUpProof("com.lumenopen.lumenbox.stepup.cred.p256", "fixture-signature")
+                },
+            )
+            val items = mutableStateOf(runBlocking { coordinator.refreshInbox() })
+            compose.runOnUiThread {
+                compose.activity.setContent {
+                    CompositionLocalProvider(LocalContext provides localized, LocalConfiguration provides configuration) {
+                        NeedsYouInboxSection(
+                            items = items.value,
+                            isOnline = true,
+                            coordinator = coordinator,
+                            onItemsChanged = { items.value = it },
+                        )
+                    }
+                }
+            }
+            val card = compose.onNodeWithTag("inbox-row-$itemId")
+            card.assertIsDisplayed()
+            val actionButtonText = localized.getString(
+                if (isToolApproval) R.string.inbox_allow_once_step_up else R.string.inbox_confirm_sending_step_up,
+            )
+            compose.onNodeWithText(actionButtonText).performClick()
+            val expectedMessage = localized.getString(
+                if (stepUpInvalid) R.string.inbox_draft_device_verification_failed else R.string.inbox_step_up_cancelled,
+            )
+            compose.waitUntil(timeoutMillis = 10_000) {
+                compose.onAllNodesWithText(expectedMessage).fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithText(expectedMessage).assertIsDisplayed()
+            compose.onNodeWithText("step-up-invalid", substring = true).assertDoesNotExist()
+            compose.onNodeWithText("设备步进签名验证失败", substring = true).assertDoesNotExist()
+            card.assertIsDisplayed()
+            assertEquals(if (stepUpInvalid) 1 else 0, posts.get())
+            assertEquals(listOf(itemId), runBlocking { coordinator.readCachedItems() }.map { it.id })
+        } finally {
+            root.deleteRecursively()
+        }
+    }
 
     private fun exercise(inDock: Boolean, reject: Boolean, stale: Boolean = false, keepDockOpen: Boolean = false) {
         val root = Files.createTempDirectory(compose.activity.cacheDir.toPath(), "draft-decision").toFile()

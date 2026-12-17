@@ -164,6 +164,42 @@ data class StepUpChallenge(
 }
 
 /**
+ * The exact `{ keyId, publicKeySpki }` pair a device registers at sign-in or pairing (`INV-3247`).
+ * Binding them together prevents registering one key's public bytes under another key's id.
+ */
+data class StepUpRegisteredKey(
+    val keyId: String,
+    val publicKeySpki: ByteArray,
+) {
+    override fun equals(other: Any?): Boolean = other is StepUpRegisteredKey &&
+        keyId == other.keyId &&
+        publicKeySpki.contentEquals(other.publicKeySpki)
+
+    override fun hashCode(): Int = 31 * keyId.hashCode() + publicKeySpki.contentHashCode()
+}
+
+/** Which platform key slot is registered and used for signing under a policy (`INV-3247`). */
+enum class StepUpKeySlot {
+    BIOMETRIC_STRONG,
+    DEVICE_CREDENTIAL,
+    UNSECURED_EXPLICIT,
+}
+
+/**
+ * Selects the key slot allowed for the device's current authentication capability under [policy].
+ * Returns `null` when the phone is unsecured and [policy] requires a system screen lock.
+ */
+fun selectStepUpKeySlot(
+    capability: DeviceAuthCapability,
+    policy: StepUpSecurityPolicy,
+): StepUpKeySlot? = when (capability) {
+    DeviceAuthCapability.BIOMETRIC_STRONG -> StepUpKeySlot.BIOMETRIC_STRONG
+    DeviceAuthCapability.DEVICE_CREDENTIAL_ONLY -> StepUpKeySlot.DEVICE_CREDENTIAL
+    DeviceAuthCapability.UNSECURED ->
+        if (policy.requireSystemScreenLock) null else StepUpKeySlot.UNSECURED_EXPLICIT
+}
+
+/**
  * Injectable high-risk approval signer. Production Android wires `AndroidKeystoreStepUpSigner`
  * (in `:app`, hardware Keystore + biometric / `DEVICE_CREDENTIAL` unlock); JVM tests inject
  * [JcaP256StepUpSigner] or [StepUpPolicyCoordinator].
@@ -174,6 +210,13 @@ interface StepUpSigner {
 
     /** X.509 `SubjectPublicKeyInfo` (SPKI) DER encoding for device-credential registration. */
     fun publicKeySpki(): ByteArray
+
+    /**
+     * Atomically returns the `{ keyId, publicKeySpki }` pair allowed under [policy] for sign-in
+     * or pairing registration (`INV-3247`).
+     */
+    fun registrationKey(policy: StepUpSecurityPolicy = StepUpSecurityPolicy.ORGANISATION_DEFAULT): StepUpRegisteredKey =
+        StepUpRegisteredKey(keyId = keyId, publicKeySpki = publicKeySpki())
 
     /**
      * Signs the canonical challenge payload after a fresh user authentication.
@@ -280,35 +323,37 @@ class StepUpPolicyCoordinator(
         subtitle: String,
         challenge: StepUpChallenge,
         policy: StepUpSecurityPolicy = StepUpSecurityPolicy.ORGANISATION_DEFAULT,
+        registeredSlot: StepUpKeySlot? = null,
     ): StepUpProof {
-        return when (platformGate.probeCapability()) {
-            DeviceAuthCapability.BIOMETRIC_STRONG -> {
-                try {
-                    val proof = platformGate.signWithStrongBiometric(title, subtitle, challenge)
-                    proof.copy(
-                        assuranceLevel = OpenEnum.Known(
-                            StepUpAssuranceLevel.HARDWARE_BIOMETRIC,
-                            StepUpAssuranceLevel.HARDWARE_BIOMETRIC.wireName,
-                        ),
-                        challengeConfirmationCode = null,
-                    )
-                } catch (cancelled: StepUpCancelledException) {
-                    // Explicit user dismissal must NEVER auto-fallback or send network traffic.
-                    throw cancelled
-                } catch (_: Throwable) {
-                    // Sensor unavailable or lockout mid-flight: seamlessly fall back to PIN/Pattern/Password!
-                    val fallbackProof = platformGate.signWithDeviceCredential(title, subtitle, challenge)
-                    fallbackProof.copy(
-                        assuranceLevel = OpenEnum.Known(
-                            StepUpAssuranceLevel.DEVICE_CREDENTIAL,
-                            StepUpAssuranceLevel.DEVICE_CREDENTIAL.wireName,
-                        ),
-                        challengeConfirmationCode = null,
+        val capability = platformGate.probeCapability()
+        return when (registeredSlot) {
+            StepUpKeySlot.BIOMETRIC_STRONG -> {
+                if (capability != DeviceAuthCapability.BIOMETRIC_STRONG) {
+                    throw StepUpAuthenticationException(
+                        StepUpProblem.AUTHENTICATION_FAILED,
+                        detail = "Registered biometric step-up key requires strong biometric authentication",
                     )
                 }
+                val proof = platformGate.signWithStrongBiometric(title, subtitle, challenge)
+                proof.copy(
+                    assuranceLevel = OpenEnum.Known(
+                        StepUpAssuranceLevel.HARDWARE_BIOMETRIC,
+                        StepUpAssuranceLevel.HARDWARE_BIOMETRIC.wireName,
+                    ),
+                    challengeConfirmationCode = null,
+                )
             }
 
-            DeviceAuthCapability.DEVICE_CREDENTIAL_ONLY -> {
+            StepUpKeySlot.DEVICE_CREDENTIAL -> {
+                if (capability == DeviceAuthCapability.UNSECURED) {
+                    if (policy.requireSystemScreenLock) {
+                        throw StepUpScreenLockRequiredException(settingsActionHint = settingsActionHint)
+                    }
+                    throw StepUpAuthenticationException(
+                        StepUpProblem.KEY_ENTRY_MISSING,
+                        detail = "Registered device-credential step-up key requires a system screen lock",
+                    )
+                }
                 val proof = platformGate.signWithDeviceCredential(title, subtitle, challenge)
                 proof.copy(
                     assuranceLevel = OpenEnum.Known(
@@ -319,29 +364,83 @@ class StepUpPolicyCoordinator(
                 )
             }
 
-            DeviceAuthCapability.UNSECURED -> {
+            StepUpKeySlot.UNSECURED_EXPLICIT -> {
                 if (policy.requireSystemScreenLock) {
                     throw StepUpScreenLockRequiredException(settingsActionHint = settingsActionHint)
                 }
-                val expectedCode = challenge.expectedExplicitConfirmationCode()
-                val proof = platformGate.promptAndSignExplicitChallenge(
-                    title = title,
-                    subtitle = subtitle,
-                    expectedCode = expectedCode,
-                    challenge = challenge,
-                )
-                if (proof.challengeConfirmationCode?.trim() != expectedCode) {
-                    throw StepUpExplicitChallengeMismatchException()
+                authorizeWithExplicitChallenge(title, subtitle, challenge)
+            }
+
+            null -> when (capability) {
+                DeviceAuthCapability.BIOMETRIC_STRONG -> {
+                    try {
+                        val proof = platformGate.signWithStrongBiometric(title, subtitle, challenge)
+                        proof.copy(
+                            assuranceLevel = OpenEnum.Known(
+                                StepUpAssuranceLevel.HARDWARE_BIOMETRIC,
+                                StepUpAssuranceLevel.HARDWARE_BIOMETRIC.wireName,
+                            ),
+                            challengeConfirmationCode = null,
+                        )
+                    } catch (cancelled: StepUpCancelledException) {
+                        // Explicit user dismissal must NEVER auto-fallback or send network traffic.
+                        throw cancelled
+                    } catch (_: Throwable) {
+                        // Sensor unavailable or lockout mid-flight: seamlessly fall back to PIN/Pattern/Password!
+                        val fallbackProof = platformGate.signWithDeviceCredential(title, subtitle, challenge)
+                        fallbackProof.copy(
+                            assuranceLevel = OpenEnum.Known(
+                                StepUpAssuranceLevel.DEVICE_CREDENTIAL,
+                                StepUpAssuranceLevel.DEVICE_CREDENTIAL.wireName,
+                            ),
+                            challengeConfirmationCode = null,
+                        )
+                    }
                 }
-                proof.copy(
-                    assuranceLevel = OpenEnum.Known(
-                        StepUpAssuranceLevel.APP_EXPLICIT_CHALLENGE,
-                        StepUpAssuranceLevel.APP_EXPLICIT_CHALLENGE.wireName,
-                    ),
-                    challengeConfirmationCode = expectedCode,
-                )
+
+                DeviceAuthCapability.DEVICE_CREDENTIAL_ONLY -> {
+                    val proof = platformGate.signWithDeviceCredential(title, subtitle, challenge)
+                    proof.copy(
+                        assuranceLevel = OpenEnum.Known(
+                            StepUpAssuranceLevel.DEVICE_CREDENTIAL,
+                            StepUpAssuranceLevel.DEVICE_CREDENTIAL.wireName,
+                        ),
+                        challengeConfirmationCode = null,
+                    )
+                }
+
+                DeviceAuthCapability.UNSECURED -> {
+                    if (policy.requireSystemScreenLock) {
+                        throw StepUpScreenLockRequiredException(settingsActionHint = settingsActionHint)
+                    }
+                    authorizeWithExplicitChallenge(title, subtitle, challenge)
+                }
             }
         }
+    }
+
+    private suspend fun authorizeWithExplicitChallenge(
+        title: String,
+        subtitle: String,
+        challenge: StepUpChallenge,
+    ): StepUpProof {
+        val expectedCode = challenge.expectedExplicitConfirmationCode()
+        val proof = platformGate.promptAndSignExplicitChallenge(
+            title = title,
+            subtitle = subtitle,
+            expectedCode = expectedCode,
+            challenge = challenge,
+        )
+        if (proof.challengeConfirmationCode?.trim() != expectedCode) {
+            throw StepUpExplicitChallengeMismatchException()
+        }
+        return proof.copy(
+            assuranceLevel = OpenEnum.Known(
+                StepUpAssuranceLevel.APP_EXPLICIT_CHALLENGE,
+                StepUpAssuranceLevel.APP_EXPLICIT_CHALLENGE.wireName,
+            ),
+            challengeConfirmationCode = expectedCode,
+        )
     }
 }
 
