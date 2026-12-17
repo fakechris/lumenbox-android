@@ -191,7 +191,8 @@ private fun AgentImagePreview(
                 when {
                     failure == AttachmentImage.SignInRequired && onSignIn != null ->
                         OutlinedButton(onClick = onSignIn) { Text(stringResource(R.string.me_action_sign_in_again)) }
-                    failure == AttachmentImage.Retryable || failure == AttachmentImage.SignInRequired ->
+                    failure == AttachmentImage.Retryable || failure == AttachmentImage.SignInRequired ||
+                        failure == AttachmentImage.Denied ->
                         OutlinedButton(onClick = { if (loadImage == null) onReconnect?.invoke() else attempt++ },
                             enabled = loadImage != null || onReconnect != null) {
                             Text(stringResource(R.string.conversation_image_retry))

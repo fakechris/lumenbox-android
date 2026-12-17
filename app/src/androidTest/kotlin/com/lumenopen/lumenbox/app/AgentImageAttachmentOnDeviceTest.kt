@@ -96,6 +96,34 @@ class AgentImageAttachmentOnDeviceTest {
     }
 
     @Test
+    fun deniedImageRetriesAfterAccessIsRestored() {
+        val attachment = image("denied")
+        val bytes = png(Color.Green)
+        var calls = 0
+        val load: AttachmentImageLoader = { conversationId, request, digest ->
+            assertEquals("conv", conversationId)
+            assertEquals(attachment.attachmentId, request.attachmentId)
+            assertEquals(null, digest)
+            if (++calls == 1) AttachmentImage.Denied else AttachmentImage.Available(bytes)
+        }
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                MaterialTheme {
+                    AgentImageAttachment("conv", attachment, 1.5f, load, onAccessRemoved = null)
+                }
+            }
+        }
+        val denied = compose.activity.getString(R.string.conversation_image_denied, attachment.name)
+        compose.waitUntil(5_000) { compose.onAllNodesWithText(denied).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithContentDescription(attachment.name).assertDoesNotExist()
+        compose.onNodeWithText(compose.activity.getString(R.string.conversation_image_retry)).performClick()
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithContentDescription(attachment.name).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.runOnIdle { assertEquals(2, calls) }
+    }
+
+    @Test
     fun networkFailureRetriesButExpiredSessionOpensSignIn() {
         val attachment = image("remote")
         var calls = 0
