@@ -95,14 +95,12 @@ class FirstReleaseHandoffsOnDeviceTest {
 
     @Test
     fun quietHoursDebouncesAndRetainsTheSettingForRetry() {
-        val saved = mutableListOf<QuietHoursPreference?>()
+        var saved: QuietHoursPreference? = null
+        var syncs = 0
         compose.runOnUiThread {
             compose.activity.setContent {
                 Column {
-                    QuietHoursEditor("office", null) {
-                        saved += it
-                        saved.size > 1
-                    }
+                    QuietHoursEditor("office", null, saveLocal = { saved = it }, sync = { ++syncs > 1 })
                 }
             }
         }
@@ -110,13 +108,30 @@ class FirstReleaseHandoffsOnDeviceTest {
         toggle.performClick()
         toggle.performClick()
         toggle.performClick()
-        compose.waitUntil(timeoutMillis = 5_000) { saved.size == 1 }
+        compose.waitUntil(timeoutMillis = 5_000) { syncs == 1 }
         button(R.string.push_quiet_failed).assertExists()
         button(R.string.organisation_discovery_retry).performClick()
         button(R.string.push_quiet_saved).assertExists()
-        assertEquals(2, saved.size)
-        assertEquals("22:00", saved.first()?.startLocalTime)
-        assertEquals(saved.first(), saved.last())
+        assertEquals(2, syncs)
+        assertEquals("22:00", saved?.startLocalTime)
+    }
+
+    @Test
+    fun quietHoursAreKeptWhenLeavingBeforeSync() {
+        val showEditor = mutableStateOf(true)
+        var saved: QuietHoursPreference? = null
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                if (showEditor.value) QuietHoursEditor("office", saved, saveLocal = { saved = it }, sync = { true })
+            }
+        }
+        compose.mainClock.autoAdvance = false
+        compose.onNodeWithTag("quiet-hours-switch").performClick()
+        compose.runOnUiThread { showEditor.value = false }
+        compose.mainClock.advanceTimeByFrame()
+        compose.onNodeWithTag("quiet-hours-switch").assertDoesNotExist()
+        assertEquals("22:00", saved?.startLocalTime)
+        compose.mainClock.autoAdvance = true
     }
 
     @Test

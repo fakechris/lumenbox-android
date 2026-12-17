@@ -34,16 +34,17 @@ import java.time.format.FormatStyle
 internal fun quietHoursPreference(start: LocalTime, end: LocalTime, zone: ZoneId): QuietHoursPreference? =
     if (start == end) null else QuietHoursPreference(start.toString(), end.toString(), zone.id)
 
-private data class QuietHoursEdit(val preference: QuietHoursPreference?, val retry: Boolean = false)
+private class QuietHoursEdit(val retry: Boolean)
 
 @Composable
 internal fun QuietHoursEditor(
     connectionId: String,
     initial: QuietHoursPreference?,
-    save: suspend (QuietHoursPreference?) -> Boolean,
+    saveLocal: (QuietHoursPreference?) -> Unit,
+    sync: suspend () -> Boolean,
 ) {
     val context = LocalContext.current
-    val latestSave by rememberUpdatedState(save)
+    val latestSync by rememberUpdatedState(sync)
     var enabled by remember(connectionId) { mutableStateOf(initial != null) }
     var start by remember(connectionId) { mutableStateOf(parseQuietTime(initial?.startLocalTime, LocalTime.of(22, 0))) }
     var end by remember(connectionId) { mutableStateOf(parseQuietTime(initial?.endLocalTime, LocalTime.of(7, 0))) }
@@ -54,18 +55,25 @@ internal fun QuietHoursEditor(
     var failed by remember(connectionId) { mutableStateOf(false) }
     var saved by remember(connectionId) { mutableStateOf(false) }
 
-    fun edited() {
+    fun edited(retry: Boolean = false) {
         failed = false
         saved = false
         val value = if (enabled) quietHoursPreference(start, end, zone) else null
-        pending = if (enabled && value == null) null else QuietHoursEdit(value)
+        pending = null
+        if (enabled && value == null) return
+        try {
+            saveLocal(value)
+            pending = QuietHoursEdit(retry)
+        } catch (_: Exception) {
+            failed = true
+        }
     }
 
     LaunchedEffect(connectionId, pending) {
         val edit = pending ?: return@LaunchedEffect
         if (!edit.retry) delay(500)
         val ok = try {
-            latestSave(edit.preference)
+            latestSync()
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
@@ -113,10 +121,7 @@ internal fun QuietHoursEditor(
     }
     if (failed) {
         Text(stringResource(R.string.push_quiet_failed), color = MaterialTheme.colorScheme.error)
-        OutlinedButton(onClick = {
-            failed = false
-            pending = QuietHoursEdit(if (enabled) quietHoursPreference(start, end, zone) else null, retry = true)
-        }) {
+        OutlinedButton(onClick = { edited(retry = true) }) {
             Text(stringResource(R.string.organisation_discovery_retry))
         }
     } else if (pending != null) {

@@ -174,13 +174,19 @@ fun PushPreferencesSectionCard(
                 }
             }
 
-            QuietHoursEditor(connectionId, prefs.quietHours) { quietHours ->
-                val updated = pushSyncCoordinator.readPreferences(connectionId).copy(quietHours = quietHours)
-                pushSyncCoordinator.savePreferencesLocal(connectionId, updated)
-                prefs = updated
-                updated.level == PushNotificationLevel.OFF ||
-                    (isOnline && pushSyncCoordinator.syncConnectionPush(connectionId))
-            }
+            QuietHoursEditor(
+                connectionId,
+                prefs.quietHours,
+                saveLocal = { quietHours ->
+                    val updated = pushSyncCoordinator.readPreferences(connectionId).copy(quietHours = quietHours)
+                    pushSyncCoordinator.savePreferencesLocal(connectionId, updated)
+                    prefs = updated
+                },
+                sync = {
+                    pushSyncCoordinator.readPreferences(connectionId).level == PushNotificationLevel.OFF ||
+                        (isOnline && pushSyncCoordinator.syncConnectionPush(connectionId))
+                },
+            )
 
             syncNotice?.let { msg ->
                 Text(msg, style = MaterialTheme.typography.bodySmall)
