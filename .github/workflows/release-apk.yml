@@ -31,8 +31,6 @@ jobs:
   signed-apk:
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    outputs:
-      release_tag: ${{ steps.verify.outputs.release_tag }}
     steps:
       - name: Check required release settings
         env:
@@ -116,7 +114,6 @@ jobs:
         run: rm -f -- "$RUNNER_TEMP/lumenbox-release.keystore" "$RUNNER_TEMP/lumenbox-gms-config.json"
 
       - name: Verify and stage release assets
-        id: verify
         env:
           GMS: ${{ inputs.gms }}
           CREATE_DRAFT_RELEASE: ${{ inputs.create_draft_release }}
@@ -166,11 +163,9 @@ jobs:
 
           if [[ "$CREATE_DRAFT_RELEASE" == true ]]; then
             tag="$asset-apk-v$(jq -er '.versionName' <<< "$metadata")"
-            if ! git check-ref-format "refs/tags/$tag"; then
-              echo "::error::The APK version name cannot be used in a Git tag."
-              exit 1
-            fi
-            printf 'release_tag=%s\n' "$tag" >> "$GITHUB_OUTPUT"
+            meta="$RUNNER_TEMP/lumenbox-release-meta"
+            mkdir -p "$meta"
+            printf '%s\n' "$tag" > "$meta/release-tag.txt"
           fi
 
       - name: Upload signed APK and companion files
@@ -178,6 +173,14 @@ jobs:
         with:
           name: signed-apk
           path: ${{ runner.temp }}/lumenbox-release-assets/
+          if-no-files-found: error
+
+      - name: Upload draft release metadata
+        if: inputs.create_draft_release
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-meta
+          path: ${{ runner.temp }}/lumenbox-release-meta/release-tag.txt
           if-no-files-found: error
 
   draft-release:
@@ -191,13 +194,21 @@ jobs:
         with:
           name: signed-apk
           path: release-assets
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-meta
+          path: ${{ runner.temp }}/lumenbox-release-meta
       - name: Create GitHub Release draft
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          RELEASE_TAG: ${{ needs.signed-apk.outputs.release_tag }}
         working-directory: release-assets
         run: |
+          RELEASE_TAG=$(cat "$RUNNER_TEMP/lumenbox-release-meta/release-tag.txt")
+          if ! git check-ref-format "refs/tags/$RELEASE_TAG"; then
+            echo "::error::The APK version name cannot be used in a Git tag."
+            exit 1
+          fi
           sha256sum --check --strict SHA256SUMS
           gh release create "$RELEASE_TAG" ./*.apk SHA256SUMS assetlinks.json \
             --draft --target "$GITHUB_SHA" --title "$RELEASE_TAG" --notes "Signed Android APK."
