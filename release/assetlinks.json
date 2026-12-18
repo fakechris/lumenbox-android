@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.lumenopen.lumenbox",
+      "sha256_cert_fingerprints": [
+        "D1:B0:1D:07:08:17:E1:2F:60:18:6A:3A:3B:43:D3:9D:4F:DE:A2:4C:75:84:18:A4:6A:B0:C7:13:5B:41:21:4B"
+      ]
+    }
+  }
+]

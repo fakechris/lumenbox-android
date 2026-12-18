@@ -1,0 +1,214 @@
+name: Signed APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      version_name:
+        description: APK version name (leave blank for the Gradle default)
+        type: string
+        required: false
+      oauth_app_link:
+        description: Canonical HTTPS organisation OAuth callback (optional)
+        type: string
+        required: false
+      gms:
+        description: Package the GMS release APK (requires the GMS Actions settings)
+        type: boolean
+        default: false
+      create_draft_release:
+        description: Attach the files to a new GitHub Release draft as well as a workflow artifact
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  signed-apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check required release settings
+        env:
+          LUMENBOX_RELEASE_KEYSTORE_BASE64: ${{ secrets.LUMENBOX_RELEASE_KEYSTORE_BASE64 }}
+          LUMENBOX_RELEASE_STORE_PASSWORD: ${{ secrets.LUMENBOX_RELEASE_STORE_PASSWORD }}
+          LUMENBOX_RELEASE_KEY_ALIAS: ${{ secrets.LUMENBOX_RELEASE_KEY_ALIAS }}
+          LUMENBOX_RELEASE_KEY_PASSWORD: ${{ secrets.LUMENBOX_RELEASE_KEY_PASSWORD }}
+          GMS: ${{ inputs.gms }}
+          LUMENBOX_GMS_CONFIG_JSON: ${{ secrets.LUMENBOX_GMS_CONFIG_JSON }}
+          LUMENBOX_GMS_GATEWAY: ${{ vars.LUMENBOX_GMS_GATEWAY }}
+        run: |
+          required=(LUMENBOX_RELEASE_KEYSTORE_BASE64 LUMENBOX_RELEASE_STORE_PASSWORD
+            LUMENBOX_RELEASE_KEY_ALIAS LUMENBOX_RELEASE_KEY_PASSWORD)
+          if [[ "$GMS" == true ]]; then
+            required+=(LUMENBOX_GMS_CONFIG_JSON LUMENBOX_GMS_GATEWAY)
+          fi
+          missing=0
+          for name in "${required[@]}"; do
+            if [[ ! "${!name}" =~ [^[:space:]] ]]; then
+              echo "::error::Required Actions setting $name is missing."
+              missing=1
+            fi
+          done
+          exit "$missing"
+
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Restore Gradle dependencies from CI
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-${{ runner.arch }}-gradle-test-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties', 'gradle/libs.versions.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-gradle-test-
+      - name: Set up Android build tools
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Assemble signed release APK
+        env:
+          LUMENBOX_RELEASE_KEYSTORE_BASE64: ${{ secrets.LUMENBOX_RELEASE_KEYSTORE_BASE64 }}
+          LUMENBOX_RELEASE_STORE_PASSWORD: ${{ secrets.LUMENBOX_RELEASE_STORE_PASSWORD }}
+          LUMENBOX_RELEASE_KEY_ALIAS: ${{ secrets.LUMENBOX_RELEASE_KEY_ALIAS }}
+          LUMENBOX_RELEASE_KEY_PASSWORD: ${{ secrets.LUMENBOX_RELEASE_KEY_PASSWORD }}
+          VERSION_NAME: ${{ inputs.version_name }}
+          OAUTH_APP_LINK: ${{ inputs.oauth_app_link }}
+          GMS: ${{ inputs.gms }}
+          LUMENBOX_GMS_CONFIG_JSON: ${{ secrets.LUMENBOX_GMS_CONFIG_JSON }}
+          LUMENBOX_GMS_GATEWAY: ${{ vars.LUMENBOX_GMS_GATEWAY }}
+        run: |
+          umask 077
+          export LUMENBOX_RELEASE_STORE_FILE="$RUNNER_TEMP/lumenbox-release.keystore"
+          if ! printf '%s' "$LUMENBOX_RELEASE_KEYSTORE_BASE64" | base64 --decode > "$LUMENBOX_RELEASE_STORE_FILE"; then
+            echo "::error::LUMENBOX_RELEASE_KEYSTORE_BASE64 is not valid base64."
+            exit 1
+          fi
+          unset LUMENBOX_RELEASE_KEYSTORE_BASE64
+
+          args=(--no-daemon :app:assembleRelease)
+          if [[ -n "$VERSION_NAME" ]]; then args+=("-PlumenboxVersionName=$VERSION_NAME"); fi
+          if [[ -n "$OAUTH_APP_LINK" ]]; then args+=("-PlumenboxOAuthAppLink=$OAUTH_APP_LINK"); fi
+          if [[ "$GMS" == true ]]; then
+            config="$RUNNER_TEMP/lumenbox-gms-config.json"
+            printf '%s' "$LUMENBOX_GMS_CONFIG_JSON" > "$config"
+            args+=(:app:assembleGmsRelease -PlumenboxGms=true
+              "-PlumenboxGmsConfig=$config" "-PlumenboxGmsGateway=$LUMENBOX_GMS_GATEWAY")
+          fi
+          unset LUMENBOX_GMS_CONFIG_JSON
+          ./gradlew "${args[@]}"
+
+      - name: Remove temporary signing and GMS files
+        if: always()
+        run: rm -f -- "$RUNNER_TEMP/lumenbox-release.keystore" "$RUNNER_TEMP/lumenbox-gms-config.json"
+
+      - name: Verify and stage release assets
+        env:
+          GMS: ${{ inputs.gms }}
+          CREATE_DRAFT_RELEASE: ${{ inputs.create_draft_release }}
+        run: |
+          build_tools="$ANDROID_HOME/build-tools/35.0.0"
+          variant=release
+          asset=lumenbox
+          package=com.lumenopen.lumenbox
+          if [[ "$GMS" == true ]]; then
+            variant=gmsRelease
+            asset=lumenbox-gms
+            package=com.lumenopen.lumenbox.gms
+          fi
+          output="app/build/outputs/apk/$variant"
+          metadata=$(jq -e '.elements | if length == 1 then .[0] else error("Expected exactly one APK") end' \
+            "$output/output-metadata.json")
+          apk="$output/$(jq -er '.outputFile' <<< "$metadata")"
+
+          "$build_tools/apksigner" verify --verbose --print-certs "$apk" \
+            | tee "$RUNNER_TEMP/lumenbox-apk-certs.txt"
+          fingerprint=$(sed -n 's/^Signer #[0-9]\+ certificate SHA-256 digest: //p' "$RUNNER_TEMP/lumenbox-apk-certs.txt")
+          expected=$(jq -er '.[0].target.sha256_cert_fingerprints[0]' release/assetlinks.json)
+          if [[ "${fingerprint^^}" != "${expected//:/}" ]]; then
+            echo "::error::The APK must have exactly one signer matching the LumenBox release certificate."
+            exit 1
+          fi
+          badging=$("$build_tools/aapt2" dump badging "$apk")
+          if [[ "$("$build_tools/aapt2" dump packagename "$apk")" != "$package" ]]; then
+            echo "::error::The APK package does not match $package."
+            exit 1
+          fi
+          if grep -q '^application-debuggable' <<< "$badging"; then
+            echo "::error::The release APK is debuggable."
+            exit 1
+          fi
+
+          dist="$RUNNER_TEMP/lumenbox-release-assets"
+          mkdir -p "$dist"
+          cp "$apk" "$dist/$asset.apk"
+          jq --arg package "$package" '.[0].target.package_name = $package' \
+            release/assetlinks.json > "$dist/assetlinks.json"
+          (
+            cd "$dist"
+            sha256sum "$asset.apk" assetlinks.json > SHA256SUMS
+            sha256sum --check --strict SHA256SUMS
+          )
+
+          if [[ "$CREATE_DRAFT_RELEASE" == true ]]; then
+            tag="$asset-apk-v$(jq -er '.versionName' <<< "$metadata")"
+            meta="$RUNNER_TEMP/lumenbox-release-meta"
+            mkdir -p "$meta"
+            printf '%s\n' "$tag" > "$meta/release-tag.txt"
+          fi
+
+      - name: Upload signed APK and companion files
+        uses: actions/upload-artifact@v4
+        with:
+          name: signed-apk
+          path: ${{ runner.temp }}/lumenbox-release-assets/
+          if-no-files-found: error
+
+      - name: Upload draft release metadata
+        if: inputs.create_draft_release
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-meta
+          path: ${{ runner.temp }}/lumenbox-release-meta/release-tag.txt
+          if-no-files-found: error
+
+  draft-release:
+    if: inputs.create_draft_release
+    needs: signed-apk
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: signed-apk
+          path: release-assets
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-meta
+          path: ${{ runner.temp }}/lumenbox-release-meta
+      - name: Create GitHub Release draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        working-directory: release-assets
+        run: |
+          RELEASE_TAG=$(cat "$RUNNER_TEMP/lumenbox-release-meta/release-tag.txt")
+          if ! git check-ref-format "refs/tags/$RELEASE_TAG"; then
+            echo "::error::The APK version name cannot be used in a Git tag."
+            exit 1
+          fi
+          sha256sum --check --strict SHA256SUMS
+          gh release create "$RELEASE_TAG" ./*.apk SHA256SUMS assetlinks.json \
+            --draft --target "$GITHUB_SHA" --title "$RELEASE_TAG" --notes "Signed Android APK."
