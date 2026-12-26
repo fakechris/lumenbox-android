@@ -45,7 +45,10 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.em
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -130,7 +133,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
@@ -837,7 +839,7 @@ internal fun ConversationDirectoryScreen(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                Text(stringResource(R.string.conversation_directory_title, conversations.size), style = MaterialTheme.typography.titleMedium)
+                Text(stringResource(R.string.conversation_directory_title, conversations.size), style = MaterialTheme.typography.titleLarge)
                 Text(
                     // What is not true right now (reachable, nothing to sync) leaves no trace.
                     statusLine(
@@ -923,7 +925,7 @@ internal fun ConversationDirectoryScreen(
                             ) {
                                 Text(
                                     conv.title,
-                                    style = MaterialTheme.typography.titleSmall,
+                                    style = MaterialTheme.typography.titleMedium,
                                     modifier = Modifier.weight(1f),
                                 )
                                 if (honestRunning) {
@@ -948,21 +950,13 @@ internal fun ConversationDirectoryScreen(
                                     kindTag,
                                     LocalFormats.conversationMoment(context, conv.updatedAt),
                                 ).joinToString(" · "),
-                                style = MaterialTheme.typography.labelSmall,
+                                style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                             if (conv.agentId in ownBoxAgentIds) {
                                 Text(
                                     stringResource(R.string.management_agent_in_your_box),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            conv.title.takeIf { it.isNotBlank() }?.let { preview ->
-                                Text(
-                                    preview,
                                     style = MaterialTheme.typography.bodySmall,
-                                    maxLines = 2,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
@@ -1451,7 +1445,7 @@ internal fun ImmersiveStreamingConversationScreen(
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Text(
                                         text = title,
-                                        style = MaterialTheme.typography.titleMedium,
+                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                                         modifier = Modifier.weight(1f, fill = false),
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
@@ -1494,7 +1488,13 @@ internal fun ImmersiveStreamingConversationScreen(
                                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                                 verticalAlignment = Alignment.CenterVertically,
                                             ) {
-                                                Text(conv.title, maxLines = 1, modifier = Modifier.weight(1f, fill = false))
+                                                Text(
+                                                    conv.title,
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f, fill = false),
+                                                )
                                                 val kindTag = when (conv.kind) {
                                                     "chat" -> stringResource(R.string.conversation_kind_chat)
                                                     "other" -> stringResource(R.string.conversation_kind_other)
@@ -2139,7 +2139,7 @@ private fun HonestWorkingSubtitleRow(
             )
             Text(
                 text = stringResource(R.string.conversation_working_status, agentLabel),
-                style = MaterialTheme.typography.labelSmall,
+                style = MaterialTheme.typography.bodySmall,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 color = MaterialTheme.colorScheme.primary,
@@ -2150,7 +2150,7 @@ private fun HonestWorkingSubtitleRow(
         HonestWorkingPhase.RECENTLY_COMPLETED -> {
             Text(
                 text = stringResource(R.string.conversation_recently_completed, agentLabel),
-                style = MaterialTheme.typography.labelSmall,
+                style = MaterialTheme.typography.bodySmall,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 color = MaterialTheme.colorScheme.secondary,
@@ -2159,7 +2159,7 @@ private fun HonestWorkingSubtitleRow(
 
         HonestWorkingPhase.OFFLINE -> Text(
             text = agentLabel,
-            style = MaterialTheme.typography.labelSmall,
+            style = MaterialTheme.typography.bodySmall,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -2169,7 +2169,7 @@ private fun HonestWorkingSubtitleRow(
             Text(
                 text = if (titleNamesAgent) stringResource(R.string.conversation_online)
                     else stringResource(R.string.conversation_idle_online, agentLabel),
-                style = MaterialTheme.typography.labelSmall,
+                style = MaterialTheme.typography.bodySmall,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 color = MaterialTheme.colorScheme.primary,
@@ -2212,6 +2212,7 @@ private fun BreathingStatusChip(label: String) {
 @Composable
 private fun ExpandableProcessDisclosurePillView(
     pill: ProcessDisclosurePill,
+    mark: SearchMark? = null,
 ) {
     var expanded by rememberSaveable(pill.id) { mutableStateOf(pill.defaultExpanded) }
 
@@ -2285,7 +2286,7 @@ private fun ExpandableProcessDisclosurePillView(
                         )
                     }
                     if (pill.toolCalls.isNotEmpty()) {
-                        ToolProgressTimeline(entries = pill.toolCalls)
+                        ToolProgressTimeline(entries = pill.toolCalls, mark = mark)
                     }
                 }
             }
@@ -2334,8 +2335,18 @@ private fun CommittedMessageBubble(
         is OpenEnum.Other -> r.rawValue
     }
 
+    val colors = MaterialTheme.colorScheme
+    val mark = searchHighlightQuery?.takeIf { it.isNotBlank() }?.let {
+        SearchMark(
+            it,
+            SpanStyle(
+                background = if (isFocusedSearchMatch) colors.primary else colors.secondaryContainer,
+                color = if (isFocusedSearchMatch) colors.onPrimary else colors.onSecondaryContainer,
+                fontWeight = FontWeight.Bold,
+            ),
+        )
+    }
     val bubbleContainer = when {
-        isFocusedSearchMatch -> MaterialTheme.colorScheme.tertiaryContainer
         isUser -> MaterialTheme.colorScheme.surfaceContainerHigh
         isAssistant -> Color.Transparent
         else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
@@ -2373,13 +2384,13 @@ private fun CommittedMessageBubble(
 
                 // Single-line collapsed pill for thinking + tool runs (noise reduction)
                 item.processPill?.let { pill ->
-                    ExpandableProcessDisclosurePillView(pill = pill)
+                    ExpandableProcessDisclosurePillView(pill = pill, mark = mark)
                 }
 
                 if (message.text.isNotBlank()) {
                     MarkdownRichContent(
                         markdown = message.text,
-                        highlightQuery = searchHighlightQuery,
+                        mark = mark,
                         onCopyCode = onCopyCode,
                     )
                 }
@@ -2430,7 +2441,7 @@ private fun CommittedMessageBubble(
                 }
 
                 for (card in message.cards) {
-                    ShowUiCardView(card = card, onCardAction = onCardAction)
+                    ShowUiCardView(card = card, onCardAction = onCardAction, mark = mark)
                 }
 
                 // Inline deliverable cards with fixed-height preview frame
@@ -2667,7 +2678,7 @@ private fun LiveTurnStreamingBubble(
 }
 
 @Composable
-private fun ToolProgressTimeline(entries: List<ToolTimelineEntry>) {
+private fun ToolProgressTimeline(entries: List<ToolTimelineEntry>, mark: SearchMark?) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         for (tool in entries) {
             val statusBadge = when (val st = tool.status) {
@@ -2676,7 +2687,7 @@ private fun ToolProgressTimeline(entries: List<ToolTimelineEntry>) {
             }
             val summarySuffix = tool.summary?.takeIf { it.isNotBlank() }?.let { " — $it" }.orEmpty()
             Text(
-                text = "[$statusBadge] ${tool.name}$summarySuffix",
+                text = mark.plainText("[$statusBadge] ${tool.name}$summarySuffix"),
                 style = MaterialTheme.typography.bodySmall,
                 fontFamily = FontFamily.Monospace,
             )
@@ -2696,6 +2707,7 @@ private fun toolRunStatusBadgeRes(value: ToolRunStatus): Int = when (value) {
 @Composable
 private fun ShowUiCardView(
     card: ShowUiCard,
+    mark: SearchMark? = null,
     onCardAction: (String, String) -> Unit,
 ) {
     Card(
@@ -2706,9 +2718,9 @@ private fun ShowUiCardView(
             modifier = Modifier.padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Text(card.title, style = MaterialTheme.typography.titleSmall)
+            Text(mark.plainText(card.title), style = MaterialTheme.typography.titleSmall)
             card.body?.takeIf { it.isNotBlank() }?.let {
-                Text(it, style = MaterialTheme.typography.bodySmall)
+                Text(mark.plainText(it), style = MaterialTheme.typography.bodySmall)
             }
             if (card.actions.isNotEmpty()) {
                 FlowRow(
@@ -2727,54 +2739,80 @@ private fun ShowUiCardView(
 }
 
 @Composable
-fun MarkdownRichContent(
+internal fun MarkdownRichContent(
     markdown: String,
-    highlightQuery: String? = null,
+    mark: SearchMark? = null,
     onCopyCode: ((String) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val blocks = remember(markdown) { MarkdownBlockParser.parse(markdown) }
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        for (block in blocks) {
+    val body = MaterialTheme.typography.bodyLarge.copy(
+        letterSpacing = 0.sp,
+        lineHeight = 1.625.em,
+        lineBreak = LineBreak.Paragraph,
+    )
+    val measure = Modifier.widthIn(max = 640.dp)
+    Column {
+        for ((index, block) in blocks.withIndex()) {
+            if (index > 0) {
+                val gap = when {
+                    block is MarkdownBlock.Heading -> 20.dp
+                    blocks[index - 1] is MarkdownBlock.Heading -> 6.dp
+                    else -> 12.dp
+                }
+                Spacer(Modifier.height(gap))
+            }
             when (block) {
                 is MarkdownBlock.Heading -> {
-                    val style = when (block.level) {
-                        1 -> MaterialTheme.typography.titleLarge
-                        2 -> MaterialTheme.typography.titleMedium
-                        else -> MaterialTheme.typography.titleSmall
+                    val size = when (block.level) {
+                        1 -> 22.sp
+                        2 -> 19.sp
+                        else -> 16.sp
                     }
                     Text(
-                        text = highlightMatchesAnnotated(block.text, highlightQuery),
-                        style = style,
+                        text = remember(block.text, mark) { readingText(block.text, mark) },
+                        modifier = measure,
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontSize = size,
+                            fontWeight = FontWeight.SemiBold,
+                            lineHeight = 1.35.em,
+                            lineBreak = LineBreak.Heading,
+                        ),
                     )
                 }
 
                 is MarkdownBlock.Paragraph -> {
                     Text(
-                        text = highlightMatchesAnnotated(block.text, highlightQuery),
-                        style = MaterialTheme.typography.bodyLarge,
+                        text = remember(block.text, mark) { readingText(block.text, mark) },
+                        modifier = measure,
+                        style = body,
                     )
                 }
 
                 is MarkdownBlock.BulletList -> {
-                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Column(modifier = measure, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         for (bulletItem in block.items) {
-                            Text(
-                                text = highlightMatchesAnnotated("• $bulletItem", highlightQuery),
-                                style = MaterialTheme.typography.bodyLarge,
-                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("•", style = body, modifier = Modifier.alignByBaseline())
+                                Text(
+                                    text = remember(bulletItem, mark) { readingText(bulletItem, mark) },
+                                    style = body.copy(lineBreak = LineBreak.Heading),
+                                    modifier = Modifier.alignByBaseline(),
+                                )
+                            }
                         }
                     }
                 }
 
                 is MarkdownBlock.Table -> {
-                    InlineMarkdownTableView(headers = block.headers, rows = block.rows)
+                    InlineMarkdownTableView(headers = block.headers, rows = block.rows, mark = mark)
                 }
 
                 is MarkdownBlock.CodeFence -> {
                     SyntaxHighlightedCodeBlockView(
                         language = block.language,
                         code = block.code,
+                        mark = mark,
                         onCopy = {
                             if (onCopyCode != null) {
                                 onCopyCode(block.code)
@@ -2793,6 +2831,7 @@ fun MarkdownRichContent(
 private fun SyntaxHighlightedCodeBlockView(
     language: String?,
     code: String,
+    mark: SearchMark?,
     onCopy: () -> Unit,
 ) {
     var copiedRecently by remember { mutableStateOf(false) }
@@ -2869,7 +2908,7 @@ private fun SyntaxHighlightedCodeBlockView(
                     .padding(10.dp),
             ) {
                 Text(
-                    text = highlightedCode,
+                    text = remember(highlightedCode, mark) { mark?.applyTo(highlightedCode) ?: highlightedCode },
                     style = MaterialTheme.typography.bodySmall,
                     fontFamily = FontFamily.Monospace,
                 )
@@ -2882,6 +2921,7 @@ private fun SyntaxHighlightedCodeBlockView(
 private fun InlineMarkdownTableView(
     headers: List<String>,
     rows: List<List<String>>,
+    mark: SearchMark?,
 ) {
     Surface(
         color = MaterialTheme.colorScheme.surface,
@@ -2898,7 +2938,7 @@ private fun InlineMarkdownTableView(
             Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 for (header in headers) {
                     Text(
-                        text = header,
+                        text = mark.plainText(header),
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.widthIn(min = 72.dp),
@@ -2910,41 +2950,13 @@ private fun InlineMarkdownTableView(
                 Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                     headers.indices.forEach { colIdx ->
                         Text(
-                            text = row.getOrNull(colIdx).orEmpty(),
+                            text = mark.plainText(row.getOrNull(colIdx).orEmpty()),
                             style = MaterialTheme.typography.bodySmall,
                             modifier = Modifier.widthIn(min = 72.dp),
                         )
                     }
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun highlightMatchesAnnotated(
-    text: String,
-    query: String?,
-): AnnotatedString {
-    val needle = query?.trim()?.takeIf { it.isNotEmpty() }
-    if (needle == null) return AnnotatedString(text)
-    val highlightBg = MaterialTheme.colorScheme.tertiaryContainer
-    val highlightFg = MaterialTheme.colorScheme.onTertiaryContainer
-    return buildAnnotatedString {
-        var cursor = 0
-        while (cursor < text.length) {
-            val matchIdx = text.indexOf(needle, startIndex = cursor, ignoreCase = true)
-            if (matchIdx < 0) {
-                append(text.substring(cursor))
-                break
-            }
-            if (matchIdx > cursor) {
-                append(text.substring(cursor, matchIdx))
-            }
-            withStyle(SpanStyle(background = highlightBg, color = highlightFg, fontWeight = FontWeight.SemiBold)) {
-                append(text.substring(matchIdx, matchIdx + needle.length))
-            }
-            cursor = matchIdx + needle.length
         }
     }
 }
