@@ -255,10 +255,11 @@ internal fun ConversationNeedDock(
 
     val notices by coordinator.approvals.notices.collectAsState()
     val busy = busyItemId == item.id || item.id in notices
+    val subject = (item as? InboxDecisionItem.ToolApproval)?.let { approvalSubject(it) }
     val factText = when {
         item.stepUpRequired -> stringResource(R.string.need_dock_fact_identity)
         !item.deadline.isNullOrBlank() -> stringResource(R.string.need_dock_fact_deadline, formatDockDeadline(context, item.deadline))
-        item.detail.isNotBlank() -> item.detail
+        subject == null && item.detail.isNotBlank() -> item.detail
         else -> null
     }
 
@@ -299,7 +300,7 @@ internal fun ConversationNeedDock(
                 ) {
                     DockBadge(icon = Icons.Outlined.Notifications, contentDescription = null)
                     Text(
-                        text = item.summary,
+                        text = subject ?: item.summary,
                         style = MaterialTheme.typography.bodyMedium,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -324,7 +325,7 @@ internal fun ConversationNeedDock(
                             verticalArrangement = Arrangement.spacedBy(2.dp),
                         ) {
                             Text(
-                                text = item.summary,
+                                text = subject ?: item.summary,
                                 style = MaterialTheme.typography.titleSmall,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,

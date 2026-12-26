@@ -87,6 +87,7 @@ import com.lumenopen.lumenbox.inbox.NeedsYouInboxCoordinator
 import com.lumenopen.lumenbox.inbox.NeedsYouInboxCoordinator.Companion.MAX_OUTBOX_REJECTION_REASON_LENGTH
 import com.lumenopen.lumenbox.inbox.ReconnectedInbox
 import com.lumenopen.lumenbox.inbox.ApprovalStatus
+import com.lumenopen.lumenbox.inbox.expiresWithoutAction
 import com.lumenopen.lumenbox.inbox.ToolApprovalDecision
 import com.lumenopen.lumenbox.inbox.WorkDecisionRefusedException
 import com.lumenopen.lumenbox.inbox.WorkResolutionKind
@@ -664,7 +665,7 @@ private fun InboxGroupRow(
         // What the row says under the title. For an approval that is the action exactly as it will
         // run, which is not its `detail`: so it is the text itself that is looked at before the
         // line is drawn, not the field it may or may not come from.
-        val detail = rowDetail(item)
+        val detail = if (item is InboxDecisionItem.ToolApproval && approvalSubject(item) != null) "" else rowDetail(item)
         if (detail.isNotBlank()) {
             Text(
                 text = detail,
@@ -705,7 +706,7 @@ private fun InboxGroupRow(
             if (!agent.isNullOrBlank()) {
                 Text(agent, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            val deadline = formatMomentOrRaw(item.deadline)
+            val deadline = if (item is InboxDecisionItem.ToolApproval && item.expiresWithoutAction()) null else formatMomentOrRaw(item.deadline)
             if (deadline != null) {
                 if (agent != null) {
                     Text("·", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -740,7 +741,7 @@ private fun InboxGroupRow(
 /** The row's first line: the kind's verb and the item's own title; an unknown kind has no verb. */
 @Composable
 private fun rowTitle(item: InboxDecisionItem): String =
-    InboxKind.of(item.wire.kind).verb()?.let { verb ->
+    (item as? InboxDecisionItem.ToolApproval)?.let { approvalSubject(it) } ?: InboxKind.of(item.wire.kind).verb()?.let { verb ->
         stringResource(R.string.inbox_row_title, verb, item.summary)
     } ?: item.summary
 
@@ -965,7 +966,7 @@ internal fun ToolApprovalCard(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(stringResource(R.string.inbox_tool_approval_title, item.toolName), style = MaterialTheme.typography.titleSmall)
+            Text(approvalSubject(item) ?: stringResource(R.string.inbox_tool_approval_title, item.toolName), style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f, fill = false))
             if (item.stepUpRequired) {
                 AssistChip(
                     onClick = {},
@@ -975,7 +976,7 @@ internal fun ToolApprovalCard(
             }
         }
         // `approval.description`: the action exactly as it will run — what consent is given to.
-        Text(item.description, style = MaterialTheme.typography.bodyMedium)
+        if (approvalSubject(item) == null) Text(item.description, style = MaterialTheme.typography.bodyMedium)
         ApprovalContext(item, installationName)
         // Only `once` or `session` are ever asked for — never "always" — and only those the item offers.
         FlowRow(

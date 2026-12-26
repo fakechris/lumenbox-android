@@ -14,6 +14,7 @@ data class ApprovalNotice(
     val agentId: String?,
     val status: ApprovalStatus,
     val subject: String,
+    val createdAgent: String?,
     val handledBy: String? = null,
 )
 
@@ -52,7 +53,7 @@ class ApprovalState internal constructor() {
     internal fun clear() { current.value = emptyMap() }
 
     private fun ToolApproval.notice(status: ApprovalStatus) = ApprovalNotice(
-        id, conversationId, agentId, status, description.ifBlank { summary }.ifBlank { approvalId },
+        id, conversationId, agentId, status, description.ifBlank { summary }.ifBlank { approvalId }, createdAgent()?.name,
     )
 }
 

@@ -56,6 +56,24 @@ class ApprovalReceiptsTest {
     }
 
     @Test
+    fun knownHostApprovalIsSummarizedWithoutChangingRoleOrGuessingUnknownArguments() {
+        val raw = """Ada: CreateAgent — {"name":"Ops","role":"Run ops / 原文"}"""
+        val approval = item.wire.approval!!.copy(action = "create a new agent with its own tools", description = raw)
+        val wire = item.wire.copy(
+            agentName = "Ada", approval = approval,
+            deadline = java.time.OffsetDateTime.parse("2026-12-26T08:48:22Z"),
+            ifIgnored = "With no answer it expires at 2026-12-26 08:48Z; nothing is done.",
+        )
+        assertEquals(CreatedAgent("Ops", "Run ops / 原文"), approvalView(wire).createdAgent())
+        assertTrue(approvalView(wire).expiresWithoutAction())
+        assertFalse(approvalView(wire.copy(ifIgnored = "Continue")).expiresWithoutAction())
+        assertNull(approvalView(wire.copy(approval = approval.copy(action = null))).createdAgent())
+        for (body in listOf("""{"name":"A","name":"B"}""", """{"name":"Ops","tools":["delete"]}""", "{")) {
+            assertNull(approvalView(wire.copy(approval = approval.copy(description = "Ada: CreateAgent — $body"))).createdAgent())
+        }
+    }
+
+    @Test
     fun remoteRefusalWinsOverQueuedAllowAndLaterStalePages() = runTest {
         var online = true
         val first = phone("first")
