@@ -262,7 +262,8 @@ uncaught JVM crash but not ANR. Sessions without a subsequent launch cannot be r
 
 For distributions pass a unique `-PlumenboxBuild=123` and numeric dotted
 `-PlumenboxVersionName=0.5.11` to both APK and bundle builds. Set `LUMENBOX_SYMBOLS_DIR` to
-private persistent storage outside the checkout before running the release verification script.
+private persistent storage outside the checkout. The verification script rebuilds both artifacts,
+so pass the same properties: `bash scripts/verify-release-build.sh -PlumenboxVersionName=0.5.11 -PlumenboxBuild=123`.
 For the GMS build also run `python3 scripts/archive-release-symbols.py gmsRelease` after assembling
 and bundling. Keep this directory restricted: the script verifies the bundle mapping and saves
 it and any available native debug symbols under channel/version-build/bundle SHA-256.

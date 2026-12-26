@@ -65,6 +65,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Android can restore the original intent even in recovery. Save only the handled flag.
+        pairOfferHandled = savedInstanceState?.getBoolean(PAIR_OFFER_HANDLED) == true
         recovering = showRecovery()
         if (recovering) return
         lease = SessionRuntime.acquire(applicationContext)
@@ -90,8 +92,6 @@ class MainActivity : ComponentActivity() {
         )
         LumenBoxMessagingBridge.ensureNotificationChannel(applicationContext)
 
-        // Android may restore the original launch intent after process death. Never save its secret.
-        pairOfferHandled = savedInstanceState?.getBoolean(PAIR_OFFER_HANDLED) == true
         if (!pairOfferHandled) routeIncomingDeepLink(intent)
 
         lifecycleScope.launch {
@@ -191,9 +191,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        if (recovering) return
         pairOfferHandled = false
         setIntent(intent)
+        if (recovering) return
         routeIncomingDeepLink(intent)
     }
 

@@ -3,15 +3,19 @@ package com.lumenopen.lumenbox.app
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.view.ViewGroup
+import android.widget.Button
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.core.view.descendants
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.lumenopen.lumenbox.app.health.HealthApplication
 import com.lumenopen.lumenbox.relay.X25519Keypair
 import java.io.File
 import java.util.Base64
@@ -181,6 +185,55 @@ class ExternalOrganisationLinkOnDeviceTest {
             assertTextNotVisible(title)
             dispatchWarmIntent(scenario, uri)
             assertTextVisible(title)
+            assertNoPersistedInstallationData(context)
+        }
+    }
+
+    @Test
+    fun recoverySkipsCancelledOfferButKeepsNewLinkUntilRetry() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val health = (context.applicationContext as HealthApplication).health
+        val title = context.getString(R.string.pairing_confirm)
+        val uri = personalPairingUri()
+        launchDeepLink(uri).use { scenario ->
+            assertTextVisible(title)
+            clickText(context.getString(R.string.pairing_cancel))
+            assertHomeScreen(context)
+            // Simulate process recovery without killing the instrumentation runner.
+            for (resend in listOf(false, true)) {
+                scenario.onActivity {
+                    health.javaClass.getDeclaredField("safe").apply {
+                        isAccessible = true
+                        setBoolean(health, true)
+                    }
+                }
+                try {
+                    scenario.recreate()
+                    if (resend) {
+                        // ActivityScenario tracks recreations by URI, so distinguish deliveries by extra.
+                        scenario.onActivity {
+                            it.startActivity(viewIntent(uri).putExtra("redelivery", true))
+                        }
+                        InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+                        scenario.onActivity { assertTrue(it.intent.getBooleanExtra("redelivery", false)) }
+                    }
+                    scenario.onActivity { activity ->
+                        val content = activity.findViewById<ViewGroup>(android.R.id.content)
+                        val retry = content.descendants.filterIsInstance<Button>()
+                            .single { it.text == activity.getString(R.string.health_retry) }
+                        assertTrue(retry.performClick())
+                    }
+                    InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+                } finally {
+                    if (health.begin()) health.retry()
+                }
+                if (resend) {
+                    assertTextVisible(title)
+                } else {
+                    assertHomeScreen(context)
+                    assertTextNotVisible(title)
+                }
+            }
             assertNoPersistedInstallationData(context)
         }
     }
