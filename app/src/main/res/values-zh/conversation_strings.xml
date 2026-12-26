@@ -118,4 +118,12 @@
     <string name="conversation_copy_code">复制代码</string>
     <string name="conversation_code_block_language_fallback">代码</string>
     <string name="conversation_model_not_configured">未发送。请在 LumenBox「设置 → 模型」为此智能体配置模型，或请管理员配置，然后在这里重试。</string>
+    <string name="conversation_questions">提问目录</string>
+    <string name="conversation_question_scope">仅显示已加载消息中的提问，按时间从早到晚排列。</string>
+    <string name="conversation_question_empty">已加载的消息中还没有提问。</string>
+    <string name="conversation_question_number">第 %1$d 条提问 · %2$s</string>
+    <string name="conversation_question_jump">跳转到原文</string>
+    <string name="conversation_question_cancel">取消</string>
+    <string name="conversation_question_back">返回目录</string>
+    <string name="conversation_question_attachment">附件</string>
 </resources>
