@@ -116,6 +116,14 @@ The default also creates a GitHub Release **draft** tagged `lumenbox-apk-v<versi
 ./gradlew :app:connectedDebugAndroidTest  # instrumented tests on a running emulator or device
 ```
 
+To replay just the shared iOS/Android event sequences, run
+`./gradlew :app:testDebugUnitTest --tests '*MobileReplayTest'` with the Android SDK configured.
+The JVM test uses the same `app/src/test/resources/mobile-replay.json` data as iOS, without a
+device, account or model. It holds transport responses until the fixture releases them and checks
+each step against the cached conversation, inbox, approval notices or composer state key.
+For a mismatch, look for the sample, one-based step, field and expected/actual values in
+`app/build/reports/tests/testDebugUnitTest/index.html`.
+
 `:core` runs on the JVM in unit tests but on Android's providers (Conscrypt) and Android's
 `java.*` in the app, and the two differ: OpenJDK's `ChaCha20-Poly1305` name is unknown on API 28,
 and JDK APIs such as `BigInteger.TWO` are absent below API 33. The instrumented tests in
