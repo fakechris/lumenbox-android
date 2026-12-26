@@ -742,6 +742,7 @@ fun MultiInstallationShell(
                                 is InstallationContext.PersonalMac -> remember(selectedProjection.installationId) {
                                     ConversationAndBoardCoordinator(
                                         connectionId = selectedProjection.installationId,
+                                        languageTag = { decisionLanguageTag },
                                         store = store,
                                         transportProvider = { personalCoordinator.activeApiTransport() },
                                         sseConnectorProvider = {
@@ -752,6 +753,7 @@ fun MultiInstallationShell(
                                 is InstallationContext.Organisation -> remember(selectedProjection.installationId) {
                                     ConversationAndBoardCoordinator(
                                         connectionId = selectedProjection.installationId,
+                                        languageTag = { decisionLanguageTag },
                                         store = store,
                                         transportProvider = {
                                             organisationCoordinator.transportForOrganisation(selectedProjection.installationId)
