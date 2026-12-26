@@ -37,7 +37,7 @@ class NotificationQuickActionsTest {
         displayName = "Quick Corp",
         serverOriginOrRelayUrl = "https://quick.lumenbox.example",
     )
-    private val action = NotificationQuickAction(connectionId = "org-q", itemId = "approval:ap-1")
+    private val action = NotificationQuickAction(connectionId = "org-q", itemId = "approval:ap-1", canDeny = true)
 
     init {
         store.addConnection(connection)
@@ -83,6 +83,18 @@ class NotificationQuickActionsTest {
 
     private fun cards(): List<String> = NeedsYouInboxCoordinator.readCachedItemsOf(store, "org-q").map { it.id }
 
+    @Test
+    fun `deny checks the current offer and queues a refusal rather than an allow`() = runBlocking {
+        cached(approval(false, listOf("allow")))
+        assertEquals(NotificationQuickActions.Outcome.NEEDS_THE_APP,
+            NotificationQuickActions.decide(store, action, deny = true) { error("not offered") })
+        cached(approval(false))
+        assertEquals(NotificationQuickActions.Outcome.ANSWERED,
+            NotificationQuickActions.decide(store, action, deny = true) { true })
+        val queued = store.openOfflineStore("org-q").pendingOutboundActions().single()
+        assertEquals("""{"decision":"deny"}""", queued.payloadJson)
+    }
+
     private fun queued(): List<String> = store.openOfflineStore("org-q").pendingOutboundActions().map { it.kind }
 
     @Test
@@ -90,9 +102,9 @@ class NotificationQuickActionsTest {
         cached(approval(stepUpRequired = false))
         val setGoing = mutableListOf<String>()
 
-        val outcome = NotificationQuickActions.allowOnce(store, action, setOutboxGoing = { setGoing += it; true })
+        val outcome = NotificationQuickActions.decide(store, action, setOutboxGoing = { setGoing += it; true })
 
-        assertEquals(NotificationQuickActions.Outcome.ALLOWED, outcome)
+        assertEquals(NotificationQuickActions.Outcome.ANSWERED, outcome)
         assertEquals(listOf("org-q"), setGoing, "the outbox goes for the installation the card is on")
         val queued = store.openOfflineStore("org-q").pendingOutboundActions().single()
         assertEquals("tool_approval", queued.kind)
@@ -105,7 +117,7 @@ class NotificationQuickActionsTest {
         cached(approval(stepUpRequired = false))
         val setGoing = mutableListOf<String>()
 
-        val outcome = NotificationQuickActions.allowOnce(store, action, setOutboxGoing = { setGoing += it; false })
+        val outcome = NotificationQuickActions.decide(store, action, setOutboxGoing = { setGoing += it; false })
 
         assertEquals(NotificationQuickActions.Outcome.SAVED_NOT_CARRIED, outcome, "the tap was not lost, and nothing is set to carry it: said as neither allowed-and-going nor not done")
         assertEquals(listOf("org-q"), setGoing, "asked of the installation the card is on")
@@ -118,7 +130,7 @@ class NotificationQuickActionsTest {
         cached(approval(stepUpRequired = true))
         var setGoing = 0
 
-        val outcome = NotificationQuickActions.allowOnce(store, action, setOutboxGoing = { setGoing++; true })
+        val outcome = NotificationQuickActions.decide(store, action, setOutboxGoing = { setGoing++; true })
 
         assertEquals(NotificationQuickActions.Outcome.NEEDS_THE_APP, outcome)
         assertEquals(0, setGoing)
@@ -130,13 +142,13 @@ class NotificationQuickActionsTest {
     fun `a card that no longer offers a single allow is left for the app`() = runBlocking {
         cached(approval(stepUpRequired = false, actions = listOf("deny")))
 
-        assertEquals(NotificationQuickActions.Outcome.NEEDS_THE_APP, NotificationQuickActions.allowOnce(store, action) { error("nothing to send") })
+        assertEquals(NotificationQuickActions.Outcome.NEEDS_THE_APP, NotificationQuickActions.decide(store, action) { error("nothing to send") })
         assertEquals(emptyList<String>(), queued())
     }
 
     @Test
     fun `a card that is gone has nothing left to answer`() = runBlocking {
-        assertEquals(NotificationQuickActions.Outcome.CARD_GONE, NotificationQuickActions.allowOnce(store, action) { error("nothing to send") })
+        assertEquals(NotificationQuickActions.Outcome.CARD_GONE, NotificationQuickActions.decide(store, action) { error("nothing to send") })
         assertEquals(emptyList<String>(), queued())
     }
 
@@ -151,7 +163,7 @@ class NotificationQuickActionsTest {
 
         assertNull(NotificationQuickActions.forWake(store, connection, counting, "approval:ap-1", appLockOn = true))
         assertEquals(0, asked, "the inbox is not read for a button that will not be offered")
-        assertEquals(NotificationQuickActions.Outcome.NEEDS_THE_APP, NotificationQuickActions.allowOnce(store, action, appLockOn = true) { error("nothing to send") })
+        assertEquals(NotificationQuickActions.Outcome.NEEDS_THE_APP, NotificationQuickActions.decide(store, action, appLockOn = true) { error("nothing to send") })
         assertEquals(emptyList<String>(), queued(), "the app asks for its credential first")
         assertEquals(listOf("approval:ap-1"), cards(), "and the card stays to be answered there")
     }
@@ -182,7 +194,7 @@ class NotificationQuickActionsTest {
             // The card is there, and the storage then will not open to say so.
             vault.refusing = true
 
-            assertEquals(NotificationQuickActions.Outcome.NOT_DONE, NotificationQuickActions.allowOnce(store, action) { error("nothing to send") })
+            assertEquals(NotificationQuickActions.Outcome.NOT_DONE, NotificationQuickActions.decide(store, action) { error("nothing to send") })
         } finally {
             root.deleteRecursively()
         }
@@ -193,14 +205,14 @@ class NotificationQuickActionsTest {
         cached(approval(stepUpRequired = false))
         store.wipeConnection("org-q")
 
-        assertEquals(NotificationQuickActions.Outcome.CARD_GONE, NotificationQuickActions.allowOnce(store, action) { error("nothing to send") })
+        assertEquals(NotificationQuickActions.Outcome.CARD_GONE, NotificationQuickActions.decide(store, action) { error("nothing to send") })
     }
 
     @Test
     fun `a tap that came while the phone was locked answers nothing`() = runBlocking {
         cached(approval(stepUpRequired = false))
 
-        assertEquals(NotificationQuickActions.Outcome.PHONE_LOCKED, NotificationQuickActions.allowOnce(store, action, phoneLocked = true) { error("nothing to send") })
+        assertEquals(NotificationQuickActions.Outcome.PHONE_LOCKED, NotificationQuickActions.decide(store, action, phoneLocked = true) { error("nothing to send") })
         assertEquals(emptyList<String>(), queued())
         assertEquals(listOf("approval:ap-1"), cards(), "the card waits until the phone is unlocked")
     }

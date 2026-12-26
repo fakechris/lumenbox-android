@@ -1379,6 +1379,12 @@ internal fun ImmersiveStreamingConversationScreen(
     val agentLabel = summary?.agentName?.takeIf { it.isNotBlank() } ?: stringResource(R.string.conversation_role_agent)
     val title = summary?.title ?: stringResource(R.string.conversation_untitled, conversationId)
     ChatSurface(modifier) {
+        var controlsOpen by remember(conversationId, inboxCoordinator) { mutableStateOf(false) }
+        if (controlsOpen && inboxCoordinator != null) {
+            ConversationControls(inboxCoordinator.workspace, conversationId, summary?.agentId, onAccessRemoved) {
+                controlsOpen = false
+            }
+        }
         // 1. Immersive conversation top header + Honest Working Indicator
         Surface(
             modifier = Modifier.fillMaxWidth(),
@@ -1415,7 +1421,7 @@ internal fun ImmersiveStreamingConversationScreen(
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
-                                    if (canWatchDesktop || otherConversations.isNotEmpty()) {
+                                    if (inboxCoordinator != null || canWatchDesktop || otherConversations.isNotEmpty()) {
                                         Icon(Icons.Default.KeyboardArrowDown, null, Modifier.size(18.dp))
                                     }
                                 }
@@ -1433,6 +1439,12 @@ internal fun ImmersiveStreamingConversationScreen(
                                             otherConversationsOpen = false
                                             onOpenDesktop(agentId)
                                         },
+                                    )
+                                }
+                                if (inboxCoordinator != null) {
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.parity_controls)) },
+                                        onClick = { otherConversationsOpen = false; controlsOpen = true },
                                     )
                                 }
                                 val agentConversations = listOfNotNull(summary) + otherConversations

@@ -20,14 +20,21 @@ import com.lumenopen.lumenbox.conversation.ConversationSummary
 import com.lumenopen.lumenbox.conversation.WorkItemSummary
 import com.lumenopen.lumenbox.conversation.WorkStateKind
 import com.lumenopen.lumenbox.conversation.messageRoleFor
+import com.lumenopen.lumenbox.inbox.NeedsYouInboxCoordinator
+import com.lumenopen.lumenbox.storage.InMemoryKeyStoreVault
+import com.lumenopen.lumenbox.storage.InstallationStore
 import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class ChatLayoutOnDeviceTest {
     @get:Rule
     val compose = createAndroidComposeRule<MainActivity>()
+
+    @get:Rule
+    val files = TemporaryFolder()
 
     @Test
     fun toolsAndWorkStayAccessibleWithoutPermanentRows() {
@@ -55,11 +62,15 @@ class ChatLayoutOnDeviceTest {
         var sent = ""
         var desktopOpened = false
         val drafts = ConversationComposerAttachmentDrafts("personal")
+        val inbox = NeedsYouInboxCoordinator(
+            "personal", InstallationStore(InMemoryKeyStoreVault(), files.newFolder()), transportProvider = { null },
+        )
         compose.runOnUiThread {
             compose.activity.setContent {
                 ImmersiveStreamingConversationScreen(
                     conversationId = conversationId,
                     composerAttachmentDrafts = drafts,
+                    inboxCoordinator = inbox,
                     summary = ConversationSummary(conversationId, "Ada", "ada", "Ada"),
                     agentWork = work,
                     scrollToLatestOnOpen = true,
@@ -96,6 +107,9 @@ class ChatLayoutOnDeviceTest {
         compose.onNodeWithText("Ada").performClick()
         compose.onNodeWithText(label(R.string.desktop_watch_live)).performClick()
         compose.runOnIdle { check(desktopOpened) }
+        compose.onNodeWithText("Ada").performClick()
+        compose.onNodeWithText(label(R.string.parity_controls)).assertIsDisplayed().performClick()
+        compose.onNodeWithText(label(R.string.shell_close)).assertIsDisplayed().performClick()
 
         val send = icon(R.string.conversation_send)
         send.assertIsNotEnabled()

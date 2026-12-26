@@ -1,5 +1,10 @@
 package com.lumenopen.lumenbox.app.ui
 
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -600,10 +605,14 @@ fun ComposerAutocompleteSuggestionBar(
 /**
  * Routine light-management panel (`GET /api/v1/routines` + `PATCH /api/v1/routines/{id}`, `INV-2270`):
  * Displays schedule, next run, last execution result, Spend Guard circuit-breaker badges, and
- * one-tap optimistic pause/resume (`enabled`) + notification mute toggles with automatic rollback.
+ * one-tap optimistic pause/resume (`enabled`) with automatic rollback.
  */
 @Composable
 fun RoutineLightManagementSection(
+    workspace: com.lumenopen.lumenbox.inbox.WorkspaceActions,
+    focusId: String?,
+    onFocusConsumed: () -> Unit = {},
+    openChat: (String) -> Unit,
     connectionId: String,
     isOnline: Boolean,
     coordinator: LightManagementCoordinator,
@@ -613,6 +622,15 @@ fun RoutineLightManagementSection(
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
 
+    var history by remember(connectionId, focusId) { mutableStateOf(focusId) }
+    var events by remember(connectionId) { mutableStateOf(false) }
+    if (history != null || events) {
+        AutomationHistory(workspace, history, onAccessRemoved, openChat) {
+            history = null
+            events = false
+            onFocusConsumed()
+        }
+    }
     var routines by remember(connectionId) { mutableStateOf(coordinator.readCachedRoutines()) }
     var busyRoutineId by remember { mutableStateOf<String?>(null) }
     var errorMessage by remember(connectionId) { mutableStateOf<String?>(null) }
@@ -630,7 +648,7 @@ fun RoutineLightManagementSection(
         }
     }
 
-    fun mutateRoutine(routineId: String, enabled: Boolean? = null, muted: Boolean? = null) {
+    fun mutateRoutine(routineId: String, enabled: Boolean) {
         busyRoutineId = routineId
         errorMessage = null
         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -639,7 +657,6 @@ fun RoutineLightManagementSection(
                 routines = coordinator.setRoutinePatchOptimistic(
                     routineId = routineId,
                     enabled = enabled,
-                    muted = muted,
                     onOptimisticApplied = { optimistic -> routines = optimistic },
                 )
             } catch (err: ApiEnvelopeException) {
@@ -721,6 +738,7 @@ fun RoutineLightManagementSection(
                 }
             }
 
+            TextButton(onClick = { events = true }, enabled = isOnline) { Text(stringResource(R.string.parity_events)) }
             if (routines.isEmpty()) {
                 Text(
                     stringResource(R.string.management_automations_empty),
@@ -728,15 +746,17 @@ fun RoutineLightManagementSection(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             } else {
-                for (routine in routines) {
+                for (routine in routines.sortedByDescending { it.id == focusId }) {
                     HorizontalDivider()
                     RoutineItemCardRow(
                         item = routine,
                         isOnline = isOnline,
-                        isBusy = busyRoutineId == routine.id,
+                        isBusy = busyRoutineId != null,
                         onToggleEnabled = { nextEnabled -> mutateRoutine(routine.id, enabled = nextEnabled) },
-                        onToggleMuted = { nextMuted -> mutateRoutine(routine.id, muted = nextMuted) },
                     )
+                    TextButton(enabled = isOnline, onClick = { history = routine.id }) {
+                        Text(stringResource(R.string.parity_history))
+                    }
                 }
             }
         }
@@ -749,7 +769,6 @@ private fun RoutineItemCardRow(
     isOnline: Boolean,
     isBusy: Boolean,
     onToggleEnabled: (Boolean) -> Unit,
-    onToggleMuted: (Boolean) -> Unit,
 ) {
     Column(
         modifier = Modifier
@@ -773,14 +792,28 @@ private fun RoutineItemCardRow(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            Switch(
-                checked = item.enabled,
-                enabled = isOnline && !isBusy,
-                onCheckedChange = onToggleEnabled,
-            )
+            val label = stringResource(if (item.enabled) R.string.parity_pause_run else R.string.parity_resume_run)
+            val description = stringResource(R.string.parity_routine_control, label, item.name)
+            Row(
+                modifier = Modifier.semantics { contentDescription = description }.toggleable(
+                    value = item.enabled,
+                    enabled = isOnline && !isBusy,
+                    role = Role.Switch,
+                    onValueChange = onToggleEnabled,
+                ),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(label, modifier = Modifier.clearAndSetSemantics { })
+                Switch(checked = item.enabled, enabled = isOnline && !isBusy, onCheckedChange = null)
+            }
         }
 
-        if (item.spendGuardPaused) {
+        item.hold?.let { hold ->
+            Text(stringResource(R.string.parity_held, hold.reason), color = MaterialTheme.colorScheme.error)
+            hold.at?.let { Text(stringResource(R.string.parity_paused_at, workspaceMoment(it)), style = MaterialTheme.typography.bodySmall) }
+        }
+        if (item.hold == null && item.spendGuardPaused) {
             Surface(
                 color = MaterialTheme.colorScheme.tertiaryContainer,
                 shape = RoundedCornerShape(8.dp),
@@ -807,10 +840,13 @@ private fun RoutineItemCardRow(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 item.nextRunAt?.takeIf { it.isNotBlank() }?.let { next ->
-                    Text(stringResource(R.string.management_next_run, next), style = MaterialTheme.typography.labelSmall)
+                    Text(stringResource(R.string.management_next_run, workspaceMoment(next)), style = MaterialTheme.typography.labelSmall)
+                }
+                if (item.lastStatus.isNullOrBlank()) {
+                    item.lastRunAt?.let { Text(stringResource(R.string.parity_last_run, workspaceMoment(it))) }
                 }
                 item.lastStatus?.takeIf { it.isNotBlank() }?.let { status ->
-                    val lastTime = item.lastRunAt?.takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
+                    val lastTime = item.lastRunAt?.takeIf { it.isNotBlank() }?.let { " (${workspaceMoment(it)})" }.orEmpty()
                     Text(
                         stringResource(R.string.management_last_result, status, lastTime),
                         style = MaterialTheme.typography.labelSmall,
@@ -818,12 +854,7 @@ private fun RoutineItemCardRow(
                     )
                 }
             }
-            FilterChip(
-                selected = item.muted,
-                enabled = isOnline && !isBusy,
-                onClick = { onToggleMuted(!item.muted) },
-                label = { Text(if (item.muted) stringResource(R.string.management_muted) else stringResource(R.string.management_mute)) },
-            )
+
         }
     }
 }

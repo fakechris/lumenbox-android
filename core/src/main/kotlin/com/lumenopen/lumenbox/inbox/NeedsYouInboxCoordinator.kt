@@ -181,11 +181,10 @@ class NeedsYouInboxCoordinator(
         const val MAX_OUTBOX_REJECTION_REASON_LENGTH = 1_000
 
         private const val INBOX_ETAG_TABLE = "inboxSnapshot"
-        private const val INBOX_ETAG_ROW = "etag"
+        private const val INBOX_ETAG_ROW = "complete-etag"
         private const val ORG_META_TABLE = "orgMeta"
         private const val DEVICE_ID_ROW = "selfDeviceId"
         private const val INBOX_PAGE = 100
-        private const val MAX_INBOX_PAGES = 5
         private const val DEFAULT_PUT_OFF_SECONDS = 24L * 3600
 
         /**
@@ -211,7 +210,7 @@ class NeedsYouInboxCoordinator(
         runCatching { InboxCache.views(store.openOfflineStore(connectionId)) }.getOrNull()
 
     /**
-     * Reads `GET /api/v1/inbox`, every page up to [MAX_INBOX_PAGES], sending `If-None-Match` when an
+     * Reads `GET /api/v1/inbox`, all pages before publishing a count, sending `If-None-Match` when an
      * `ETag` is cached (`docs/106 §4.1`). What is kept is the items as the server sent them.
      */
     suspend fun refreshInbox(
@@ -241,7 +240,7 @@ class NeedsYouInboxCoordinator(
                     // out while this read was out — what is cached is not what the tag names, and the
                     // tag must go: kept, the next read would be answered `304` for a list this phone
                     // is not showing.
-                    if (dropped == 0) {
+                    if (dropped == 0 && !etag.isNullOrBlank()) {
                         etag?.takeIf { it.isNotBlank() }?.let { offline.putText(INBOX_ETAG_TABLE, INBOX_ETAG_ROW, it) }
                     } else {
                         offline.deleteRow(INBOX_ETAG_TABLE, INBOX_ETAG_ROW)
@@ -255,11 +254,14 @@ class NeedsYouInboxCoordinator(
             throwIfError(res.statusCode, res.body)
             etag = res.headers["etag"]
 
-            val items = decode(InboxPage.serializer(), res.body).items.toMutableList()
-            var cursor = decode(InboxPage.serializer(), res.body).nextCursor
-            var pages = 1
-            while (cursor != null && pages < MAX_INBOX_PAGES) {
-                pages += 1
+            val first = decode(InboxPage.serializer(), res.body)
+            val items = first.items.toMutableList()
+            var cursor = first.nextCursor
+            // A validator for page one cannot validate the rest of the list.
+            if (cursor != null) etag = null
+            val seen = mutableSetOf<String>()
+            while (cursor != null) {
+                if (!seen.add(cursor) || cursor.isBlank()) throw IOException()
                 val next = transport.send(
                     TransportRequest(method = "GET", path = "/api/v1/inbox?limit=$INBOX_PAGE&cursor=${urlEncode(cursor)}", headers = mapOf("Accept" to "application/json"))
                 )
@@ -268,7 +270,7 @@ class NeedsYouInboxCoordinator(
                 items += page.items
                 cursor = page.nextCursor
             }
-            items
+            items.distinctBy { it.id }
         }
         // `304`: what is cached is what the server has.
         if (answered == null) {
@@ -677,6 +679,12 @@ class NeedsYouInboxCoordinator(
     private fun TransportResponse.saysRequestGone(): Boolean =
         statusCode == 404 && ApiErrorEnvelope.inBody(body)?.code == "api-not-found"
 
+    val workspace = WorkspaceActions(
+        transportProvider, ::decisionHeaders,
+        resumeProof = { id -> proofFor(null, id, "resume", StepUpChallenge.DEFAULT_DETAIL) },
+        removeAllowed = ::removeItemsFromCache,
+    )
+
     private suspend fun proofFor(
         item: InboxDecisionItem?,
         itemId: String,
@@ -776,9 +784,11 @@ class NeedsYouInboxCoordinator(
         return true
     }
 
-    private fun removeItemFromCache(itemId: String) {
+    private fun removeItemFromCache(itemId: String) = removeItemsFromCache(setOf(itemId))
+
+    private fun removeItemsFromCache(ids: Set<String>) {
         val offline = runCatching { store.openOfflineStore(connectionId) }.getOrNull() ?: return
-        val remaining = InboxCache.remove(offline, itemId)
+        val remaining = InboxCache.removeAll(offline, ids)
         store.updateNeedsYouCount(connectionId, remaining.size)
     }
 

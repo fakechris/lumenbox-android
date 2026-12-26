@@ -55,6 +55,45 @@ class NeedsYouInboxCoordinatorTest {
             .toByteArray(StandardCharsets.UTF_8)
 
     @Test
+    fun `sixth page is cached and its question can be answered`() = runTest {
+        val tmpDir = Files.createTempDirectory("lumenbox-question-answer-routing").toFile()
+        try {
+            val store = InstallationStore(InMemoryKeyStoreVault(), File(tmpDir, "store"))
+            store.addConnection(
+                InstallationConnection(
+                    id = "org-sec",
+                    connId = "c_sec",
+                    kind = InstallationConnection.Kind.ORGANISATION,
+                    displayName = "Security Corp",
+                    serverOriginOrRelayUrl = "https://sec.lumenbox.example",
+                )
+            )
+            var page = 0
+            val coordinator = NeedsYouInboxCoordinator("org-sec", store, transportProvider = {
+                ApiTransport { request ->
+                    if (request.method == "POST") {
+                        assertEquals("/api/v1/inbox/question%3Aq_501/answer", request.path)
+                        TransportResponse(200, emptyMap(), ack("question:q_501", "answered"))
+                    } else {
+                        if (page > 0) assertTrue(request.path.endsWith("cursor=$page"))
+                        val rows = (page * 100 + 1..minOf(++page * 100, 501)).map {
+                            questionItem(id = "question:q_$it", title = "Region?", conversationId = "conv-a")
+                        }
+                        val body = InboxPage(items = rows, nextCursor = page.toString().takeIf { page < 6 })
+                        TransportResponse(200, emptyMap(), LumenBoxJson.default.encodeToString(InboxPage.serializer(), body).toByteArray())
+                    }
+                }
+            })
+            val rows = coordinator.refreshInbox()
+            assertEquals(501, rows.size)
+            coordinator.answerQuestion(rows.last() as InboxDecisionItem.Question, "ap-east-1")
+            assertEquals(500, coordinator.readCachedItems().size)
+        } finally {
+            tmpDir.deleteRecursively()
+        }
+    }
+
+    @Test
     fun `answering a question routes and clears only its inbox item`() = runTest {
         val tmpDir = Files.createTempDirectory("lumenbox-question-answer-routing").toFile()
         try {

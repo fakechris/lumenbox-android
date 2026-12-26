@@ -824,6 +824,11 @@ class MattersOnDeviceTest {
 
         composeRule.onNodeWithTag("inbox-row-answer-question:q_1", useUnmergedTree = true)
             .performScrollTo().performTextInput("keep me")
+        for (filter in listOf(R.string.parity_approvals, R.string.parity_all)) {
+            composeRule.onNodeWithText(composeRule.activity.getString(filter)).performScrollTo().performClick()
+        }
+        composeRule.onNodeWithTag("inbox-row-answer-question:q_1", useUnmergedTree = true)
+            .performScrollTo().assertTextContains("keep me")
         composeRule.onNodeWithTag("inbox-row-answer-submit-question:q_1", useUnmergedTree = true)
             .performScrollTo().fetchSemanticsNode().config[SemanticsActions.OnClick]?.action?.invoke()
         composeRule.waitUntil(timeoutMillis = 10_000) {

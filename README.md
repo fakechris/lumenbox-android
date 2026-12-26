@@ -89,6 +89,24 @@ resolution, without the app's runtime verification-state API. Complete normal Di
 test-member sign-in and confirm the browser returns to Android; a forced intent or fixture
 certificate alone does not verify the association.
 
+### Signed APK workflow
+
+Run **Signed APK** from GitHub Actions. Configure the repository Actions secrets
+`LUMENBOX_RELEASE_KEYSTORE_BASE64`, `LUMENBOX_RELEASE_STORE_PASSWORD`, `LUMENBOX_RELEASE_KEY_ALIAS`
+(the release key's alias is `lumenbox`), and `LUMENBOX_RELEASE_KEY_PASSWORD` first. The workflow
+checks the APK against the release certificate in [the App Links template](release/assetlinks.json).
+
+Leave `version_name` blank to use the app's Gradle version. If supplied, `oauth_app_link` must
+satisfy the same rules as a local release build. For `gms`, also configure the Actions secret
+`LUMENBOX_GMS_CONFIG_JSON` with the approved Firebase Android client config JSON and the Actions
+variable `LUMENBOX_GMS_GATEWAY` with the approved HTTPS gateway origin. The GMS artifact contains
+the GMS APK and an App Links file for its package. Serve the artifact's `assetlinks.json` on the
+callback host as described above.
+
+The verified APK, `SHA256SUMS`, and `assetlinks.json` are always uploaded as a workflow artifact.
+The default also creates a GitHub Release **draft** tagged `lumenbox-apk-v<version>` (or
+`lumenbox-gms-apk-v<version>`); turn off `create_draft_release` for artifact-only runs.
+
 ## Verification
 
 ```bash
