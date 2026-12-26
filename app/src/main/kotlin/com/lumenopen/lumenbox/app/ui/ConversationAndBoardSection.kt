@@ -133,7 +133,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
@@ -2213,6 +2212,7 @@ private fun BreathingStatusChip(label: String) {
 @Composable
 private fun ExpandableProcessDisclosurePillView(
     pill: ProcessDisclosurePill,
+    mark: SearchMark? = null,
 ) {
     var expanded by rememberSaveable(pill.id) { mutableStateOf(pill.defaultExpanded) }
 
@@ -2286,7 +2286,7 @@ private fun ExpandableProcessDisclosurePillView(
                         )
                     }
                     if (pill.toolCalls.isNotEmpty()) {
-                        ToolProgressTimeline(entries = pill.toolCalls)
+                        ToolProgressTimeline(entries = pill.toolCalls, mark = mark)
                     }
                 }
             }
@@ -2335,8 +2335,18 @@ private fun CommittedMessageBubble(
         is OpenEnum.Other -> r.rawValue
     }
 
+    val colors = MaterialTheme.colorScheme
+    val mark = searchHighlightQuery?.takeIf { it.isNotBlank() }?.let {
+        SearchMark(
+            it,
+            SpanStyle(
+                background = if (isFocusedSearchMatch) colors.primary else colors.secondaryContainer,
+                color = if (isFocusedSearchMatch) colors.onPrimary else colors.onSecondaryContainer,
+                fontWeight = FontWeight.Bold,
+            ),
+        )
+    }
     val bubbleContainer = when {
-        isFocusedSearchMatch -> MaterialTheme.colorScheme.tertiaryContainer
         isUser -> MaterialTheme.colorScheme.surfaceContainerHigh
         isAssistant -> Color.Transparent
         else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
@@ -2374,13 +2384,13 @@ private fun CommittedMessageBubble(
 
                 // Single-line collapsed pill for thinking + tool runs (noise reduction)
                 item.processPill?.let { pill ->
-                    ExpandableProcessDisclosurePillView(pill = pill)
+                    ExpandableProcessDisclosurePillView(pill = pill, mark = mark)
                 }
 
                 if (message.text.isNotBlank()) {
                     MarkdownRichContent(
                         markdown = message.text,
-                        highlightQuery = searchHighlightQuery,
+                        mark = mark,
                         onCopyCode = onCopyCode,
                     )
                 }
@@ -2431,7 +2441,7 @@ private fun CommittedMessageBubble(
                 }
 
                 for (card in message.cards) {
-                    ShowUiCardView(card = card, onCardAction = onCardAction)
+                    ShowUiCardView(card = card, onCardAction = onCardAction, mark = mark)
                 }
 
                 // Inline deliverable cards with fixed-height preview frame
@@ -2668,7 +2678,7 @@ private fun LiveTurnStreamingBubble(
 }
 
 @Composable
-private fun ToolProgressTimeline(entries: List<ToolTimelineEntry>) {
+private fun ToolProgressTimeline(entries: List<ToolTimelineEntry>, mark: SearchMark?) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         for (tool in entries) {
             val statusBadge = when (val st = tool.status) {
@@ -2677,7 +2687,7 @@ private fun ToolProgressTimeline(entries: List<ToolTimelineEntry>) {
             }
             val summarySuffix = tool.summary?.takeIf { it.isNotBlank() }?.let { " — $it" }.orEmpty()
             Text(
-                text = "[$statusBadge] ${tool.name}$summarySuffix",
+                text = mark.plainText("[$statusBadge] ${tool.name}$summarySuffix"),
                 style = MaterialTheme.typography.bodySmall,
                 fontFamily = FontFamily.Monospace,
             )
@@ -2697,6 +2707,7 @@ private fun toolRunStatusBadgeRes(value: ToolRunStatus): Int = when (value) {
 @Composable
 private fun ShowUiCardView(
     card: ShowUiCard,
+    mark: SearchMark? = null,
     onCardAction: (String, String) -> Unit,
 ) {
     Card(
@@ -2707,9 +2718,9 @@ private fun ShowUiCardView(
             modifier = Modifier.padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Text(card.title, style = MaterialTheme.typography.titleSmall)
+            Text(mark.plainText(card.title), style = MaterialTheme.typography.titleSmall)
             card.body?.takeIf { it.isNotBlank() }?.let {
-                Text(it, style = MaterialTheme.typography.bodySmall)
+                Text(mark.plainText(it), style = MaterialTheme.typography.bodySmall)
             }
             if (card.actions.isNotEmpty()) {
                 FlowRow(
@@ -2728,9 +2739,9 @@ private fun ShowUiCardView(
 }
 
 @Composable
-fun MarkdownRichContent(
+internal fun MarkdownRichContent(
     markdown: String,
-    highlightQuery: String? = null,
+    mark: SearchMark? = null,
     onCopyCode: ((String) -> Unit)? = null,
 ) {
     val context = LocalContext.current
@@ -2759,7 +2770,7 @@ fun MarkdownRichContent(
                         else -> 16.sp
                     }
                     Text(
-                        text = highlightMatchesAnnotated(block.text, highlightQuery),
+                        text = remember(block.text, mark) { readingText(block.text, mark) },
                         modifier = measure,
                         style = MaterialTheme.typography.titleMedium.copy(
                             fontSize = size,
@@ -2772,7 +2783,7 @@ fun MarkdownRichContent(
 
                 is MarkdownBlock.Paragraph -> {
                     Text(
-                        text = highlightMatchesAnnotated(block.text, highlightQuery),
+                        text = remember(block.text, mark) { readingText(block.text, mark) },
                         modifier = measure,
                         style = body,
                     )
@@ -2784,7 +2795,7 @@ fun MarkdownRichContent(
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text("•", style = body, modifier = Modifier.alignByBaseline())
                                 Text(
-                                    text = highlightMatchesAnnotated(bulletItem, highlightQuery),
+                                    text = remember(bulletItem, mark) { readingText(bulletItem, mark) },
                                     style = body.copy(lineBreak = LineBreak.Heading),
                                     modifier = Modifier.alignByBaseline(),
                                 )
@@ -2794,13 +2805,14 @@ fun MarkdownRichContent(
                 }
 
                 is MarkdownBlock.Table -> {
-                    InlineMarkdownTableView(headers = block.headers, rows = block.rows)
+                    InlineMarkdownTableView(headers = block.headers, rows = block.rows, mark = mark)
                 }
 
                 is MarkdownBlock.CodeFence -> {
                     SyntaxHighlightedCodeBlockView(
                         language = block.language,
                         code = block.code,
+                        mark = mark,
                         onCopy = {
                             if (onCopyCode != null) {
                                 onCopyCode(block.code)
@@ -2819,6 +2831,7 @@ fun MarkdownRichContent(
 private fun SyntaxHighlightedCodeBlockView(
     language: String?,
     code: String,
+    mark: SearchMark?,
     onCopy: () -> Unit,
 ) {
     var copiedRecently by remember { mutableStateOf(false) }
@@ -2895,7 +2908,7 @@ private fun SyntaxHighlightedCodeBlockView(
                     .padding(10.dp),
             ) {
                 Text(
-                    text = highlightedCode,
+                    text = remember(highlightedCode, mark) { mark?.applyTo(highlightedCode) ?: highlightedCode },
                     style = MaterialTheme.typography.bodySmall,
                     fontFamily = FontFamily.Monospace,
                 )
@@ -2908,6 +2921,7 @@ private fun SyntaxHighlightedCodeBlockView(
 private fun InlineMarkdownTableView(
     headers: List<String>,
     rows: List<List<String>>,
+    mark: SearchMark?,
 ) {
     Surface(
         color = MaterialTheme.colorScheme.surface,
@@ -2924,7 +2938,7 @@ private fun InlineMarkdownTableView(
             Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 for (header in headers) {
                     Text(
-                        text = header,
+                        text = mark.plainText(header),
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.widthIn(min = 72.dp),
@@ -2936,7 +2950,7 @@ private fun InlineMarkdownTableView(
                 Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                     headers.indices.forEach { colIdx ->
                         Text(
-                            text = row.getOrNull(colIdx).orEmpty(),
+                            text = mark.plainText(row.getOrNull(colIdx).orEmpty()),
                             style = MaterialTheme.typography.bodySmall,
                             modifier = Modifier.widthIn(min = 72.dp),
                         )
@@ -2944,25 +2958,6 @@ private fun InlineMarkdownTableView(
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun highlightMatchesAnnotated(
-    text: String,
-    query: String?,
-): AnnotatedString {
-    val colors = MaterialTheme.colorScheme
-    return remember(text, query, colors) {
-        readingText(
-            text,
-            query,
-            SpanStyle(
-                background = colors.tertiaryContainer,
-                color = colors.onTertiaryContainer,
-                fontWeight = FontWeight.SemiBold,
-            ),
-        )
     }
 }
 
