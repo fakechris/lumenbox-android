@@ -21,6 +21,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.lumenopen.lumenbox.app.ui.ConversationNeedDock
 import com.lumenopen.lumenbox.app.ui.NeedsYouInboxSection
@@ -305,6 +307,12 @@ class OutboxDraftDecisionOnDeviceTest {
                 reason.performTextInput("x")
                 reason.assertTextContains(atLimit)
                 dialogButton(R.string.pairing_cancel).performClick()
+                // The dialog disappears before the IME finishes resizing the underlying inbox.
+                val decor = compose.activity.window.decorView
+                compose.waitUntil(10_000) {
+                    decor.hasWindowFocus() &&
+                        ViewCompat.getRootWindowInsets(decor)?.isVisible(WindowInsetsCompat.Type.ime()) != true
+                }
                 reason.assertDoesNotExist()
                 card.assertIsDisplayed()
                 assertTrue(requests.isEmpty())
