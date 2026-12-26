@@ -35,6 +35,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import com.lumenopen.lumenbox.app.R
+import com.lumenopen.lumenbox.contract.InboxDecisionItem
 import com.lumenopen.lumenbox.inbox.NeedsYouOrdering
 import com.lumenopen.lumenbox.roster.AgentAttention
 import com.lumenopen.lumenbox.roster.NeedsYouEntry
@@ -190,7 +191,8 @@ private fun NeedsYouBox(
                             .testTag("roster-box-row-$index"),
                     ) {
                         val agent = entry.item.agentName ?: entry.item.agentId
-                        val title = entry.item.summary
+                        val title = (entry.item as? InboxDecisionItem.ToolApproval)?.let { approvalSubject(it) }
+                            ?: entry.item.summary
                         Text(
                             text = when {
                                 // With no agent to name (an organisation's own confirmation, say), the
