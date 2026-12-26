@@ -212,6 +212,7 @@ import java.io.File
 import java.util.UUID
 
 class ConversationComposerAttachmentDrafts(private val installationId: String) {
+    val editingRefusals = mutableMapOf<String, String>()
     private val attachmentsByConversation =
         mutableMapOf<Pair<String, String>, MutableState<List<LocalUploadAttachment>>>()
 
@@ -715,6 +716,7 @@ fun ConversationsSection(
                 }
             },
             onSendPrompt = { promptText, stagedFiles ->
+                val replacing = composerAttachmentDrafts.editingRefusals.remove(selectedConversationId)
                 scope.launch {
                     feedback = null
                     try {
@@ -722,6 +724,7 @@ fun ConversationsSection(
                             conversationId = selectedConversationId,
                             text = promptText,
                             attachments = stagedFiles,
+                            replacingRefusal = replacing,
                         )
                         messages = coordinator.readCachedMessages(selectedConversationId)
                         // Asked for only where something is left that goes by itself (`INV-2955`).
@@ -1166,6 +1169,33 @@ internal fun ImmersiveStreamingConversationScreen(
         composerAttachmentDrafts.forConversation(conversationId)
     }
     var localPickerError by remember(conversationId) { mutableStateOf<String?>(null) }
+    fun editRefused(message: CommittedMessage): (() -> Unit)? {
+        val coordinator = conversationCoordinator ?: return null
+        val id = message.clientMessageId ?: return null
+        val failure = message.pendingDelivery as? PendingMessageDelivery.Failed ?: return null
+        if (failure.problem != PendingUploadProblem.REFUSED || inputDraft.isNotEmpty() || stagedAttachments.isNotEmpty()) return null
+        return {
+            scope.launch {
+                val files = try {
+                    withContext(Dispatchers.IO) { coordinator.refusedAttachments(conversationId, id) }
+                } catch (err: Exception) {
+                    if (err is CancellationException) throw err
+                    null
+                }
+                if (files == null) {
+                    localPickerError = context.getString(R.string.conversation_upload_source_missing)
+                } else if (editor.text.isEmpty() && stagedAttachments.isEmpty()) {
+                    replaceDraft(message.text)
+                    stagedAttachments = files
+                    if (files.isEmpty()) {
+                        onUndeliveredAction(id, false)
+                    } else {
+                        composerAttachmentDrafts.editingRefusals[conversationId] = id
+                    }
+                }
+            }
+        }
+    }
     // The sentence of a failure about a card the dock left with (INV-2584): the page's to show.
     var goneCardFeedback by remember(conversationId) { mutableStateOf<String?>(null) }
     val microphoneNeededMessage = stringResource(R.string.conversation_microphone_needed)
@@ -1691,6 +1721,7 @@ internal fun ImmersiveStreamingConversationScreen(
                                     onUndeliveredAction = item.message.clientMessageId?.let { id ->
                                         { retry -> onUndeliveredAction(id, retry) }
                                     },
+                                    onEdit = editRefused(item.message),
                                     isHostReachable = isHostReachable,
                                     loadAttachmentImage = loadAttachmentImage,
                                     onAccessRemoved = onAccessRemoved,
@@ -2276,6 +2307,7 @@ private fun CommittedMessageBubble(
     pendingQuestions: List<InboxDecisionItem.Question>,
     onOpenQuestionInbox: (String?) -> Unit,
     onUndeliveredAction: ((Boolean) -> Unit)?,
+    onEdit: (() -> Unit)?,
     isHostReachable: Boolean,
     loadAttachmentImage: AttachmentImageLoader?,
     onAccessRemoved: (() -> Unit)?,
@@ -2334,7 +2366,9 @@ private fun CommittedMessageBubble(
                     Text(roleLabel, style = MaterialTheme.typography.labelLarge)
                 }
                 if (message.pendingSend) {
-                    PendingMessageNotice(message.pendingDelivery, isHostReachable, onUndeliveredAction)
+                    PendingMessageNotice(message.pendingDelivery, isHostReachable, onUndeliveredAction, onEdit)
+                } else if (isUser && message.clientMessageId != null && message.sentIds.isEmpty()) {
+                    Text(stringResource(R.string.conversation_message_accepted), style = MaterialTheme.typography.labelSmall)
                 }
 
                 // Single-line collapsed pill for thinking + tool runs (noise reduction)
@@ -2444,9 +2478,12 @@ private fun PendingMessageNotice(
     delivery: PendingMessageDelivery?,
     isHostReachable: Boolean,
     onAction: ((Boolean) -> Unit)?,
+    onEdit: (() -> Unit)?,
 ) {
-    val failure = (delivery as? PendingMessageDelivery.Failed)?.problem
+    val failed = delivery as? PendingMessageDelivery.Failed
+    val failure = failed?.problem
     val label = when (failure) {
+        PendingUploadProblem.REFUSED -> R.string.conversation_message_refused
         PendingUploadProblem.SANDBOX_NOT_RUNNING -> R.string.conversation_upload_sandbox_not_running
         PendingUploadProblem.MODEL_NOT_CONFIGURED -> R.string.conversation_model_not_configured
         PendingUploadProblem.UPLOADS_REJECTED -> R.string.conversation_uploads_rejected
@@ -2460,8 +2497,12 @@ private fun PendingMessageNotice(
             stringResource(label),
             color = if (failure != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        failed?.reason?.takeIf { it.isNotBlank() }?.let { Text(it) }
         if (delivery != null && onAction != null) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (onEdit != null && failure != null && failure != PendingUploadProblem.SOURCE_MISSING) {
+                    TextButton(onClick = onEdit) { Text(stringResource(R.string.conversation_edit_refused)) }
+                }
                 if (isHostReachable && failure?.canRetry == true) {
                     TextButton(onClick = { onAction(true) }) { Text(stringResource(R.string.organisation_discovery_retry)) }
                 }

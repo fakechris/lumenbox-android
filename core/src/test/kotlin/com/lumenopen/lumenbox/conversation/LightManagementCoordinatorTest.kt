@@ -343,7 +343,10 @@ class LightManagementCoordinatorTest {
                     "/api/v1/conversations?limit=50" -> TransportResponse(200, body = """{"items":[]}""".toByteArray())
                     else -> {
                         sentPaths += request.path
-                        TransportResponse(409)
+                        TransportResponse(200, body = """
+                            {"messageId":"accepted","clientMessageId":"follow-up","conversationId":"conv_server",
+                             "acceptedAt":"2026-04-18T10:00:00Z"}
+                        """.trimIndent().toByteArray())
                     }
                 }
             }

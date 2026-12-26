@@ -90,7 +90,10 @@
     <string name="conversation_uploads_rejected">The host couldn’t use these uploads. Retry to upload the attachments again.</string>
     <string name="conversation_upload_source_missing">An attachment is no longer on this device. Attach the original files to a new message.</string>
     <string name="conversation_message_queued">Queued to send automatically</string>
-    <string name="conversation_delivery_unconfirmed">Delivery not confirmed. Check this chat before sending again.</string>
+    <string name="conversation_delivery_unconfirmed">Delivery unconfirmed. Check this chat before sending again.</string>
+    <string name="conversation_message_accepted">Delivered · waiting for the agent</string>
+    <string name="conversation_message_refused">Message refused</string>
+    <string name="conversation_edit_refused">Edit message</string>
     <string name="conversation_remove_from_queue">Remove from queue</string>
     <string name="conversation_delete">Delete</string>
     <string name="conversation_image_attachment">Image attachment · %1$s%2$s</string>
