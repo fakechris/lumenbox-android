@@ -32,6 +32,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import com.lumenopen.lumenbox.app.health.HealthApplication
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -360,6 +361,7 @@ internal fun MeScreen(
 
         // 3 · 排障: the sync watermark of each installation, and the diagnostics bundle.
         MeSectionCard(tag = "me-section-troubleshooting", title = R.string.me_section_troubleshooting_title) {
+            HealthSettings()
             var exportFailed by remember(installationId) { mutableStateOf(false) }
             for (projection in projections) {
                 Row(
@@ -893,3 +895,28 @@ private fun MeDiagnosisRow(
 private const val PASS_MARK = "✓"
 private const val BLOCKED_MARK = "✕"
 private const val CANNOT_SEE_MARK = "?"
+
+@Composable
+private fun HealthSettings() {
+    val app = LocalContext.current.applicationContext as? HealthApplication ?: return
+    val settings = app.health.settings
+    if (!settings.allowed) {
+        Text(stringResource(R.string.health_managed))
+        return
+    }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(stringResource(R.string.health_local), Modifier.weight(1f))
+        Switch(settings.enabled, { app.health.refresh(enabled = it) })
+    }
+    settings.origin?.let { origin ->
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(R.string.health_share, origin), Modifier.weight(1f))
+            Switch(
+                checked = settings.sharing,
+                onCheckedChange = { app.health.refresh(shareWith = if (it) origin else "") },
+                enabled = settings.enabled,
+            )
+        }
+    }
+    Text(stringResource(R.string.health_detail), style = MaterialTheme.typography.bodySmall)
+}

@@ -3,6 +3,7 @@ package com.lumenopen.lumenbox.app.share
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import com.lumenopen.lumenbox.app.health.showRecovery
 import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -58,6 +59,8 @@ class ShareReceiverActivity : ComponentActivity() {
     private val appLock: MeAppLockController by lazy { MeAppLockController(applicationContext) }
     private var started = false
 
+    private var recovering = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // That it is a share at all is all that is asked of the intent while the app may be locked
@@ -66,6 +69,8 @@ class ShareReceiverActivity : ComponentActivity() {
             finish()
             return
         }
+        recovering = showRecovery()
+        if (recovering) return
         setContent {
             MeTheme(MeAppearanceState(applicationContext)) {
                 ShareReceiver(
@@ -83,6 +88,7 @@ class ShareReceiverActivity : ComponentActivity() {
         // ON_START sees the sheet as started.
         started = true
         super.onStart()
+        if (recovering) return
         // The lock as it stands now, before the sheet is covered for this return: it may have been
         // switched in the app while the sheet was away — the person went into the app from the
         // sheet — through a controller of the app's own, which this one is told nothing of.
@@ -94,6 +100,7 @@ class ShareReceiverActivity : ComponentActivity() {
     }
 
     override fun onStop() {
+        if (recovering) return super.onStop()
         started = false
         appLock.onEvent(AppLockEvent.WENT_TO_BACKGROUND)
         super.onStop()

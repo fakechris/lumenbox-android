@@ -97,13 +97,13 @@ jobs:
           fi
           unset LUMENBOX_RELEASE_KEYSTORE_BASE64
 
-          args=(--no-daemon :app:assembleRelease)
+          args=(--no-daemon :app:assembleRelease :app:bundleRelease "-PlumenboxBuild=$GITHUB_RUN_NUMBER")
           if [[ -n "$VERSION_NAME" ]]; then args+=("-PlumenboxVersionName=$VERSION_NAME"); fi
           if [[ -n "$OAUTH_APP_LINK" ]]; then args+=("-PlumenboxOAuthAppLink=$OAUTH_APP_LINK"); fi
           if [[ "$GMS" == true ]]; then
             config="$RUNNER_TEMP/lumenbox-gms-config.json"
             printf '%s' "$LUMENBOX_GMS_CONFIG_JSON" > "$config"
-            args+=(:app:assembleGmsRelease -PlumenboxGms=true
+            args+=(:app:assembleGmsRelease :app:bundleGmsRelease -PlumenboxGms=true
               "-PlumenboxGmsConfig=$config" "-PlumenboxGmsGateway=$LUMENBOX_GMS_GATEWAY")
           fi
           unset LUMENBOX_GMS_CONFIG_JSON
@@ -167,6 +167,32 @@ jobs:
             mkdir -p "$meta"
             printf '%s\n' "$tag" > "$meta/release-tag.txt"
           fi
+
+      - name: Archive private symbols separately from release assets
+        env:
+          GMS: ${{ inputs.gms }}
+          LUMENBOX_SYMBOLS_DIR: ${{ runner.temp }}/private-symbols
+          SYMBOLS_PUBLIC_KEY: ${{ vars.LUMENBOX_SYMBOLS_PUBLIC_KEY }}
+        run: |
+          if [[ -z "$SYMBOLS_PUBLIC_KEY" ]]; then
+            echo "::warning::No LUMENBOX_SYMBOLS_PUBLIC_KEY; private symbols will not be retained."
+            exit 0
+          fi
+          umask 077
+          variant=release
+          if [[ "$GMS" == true ]]; then variant=gmsRelease; fi
+          python3 scripts/archive-release-symbols.py "$variant"
+          printf '%s\n' "$SYMBOLS_PUBLIC_KEY" > "$RUNNER_TEMP/recipient.asc"
+          tar -C "$LUMENBOX_SYMBOLS_DIR" -czf - . | gpg --batch --encrypt \
+            --recipient-file "$RUNNER_TEMP/recipient.asc" --output "$RUNNER_TEMP/symbols.tar.gz.gpg"
+
+      - name: Upload only encrypted symbols
+        if: vars.LUMENBOX_SYMBOLS_PUBLIC_KEY != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: encrypted-symbols-${{ github.run_number }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/symbols.tar.gz.gpg
+          if-no-files-found: error
 
       - name: Upload signed APK and companion files
         uses: actions/upload-artifact@v4
