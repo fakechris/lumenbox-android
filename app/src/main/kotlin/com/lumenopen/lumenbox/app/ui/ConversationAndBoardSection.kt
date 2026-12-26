@@ -1163,6 +1163,8 @@ internal fun ImmersiveStreamingConversationScreen(
     var stagedAttachments by remember(conversationId, composerAttachmentDrafts) {
         composerAttachmentDrafts.forConversation(conversationId)
     }
+    fun canSendDraft() = editor.composition == null && (editor.text.isNotBlank() || stagedAttachments.isNotEmpty())
+
     var localPickerError by remember(conversationId) { mutableStateOf<String?>(null) }
     fun editRefused(message: CommittedMessage): (() -> Unit)? {
         val coordinator = conversationCoordinator ?: return null
@@ -2037,7 +2039,8 @@ internal fun ImmersiveStreamingConversationScreen(
                     }
                     FilledIconButton(
                         onClick = {
-                            val prompt = inputDraft
+                            if (!canSendDraft()) return@FilledIconButton
+                            val prompt = editor.text
                             val files = stagedAttachments
                             replaceDraft("")
                             stagedAttachments = emptyList()
@@ -2049,7 +2052,7 @@ internal fun ImmersiveStreamingConversationScreen(
                             readingQuestion = false
                             onSendPrompt(prompt, files)
                         },
-                        enabled = inputDraft.isNotBlank() || stagedAttachments.isNotEmpty(),
+                        enabled = canSendDraft(),
                     ) {
                         if (isHostReachable) {
                             Icon(painterResource(R.drawable.ic_chat_send), stringResource(R.string.conversation_send))

@@ -1,5 +1,7 @@
 package com.lumenopen.lumenbox.app
 
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputConnection
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
@@ -7,12 +9,18 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.InterceptPlatformTextInput
+import androidx.compose.ui.platform.PlatformTextInputInterceptor
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotDisplayed
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -21,11 +29,18 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.lumenopen.lumenbox.app.ui.ConversationComposerAttachmentDrafts
+import com.lumenopen.lumenbox.app.ui.ImmersiveStreamingConversationScreen
 import com.lumenopen.lumenbox.app.ui.NeedsYouInboxSection
 import com.lumenopen.lumenbox.app.ui.ToolApprovalCard
 import com.lumenopen.lumenbox.contract.ApprovalGrantScope
 import com.lumenopen.lumenbox.contract.InboxDecisionItem
 import com.lumenopen.lumenbox.contract.LumenBoxJson
+import com.lumenopen.lumenbox.conversation.CommittedMessage
+import com.lumenopen.lumenbox.conversation.ConversationLoad
+import com.lumenopen.lumenbox.conversation.ConversationSummary
+import com.lumenopen.lumenbox.conversation.LiveTurnDraft
+import com.lumenopen.lumenbox.conversation.messageRoleFor
 import com.lumenopen.lumenbox.generated.models.ApprovalDecision
 import com.lumenopen.lumenbox.generated.models.DecisionAck
 import com.lumenopen.lumenbox.generated.models.InboxApproval
@@ -39,6 +54,7 @@ import com.lumenopen.lumenbox.storage.InstallationStore
 import com.lumenopen.lumenbox.transport.ApiTransport
 import com.lumenopen.lumenbox.transport.TransportResponse
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -58,6 +74,94 @@ class ApprovalConsentOnDeviceTest {
 
     @get:Rule
     val files = TemporaryFolder()
+
+    @Test
+    @OptIn(ExperimentalComposeUiApi::class)
+    fun composingWhileStreamingKeepsStopAndApprovalAvailableAndOnlySendsTheChosenText() {
+        val approval = approval().let { it.copy(wire = it.wire.copy(conversationId = "chat")) }
+        val host = DecisionSyncHost(approval).apply { deliverDecision = true }
+        val inbox = NeedsYouInboxCoordinator("test-org", inboxStore(), { host.transport })
+        val pending = runBlocking { inbox.refreshInbox() }
+        val needs = mutableStateOf(emptyList<InboxDecisionItem>())
+        val drafts = ConversationComposerAttachmentDrafts("test-org")
+        val body = "|项目|状态|\n|---|---|\n" + (1..40).joinToString("\n") { "|任务$it|完成|" } +
+            "\n\n```kotlin\nval answer = 42\n```\n\n"
+        val live = mutableStateOf<LiveTurnDraft?>(LiveTurnDraft("chat", "turn", responseText = body))
+        val history = mutableStateOf(emptyList<CommittedMessage>())
+        val sent = mutableListOf<String>()
+        var stops = 0
+        lateinit var connection: InputConnection
+        val interceptor = PlatformTextInputInterceptor { request, _ ->
+            connection = request.createInputConnection(EditorInfo())
+            awaitCancellation()
+        }
+        render {
+            InterceptPlatformTextInput(interceptor) {
+                ImmersiveStreamingConversationScreen(
+                    conversationId = "chat",
+                    composerAttachmentDrafts = drafts,
+                    summary = ConversationSummary("chat", "Ada", "ada", "Ada"),
+                    messages = history.value,
+                    pendingQuestions = emptyList(),
+                    liveTurn = live.value,
+                    agents = emptyList(),
+                    templates = emptyList(),
+                    skills = emptyList(),
+                    skillStatus = null,
+                    isHostReachable = true,
+                    feedback = null,
+                    load = ConversationLoad.Loaded,
+                    onRetry = {},
+                    onUndeliveredAction = { _, _ -> },
+                    onBackToList = {},
+                    onStopTurn = { stops++ },
+                    onCardAction = { _, _ -> },
+                    onSendPrompt = { text, _ -> sent += text },
+                    onOpenDeliverableId = {},
+                    onOpenQuestionInbox = {},
+                    needItems = needs.value,
+                    inboxCoordinator = inbox,
+                    onInboxItemsChanged = { needs.value = it },
+                )
+            }
+        }
+        val input = compose.onNode(hasSetTextAction())
+        val send = compose.onNodeWithContentDescription(compose.activity.getString(R.string.conversation_send))
+        input.performClick()
+        for (pinyin in listOf("zhong", "zhongwen")) {
+            compose.runOnIdle {
+                live.value = live.value!!.copy(responseText = body + pinyin.length)
+                check(connection.setComposingText(pinyin, 1))
+            }
+            input.assertTextEquals(pinyin)
+            send.assertIsNotEnabled()
+        }
+        feedback(R.string.conversation_stop).assertIsDisplayed().performClick()
+        compose.runOnIdle { assertEquals(1, stops) }
+        send.assertIsNotEnabled()
+        compose.runOnIdle {
+            check(connection.commitText("中文", 1))
+            needs.value = pending
+        }
+        input.assertTextEquals("中文")
+        compose.onNodeWithTag("need-dock-expand").assertIsDisplayed().performClick()
+        feedback(R.string.inbox_refuse).performScrollTo().performClick()
+        compose.waitUntil(5000) { host.delivered == 1 }
+        compose.runOnIdle {
+            live.value = null
+            history.value = listOf(CommittedMessage(
+                id = "final", conversationId = "chat", role = messageRoleFor("agent"),
+                text = body + "全部完成", createdAt = "2026-12-26T10:00:00Z", kind = "agent",
+            ))
+            assertTrue(sent.isEmpty())
+        }
+        compose.onNodeWithText("任务40", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("val answer = 42", substring = true, useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("全部完成", useUnmergedTree = true).assertExists()
+        input.assertTextEquals("中文")
+        send.performClick()
+        compose.runOnIdle { assertEquals(listOf("中文"), sent) }
+    }
 
     @Test
     fun secondPhoneShowsRemoteDenialDespiteAStalePage() {
