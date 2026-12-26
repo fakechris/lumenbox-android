@@ -1,5 +1,10 @@
 package com.lumenopen.lumenbox.app.share
 
+import com.lumenopen.lumenbox.app.health.Attempt
+import com.lumenopen.lumenbox.app.health.End
+import com.lumenopen.lumenbox.app.health.Event
+import com.lumenopen.lumenbox.app.health.journeyEnd
+import com.lumenopen.lumenbox.app.health.startJourney
 import android.app.Activity
 import android.app.Application
 import android.content.Context
@@ -34,6 +39,25 @@ import kotlinx.coroutines.withContext
  * up to show it in; with none, it is said out loud.
  */
 internal class ShareSendAttempt(application: Application) : AndroidViewModel(application) {
+    private var journey: Attempt? = null
+
+    fun importing() {
+        if (state == State.Idle && journey == null) journey = getApplication<Application>().startJourney(Event.SHARE)
+    }
+
+    fun staged(key: String) {
+        journey?.staged(key)
+    }
+
+    fun finish(end: End) {
+        journey?.finish(end)
+        journey = null
+    }
+
+    override fun onCleared() {
+        if (state == State.Idle) finish(End.CANCELLED)
+    }
+
     sealed interface State {
         data object Idle : State
 
@@ -85,17 +109,26 @@ internal class ShareSendAttempt(application: Application) : AndroidViewModel(app
      */
     fun start(place: String, send: suspend () -> ShareSent) {
         if (state == State.Sending || state is State.Went) return
+        importing()
         state = State.Sending
         viewModelScope.launch {
             val came = withContext(NonCancellable) {
                 try {
                     val sent = send()
+                    if (!sent.waiting) finish(End.SUCCESS)
                     State.Went(waiting = sent.waiting, place = place, connectionId = sent.connectionId, carried = sent.carried)
                 } catch (err: ShareSendException) {
+                    finish(when (err.problem) {
+                        ShareSendProblem.CANNOT_WRITE_THERE -> End.AUTH
+                        ShareSendProblem.CANNOT_START_CONVERSATION -> End.UNAVAILABLE
+                        ShareSendProblem.NOT_SAVED, ShareSendProblem.REFUSED -> End.OTHER
+                        else -> End.INVALID
+                    })
                     State.NotSent(err.problem)
                 } catch (err: Exception) {
                     // A send that stopped short of saying how it went: nothing is known to be in
                     // the outbox, and it is not left as going.
+                    finish(err.journeyEnd())
                     State.NotSent(ShareSendProblem.NOT_SAVED)
                 }
             }

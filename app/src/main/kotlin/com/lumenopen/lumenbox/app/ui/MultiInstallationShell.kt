@@ -1,5 +1,10 @@
 package com.lumenopen.lumenbox.app.ui
 
+import androidx.compose.runtime.DisposableEffect
+import com.lumenopen.lumenbox.app.health.FirstReply
+import com.lumenopen.lumenbox.app.health.End
+import com.lumenopen.lumenbox.app.health.journeyEnd
+import com.lumenopen.lumenbox.app.health.loginJourney
 import android.os.Build
 import androidx.annotation.StringRes
 import androidx.compose.foundation.horizontalScroll
@@ -225,6 +230,7 @@ fun MultiInstallationShell(
     onConsumeExternalOrganisationUri: () -> Unit = {},
 ) {
     val context = LocalContext.current
+    val login = loginJourney()
     val decisionLanguageTag by rememberUpdatedState(LocalConfiguration.current.locales[0].toLanguageTag())
     val projections by store.projections.collectAsState()
     val activeId by store.activeInstallationId.collectAsState()
@@ -249,6 +255,7 @@ fun MultiInstallationShell(
     var externalOrganisationErrorMessage by remember { mutableStateOf<Int?>(null) }
     val externalOrganisationConfirmationGate = remember { OrganisationDiscoveryConfirmationGate() }
     fun requestOrganisationDestinationConfirmation(serverUrl: String, messageResourceId: Int) {
+        login?.begin()
         externalOrganisationErrorMessage = null
         externalOrganisationConfirmationGate.offer(serverUrl)
         pendingOrganisationConfirmation = PendingOrganisationDestinationConfirmation(serverUrl, messageResourceId)
@@ -256,6 +263,8 @@ fun MultiInstallationShell(
     fun rejectExternalOrganisationLink(messageResourceId: Int) {
         pendingOrganisationConfirmation?.let { externalOrganisationConfirmationGate.cancel(it.serverUrl) }
         pendingOrganisationConfirmation = null
+        login?.begin()
+        login?.finish(End.INVALID)
         externalOrganisationErrorMessage = messageResourceId
     }
     fun openPersonalPairing(uri: String) {
@@ -436,6 +445,7 @@ fun MultiInstallationShell(
         val callbackUri = pendingOAuthCallbackUri
         if (!callbackUri.isNullOrBlank()) {
             if (activeModal !is ActiveModal.AddOrganisation) activeModal = ActiveModal.AddOrganisation()
+            val attempt = login?.current
             handlePendingOAuthCallback(
                 callbackUri = callbackUri,
                 onConsumed = onConsumeOAuthCallbackUri,
@@ -444,9 +454,12 @@ fun MultiInstallationShell(
                     callbackUriString = pendingCallbackUri,
                     deviceName = defaultDeviceName,
                 )
-            }.onSuccess { outcome ->
+            }.onFailure { login?.finish(it.journeyEnd(), attempt) }.onSuccess { outcome ->
                 if (outcome is OAuthExchangeOutcome.Authenticated) {
+                    login?.finish(End.SUCCESS, attempt)
                     activeModal = ActiveModal.None
+                } else {
+                    login?.finish(End.AUTH, attempt)
                 }
             }
         }
@@ -541,6 +554,7 @@ fun MultiInstallationShell(
                         isBusy = pairingBusy,
                         externalError = pairingError,
                         onPairRequested = { qrUri, macName, devName ->
+                            val attempt = login?.begin()
                             pairingBusy = true
                             pairingError = null
                             scope.launch {
@@ -550,14 +564,19 @@ fun MultiInstallationShell(
                                         displayName = macName,
                                         deviceName = devName,
                                     )
+                                    val signedIn = store.findPersonalInstallation()?.personalMetadata?.signedIn == true
+                                    login?.finish(if (signedIn) End.SUCCESS else End.AUTH, attempt)
                                     onPairOfferHandled(qrUri)
                                     activeModal = ActiveModal.None
                                     pairInitialUri = null
                                 } catch (_: PersonalInstallationAlreadyExistsException) {
+                                    login?.finish(End.INVALID, attempt)
                                     pairingError = context.getString(R.string.pairing_already)
                                 } catch (err: kotlinx.coroutines.CancellationException) {
+                                    login?.finish(End.CANCELLED, attempt)
                                     throw err
-                                } catch (_: Exception) {
+                                } catch (err: Exception) {
+                                    login?.finish(err.journeyEnd(), attempt)
                                     pairingError = context.getString(R.string.pairing_failed)
                                 } finally {
                                     pairingBusy = false
@@ -565,6 +584,7 @@ fun MultiInstallationShell(
                             }
                         },
                         onCancel = {
+                            login?.finish(End.CANCELLED)
                             pairInitialUri?.let(onPairOfferHandled)
                             activeModal = ActiveModal.None
                             pairInitialUri = null
@@ -585,7 +605,10 @@ fun MultiInstallationShell(
                         OrganisationSignInScreen(
                             state = orgOnboardingState,
                             coordinator = organisationCoordinator,
-                            onClose = { activeModal = ActiveModal.None },
+                            onClose = {
+                                login?.finish(End.CANCELLED)
+                                activeModal = ActiveModal.None
+                            },
                             initialServerUrl = modal.offerServerUrl,
                         )
                     }
@@ -888,6 +911,7 @@ fun MultiInstallationShell(
             serverUrl = pending.serverUrl,
             messageResourceId = pending.messageResourceId,
             onCancel = {
+                login?.finish(End.CANCELLED)
                 externalOrganisationConfirmationGate.cancel(pending.serverUrl)
                 if (pendingOrganisationConfirmation?.serverUrl == pending.serverUrl) {
                     pendingOrganisationConfirmation = null
@@ -1214,6 +1238,10 @@ fun InstallationPane(
     var focusRoutine by remember(connectionId) { mutableStateOf<String?>(null) }
     var segment by rememberSaveable(connectionId, stateSaver = mattersSegmentSaver) { mutableStateOf(MattersSegment.BOARD_DELIVERABLES) }
     val destinationStateHolder = rememberSaveableStateHolder()
+    val firstReply = remember(connectionId) { FirstReply() }
+    DisposableEffect(firstReply) {
+        onDispose { firstReply.finish(End.ABANDONED) }
+    }
     val composerAttachmentDrafts = remember(connectionId) { ConversationComposerAttachmentDrafts(connectionId) }
     val quietHoursSync = remember(connectionId, scope) { QuietHoursSync(scope) }
     var highlightedInboxId by remember(connectionId) { mutableStateOf<String?>(null) }
@@ -2071,6 +2099,7 @@ fun InstallationPane(
                                 conversationComposerSaveableStateKey(connectionId, selectedConversationId),
                             ) {
                                 ConversationsSection(
+                                    firstReply = firstReply,
                                     connectionId = connectionId,
                                     isOnline = isOnline,
                                     coordinator = conversationCoordinator,

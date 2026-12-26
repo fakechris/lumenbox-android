@@ -407,16 +407,22 @@ class LightManagementCoordinator(
         val record = offline.getJson(PENDING_CREATE_CONV_TABLE, key, PendingCreateConversationRecord.serializer())
             ?: return@withLock
         offline.deleteRow(PENDING_CREATE_CONV_TABLE, key)
+        store.onDelivery(key, false)
         ConversationAndBoardCoordinator.discardLegacyPendingMessages(offline, record.localPlaceholderConversationId)
         clearLegacyPlaceholder(offline, record.localPlaceholderConversationId)
     }
 
-    suspend fun retryUndeliveredConversation(key: String): ConversationSummary? = mutex.withLock {
+    suspend fun retryUndeliveredConversation(
+        key: String,
+        onRetryPrompt: (String) -> Unit = {},
+        onOpeningMessage: (CommittedMessage) -> Unit = {},
+    ): ConversationSummary? = mutex.withLock {
         val offline = store.openOfflineStore(connectionId)
         val record = offline.getJson(PENDING_CREATE_CONV_TABLE, key, PendingCreateConversationRecord.serializer())
             ?: return@withLock null
         if (record.mode != conversationStartMode()) throw ConversationCreationUnavailable()
-        deliverPendingConversationRecord(offline, record) ?: throw ConversationCreationUndelivered()
+        if (!record.initialText.isNullOrBlank()) onRetryPrompt(record.primaryAgentId)
+        deliverPendingConversationRecord(offline, record, onOpeningMessage) ?: throw ConversationCreationUndelivered()
     }
 
     // ---- 1. Agents Roster (`GET /api/v1/agents`) ----
@@ -576,6 +582,7 @@ class LightManagementCoordinator(
         templateId: String? = null,
         initialText: String? = null,
         explicitClientConversationKey: String? = null,
+        onOpeningMessage: (CommittedMessage) -> Unit = {},
         openingIsAccepted: (ConversationStartMode) -> Boolean = { true },
     ): ConversationSummary = mutex.withLock {
         if (primaryAgentId.isBlank()) {
@@ -625,7 +632,7 @@ class LightManagementCoordinator(
         )
         offline.putJson(PENDING_CREATE_CONV_TABLE, clientKey, PendingCreateConversationRecord.serializer(), record)
 
-        deliverPendingConversationRecord(offline, record) ?: throw ConversationCreationUndelivered()
+        deliverPendingConversationRecord(offline, record, onOpeningMessage) ?: throw ConversationCreationUndelivered()
     }
 
     /**
@@ -658,6 +665,7 @@ class LightManagementCoordinator(
     private suspend fun deliverPendingConversationRecord(
         offline: com.lumenopen.lumenbox.storage.ConnectionOfflineStore,
         record: PendingCreateConversationRecord,
+        onOpeningMessage: (CommittedMessage) -> Unit = {},
     ): ConversationSummary? {
         val transport = transportProvider() ?: return null
         val startsInMain = record.mode == ConversationStartMode.SEND_TO_AGENT
@@ -699,6 +707,9 @@ class LightManagementCoordinator(
             return null
         }
 
+        if (res.statusCode in 400..499 && res.statusCode !in setOf(408, 425, 429)) {
+            store.onDelivery(record.clientConversationKey, false)
+        }
         if (res.statusCode == 401) {
             throwIfError(res.statusCode, res.body)
         }
@@ -765,6 +776,8 @@ class LightManagementCoordinator(
         clearLegacyPlaceholder(offline, record.localPlaceholderConversationId)
 
         offline.deleteRow(PENDING_CREATE_CONV_TABLE, record.clientConversationKey)
+        store.onDelivery(record.clientConversationKey, true)
+        initialMessage?.let(onOpeningMessage)
         return serverSummary
     }
 

@@ -105,6 +105,7 @@ data class NeedsYouProjection(
 class InstallationStore(
     private val vault: KeyStoreVault,
     private val rootDirectory: File,
+    internal val onDelivery: (clientKey: String, accepted: Boolean) -> Unit = { _, _ -> },
 ) {
     companion object {
         private const val REGISTRY_NAMESPACE = "installations.registry"

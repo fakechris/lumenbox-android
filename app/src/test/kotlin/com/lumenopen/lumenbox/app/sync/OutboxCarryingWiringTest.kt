@@ -48,7 +48,7 @@ class OutboxCarryingWiringTest {
         )
         assertEquals(
             listOf(
-                "HealthWorker.kt: WorkManager.getInstance(context).enqueueUniqueWork(\"release_health\", ExistingWorkPolicy.KEEP, work)",
+                "HealthWorker.kt: WorkManager.getInstance(context).enqueueUniqueWork(\"release_health\", ExistingWorkPolicy.APPEND_OR_REPLACE, work)",
                 "OutboundSyncWorker.kt: return WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(",
             ),
             linesSaying("enqueueUniqueWork("),

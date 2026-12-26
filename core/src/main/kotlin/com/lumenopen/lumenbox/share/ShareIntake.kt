@@ -511,6 +511,7 @@ class ShareIntakeSender(
     private val lightManagement: LightManagementCoordinator,
     /** Of an organisation, where the other members with access to an agent read its own conversation (`INV-2901`). */
     private val isOrganisation: Boolean,
+    private val onStaging: (String) -> Unit = {},
 ) {
     /**
      * [text] is the share's text with anything the person added. [blankText] replaces it when there
@@ -576,7 +577,9 @@ class ShareIntakeSender(
             .maxByOrNull { runCatching { Instant.parse(it.updatedAt.orEmpty()) }.getOrDefault(Instant.MIN) }
 
     private suspend fun sendInto(conversationId: String, message: String, attachments: List<LocalUploadAttachment>): ShareSendOutcome {
-        val sent = conversations.sendMessageWithAttachments(conversationId, message, attachments)
+        val key = "cmsg_${UUID.randomUUID()}"
+        onStaging(key)
+        val sent = conversations.sendMessageWithAttachments(conversationId, message, attachments, explicitClientMessageId = key)
         val state = if (sent.pendingSend) ShareSendState.WAITING_FOR_CONNECTION else ShareSendState.SENT
         return ShareSendOutcome(conversationId, state)
     }
@@ -592,6 +595,7 @@ class ShareIntakeSender(
         if (opening.isEmpty()) throw ShareSendException(ShareSendProblem.NOTHING_TO_SHARE)
         if (opening.length > MAX_MESSAGE_CHARS) throw ShareSendException(ShareSendProblem.TOO_LONG)
         val clientKey = "cconv_${UUID.randomUUID()}"
+        onStaging(clientKey)
         val waiting = "$LEGACY_CONVERSATION_PREFIX$clientKey"
         // One step, to its end, whatever happens to the caller while it goes. The files wait under
         // the local name until the opening's own record says what carries them — and only the
