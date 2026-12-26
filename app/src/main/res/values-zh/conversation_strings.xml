@@ -105,6 +105,8 @@
     <string name="conversation_file_attachment">文件 · %1$s%2$s</string>
 
     <!-- 折叠的过程胶囊、工具运行、代码块与流式回合。 -->
+    <string name="conversation_expand_turn">展开本轮全部过程</string>
+    <string name="conversation_collapse_turn">收起本轮全部过程</string>
     <string name="conversation_collapse">收起 ▾</string>
     <string name="conversation_details">详情 ▸</string>
     <string name="conversation_generating_chip">生成中</string>

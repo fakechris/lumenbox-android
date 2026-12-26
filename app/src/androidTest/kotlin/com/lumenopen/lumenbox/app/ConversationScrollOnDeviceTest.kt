@@ -20,6 +20,8 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
@@ -31,7 +33,12 @@ import com.lumenopen.lumenbox.app.ui.ImmersiveStreamingConversationScreen
 import com.lumenopen.lumenbox.app.ui.conversationComposerSaveableStateKey
 import com.lumenopen.lumenbox.conversation.CommittedMessage
 import com.lumenopen.lumenbox.conversation.ConversationLoad
+import com.lumenopen.lumenbox.conversation.DeliverablePreviewTicket
 import com.lumenopen.lumenbox.conversation.LiveTurnDraft
+import com.lumenopen.lumenbox.conversation.ShowUiCard
+import com.lumenopen.lumenbox.conversation.ShowUiCardAction
+import com.lumenopen.lumenbox.conversation.ToolRunStatus
+import com.lumenopen.lumenbox.conversation.ToolTimelineEntry
 import com.lumenopen.lumenbox.conversation.messageRoleFor
 import org.junit.Rule
 import org.junit.Test
@@ -60,7 +67,10 @@ class ConversationScrollOnDeviceTest {
 
     private val live = mutableStateOf<LiveTurnDraft?>(null)
 
-    private fun showConversation() {
+    private fun showConversation(
+        onCardAction: (String, String) -> Unit = { _, _ -> },
+        preview: suspend (String, Boolean) -> DeliverablePreviewTicket? = { _, _ -> null },
+    ) {
         composeRule.runOnUiThread {
             composeRule.activity.setContent {
                 val holder = rememberSaveableStateHolder()
@@ -86,9 +96,10 @@ class ConversationScrollOnDeviceTest {
                                 onUndeliveredAction = { _, _ -> },
                                 onBackToList = {},
                                 onStopTurn = {},
-                                onCardAction = { _, _ -> },
+                                onCardAction = onCardAction,
                                 onSendPrompt = { _, _ -> },
                                 onOpenDeliverableId = {},
+                                resolveDeliverablePreview = preview,
                                 onOpenQuestionInbox = {},
                                 modifier = Modifier.weight(1f),
                                 scrollToLatestOnOpen = scrollToLatest.value,
@@ -99,6 +110,82 @@ class ConversationScrollOnDeviceTest {
                 }
             }
         }
+    }
+
+    @Test
+    fun wholeTurnKeepsActionsErrorsAndReadingPosition() {
+        fun process(index: Int, thought: String) = message(index, "").copy(
+            role = messageRoleFor("agent"), kind = "agent", thinking = thought,
+        )
+        val first = listOf(
+            message(1, "Review the report"),
+            process(2, "Reading the report"),
+            process(3, "Checking the figures").copy(
+                text = "The report is ready.",
+                toolCalls = listOf(
+                    ToolTimelineEntry("a", "Publish request", ToolRunStatus.fromWire("awaiting_approval")),
+                    ToolTimelineEntry("b", "Export", ToolRunStatus.fromWire("failed"), "Disk full"),
+                ),
+                cards = listOf(ShowUiCard("review", "Publish report?", actions = listOf(ShowUiCardAction("yes", "Approve report")))),
+                deliverableIds = listOf("report.md"),
+            ),
+        )
+        val second = listOf(message(4, "Check the appendix"), process(5, "Reading appendix"), process(6, "Checking dates"))
+        messages.value = first + second + history.drop(6)
+        showConversation(
+            onCardAction = { card, action ->
+                check(card == "review" && action == "yes")
+                messages.value = messages.value.map {
+                    if (it.id != "message-3") it else it.copy(
+                        cards = emptyList(),
+                        text = "Publication approved.",
+                        toolCalls = it.toolCalls.filterNot { tool -> tool.id == "a" },
+                    )
+                }
+            },
+            preview = { id, _ ->
+                check(id == "report.md")
+                DeliverablePreviewTicket(
+                    id, "Quarterly report", "text/markdown", url = "https://example.invalid/report",
+                    expiresAt = "2030-01-01T00:00:00Z", inlinePreviewText = "Revenue increased by 12%.",
+                )
+            },
+        )
+        fun at(index: Int) = composeRule.onNodeWithTag("conversation-timeline").performScrollToIndex(index)
+        fun control(index: Int) = composeRule.onNodeWithTag("turn-process:message-$index")
+        at(4)
+        control(5).performClick()
+        composeRule.onNodeWithText("Reading appendix").assertIsDisplayed()
+        at(0)
+        control(2).performClick()
+        at(2)
+        composeRule.onNodeWithText("Checking the figures").assertDoesNotExist()
+        composeRule.onNodeWithText("Disk full", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Publish request", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("The report is ready.").assertIsDisplayed()
+        composeRule.onNodeWithText("Approve report").performScrollTo().performClick()
+        composeRule.onNodeWithText("Publication approved.").assertIsDisplayed()
+        composeRule.onNodeWithText("Approve report").assertDoesNotExist()
+        composeRule.onNodeWithText("report.md").performScrollTo().performClick()
+        composeRule.onNodeWithText("Revenue increased by 12%.").assertIsDisplayed()
+        composeRule.onNodeWithText(composeRule.activity.getString(R.string.board_close)).performClick()
+        composeRule.runOnIdle {
+            messages.value = messages.value.toMutableList().apply { add(3, process(40, "Checking citations")) }
+        }
+        at(4)
+        composeRule.onNodeWithText("Reading appendix").assertIsDisplayed()
+        at(3)
+        composeRule.onNodeWithText("Check the appendix").assertIsDisplayed()
+        composeRule.onNodeWithText("Checking citations").assertDoesNotExist()
+        at(1)
+        val before = control(2).getUnclippedBoundsInRoot().top
+        control(2).performClick()
+        composeRule.onNodeWithText("Reading the report").assertIsDisplayed()
+        check(control(2).getUnclippedBoundsInRoot().top == before)
+        composeRule.onNodeWithText("Reading the report").performClick()
+        composeRule.onNodeWithText("Reading the report").assertDoesNotExist()
+        at(3)
+        composeRule.onNodeWithText("Checking citations").assertIsDisplayed()
     }
 
     @Test

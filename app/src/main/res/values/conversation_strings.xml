@@ -108,6 +108,8 @@
     <string name="conversation_file_attachment">File · %1$s%2$s</string>
 
     <!-- Collapsed process pill, tool runs, code blocks, and the streaming turn. -->
+    <string name="conversation_expand_turn">Expand all steps in this turn</string>
+    <string name="conversation_collapse_turn">Collapse all steps in this turn</string>
     <string name="conversation_collapse">Collapse ▾</string>
     <string name="conversation_details">Details ▸</string>
     <string name="conversation_generating_chip">Generating</string>
