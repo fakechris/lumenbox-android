@@ -8,6 +8,7 @@ import com.lumenopen.lumenbox.generated.models.AgentPage
 import com.lumenopen.lumenbox.generated.models.Meta
 import com.lumenopen.lumenbox.storage.InstallationStore
 import com.lumenopen.lumenbox.transport.ApiTransport
+import com.lumenopen.lumenbox.transport.SendTrace
 import com.lumenopen.lumenbox.transport.TransportRequest
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
@@ -243,6 +244,7 @@ private data class PendingCreateConversationRecord(
     val createdAt: String,
     val mode: ConversationStartMode = ConversationStartMode.CREATE,
     val autoRetry: Boolean = true,
+    val trace: SendTrace? = null,
 )
 
 data class UndeliveredConversation(val key: String, val text: String)
@@ -621,6 +623,7 @@ class LightManagementCoordinator(
             idempotencyKey = idempotencyKey,
             clientConversationKey = clientKey,
             localPlaceholderConversationId = localPlaceholderId,
+            trace = if (initialText.isNullOrBlank()) null else store.sendTracing?.begin(),
             title = title?.trim()?.takeIf { it.isNotEmpty() },
             primaryAgentId = primaryAgentId,
             primaryAgentName = primaryAgentName,
@@ -700,6 +703,7 @@ class LightManagementCoordinator(
                     ),
                     body = body.toByteArray(StandardCharsets.UTF_8),
                     idempotencyKey = record.idempotencyKey,
+                    sendTrace = store.sendTracing?.header(record.trace),
                 )
             )
         } catch (err: Throwable) {

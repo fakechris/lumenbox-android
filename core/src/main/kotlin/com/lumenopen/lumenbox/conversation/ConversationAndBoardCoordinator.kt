@@ -30,6 +30,7 @@ import com.lumenopen.lumenbox.storage.ConnectionOfflineStore
 import com.lumenopen.lumenbox.storage.InstallationStore
 import com.lumenopen.lumenbox.storage.OutboundActionDraft
 import com.lumenopen.lumenbox.transport.ApiTransport
+import com.lumenopen.lumenbox.transport.SendTrace
 import com.lumenopen.lumenbox.transport.TransportRequest
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -84,6 +85,7 @@ private data class StagedPromptBundle(
     val sendClientMessageId: String? = null,
     val firstPostAt: String? = null,
     val refusalReason: String? = null,
+    val trace: SendTrace? = null,
 ) {
     // Older drafts with every attachment uploaded may already have posted.
     val mayHavePosted get() = messagePostAttempted ?: uploads.all { it.uploadedAttachmentId != null }
@@ -1209,6 +1211,7 @@ class ConversationAndBoardCoordinator(
         val offline = store.openOfflineStore(connectionId)
         val clientMessageId = explicitClientMessageId?.takeIf { it.isNotBlank() }
             ?: "cmsg_${UUID.randomUUID()}"
+        val trace = store.sendTracing?.begin()
         val sendIdempotencyKey = UUID.randomUUID().toString()
         val nowIso = clock().toString()
         if (offline.get(STAGED_BUNDLES_TABLE, clientMessageId) != null) {
@@ -1232,6 +1235,7 @@ class ConversationAndBoardCoordinator(
             val bundle = StagedPromptBundle(
                 clientMessageId = clientMessageId,
                 sendIdempotencyKey = sendIdempotencyKey,
+                trace = trace,
                 conversationId = conversationId,
                 text = trimmedText,
                 createdAt = nowIso,
@@ -1486,6 +1490,7 @@ class ConversationAndBoardCoordinator(
                             ),
                             body = reqBytes,
                             idempotencyKey = currentBundle.sendIdempotencyKey,
+                            sendTrace = store.sendTracing?.header(currentBundle.trace),
                         )
                     )
                 } catch (err: Throwable) {

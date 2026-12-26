@@ -40,6 +40,7 @@ internal data class HealthSettings(
     val enabled: Boolean,
     val origin: String?,
     val sharing: Boolean,
+    val tracing: Boolean = false,
 )
 
 internal fun destination(origin: String?, token: String?): Destination? {

@@ -2,6 +2,7 @@ package com.lumenopen.lumenbox
 
 import com.lumenopen.lumenbox.auth.AuthProblem
 import com.lumenopen.lumenbox.auth.OrganisationAuthException
+import com.lumenopen.lumenbox.auth.OrganisationTokenManager
 import com.lumenopen.lumenbox.conversation.ConversationLoad
 import com.lumenopen.lumenbox.conversation.ConversationNotFoundException
 
@@ -63,6 +64,7 @@ import com.lumenopen.lumenbox.storage.InstallationStore
 import com.lumenopen.lumenbox.storage.OutboundActionDraft
 import com.lumenopen.lumenbox.transport.ApiTransport
 import com.lumenopen.lumenbox.transport.EncryptedRelayTransport
+import com.lumenopen.lumenbox.transport.SendTracing
 import com.lumenopen.lumenbox.transport.TransportRequest
 import com.lumenopen.lumenbox.transport.TransportResponse
 import kotlinx.coroutines.CompletableDeferred
@@ -1294,6 +1296,74 @@ class ConversationStreamingSyncAndUploadTest {
         } finally {
             directory.deleteRecursively()
         }
+    }
+
+    @Test
+    fun `only authenticated retries of a consented send share its original short lived trace`() = runTest {
+        val directory = Files.createTempDirectory("send-trace").toFile()
+        try {
+            var time = 1700000000000L
+            val vault = InMemoryKeyStoreVault()
+            fun store() = InstallationStore(vault, directory, SendTracing(false, { "first" }) { time })
+            val original = store()
+            original.addConnection(connection("org", InstallationConnection.Kind.ORGANISATION, "https://example.org"))
+            val offline = ConversationAndBoardCoordinator("org", original, { null })
+            offline.sendMessageWithAttachments("conv", "Hello", explicitClientMessageId = "draft")
+            time += 1000
+            val reopened = store()
+            val tokens = OrganisationTokenManager(reopened, vault, File(directory, "locks"),
+                refreshRoundTrip = { _, _ -> error("Unexpected refresh") })
+            tokens.seedAuthenticatedSession("org", "access", refreshToken = "refresh")
+            val posts = mutableListOf<TransportRequest>()
+            val header = "X-LumenBox-Send-Trace"
+            val wire = mutableListOf<Map<String, String>>()
+            val transport = tokens.createAuthenticatedTransport("org") { _, request, headers ->
+                if (request.method == "POST") {
+                    posts += request
+                    wire += headers
+                } else {
+                    assertNull(headers[header])
+                }
+                throw IOException("No receipt")
+            }
+            val online = ConversationAndBoardCoordinator("org", reopened, { transport })
+            online.flushPendingConversationsQueue()
+            val first = posts.single()
+            val trace = requireNotNull(wire.single()[header])
+            assertEquals("Bearer access", wire.single()["Authorization"])
+            assertEquals(first.idempotencyKey, wire.single()["Idempotency-Key"])
+            assertTrue(trace.matches(Regex("v1:android:[a-f0-9]{32}:1700000000000")))
+            assertNull(first.headers[header])
+            assertFalse(first.body!!.decodeToString().contains(trace.split(':')[2]))
+            time += 898999
+            online.flushPendingConversationsQueue()
+            assertEquals(2, posts.size)
+            assertEquals(first.idempotencyKey, posts.last().idempotencyKey)
+            assertEquals(trace, wire.last()[header])
+            time++
+            online.flushPendingConversationsQueue()
+            assertEquals(3, posts.size)
+            assertNull(wire.last()[header])
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `new sends get independent traces and new consent cannot backfill old drafts`() {
+        var consent: String? = null
+        val tracing = SendTracing(false, { consent })
+        val disabled = tracing.begin()
+        consent = "one"
+        assertNull(tracing.header(disabled))
+        val first = requireNotNull(tracing.header(tracing.begin()))
+        val second = requireNotNull(tracing.header(tracing.begin()))
+        assertNotEquals(first()!!.split(':')[2], second()!!.split(':')[2])
+        consent = null
+        assertNull(first())
+        consent = "two"
+        assertNull(second())
+        assertNull(SendTracing(false, { error("unavailable") }).begin())
     }
 
     @Test

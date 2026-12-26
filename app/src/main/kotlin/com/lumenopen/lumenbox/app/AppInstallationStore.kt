@@ -11,6 +11,7 @@ internal object AppInstallationStore {
 
     @Synchronized
     fun get(context: Context): InstallationStore = store ?: InstallationStore(
+        sendTracing = (context.applicationContext as? HealthApplication)?.health?.sendTracing,
         onDelivery = (context.applicationContext as? HealthApplication)?.health?.let { it::shareDelivery } ?: { _, _ -> },
         vault = AndroidKeyStoreVault(context.applicationContext),
         rootDirectory = File(context.applicationContext.noBackupFilesDir, "installations"),

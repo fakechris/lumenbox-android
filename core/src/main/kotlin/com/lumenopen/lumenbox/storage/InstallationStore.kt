@@ -2,6 +2,7 @@ package com.lumenopen.lumenbox.storage
 
 import com.lumenopen.lumenbox.contract.LumenBoxJson
 import com.lumenopen.lumenbox.relay.X25519Keypair
+import com.lumenopen.lumenbox.transport.SendTracing
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -105,6 +106,7 @@ data class NeedsYouProjection(
 class InstallationStore(
     private val vault: KeyStoreVault,
     private val rootDirectory: File,
+    internal val sendTracing: SendTracing? = null,
     internal val onDelivery: (clientKey: String, accepted: Boolean) -> Unit = { _, _ -> },
 ) {
     companion object {

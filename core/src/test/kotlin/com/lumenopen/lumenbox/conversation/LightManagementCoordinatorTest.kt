@@ -9,6 +9,7 @@ import com.lumenopen.lumenbox.storage.InMemoryKeyStoreVault
 import com.lumenopen.lumenbox.storage.InstallationConnection
 import com.lumenopen.lumenbox.storage.InstallationStore
 import com.lumenopen.lumenbox.transport.ApiTransport
+import com.lumenopen.lumenbox.transport.SendTracing
 import com.lumenopen.lumenbox.transport.TransportRequest
 import com.lumenopen.lumenbox.transport.TransportResponse
 import java.io.File
@@ -30,9 +31,9 @@ import org.junit.jupiter.api.Test
 
 class LightManagementCoordinatorTest {
 
-    private fun newTestStore(tmpDir: File): InstallationStore {
+    private fun newTestStore(tmpDir: File, tracing: SendTracing? = null): InstallationStore {
         val vault = InMemoryKeyStoreVault()
-        val store = InstallationStore(vault, File(tmpDir, "store"))
+        val store = InstallationStore(vault, File(tmpDir, "store"), tracing)
         store.addConnection(
             InstallationConnection(
                 id = "conn_alpha",
@@ -114,7 +115,8 @@ class LightManagementCoordinatorTest {
     fun `undelivered conversation drafts leave no placeholder and retry with a stable idempotency key`() = runTest {
         val tmpDir = Files.createTempDirectory("lumenbox-inv2270-conv").toFile()
         try {
-            val store = newTestStore(tmpDir)
+            val store = newTestStore(tmpDir, SendTracing(true, { "enabled" }) { 1700000000000L })
+            val traces = mutableListOf<String?>()
             var onlineTransport: ApiTransport? = null
             val capturedRequests = mutableListOf<Pair<String?, PlannedCreateConversationRequest>>()
 
@@ -158,6 +160,7 @@ class LightManagementCoordinatorTest {
                     PlannedCreateConversationRequest.serializer(),
                     String(req.body ?: ByteArray(0), StandardCharsets.UTF_8),
                 )
+                traces += req.authenticatedHeaders()["X-LumenBox-Send-Trace"]
                 capturedRequests.add(req.idempotencyKey to parsed)
                 if (failFirstAttempt) {
                     failFirstAttempt = false
@@ -217,6 +220,8 @@ class LightManagementCoordinatorTest {
             assertEquals(0, lightCoord.pendingCreateConversationCount())
 
             assertEquals(2, capturedRequests.size)
+            assertTrue(traces.first()!!.matches(Regex("v1:android-gms:[a-f0-9]{12}4[a-f0-9]{3}[89ab][a-f0-9]{15}:1700000000000")))
+            assertEquals(traces.first(), traces.last())
             assertNotNull(capturedRequests[0].first)
             assertEquals(capturedRequests[0].first, capturedRequests[1].first, "Idempotency-Key must remain identical across retries")
             assertEquals(listOf("coder", "reviewer", "qa"), capturedRequests[1].second.participantAgentIds)
