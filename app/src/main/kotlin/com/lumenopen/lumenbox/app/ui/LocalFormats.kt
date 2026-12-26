@@ -18,6 +18,12 @@ object LocalFormats {
     internal fun conversationInstant(at: String?): Instant? =
         at?.let { runCatching { OffsetDateTime.parse(it).toInstant() }.getOrNull() }
 
+    fun chatTime(context: Context, instant: Instant): String {
+        val millis = instant.toEpochMilli()
+        return if (DateUtils.isToday(millis)) DateUtils.formatDateTime(context, millis, DateUtils.FORMAT_SHOW_TIME)
+        else moment(context, instant)
+    }
+
     fun conversationMoment(context: Context, at: String?): String? =
         conversationInstant(at)?.let {
             DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT)

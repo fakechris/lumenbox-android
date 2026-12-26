@@ -12,6 +12,12 @@ import android.net.Uri
 import android.os.Build
 import android.provider.OpenableColumns
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
+import androidx.core.view.WindowCompat
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.toArgb
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -24,6 +30,22 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.Icon
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -107,6 +129,7 @@ import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -1043,7 +1066,8 @@ internal fun ImmersiveStreamingConversationScreen(
     // top, a task's detail and a deliverable's preview — all opened from inside the conversation.
     var dockOpened by rememberSaveable(conversationId) { mutableStateOf(false) }
     var pinBarExpanded by rememberSaveable(conversationId) { mutableStateOf(false) }
-    var otherConversationsOpen by remember { mutableStateOf(false) }
+    val hasTitleMenu = inboxCoordinator != null || canWatchDesktop || otherConversations.isNotEmpty()
+    var otherConversationsOpen by remember(conversationId, hasTitleMenu) { mutableStateOf(false) }
     // INV-2762: the task whose detail stands over the conversation — the detail reads, decides and
     // reloads by itself over the coordinators, so only the id is kept here.
     var detailWorkId by remember { mutableStateOf<String?>(null) }
@@ -1078,7 +1102,7 @@ internal fun ImmersiveStreamingConversationScreen(
             dockAnswerDraft = ""
         }
     }
-    // The keyboard's room comes first: with it up the dock is one line and the bar is put away —
+    // The keyboard's room comes first: with it up the dock is one line —
     // unless the keyboard is up for the dock's own answer field, which needs its card.
     // Scrolling the stream never moves or resizes the dock — it is pinned above the composer.
     val keyboardUp = WindowInsets.ime.getBottom(density) > 0
@@ -1131,7 +1155,13 @@ internal fun ImmersiveStreamingConversationScreen(
         detailWorkId = null
     }
 
-    var inputDraft by rememberSaveable(conversationId) { mutableStateOf("") }
+    var editor by rememberSaveable(conversationId, stateSaver = TextFieldValue.Saver) {
+        mutableStateOf(TextFieldValue())
+    }
+    val inputDraft = editor.text
+    fun replaceDraft(text: String, cursor: Int = text.length) {
+        editor = TextFieldValue(text, selection = TextRange(cursor))
+    }
     var stagedAttachments by remember(conversationId, composerAttachmentDrafts) {
         composerAttachmentDrafts.forConversation(conversationId)
     }
@@ -1151,8 +1181,8 @@ internal fun ImmersiveStreamingConversationScreen(
                 }
                 if (files == null) {
                     localPickerError = context.getString(R.string.conversation_upload_source_missing)
-                } else if (inputDraft.isEmpty() && stagedAttachments.isEmpty()) {
-                    inputDraft = message.text
+                } else if (editor.text.isEmpty() && stagedAttachments.isEmpty()) {
+                    replaceDraft(message.text)
                     stagedAttachments = files
                     if (files.isEmpty()) {
                         onUndeliveredAction(id, false)
@@ -1377,7 +1407,9 @@ internal fun ImmersiveStreamingConversationScreen(
         }
     }
 
-    Column(modifier = modifier.fillMaxSize().imePadding()) {
+    val agentLabel = summary?.agentName?.takeIf { it.isNotBlank() } ?: stringResource(R.string.conversation_role_agent)
+    val title = summary?.title ?: stringResource(R.string.conversation_untitled, conversationId)
+    ChatSurface(modifier) {
         var controlsOpen by remember(conversationId, inboxCoordinator) { mutableStateOf(false) }
         if (controlsOpen && inboxCoordinator != null) {
             ConversationControls(inboxCoordinator.workspace, conversationId, summary?.agentId, onAccessRemoved) {
@@ -1386,13 +1418,12 @@ internal fun ImmersiveStreamingConversationScreen(
         }
         // 1. Immersive conversation top header + Honest Working Indicator
         Surface(
-            tonalElevation = 2.dp,
             modifier = Modifier.fillMaxWidth(),
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                    .padding(horizontal = 4.dp, vertical = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Row(
@@ -1402,116 +1433,123 @@ internal fun ImmersiveStreamingConversationScreen(
                 ) {
                     Row(
                         modifier = Modifier.weight(1f),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        TextButton(onClick = onBackToList) {
-                            Text(stringResource(R.string.conversation_back))
+                        IconButton(onClick = onBackToList) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.conversation_back_to_list))
                         }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Box {
-                                // The title is the switch (INV-2760): this agent's conversations, each
-                                // by its kind, the open one ticked. A tap moves within the same agent.
-                                TextButton(
-                                    onClick = { otherConversationsOpen = true },
-                                    contentPadding = PaddingValues(horizontal = 4.dp),
-                                ) {
+                        Box(modifier = Modifier.weight(1f)) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth()
+                                    .then(if (hasTitleMenu) Modifier.clickable { otherConversationsOpen = true } else Modifier)
+                                    .heightIn(min = 48.dp).padding(horizontal = 4.dp),
+                                verticalArrangement = Arrangement.Center,
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
                                     Text(
-                                        text = summary?.title ?: stringResource(R.string.conversation_untitled, conversationId),
+                                        text = title,
                                         style = MaterialTheme.typography.titleMedium,
+                                        modifier = Modifier.weight(1f, fill = false),
                                         maxLines = 1,
-                                        color = MaterialTheme.colorScheme.onSurface,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    if (hasTitleMenu) {
+                                        Icon(Icons.Default.KeyboardArrowDown, null, Modifier.size(18.dp))
+                                    }
+                                }
+                                HonestWorkingSubtitleRow(agentLabel, workingState, title == agentLabel)
+                            }
+                            DropdownMenu(
+                                expanded = otherConversationsOpen,
+                                onDismissRequest = { otherConversationsOpen = false },
+                            ) {
+                                if (canWatchDesktop) {
+                                    DropdownMenuItem(
+                                        modifier = Modifier.testTag("conversation-open-desktop"),
+                                        text = { Text(stringResource(R.string.desktop_watch_live)) },
+                                        onClick = {
+                                            otherConversationsOpen = false
+                                            onOpenDesktop(agentId)
+                                        },
                                     )
                                 }
-                                DropdownMenu(
-                                    expanded = otherConversationsOpen,
-                                    onDismissRequest = { otherConversationsOpen = false },
-                                ) {
-                                    if (inboxCoordinator != null) {
-                                        DropdownMenuItem(
-                                            text = { Text(stringResource(R.string.parity_controls)) },
-                                            onClick = { otherConversationsOpen = false; controlsOpen = true },
-                                        )
-                                    }
-                                    val agentConversations = listOfNotNull(summary) + otherConversations
-                                    if (agentConversations.size <= 1) {
-                                        DropdownMenuItem(
-                                            text = { Text(stringResource(R.string.conversation_other_conversations_empty)) },
-                                            onClick = { otherConversationsOpen = false },
-                                        )
-                                    }
-                                    for (conv in agentConversations) {
-                                        DropdownMenuItem(
-                                            text = {
-                                                Row(
-                                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                ) {
-                                                    Text(conv.title, maxLines = 1, modifier = Modifier.weight(1f, fill = false))
-                                                    val kindTag = when (conv.kind) {
-                                                        "chat" -> stringResource(R.string.conversation_kind_chat)
-                                                        "other" -> stringResource(R.string.conversation_kind_other)
-                                                        else -> stringResource(R.string.conversation_kind_main)
-                                                    }
-                                                    Text(
-                                                        kindTag,
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    )
+                                if (inboxCoordinator != null) {
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.parity_controls)) },
+                                        onClick = { otherConversationsOpen = false; controlsOpen = true },
+                                    )
+                                }
+                                val agentConversations = if (otherConversations.isEmpty()) {
+                                    emptyList()
+                                } else {
+                                    listOfNotNull(summary) + otherConversations
+                                }
+                                for (conv in agentConversations) {
+                                    DropdownMenuItem(
+                                        text = {
+                                            Row(
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                Text(conv.title, maxLines = 1, modifier = Modifier.weight(1f, fill = false))
+                                                val kindTag = when (conv.kind) {
+                                                    "chat" -> stringResource(R.string.conversation_kind_chat)
+                                                    "other" -> stringResource(R.string.conversation_kind_other)
+                                                    else -> stringResource(R.string.conversation_kind_main)
                                                 }
-                                            },
-                                            trailingIcon = if (conv.id == conversationId) {
-                                                { Text(text = "✓", style = MaterialTheme.typography.titleSmall) }
-                                            } else {
-                                                null
-                                            },
-                                            onClick = {
-                                                otherConversationsOpen = false
-                                                onSelectConversation(conv.id)
-                                            },
-                                        )
-                                    }
+                                                Text(
+                                                    kindTag,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                )
+                                            }
+                                        },
+                                        trailingIcon = if (conv.id == conversationId) {
+                                            { Text(text = "✓", style = MaterialTheme.typography.titleSmall) }
+                                        } else {
+                                            null
+                                        },
+                                        onClick = {
+                                            otherConversationsOpen = false
+                                            onSelectConversation(conv.id)
+                                        },
+                                    )
                                 }
                             }
-                            HonestWorkingSubtitleRow(
-                                agentLabel = summary?.agentName ?: summary?.agentId ?: stringResource(R.string.conversation_role_agent),
-                                indicatorState = workingState,
-                            )
                         }
                     }
 
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        if (canWatchDesktop) {
-                            // INV-2760: the live desktop, watched over the conversations tab.
-                            val desktopLabel = stringResource(R.string.roster_desktop_watchable)
-                            IconButton(
-                                onClick = { onOpenDesktop(agentId) },
-                                modifier = Modifier
-                                    .semantics { contentDescription = desktopLabel }
-                                    .testTag("conversation-open-desktop"),
-                            ) {
-                                Text(text = "🖥", style = MaterialTheme.typography.bodyLarge)
-                            }
-                        }
-                        TextButton(
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        AgentWorkPinBar(
+                            summary = pinSummary,
+                            expanded = pinBarExpanded,
+                            unfinishedWork = unfinishedWork,
+                            inboxItems = agentInboxItems,
+                            onToggleExpanded = { pinBarExpanded = !pinBarExpanded },
+                            onOpenWork = { openWorkDetail(it) },
+                            onOpenInboxItem = { onOpenQuestionInbox(it) },
+                            modifier = Modifier.widthIn(max = (LocalConfiguration.current.screenWidthDp * 0.32f).dp),
+                        )
+                        IconButton(
                             onClick = {
                                 isSearchOpen = !isSearchOpen
                                 if (!isSearchOpen) searchQuery = ""
-                            }
+                            },
                         ) {
-                            Text(if (isSearchOpen) stringResource(R.string.conversation_hide_search) else stringResource(R.string.conversation_search))
+                            Icon(
+                                if (isSearchOpen) Icons.Default.Close else Icons.Default.Search,
+                                stringResource(if (isSearchOpen) R.string.conversation_hide_search else R.string.conversation_search),
+                            )
                         }
                         if (workingState.isBreathingWorking) {
-                            OutlinedButton(
+                            TextButton(
+                                contentPadding = PaddingValues(horizontal = 4.dp),
                                 onClick = {
                                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                     onStopTurn()
                                 }
                             ) {
-                                Text(stringResource(R.string.conversation_stop))
+                                Text(stringResource(R.string.conversation_stop), maxLines = 1)
                             }
                         }
                     }
@@ -1598,17 +1636,7 @@ internal fun ImmersiveStreamingConversationScreen(
             }
         }
 
-        if (dockLayout.topBarShown) {
-            AgentWorkPinBar(
-                summary = pinSummary,
-                expanded = pinBarExpanded,
-                unfinishedWork = unfinishedWork,
-                inboxItems = agentInboxItems,
-                onToggleExpanded = { pinBarExpanded = !pinBarExpanded },
-                onOpenWork = { workId -> openWorkDetail(workId) },
-                onOpenInboxItem = { itemId -> onOpenQuestionInbox(itemId) },
-            )
-        }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
         // Error feedback banner if any. What was said about a card that left comes first (`INV-2584`).
         val errText = conversationPageError(goneCardFeedback, feedback, localPickerError, previewError)
@@ -1649,7 +1677,7 @@ internal fun ImmersiveStreamingConversationScreen(
                             templates = templates,
                             onSelectTemplate = { tpl ->
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                inputDraft = tpl.displayPrompt(context)
+                                replaceDraft(tpl.displayPrompt(context))
                             },
                         )
                     }
@@ -1659,18 +1687,21 @@ internal fun ImmersiveStreamingConversationScreen(
                     state = listState,
                     modifier = Modifier.fillMaxSize().nestedScroll(timelineUserScroll).testTag("conversation-timeline"),
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(18.dp),
                 ) {
                     itemsIndexed(
                         items = timelineItems,
                         key = { _, item -> item.stableKey },
                         contentType = { _, item -> item.contentType },
-                    ) { _, item ->
+                    ) { index, item ->
                         when (item) {
                             is VirtualizedChatTimelineItem.CommittedTurnItem -> {
+                                val previous = timelineItems.getOrNull(index - 1) as? VirtualizedChatTimelineItem.CommittedTurnItem
+                                ChatTimeSeparator(previous?.message?.createdAt, item.message.createdAt)
                                 CommittedMessageBubble(
                                     item = item,
                                     conversationMessages = messages,
+                                    showAttribution = isOrganisation || summary?.kind == "chat" || summary == null,
                                     searchHighlightQuery = searchQuery.trim().takeIf { isSearchOpen && it.isNotEmpty() },
                                     isFocusedSearchMatch = item.message.id == highlightedMessageId,
                                     onCopyCode = { code ->
@@ -1771,7 +1802,6 @@ internal fun ImmersiveStreamingConversationScreen(
 
         // 3. Docked Bottom Composer Bar
         Surface(
-            tonalElevation = 3.dp,
             modifier = Modifier.fillMaxWidth(),
         ) {
             Column(
@@ -1798,45 +1828,115 @@ internal fun ImmersiveStreamingConversationScreen(
                     }
                 }
 
+                val activeLexicalTrigger = remember(inputDraft) {
+                    ComposerLexicalTriggerParser.detect(inputDraft)
+                }
+                if (activeLexicalTrigger != null) {
+                    ComposerAutocompleteSuggestionBar(
+                        trigger = activeLexicalTrigger,
+                        agents = agents,
+                        skills = skills,
+                        skillStatus = skillStatus,
+                        onPickAgent = { pickedAgent ->
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            val (nextText, _) = ComposerLexicalTriggerParser.applyAgentMention(
+                                originalText = inputDraft,
+                                trigger = activeLexicalTrigger,
+                                agentNameOrId = pickedAgent.name.ifBlank { pickedAgent.id },
+                            )
+                            replaceDraft(nextText)
+                        },
+                        onPickSkill = { pickedSkill ->
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            val (nextText, _) = ComposerLexicalTriggerParser.applySlashSkill(
+                                originalText = inputDraft,
+                                trigger = activeLexicalTrigger,
+                                skill = pickedSkill,
+                            )
+                            replaceDraft(nextText)
+                        },
+                    )
+                }
+
+                if (isOrganisation && summary?.kind == "main") {
+                    MainConversationAudienceNotice(ownBoxAgentName = ownBoxAgentName)
+                }
+                var toolsOpen by remember(conversationId) { mutableStateOf(false) }
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                        .background(MaterialTheme.colorScheme.surfaceContainerLow, RoundedCornerShape(28.dp))
+                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(28.dp))
+                        .padding(4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    AssistChip(
-                        onClick = {
-                            val prefix = if (inputDraft.isEmpty() || inputDraft.endsWith(" ")) "@" else " @"
-                            inputDraft += prefix
-                        },
-                        label = { Text(stringResource(R.string.conversation_mention_chip)) },
-                    )
-                    AssistChip(
-                        onClick = {
-                            if (!inputDraft.trimStart().startsWith("/")) {
-                                inputDraft = "/$inputDraft"
+                    Box {
+                        IconButton(onClick = { toolsOpen = true }) {
+                            Icon(Icons.Default.Add, stringResource(R.string.conversation_tools))
+                        }
+                        DropdownMenu(expanded = toolsOpen, onDismissRequest = { toolsOpen = false }) {
+                            DropdownMenuItem(
+                                onClick = {
+                                    toolsOpen = false
+                                    val prefix = if (inputDraft.isEmpty() || inputDraft.endsWith(" ")) "@" else " @"
+                                    replaceDraft(inputDraft + prefix)
+                                },
+                                text = { Text(stringResource(R.string.conversation_mention_chip)) },
+                            )
+                            DropdownMenuItem(
+                                onClick = {
+                                    toolsOpen = false
+                                    if (!inputDraft.trimStart().startsWith("/")) {
+                                        replaceDraft("/$inputDraft", cursor = 1)
+                                    }
+                                },
+                                text = { Text(stringResource(R.string.conversation_skill_chip)) },
+                            )
+                            DropdownMenuItem(
+                                onClick = {
+                                    toolsOpen = false
+                                    localPickerError = null
+                                    photoPickerLauncher.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                },
+                                text = { Text(stringResource(R.string.conversation_image_chip)) },
+                            )
+                            DropdownMenuItem(
+                                onClick = {
+                                    toolsOpen = false
+                                    localPickerError = null
+                                    documentPickerLauncher.launch(arrayOf("*/*"))
+                                },
+                                text = { Text(stringResource(R.string.conversation_file_chip)) },
+                            )
+                        }
+                    }
+                    BasicTextField(
+                        value = editor,
+                        onValueChange = { editor = it },
+                        textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
+                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                        maxLines = if (dockLayout.composerOneLine) 1 else 5,
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).onFocusChanged {
+                            if (it.isFocused && !listState.canScrollForward && !isSearchOpen) {
+                                followLatestAfterOpen = true
                             }
                         },
-                        label = { Text(stringResource(R.string.conversation_skill_chip)) },
-                    )
-                    AssistChip(
-                        onClick = {
-                            localPickerError = null
-                            photoPickerLauncher.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                            )
+                        decorationBox = { field ->
+                            Box(contentAlignment = Alignment.CenterStart) {
+                                if (inputDraft.isEmpty()) {
+                                    Text(
+                                        stringResource(R.string.conversation_message_hint, agentLabel),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                field()
+                            }
                         },
-                        label = { Text(stringResource(R.string.conversation_image_chip)) },
                     )
-                    AssistChip(
-                        onClick = {
-                            localPickerError = null
-                            documentPickerLauncher.launch(arrayOf("*/*"))
-                        },
-                        label = { Text(stringResource(R.string.conversation_file_chip)) },
-                    )
-                    AssistChip(
+                    IconButton(
                         onClick = {
                             localPickerError = null
                             if (isRecording) {
@@ -1881,65 +1981,18 @@ internal fun ImmersiveStreamingConversationScreen(
                                 }
                             }
                         },
-                        label = {
-                            Text(
-                                if (isRecording) stringResource(R.string.conversation_finish_recording)
-                                else stringResource(R.string.conversation_voice_chip)
-                            )
-                        },
-                    )
-                }
-
-                val activeLexicalTrigger = remember(inputDraft) {
-                    ComposerLexicalTriggerParser.detect(inputDraft)
-                }
-                if (activeLexicalTrigger != null) {
-                    ComposerAutocompleteSuggestionBar(
-                        trigger = activeLexicalTrigger,
-                        agents = agents,
-                        skills = skills,
-                        skillStatus = skillStatus,
-                        onPickAgent = { pickedAgent ->
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            val (nextText, _) = ComposerLexicalTriggerParser.applyAgentMention(
-                                originalText = inputDraft,
-                                trigger = activeLexicalTrigger,
-                                agentNameOrId = pickedAgent.name.ifBlank { pickedAgent.id },
-                            )
-                            inputDraft = nextText
-                        },
-                        onPickSkill = { pickedSkill ->
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            val (nextText, _) = ComposerLexicalTriggerParser.applySlashSkill(
-                                originalText = inputDraft,
-                                trigger = activeLexicalTrigger,
-                                skill = pickedSkill,
-                            )
-                            inputDraft = nextText
-                        },
-                    )
-                }
-
-                if (isOrganisation && summary?.kind == "main") {
-                    MainConversationAudienceNotice(ownBoxAgentName = ownBoxAgentName)
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.Bottom,
-                ) {
-                    OutlinedTextField(
-                        value = inputDraft,
-                        onValueChange = { inputDraft = it },
-                        placeholder = { Text(stringResource(R.string.conversation_message_hint)) },
-                        maxLines = if (dockLayout.composerOneLine) 1 else 5,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Button(
+                    ) {
+                        Icon(
+                            painterResource(if (isRecording) R.drawable.ic_finish_voice else R.drawable.ic_voice),
+                            stringResource(if (isRecording) R.string.conversation_finish_recording else R.string.conversation_voice_chip),
+                            tint = if (isRecording) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                    FilledIconButton(
                         onClick = {
                             val prompt = inputDraft
                             val files = stagedAttachments
-                            inputDraft = ""
+                            replaceDraft("")
                             stagedAttachments = emptyList()
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             scrollAnchor = ChatScrollAnchorMachine.onUserJumpToBottom(
@@ -1950,7 +2003,11 @@ internal fun ImmersiveStreamingConversationScreen(
                         },
                         enabled = inputDraft.isNotBlank() || stagedAttachments.isNotEmpty(),
                     ) {
-                        Text(if (isHostReachable) stringResource(R.string.conversation_send) else stringResource(R.string.conversation_queue))
+                        if (isHostReachable) {
+                            Icon(painterResource(R.drawable.ic_chat_send), stringResource(R.string.conversation_send))
+                        } else {
+                            Text(stringResource(R.string.conversation_queue), style = MaterialTheme.typography.labelSmall)
+                        }
                     }
                 }
             }
@@ -1994,9 +2051,70 @@ internal fun ImmersiveStreamingConversationScreen(
 }
 
 @Composable
+private fun ChatSurface(modifier: Modifier, content: @Composable ColumnScope.() -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val light = colors.surface.luminance() > 0.5f
+    val chatColors = if (!light) colors else colors.copy(
+        surface = Color.White,
+        surfaceContainer = Color.White,
+        surfaceTint = Color.Transparent,
+        onSurface = Color(0xFF171B21),
+        onSurfaceVariant = Color(0xFF525E68),
+        primary = Color(0xFF006B59),
+        secondaryContainer = Color(0xFFE7F4F0),
+        onSecondaryContainer = Color(0xFF00594A),
+        surfaceContainerHigh = Color(0xFFEDF0F3),
+        surfaceContainerLow = Color(0xFFF7F8FA),
+        outlineVariant = Color(0xFFDAE0E3),
+    )
+    ChatSystemBars(chatColors.surface, light)
+    MaterialTheme(colorScheme = chatColors) {
+        Surface(modifier = modifier.fillMaxSize()) {
+            Column(modifier = Modifier.imePadding(), content = content)
+        }
+    }
+}
+
+@Suppress("DEPRECATION")
+@Composable
+private fun ChatSystemBars(surface: Color, light: Boolean) {
+    val activity = LocalActivity.current ?: return
+    DisposableEffect(activity, surface, light) {
+        val bar = activity.actionBar?.takeIf { it.isShowing }
+        val window = activity.window
+        val controller = WindowCompat.getInsetsController(window, window.decorView)
+        val wasLight = controller.isAppearanceLightStatusBars
+        val previous = window.statusBarColor
+        bar?.hide()
+        controller.isAppearanceLightStatusBars = light
+        if (Build.VERSION.SDK_INT < 35) window.statusBarColor = surface.toArgb()
+        onDispose {
+            if (Build.VERSION.SDK_INT < 35) window.statusBarColor = previous
+            controller.isAppearanceLightStatusBars = wasLight
+            bar?.show()
+        }
+    }
+}
+
+@Composable
+private fun ChatTimeSeparator(previous: String?, current: String) {
+    val at = remember(current) { LocalFormats.conversationInstant(current) } ?: return
+    val before = remember(previous) { LocalFormats.conversationInstant(previous) }
+    if (before != null && java.time.Duration.between(before, at).toMinutes() in 0L..14L) return
+    Box(Modifier.fillMaxWidth().padding(bottom = 16.dp), contentAlignment = Alignment.Center) {
+        Text(
+            LocalFormats.chatTime(LocalContext.current, at),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
 private fun HonestWorkingSubtitleRow(
     agentLabel: String,
     indicatorState: HonestWorkingIndicatorState,
+    titleNamesAgent: Boolean,
 ) {
     when (indicatorState.phase) {
         HonestWorkingPhase.WORKING -> {
@@ -2013,6 +2131,8 @@ private fun HonestWorkingSubtitleRow(
             Text(
                 text = stringResource(R.string.conversation_working_status, agentLabel),
                 style = MaterialTheme.typography.labelSmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.alpha(pulseAlpha),
             )
@@ -2022,6 +2142,8 @@ private fun HonestWorkingSubtitleRow(
             Text(
                 text = stringResource(R.string.conversation_recently_completed, agentLabel),
                 style = MaterialTheme.typography.labelSmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 color = MaterialTheme.colorScheme.secondary,
             )
         }
@@ -2029,14 +2151,19 @@ private fun HonestWorkingSubtitleRow(
         HonestWorkingPhase.OFFLINE -> Text(
             text = agentLabel,
             style = MaterialTheme.typography.labelSmall,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
 
         HonestWorkingPhase.IDLE_ONLINE -> {
             Text(
-                text = stringResource(R.string.conversation_idle_online, agentLabel),
+                text = if (titleNamesAgent) stringResource(R.string.conversation_online)
+                    else stringResource(R.string.conversation_idle_online, agentLabel),
                 style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                color = MaterialTheme.colorScheme.primary,
             )
         }
     }
@@ -2162,6 +2289,7 @@ private fun ExpandableProcessDisclosurePillView(
 private fun CommittedMessageBubble(
     item: VirtualizedChatTimelineItem.CommittedTurnItem,
     conversationMessages: List<CommittedMessage>,
+    showAttribution: Boolean,
     searchHighlightQuery: String?,
     isFocusedSearchMatch: Boolean,
     onCopyCode: (String) -> Unit,
@@ -2199,7 +2327,8 @@ private fun CommittedMessageBubble(
 
     val bubbleContainer = when {
         isFocusedSearchMatch -> MaterialTheme.colorScheme.tertiaryContainer
-        isUser -> MaterialTheme.colorScheme.primaryContainer
+        isUser -> MaterialTheme.colorScheme.surfaceContainerHigh
+        isAssistant -> Color.Transparent
         else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
     }
 
@@ -2209,24 +2338,23 @@ private fun CommittedMessageBubble(
     ) {
         Surface(
             color = bubbleContainer,
-            shape = RoundedCornerShape(14.dp),
+            shape = if (isUser) RoundedCornerShape(18.dp) else MaterialTheme.shapes.extraSmall,
             modifier = (if (isUser) Modifier.widthIn(max = 320.dp) else Modifier.fillMaxWidth())
+                .semantics {
+                    if (!showAttribution && (isUser || isAssistant)) stateDescription = roleLabel
+                }
                 .copyMessageOnLongPress(message.text),
         ) {
             Column(
-                modifier = Modifier.padding(12.dp),
+                modifier = when {
+                    isUser -> Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                    isAssistant -> Modifier
+                    else -> Modifier.padding(12.dp)
+                },
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
+                if (showAttribution || (!isUser && !isAssistant)) {
                     Text(roleLabel, style = MaterialTheme.typography.labelLarge)
-                    Text(
-                        message.createdAt,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
                 }
                 if (message.pendingSend) {
                     PendingMessageNotice(message.pendingDelivery, isHostReachable, onUndeliveredAction, onEdit)
@@ -2486,13 +2614,12 @@ private fun LiveTurnStreamingBubble(
     val draft = item.draft
     Card(
         colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+            containerColor = Color.Transparent,
         ),
         shape = RoundedCornerShape(14.dp),
         modifier = Modifier.fillMaxWidth().copyMessageOnLongPress(draft.responseText),
     ) {
         Column(
-            modifier = Modifier.padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Row(
@@ -2616,7 +2743,7 @@ fun MarkdownRichContent(
                 is MarkdownBlock.Paragraph -> {
                     Text(
                         text = highlightMatchesAnnotated(block.text, highlightQuery),
-                        style = MaterialTheme.typography.bodyMedium,
+                        style = MaterialTheme.typography.bodyLarge,
                     )
                 }
 
@@ -2625,7 +2752,7 @@ fun MarkdownRichContent(
                         for (bulletItem in block.items) {
                             Text(
                                 text = highlightMatchesAnnotated("• $bulletItem", highlightQuery),
-                                style = MaterialTheme.typography.bodyMedium,
+                                style = MaterialTheme.typography.bodyLarge,
                             )
                         }
                     }
