@@ -159,7 +159,7 @@ class OutboxCarryingWiringTest {
                 "                    NotificationQuickActions.Outcome.SAVED_NOT_CARRIED -> {\n" +
                     "                        LumenBoxMessagingBridge.cancelNotification(context, notice)\n" +
                     "                        withContext(Dispatchers.Main) {\n" +
-                    "                            Toast.makeText(context, context.getString(R.string.notification_allowed_not_carried), Toast.LENGTH_LONG).show()\n" +
+                    "                            Toast.makeText(context, context.getString(R.string.notification_decision_not_carried), Toast.LENGTH_LONG).show()\n" +
                     "                        }\n" +
                     "                    }\n",
             ),

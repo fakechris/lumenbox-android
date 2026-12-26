@@ -51,8 +51,6 @@
     <string name="management_schedule">计划：%1$s</string>
     <string name="management_next_run">下次触发：%1$s</string>
     <string name="management_last_result">上次结果：%1$s%2$s</string>
-    <string name="management_mute">静音通知</string>
-    <string name="management_muted">已静音通知</string>
     <string name="management_spend_guard">⚠ 预算熔断已暂停（Spend Guard）</string>
     <string name="management_spend_guard_reason">⚠ 预算熔断已暂停（Spend Guard）：%1$s</string>
 

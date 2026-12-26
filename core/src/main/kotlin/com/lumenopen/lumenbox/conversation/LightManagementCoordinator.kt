@@ -55,7 +55,7 @@ data class RoutineItemSummary(
     val agentName: String? = null,
     val schedule: String,
     val enabled: Boolean,
-    val muted: Boolean = false,
+    val hold: RoutineHold? = null,
     val nextRunAt: String? = null,
     val lastRunAt: String? = null,
     val lastStatus: String? = null,
@@ -298,7 +298,7 @@ class ConversationOpeningNotAccepted :
  * - `GET /api/v1/agents`: Roster of single/multi-`@Agent` collaborators with busy/idle & desktop badges.
  * - `POST /api/v1/conversations`: Idempotent single/multi-Agent conversation creation with offline queue fallback.
  * - `GET /api/v1/templates` & `GET /api/v1/skills`: Starter templates & searchable `/` skill directory (fail-soft on `404` for older hosts).
- * - `GET /api/v1/routines` & `PATCH /api/v1/routines/{id}`: Routine list + optimistic one-tap pause/resume (`enabled`) and `muted` toggle with automatic rollback on failure.
+ * - `GET /api/v1/routines` & `PATCH /api/v1/routines/{id}`: Routine list + optimistic one-tap pause/resume (`enabled`) with automatic rollback on failure.
  */
 class LightManagementCoordinator(
     private val connectionId: String,
@@ -820,14 +820,13 @@ class LightManagementCoordinator(
     }
 
     /**
-     * Optimistically updates `enabled` (pause/resume) and/or `muted` on [routineId] in the local
+     * Optimistically updates `enabled` (pause/resume) on [routineId] in the local
      * encrypted store, sends `PATCH /api/v1/routines/{id}`, and **automatically rolls back** to
      * the exact pre-mutation snapshot if the server rejects or fails the request (`INV-2270`).
      */
     suspend fun setRoutinePatchOptimistic(
         routineId: String,
-        enabled: Boolean? = null,
-        muted: Boolean? = null,
+        enabled: Boolean,
         onOptimisticApplied: (List<RoutineItemSummary>) -> Unit = {},
     ): List<RoutineItemSummary> = mutex.withLock {
         val offline = store.openOfflineStore(connectionId)
@@ -839,8 +838,7 @@ class LightManagementCoordinator(
 
         val previousItem = snapshotBefore[idx]
         val optimisticItem = previousItem.copy(
-            enabled = enabled ?: previousItem.enabled,
-            muted = muted ?: previousItem.muted,
+            enabled = enabled,
         )
         val optimisticList = snapshotBefore.toMutableList().apply { set(idx, optimisticItem) }
         offline.putJson(
@@ -866,7 +864,6 @@ class LightManagementCoordinator(
         try {
             val req = PlannedPatchRoutineRequest(
                 enabled = enabled,
-                muted = muted,
             )
             val bodyBytes = LumenBoxJson.default.encodeToString(
                 PlannedPatchRoutineRequest.serializer(),
@@ -996,7 +993,7 @@ class LightManagementCoordinator(
         agentName = agentName,
         schedule = schedule,
         enabled = enabled,
-        muted = muted ?: false,
+        hold = hold,
         nextRunAt = nextRunAt,
         lastRunAt = lastRunAt,
         lastStatus = lastStatus,

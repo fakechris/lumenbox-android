@@ -238,6 +238,8 @@ data class WorkItemSummary(
     val waitsOnMe: Boolean = false,
     /** What the person owes, when `waitsOnMe`: `question`, `review`, `close-proposal`, ... */
     val waitKind: String? = null,
+    val waitReason: String? = null,
+    val waitEndsWhen: String? = null,
     val summary: String? = null,
     val description: String? = null,
     val deliverableIds: List<String> = emptyList(),

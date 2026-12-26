@@ -91,11 +91,14 @@ object InboxCache {
      * out when it was taken. What remains is returned, and is what the cache holds — unless the
      * cache cannot be written, when that failure comes back.
      */
-    fun remove(offline: ConnectionOfflineStore, itemId: String): List<InboxItem> {
+    fun remove(offline: ConnectionOfflineStore, itemId: String): List<InboxItem> =
+        removeAll(offline, setOf(itemId))
+
+    internal fun removeAll(offline: ConnectionOfflineStore, ids: Set<String>): List<InboxItem> {
         val takenOut = takenOutOf(offline.connectionId)
         return synchronized(takenOut) {
-            takenOut.cardIds += itemId
-            val remaining = read(offline).filterNot { it.id == itemId }
+            takenOut.cardIds += ids
+            val remaining = read(offline).filterNot { it.id in ids }
             write(offline, remaining)
             remaining
         }

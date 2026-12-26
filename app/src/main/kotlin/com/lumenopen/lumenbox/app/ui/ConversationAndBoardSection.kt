@@ -1348,6 +1348,12 @@ internal fun ImmersiveStreamingConversationScreen(
     }
 
     Column(modifier = modifier.fillMaxSize().imePadding()) {
+        var controlsOpen by remember(conversationId, inboxCoordinator) { mutableStateOf(false) }
+        if (controlsOpen && inboxCoordinator != null) {
+            ConversationControls(inboxCoordinator.workspace, conversationId, summary?.agentId, onAccessRemoved) {
+                controlsOpen = false
+            }
+        }
         // 1. Immersive conversation top header + Honest Working Indicator
         Surface(
             tonalElevation = 2.dp,
@@ -1391,6 +1397,12 @@ internal fun ImmersiveStreamingConversationScreen(
                                     expanded = otherConversationsOpen,
                                     onDismissRequest = { otherConversationsOpen = false },
                                 ) {
+                                    if (inboxCoordinator != null) {
+                                        DropdownMenuItem(
+                                            text = { Text(stringResource(R.string.parity_controls)) },
+                                            onClick = { otherConversationsOpen = false; controlsOpen = true },
+                                        )
+                                    }
                                     val agentConversations = listOfNotNull(summary) + otherConversations
                                     if (agentConversations.size <= 1) {
                                         DropdownMenuItem(

@@ -1209,6 +1209,7 @@ fun InstallationPane(
     // Kept by name: a tab this version no longer has comes back as the first screen (SavedTabs.kt).
     var activeDest by rememberSaveable(connectionId, stateSaver = destinationSaver) { mutableStateOf(WorkspacePrimaryDestination.CONVERSATIONS) }
     // The segment the matters tab lands on when nothing waits; a tap on the tab overrides it while something does.
+    var focusRoutine by remember(connectionId) { mutableStateOf<String?>(null) }
     var segment by rememberSaveable(connectionId, stateSaver = mattersSegmentSaver) { mutableStateOf(MattersSegment.BOARD_DELIVERABLES) }
     val destinationStateHolder = rememberSaveableStateHolder()
     val composerAttachmentDrafts = remember(connectionId) { ConversationComposerAttachmentDrafts(connectionId) }
@@ -2142,8 +2143,9 @@ fun InstallationPane(
                     ) {
                         SegmentSelectorRow(
                             selected = segment,
-                            onSelect = { segment = it },
+                            onSelect = { focusRoutine = null; segment = it },
                         )
+                        BoxStatus(inboxCoordinator.workspace, isOnline, onPaneAccessRemoved)
                         when (segment) {
                             MattersSegment.NEEDS_YOU -> {
                                 if (notificationItemUnavailable) {
@@ -2165,6 +2167,7 @@ fun InstallationPane(
                                     reviewOrganisationOrigin = (installation as? InstallationContext.Organisation)
                                         ?.let { store.findById(connectionId)?.serverOriginOrRelayUrl },
                                     highlightedInboxId = highlightedInboxId,
+                                    onRoutine = { focusRoutine = it; segment = MattersSegment.ROUTINES },
                                     onClearHighlightedInboxId = { highlightedInboxId = null },
                                     onItemsChanged = { inboxItems = it },
                                     onAccessRemoved = onPaneAccessRemoved,
@@ -2224,6 +2227,13 @@ fun InstallationPane(
                                     connectionId = connectionId,
                                     isOnline = isOnline,
                                     coordinator = lightManagementCoordinator,
+                                    workspace = inboxCoordinator.workspace,
+                                    focusId = focusRoutine,
+                                    onFocusConsumed = { focusRoutine = null },
+                                    openChat = {
+                                        openConversation(it, ConversationSelection.Origin.BOARD)
+                                        activeDest = WorkspacePrimaryDestination.CONVERSATIONS
+                                    },
                                     onAccessRemoved = onPaneAccessRemoved,
                                 )
                             }
@@ -2235,6 +2245,7 @@ fun InstallationPane(
                     // The 「我」 tab, one screen for both installation kinds (INV-2763); the
                     // unpairing's confirmation stays the pane's own dialog.
                     MeScreen(
+                        serverCheck = { ServerPushCheck(inboxCoordinator.workspace, onPaneAccessRemoved) },
                         installationId = connectionId,
                         store = store,
                         projections = projections,

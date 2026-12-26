@@ -284,6 +284,8 @@ internal fun WorkDetailDialog(
                                 },
                             )
                         }
+                        read.waitReason?.let { Text(stringResource(R.string.parity_wait, workspaceLabel(it))) }
+                        read.waitEndsWhen?.let { Text(stringResource(R.string.parity_end, workspaceLabel(it))) }
                         if (read.waitsOnMe) {
                             Text(
                                 text = stringResource(
