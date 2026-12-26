@@ -921,7 +921,10 @@ internal fun HealthSettings() {
             HealthSwitch(stringResource(R.string.health_trace), settings.tracing) {
                 app.health.refresh(tracing = it)
             }
-            Text(stringResource(R.string.health_trace_detail), style = MaterialTheme.typography.bodyMedium)
+            Text(
+                stringResource(if (settings.tracing) R.string.health_trace_on else R.string.health_trace_off),
+                style = MaterialTheme.typography.bodyMedium,
+            )
         }
         if (settings.enabled && origin != null) {
             HealthSwitch(stringResource(R.string.health_share, origin), settings.sharing) {

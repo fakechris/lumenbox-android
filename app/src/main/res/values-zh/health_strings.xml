@@ -19,5 +19,6 @@
     <string name="health_token">版本诊断写入令牌</string>
     <string name="health_trace">允许主机追踪消息发送</string>
     <string name="health_trace_status">已开启发送追踪。启动与使用报告仍只保存在此设备上。</string>
-    <string name="health_trace_detail">每次发消息时，向对应主机附上随机编号、Android 渠道和提交时间，用于排查延迟和重复执行。重试最多沿用同一编号 15 分钟。追踪信息不含消息正文。</string>
+    <string name="health_trace_off">追踪已关闭，主机不会收到追踪信息。开启后，每条新消息会附上随机编号、Android 渠道和提交时间，供主机排查延迟和重复执行。追踪信息不含消息正文。</string>
+    <string name="health_trace_on">追踪已开启。每条新消息都会向对应主机附上随机编号、Android 渠道和提交时间。重试最多沿用同一编号 15 分钟。追踪信息不含消息正文。</string>
 </resources>

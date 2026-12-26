@@ -19,5 +19,6 @@
     <string name="health_token">Release diagnostics write token</string>
     <string name="health_trace">Trace sends with my hosts</string>
     <string name="health_trace_status">Send tracing is on. Launch and activity reports stay on this device.</string>
-    <string name="health_trace_detail">Each new send includes a random ID, Android channel and submission time for its host to diagnose delays and duplicate runs. Retries reuse the ID for up to 15 minutes. The trace contains no message text.</string>
+    <string name="health_trace_off">Off. No trace is sent to your hosts. If you turn this on, each new message will include a random ID, Android channel and submission time to diagnose delays and duplicate runs. No message text is included in the trace.</string>
+    <string name="health_trace_on">On. Each new message sends its host a random ID, Android channel and submission time. Retries reuse the ID for up to 15 minutes. The trace contains no message text.</string>
 </resources>

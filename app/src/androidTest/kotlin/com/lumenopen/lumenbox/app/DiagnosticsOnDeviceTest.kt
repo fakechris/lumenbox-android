@@ -28,7 +28,9 @@ class DiagnosticsOnDeviceTest {
         node(R.string.health_detail).performScrollTo().assertIsDisplayed()
         node(R.string.health_clear).performScrollTo().assertIsDisplayed()
         try {
+            node(R.string.health_trace_off).performScrollTo().assertIsDisplayed()
             node(R.string.health_trace).performScrollTo().assertIsOff().performClick()
+            node(R.string.health_trace_on).performScrollTo().assertIsDisplayed()
             node(R.string.health_trace).assertIsOn()
             assertTrue(choices.contains("traceConsent"))
             reports.edit().putString("journeys", "{}").putString("queue", "[]").commit()
@@ -45,6 +47,7 @@ class DiagnosticsOnDeviceTest {
             node(R.string.health_device_only).assertIsDisplayed()
             assertTrue(choices.getBoolean("enabled", false))
             assertFalse(choices.contains("share"))
+            node(R.string.health_trace_off).performScrollTo().assertIsDisplayed()
             node(R.string.health_back).performClick()
             node(R.string.pairing_scan).assertIsDisplayed()
         } finally {
