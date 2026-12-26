@@ -1225,7 +1225,7 @@ fun InstallationPane(
     var taskListRevision by remember(connectionId) { mutableIntStateOf(0) }
     var selectedConversationId by rememberSaveable(connectionId) { mutableStateOf<String?>(null) }
     var requestedDeliverableId by remember(connectionId) { mutableStateOf<String?>(null) }
-    var inboxItems by remember(connectionId, installation.cacheKey) {
+    var inboxItems by remember(inboxCoordinator, installation.cacheKey) {
         mutableStateOf(inboxCoordinator.readCachedItems())
     }
     var reconnectInboxRead by remember(inboxCoordinator) { mutableStateOf<ReconnectedInbox?>(null) }
@@ -1642,6 +1642,37 @@ fun InstallationPane(
         { accessRemoved() }
     } else {
         null
+    }
+    val approvalRecovery = when (installation) {
+        is InstallationContext.Organisation -> store.findById(connectionId)?.serverOriginOrRelayUrl?.let { origin ->
+            ApprovalRecovery(R.string.me_action_sign_in_again) { onMeOrganisationSignInAgain(origin) }
+        }
+        is InstallationContext.PersonalMac -> ApprovalRecovery(R.string.me_add_pair_scan) { onMeAddPersonalPairing(true) }
+    }
+    var previousApprovals by remember(inboxCoordinator) {
+        mutableStateOf(inboxItems.filterIsInstance<InboxDecisionItem.ToolApproval>())
+    }
+    LaunchedEffect(inboxCoordinator, inboxItems, isOnline, othersInboxRevision, reconnectInboxRead) {
+        val current = inboxItems.filterIsInstance<InboxDecisionItem.ToolApproval>()
+        if (!isOnline) return@LaunchedEffect
+        if (previousApprovals.isEmpty() && current.isEmpty() && inboxCoordinator.approvals.notices.value.isEmpty()) {
+            return@LaunchedEffect
+        }
+        try {
+            val reconciled = inboxCoordinator.reconcileApprovals(previousApprovals)
+            previousApprovals = reconciled.filterIsInstance<InboxDecisionItem.ToolApproval>()
+            inboxItems = reconciled
+        } catch (err: CancellationException) {
+            throw err
+        } catch (err: ApiEnvelopeException) {
+            if (err.envelope.isAccessRemoved || err.statusCode in setOf(401, 403)) {
+                previousApprovals = emptyList()
+                inboxItems = emptyList()
+                if (err.envelope.isAccessRemoved) accessRemoved()
+            }
+        } catch (_: Exception) {
+            // No authoritative result. Keep the last inbox until the next sync.
+        }
     }
     // The 「我」 tab's 设备 section revokes an organisation device (or signs this phone out) here,
     // where the list and the access-removed word live (INV-2763).
@@ -2078,6 +2109,7 @@ fun InstallationPane(
                                     },
                                     onAccessRemoved = onPaneAccessRemoved,
                                     onReconnect = onPaneReconnect,
+                                    approvalRecovery = approvalRecovery,
                                     onAttachmentSignIn = if (installation is InstallationContext.Organisation) {
                                         store.findById(connectionId)?.serverOriginOrRelayUrl?.let { origin ->
                                             { onMeOrganisationSignInAgain(origin) }
@@ -2155,6 +2187,7 @@ fun InstallationPane(
                                     )
                                 }
                                 NeedsYouInboxSection(
+                                    approvalRecovery = approvalRecovery,
                                     items = inboxItems,
                                     reconnectInboxRead = reconnectInboxRead,
                                     isOnline = isOnline,

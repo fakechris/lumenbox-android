@@ -37,6 +37,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -88,6 +89,7 @@ import java.time.OffsetDateTime
  */
 @Composable
 internal fun InboxDecisionCard(
+    installationName: String? = null,
     item: InboxDecisionItem,
     busy: Boolean,
     isOnline: Boolean,
@@ -102,7 +104,7 @@ internal fun InboxDecisionCard(
     onAnswerTypingChange: ((Boolean) -> Unit)? = null,
 ) {
     when (item) {
-        is InboxDecisionItem.ToolApproval -> ToolApprovalCard(item = item, busy = busy, onDecision = onToolApproval)
+        is InboxDecisionItem.ToolApproval -> ToolApprovalCard(item = item, busy = busy, onDecision = onToolApproval, installationName = installationName)
         is InboxDecisionItem.SecretPrompt -> SecretPromptCard(
             item = item,
             busy = busy,
@@ -153,6 +155,7 @@ internal fun ConversationNeedDock(
     onSeeInNeedsYou: (String) -> Unit,
     onRequestKeyboardDown: () -> Unit,
     onAccessRemoved: (() -> Unit)? = null,
+    approvalRecovery: ApprovalRecovery? = null,
     // INV-2584: the sentence of a failure about a card that is gone from the cache. The dock leaves
     // with its card, so the page says it instead — a card that left after "save" must not look saved.
     onCardGoneFeedback: (String) -> Unit = {},
@@ -167,6 +170,7 @@ internal fun ConversationNeedDock(
     val context = LocalContext.current
     var busyItemId by remember { mutableStateOf<String?>(null) }
     var feedback by remember { mutableStateOf<String?>(null) }
+    var recoverVerification by remember(item.id) { mutableStateOf(false) }
     var showEnrollScreenLockCta by remember { mutableStateOf(false) }
     var activeSecretPrompt by remember { mutableStateOf<InboxDecisionItem.SecretPrompt?>(null) }
     var rejectingDraft by remember(item.id) { mutableStateOf(false) }
@@ -179,6 +183,7 @@ internal fun ConversationNeedDock(
     fun execute(itemId: String, draftDecision: Boolean = false, block: suspend () -> Unit) {
         busyItemId = itemId
         feedback = null
+        recoverVerification = false
         showEnrollScreenLockCta = false
         var settled: List<InboxDecisionItem>? = null
         scope.launch {
@@ -196,7 +201,7 @@ internal fun ConversationNeedDock(
                     attempt = block,
                 )
             } catch (_: InboxDecisionQueuedException) {
-                feedback = if (draftDecision) queuedText else failedText
+                feedback = if (draftDecision || item is InboxDecisionItem.ToolApproval) queuedText else failedText
             } catch (_: StepUpCancelledException) {
                 feedback = cancelledText
             } catch (err: StepUpScreenLockRequiredException) {
@@ -210,6 +215,7 @@ internal fun ConversationNeedDock(
             } catch (err: StepUpAuthenticationException) {
                 feedback = err.problem.text(context)
             } catch (err: ApiEnvelopeException) {
+                recoverVerification = stepUpEnvelopeFailureResOrNull(err) != null
                 if (err.envelope.isAccessRemoved) {
                     onAccessRemoved?.invoke()
                 } else if (draftDecision) {
@@ -247,7 +253,8 @@ internal fun ConversationNeedDock(
         }
     }
 
-    val busy = busyItemId == item.id
+    val notices by coordinator.approvals.notices.collectAsState()
+    val busy = busyItemId == item.id || item.id in notices
     val factText = when {
         item.stepUpRequired -> stringResource(R.string.need_dock_fact_identity)
         !item.deadline.isNullOrBlank() -> stringResource(R.string.need_dock_fact_deadline, formatDockDeadline(context, item.deadline))
@@ -381,6 +388,7 @@ internal fun ConversationNeedDock(
                             .verticalScroll(rememberScrollState()),
                     ) {
                         InboxDecisionCard(
+                            installationName = remember(coordinator) { coordinator.installationName },
                             item = item,
                             busy = busy,
                             isOnline = isOnline,
@@ -423,6 +431,7 @@ internal fun ConversationNeedDock(
                                     color = MaterialTheme.colorScheme.onErrorContainer,
                                     style = MaterialTheme.typography.bodySmall,
                                 )
+                                if (recoverVerification) ApprovalRecoveryButton(approvalRecovery)
                                 if (showEnrollScreenLockCta) {
                                     OutlinedButton(
                                         onClick = {

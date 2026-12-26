@@ -35,6 +35,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -85,6 +86,7 @@ import com.lumenopen.lumenbox.inbox.InboxRefusedException
 import com.lumenopen.lumenbox.inbox.NeedsYouInboxCoordinator
 import com.lumenopen.lumenbox.inbox.NeedsYouInboxCoordinator.Companion.MAX_OUTBOX_REJECTION_REASON_LENGTH
 import com.lumenopen.lumenbox.inbox.ReconnectedInbox
+import com.lumenopen.lumenbox.inbox.ApprovalStatus
 import com.lumenopen.lumenbox.inbox.ToolApprovalDecision
 import com.lumenopen.lumenbox.inbox.WorkDecisionRefusedException
 import com.lumenopen.lumenbox.inbox.WorkResolutionKind
@@ -99,6 +101,7 @@ private class InboxFeedback(
     val message: String,
     val itemId: String? = null,
     val showEnrollScreenLock: Boolean = false,
+    val recoverVerification: Boolean = false,
     val queued: Boolean = false,
     val clientMessageId: String? = null,
     val reconnectReadAtDecisionStart: ReconnectedInbox? = null,
@@ -140,7 +143,10 @@ fun NeedsYouInboxSection(
     onRefreshed: () -> Unit = {},
     reconnectInboxRead: ReconnectedInbox? = null,
     reviewOrganisationOrigin: String? = null,
+    approvalRecovery: ApprovalRecovery? = null,
 ) {
+    val notices by coordinator.approvals.notices.collectAsState()
+    val source = remember(coordinator) { coordinator.installationName }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val stepUpCancelledFeedback = stringResource(R.string.inbox_step_up_cancelled)
@@ -225,7 +231,7 @@ fun NeedsYouInboxSection(
                 if (err.envelope.isAccessRemoved) {
                     onAccessRemoved?.invoke()
                 } else if (draftDecision) {
-                    actionFeedback = InboxFeedback(context.getString(draftDecisionFailureRes(err)))
+                    actionFeedback = InboxFeedback(context.getString(draftDecisionFailureRes(err)), recoverVerification = stepUpEnvelopeFailureResOrNull(err) != null)
                 } else {
                     val stepUpRes = stepUpEnvelopeFailureResOrNull(err)
                     actionFeedback = InboxFeedback(
@@ -234,6 +240,7 @@ fun NeedsYouInboxSection(
                         } else {
                             context.getString(R.string.inbox_submit_failed, err.envelope.code, err.envelope.error)
                         },
+                        recoverVerification = stepUpRes != null,
                     )
                 }
             } catch (err: Throwable) {
@@ -290,7 +297,8 @@ fun NeedsYouInboxSection(
                                     coordinator.flushPendingDecisions { decisionId, _, accepted ->
                                         if (decisionId == feedbackAtStart?.clientMessageId) replayAccepted = accepted
                                     }
-                                    val refreshed = coordinator.refreshInbox()
+                                    coordinator.refreshInbox()
+                                    val refreshed = coordinator.reconcileApprovals(items)
                                     onItemsChanged(refreshed)
                                     if (actionFeedback === feedbackAtStart && feedbackAtStart != null) {
                                         val id = feedbackAtStart.itemId
@@ -333,7 +341,10 @@ fun NeedsYouInboxSection(
                 )
             }
 
-            actionFeedback?.takeIf { it.queued }?.let { feedback ->
+            actionFeedback?.takeIf { feedback ->
+                val notice = notices[feedback.itemId]
+                feedback.queued && (notice == null || notice.status == ApprovalStatus.WAITING)
+            }?.let { feedback ->
                 Text(
                     feedback.message,
                     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
@@ -355,6 +366,7 @@ fun NeedsYouInboxSection(
                             color = MaterialTheme.colorScheme.onErrorContainer,
                             style = MaterialTheme.typography.bodySmall,
                         )
+                        if (feedback.recoverVerification) ApprovalRecoveryButton(approvalRecovery)
                         if (feedback.showEnrollScreenLock) {
                             OutlinedButton(
                                 onClick = {
@@ -370,6 +382,11 @@ fun NeedsYouInboxSection(
                 }
             }
 
+            notices.values.lastOrNull()?.let { notice ->
+                if (notice.status != ApprovalStatus.WAITING ||
+                    actionFeedback?.queued != true || actionFeedback?.itemId != notice.id
+                ) ApprovalFeedback(notice)
+            }
             if (approvalConfirmed) {
                 Text(
                     stringResource(R.string.inbox_approval_confirmed),
@@ -381,7 +398,7 @@ fun NeedsYouInboxSection(
 
             var filter by remember(coordinator, highlightedInboxId) { mutableStateOf(InboxFilter.ALL) }
             val filtered = remember(items, filter) { items.filter(filter::matches) }
-            InboxTools(coordinator, filtered, isOnline && busyItemId == null, filter, { filter = it }, onAccessRemoved, onItemsChanged)
+            InboxTools(coordinator, filtered.filterNot { it.id in notices }, isOnline && busyItemId == null, filter, { filter = it }, onAccessRemoved, onItemsChanged)
             if (filtered.isEmpty() && items.isNotEmpty()) {
                 Text(stringResource(R.string.parity_no_match))
             } else if (items.isEmpty()) {
@@ -438,7 +455,8 @@ fun NeedsYouInboxSection(
                         InboxGroupRow(
                             drafts = drafts,
                             item = item,
-                            busy = busyItemId == item.id,
+                            busy = busyItemId == item.id || item.id in notices,
+                            installationName = source,
                             isOnline = isOnline,
                             mainConversationOf = mainConversationOf,
                             onOpenLanding = onOpenLanding,
@@ -446,8 +464,7 @@ fun NeedsYouInboxSection(
                             onToolApproval = { decision ->
                                 (item as? InboxDecisionItem.ToolApproval)?.let { approval ->
                                     executeDecision(approval.id) {
-                                        val delivered = coordinator.submitToolApproval(approval, decision)
-                                        approvalConfirmed = delivered && decision is ToolApprovalDecision.Allow
+                                        coordinator.submitToolApproval(approval, decision)
                                     }
                                 }
                             },
@@ -585,6 +602,7 @@ private class InboxRowDrafts {
 
 @Composable
 private fun InboxGroupRow(
+    installationName: String?,
     drafts: InboxRowDrafts,
     item: InboxDecisionItem,
     busy: Boolean,
@@ -683,7 +701,7 @@ private fun InboxGroupRow(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            val agent = item.agentName ?: item.agentId
+            val agent = if (item is InboxDecisionItem.ToolApproval) null else item.agentName ?: item.agentId
             if (!agent.isNullOrBlank()) {
                 Text(agent, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
@@ -695,6 +713,7 @@ private fun InboxGroupRow(
                 Text(deadline, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
+        if (item is InboxDecisionItem.ToolApproval) ApprovalContext(item, installationName)
         if (item.wire.kind == "review") {
             ReviewHandoff(item, reviewOrganisationOrigin, landing, onOpenLanding)
         }
@@ -939,6 +958,7 @@ internal fun ToolApprovalCard(
     item: InboxDecisionItem.ToolApproval,
     busy: Boolean,
     onDecision: (ToolApprovalDecision) -> Unit,
+    installationName: String? = null,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(
@@ -956,9 +976,7 @@ internal fun ToolApprovalCard(
         }
         // `approval.description`: the action exactly as it will run — what consent is given to.
         Text(item.description, style = MaterialTheme.typography.bodyMedium)
-        item.why?.takeIf { it.isNotBlank() }?.let {
-            Text(it, style = MaterialTheme.typography.bodySmall)
-        }
+        ApprovalContext(item, installationName)
         // Only `once` or `session` are ever asked for — never "always" — and only those the item offers.
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),

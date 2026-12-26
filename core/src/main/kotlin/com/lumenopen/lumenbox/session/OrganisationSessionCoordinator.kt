@@ -370,6 +370,7 @@ class OrganisationSessionCoordinator(
         // `reading`, so that a card taken out of the cache while this was out is not put back (`INV-2584`).
         val items = InboxCache.reading(
             connectionId,
+            offline = store.openOfflineStore(connectionId),
             cache = { kept, _ -> InboxCache.write(store.openOfflineStore(connectionId), kept) },
         ) {
             val res = transport.send(

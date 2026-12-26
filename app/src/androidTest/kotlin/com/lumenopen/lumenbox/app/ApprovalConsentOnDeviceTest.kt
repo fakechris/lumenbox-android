@@ -9,6 +9,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -37,6 +38,7 @@ import com.lumenopen.lumenbox.storage.InstallationConnection
 import com.lumenopen.lumenbox.storage.InstallationStore
 import com.lumenopen.lumenbox.transport.ApiTransport
 import com.lumenopen.lumenbox.transport.TransportResponse
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -56,6 +58,85 @@ class ApprovalConsentOnDeviceTest {
 
     @get:Rule
     val files = TemporaryFolder()
+
+    @Test
+    fun secondPhoneShowsRemoteDenialDespiteAStalePage() {
+        val item = approval().let { it.copy(wire = it.wire.copy(
+            agentName = "Nova", conversationId = "chat", ifIgnored = "Nothing will be written.",
+        )) }
+        val posts = CopyOnWriteArrayList<String>()
+        val transport = ApiTransport { request ->
+            val body = when {
+                request.method == "POST" -> {
+                    posts += request.path
+                    """{"id":"test","outcome":"denied","at":"2026-11-28T10:00:00Z"}"""
+                }
+                request.path.startsWith("/api/v1/inbox/receipts") -> {
+                    check(posts.size == 1)
+                    """{"items":[{"id":"rc","itemId":"approval:test","kind":"approval","outcome":"denied",
+                        "at":"2026-11-28T10:00:00Z","by":{"kind":"person","door":"phone","name":"Morgan"}}],
+                        "durableSeq":2,"hasMore":false,"reset":false}"""
+                }
+                else -> LumenBoxJson.default.encodeToString(InboxPage.serializer(), InboxPage(listOf(item.wire)))
+            }
+            TransportResponse(200, emptyMap(), body.encodeToByteArray())
+        }
+        val first = NeedsYouInboxCoordinator("test-org", inboxStore(), { transport })
+        val second = NeedsYouInboxCoordinator("test-org", inboxStore(), { transport })
+        val secondItems = mutableStateOf(runBlocking { second.refreshInbox() })
+        val firstItems = mutableStateOf(runBlocking { first.refreshInbox() })
+        val otherPhone = mutableStateOf(false)
+        render {
+            val items = if (otherPhone.value) secondItems else firstItems
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                NeedsYouInboxSection(items.value, true, coordinator = if (otherPhone.value) second else first,
+                    onItemsChanged = { items.value = it })
+            }
+        }
+        compose.onNodeWithText("Test · Nova", substring = true).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Nothing will be written.", substring = true).performScrollTo().assertIsDisplayed()
+        feedback(R.string.inbox_refuse).performScrollTo().performClick()
+        compose.runOnIdle { otherPhone.value = true }
+        repeat(2) {
+            feedback(R.string.inbox_sync).performScrollTo().performClick()
+            feedback(R.string.inbox_allow_once).assertDoesNotExist()
+            compose.onNodeWithText(compose.activity.getString(R.string.approval_notice, item.description,
+                compose.activity.getString(R.string.parity_status_denied)), substring = true).assertIsDisplayed()
+            compose.onNodeWithText("Morgan", substring = true).assertIsDisplayed()
+        }
+        assertEquals(listOf("/api/v1/approvals/test"), posts.toList())
+    }
+
+    @Test
+    fun dockAndInboxDisableTheSamePendingDecision() {
+        val item = approval()
+        val release = CompletableDeferred<Unit>()
+        val coordinator = NeedsYouInboxCoordinator("test-org", inboxStore(), {
+            ApiTransport {
+                release.await()
+                TransportResponse(200)
+            }
+        })
+        val dock = mutableStateOf(false)
+        render {
+            Column {
+                if (dock.value) {
+                    com.lumenopen.lumenbox.app.ui.ConversationNeedDock(
+                        item = item, layout = com.lumenopen.lumenbox.inbox.NeedDockLayout.resolve(1, true, false),
+                        opened = true, onOpenedChange = {}, isOnline = true, coordinator = coordinator,
+                        onItemsChanged = {}, onSeeInNeedsYou = {}, onRequestKeyboardDown = {},
+                    )
+                } else {
+                    NeedsYouInboxSection(listOf(item), true, coordinator = coordinator, onItemsChanged = {})
+                }
+            }
+        }
+        feedback(R.string.inbox_refuse).performClick()
+        feedback(R.string.inbox_allow_once).assertIsNotEnabled()
+        compose.runOnIdle { dock.value = true }
+        feedback(R.string.inbox_allow_once).assertIsNotEnabled()
+        release.complete(Unit)
+    }
 
     @Test
     fun inboxExplainsScopeBeforeSendingARepeatApproval() {

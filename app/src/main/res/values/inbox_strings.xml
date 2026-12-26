@@ -1,4 +1,11 @@
 <resources>
+    <string name="approval_handler">Handled by %1$s</string>
+    <string name="approval_source">From %1$s</string>
+    <string name="approval_ignored">If unanswered: %1$s</string>
+    <string name="approval_submitting">Submitting…</string>
+    <string name="approval_waiting">Awaiting confirmation. Sync when online.</string>
+    <string name="approval_unknown">Result unknown. Check receipts.</string>
+    <string name="approval_notice">Approval %1$s · %2$s</string>
     <string name="inbox_reply_title">Undelivered reply</string>
     <string name="inbox_reply_review">Review reply</string>
     <string name="inbox_reply_close">Close</string>
