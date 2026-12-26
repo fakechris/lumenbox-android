@@ -270,6 +270,7 @@ fun ConversationsSection(
     onAccessRemoved: (() -> Unit)? = null,
     onReconnect: () -> Unit,
     onAttachmentSignIn: (() -> Unit)? = null,
+    approvalRecovery: ApprovalRecovery? = null,
     modifier: Modifier = Modifier,
     isOrganisation: Boolean = false,
     enableOrganisationStreamRecovery: Boolean = false,
@@ -766,6 +767,7 @@ fun ConversationsSection(
             conversationCoordinator = coordinator,
             onAccessRemoved = onAccessRemoved,
             onAttachmentSignIn = onAttachmentSignIn,
+            approvalRecovery = approvalRecovery,
             onAttachmentReconnect = onReconnect,
             modifier = modifier,
         )
@@ -1032,6 +1034,7 @@ internal fun ImmersiveStreamingConversationScreen(
     conversationCoordinator: ConversationAndBoardCoordinator? = null,
     onAccessRemoved: (() -> Unit)? = null,
     onAttachmentSignIn: (() -> Unit)? = null,
+    approvalRecovery: ApprovalRecovery? = null,
     onAttachmentReconnect: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     scrollToLatestOnOpen: Boolean = false,
@@ -1778,7 +1781,13 @@ internal fun ImmersiveStreamingConversationScreen(
 
         // INV-2761: the need dock — what waits in this conversation, above the composer.
         if (inboxCoordinator != null) {
+            val notices by inboxCoordinator.approvals.notices.collectAsState()
+            notices.values.lastOrNull {
+                it.conversationId == conversationId ||
+                    (it.conversationId.isNullOrBlank() && agentId != null && it.agentId == agentId)
+            }?.let { ApprovalFeedback(it) }
             ConversationNeedDock(
+                approvalRecovery = approvalRecovery,
                 item = dockItem,
                 layout = dockLayout,
                 opened = dockOpened,

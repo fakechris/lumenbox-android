@@ -59,7 +59,7 @@ internal fun InboxTools(
     }
     if (receipts) ReceiptDialog(coordinator.workspace, onAccessRemoved) { receipts = false }
     batch?.let { candidates ->
-        BatchDialog(candidates, coordinator, online, onAccessRemoved, onChanged) { batch = null }
+        BatchDialog(candidates, coordinator, online && items.containsAll(candidates), onAccessRemoved, onChanged) { batch = null }
     }
 }
 
@@ -100,7 +100,7 @@ private fun BatchDialog(
                     chosen.joinToString("\n") { listOfNotNull(it.agentName, it.description).joinToString(" · ") },
                     onAccessRemoved,
                 ) {
-                    val results = withContext(Dispatchers.IO) { coordinator.workspace.allowOnce(chosen).results }
+                    val results = withContext(Dispatchers.IO) { coordinator.allowOnce(chosen).results }
                     onChanged(withContext(Dispatchers.IO) { coordinator.readCachedItems() })
                     outcomes = results
                 }

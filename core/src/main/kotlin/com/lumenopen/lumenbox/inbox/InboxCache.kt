@@ -33,11 +33,13 @@ object InboxCache {
     private fun takenOutOf(connectionId: String): TakenOut = takenOut.getOrPut(connectionId) { TakenOut() }
 
     fun read(offline: ConnectionOfflineStore): List<InboxItem> =
-        offline.getJson(TABLE, ITEMS_ROW, ListSerializer(InboxItem.serializer())) ?: emptyList()
+        offline.getJson(TABLE, ITEMS_ROW, ListSerializer(InboxItem.serializer())).orEmpty()
+            .filterNot { it.kind == "approval" && offline.approvalResult(it.id) != null }
 
     /** Puts [items] in as they are. A listing of the inbox goes in through [reading], not here. */
     fun write(offline: ConnectionOfflineStore, items: List<InboxItem>) {
-        offline.putJson(TABLE, ITEMS_ROW, ListSerializer(InboxItem.serializer()), items)
+        val kept = items.filterNot { it.kind == "approval" && offline.approvalResult(it.id) != null }
+        offline.putJson(TABLE, ITEMS_ROW, ListSerializer(InboxItem.serializer()), kept)
     }
 
     /**
@@ -57,6 +59,7 @@ object InboxCache {
      */
     suspend fun reading(
         connectionId: String,
+        offline: ConnectionOfflineStore? = null,
         cache: (kept: List<InboxItem>, dropped: Int) -> Unit,
         read: suspend () -> List<InboxItem>?,
     ): List<InboxItem>? {
@@ -69,7 +72,9 @@ object InboxCache {
             val answered = read() ?: return null
             return synchronized(takenOut) {
                 val gone = if (setOutAt == 0) takenOut.cardIds.toSet() else takenOut.cardIds.subList(setOutAt, takenOut.cardIds.size).toSet()
-                val kept = if (gone.isEmpty()) answered else answered.filterNot { it.id in gone }
+                val kept = answered.filterNot {
+                    it.id in gone || (it.kind == "approval" && offline?.approvalResult(it.id) != null)
+                }
                 cache(kept, answered.size - kept.size)
                 kept
             }
@@ -84,7 +89,7 @@ object InboxCache {
 
     /** [reading] for [offline]'s connection, putting what is kept into [offline]. */
     suspend fun reading(offline: ConnectionOfflineStore, read: suspend () -> List<InboxItem>?): List<InboxItem>? =
-        reading(offline.connectionId, cache = { kept, _ -> write(offline, kept) }, read = read)
+        reading(offline.connectionId, offline, cache = { kept, _ -> write(offline, kept) }, read = read)
 
     /**
      * Takes a card out, and has it kept out of every listing of this connection's inbox that was
