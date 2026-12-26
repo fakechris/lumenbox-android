@@ -43,6 +43,13 @@ class WorkspaceActions internal constructor(
     suspend fun me(): Me = request("me")
     suspend fun boxes(): BoxList = request("boxes")
     suspend fun runs(id: String): RoutineRunPage = request("routines/${segment(id)}/runs")
+    suspend fun runMessages(id: String, cursor: String? = null): MessagePage {
+        val query = cursor?.let { "?cursor=${segment(it)}" }.orEmpty()
+        val page = request<MessagePage>("conversations/${segment(id)}/messages$query")
+        check(page.items.all { it.conversationId == id })
+        return page
+    }
+
     suspend fun events(cursor: String? = null): EventPage =
         request("event-ledger" + (cursor?.let { "?cursor=${segment(it)}" } ?: ""))
 

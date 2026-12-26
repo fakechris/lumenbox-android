@@ -46,6 +46,10 @@ class WorkspaceActionsOnDeviceTest {
                     """{"items":[{$routine,"enabled":false,"hold":{"at":"$time","by":"host","code":"failures","reason":"Three failures"}}]}"""
                 "/api/v1/routines/check/runs" ->
                     """{"routineId":"check","items":[{"startedAt":"$time","outcome":"failed","reason":"Timeout","conversationId":"chat"}],"failures":3,"doneMeans":"Ended"}"""
+                "/api/v1/conversations/chat/messages" -> {
+                    check(request.method == "GET")
+                    """{"items":[{"id":"m1","conversationId":"chat","kind":"agent","routineId":"check","text":"Stored result"}]}"""
+                }
                 "/api/v1/routines/check" -> {
                     check(request.method == "PATCH")
                     requests += request.body!!.decodeToString()
@@ -77,7 +81,12 @@ class WorkspaceActionsOnDeviceTest {
         compose.onNodeWithText(compose.activity.getString(R.string.parity_last_run, local)).performScrollTo().assertIsDisplayed()
         text(R.string.parity_history).performScrollTo().performClick()
         compose.onNodeWithText("Timeout").assertIsDisplayed()
-        text(R.string.parity_open_chat).performScrollTo().assertIsDisplayed()
+        text(R.string.parity_open_chat).performScrollTo().performClick()
+        text(R.string.parity_transcript).assertIsDisplayed()
+        compose.onNodeWithText("Stored result").assertIsDisplayed()
+        compose.onAllNodes(hasSetTextAction()).assertCountEquals(0)
+        compose.onAllNodesWithText(compose.activity.getString(R.string.shell_close)).onLast().performClick()
+        compose.onNodeWithText("Timeout").assertIsDisplayed()
         text(R.string.shell_close).performClick()
         val resume = compose.activity.getString(R.string.parity_resume_run)
         val description = compose.activity.getString(R.string.parity_routine_control, resume, "Daily check")

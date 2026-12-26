@@ -100,8 +100,9 @@ private fun BatchDialog(
                     chosen.joinToString("\n") { listOfNotNull(it.agentName, it.description).joinToString(" · ") },
                     onAccessRemoved,
                 ) {
-                    outcomes = withContext(Dispatchers.IO) { coordinator.workspace.allowOnce(chosen).results }
+                    val results = withContext(Dispatchers.IO) { coordinator.workspace.allowOnce(chosen).results }
                     onChanged(withContext(Dispatchers.IO) { coordinator.readCachedItems() })
+                    outcomes = results
                 }
             }
         } else {

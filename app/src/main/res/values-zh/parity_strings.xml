@@ -1,5 +1,5 @@
 <resources>
-    <string name="parity_held">服务端已暂停：%1$s</string>
+    <string name="parity_held">已暂停：%1$s</string>
     <string name="parity_last_run">上次运行：%1$s</string>
     <string name="parity_more">查看更多</string>
     <string name="parity_controls">智能体与后台子任务</string>
@@ -122,4 +122,5 @@
     <string name="parity_deny">拒绝</string>
     <string name="parity_paused_at">暂停时间：%1$s</string>
     <string name="parity_routine_control">%1$s“%2$s”</string>
+    <string name="parity_transcript">运行对话（只读）</string>
 </resources>

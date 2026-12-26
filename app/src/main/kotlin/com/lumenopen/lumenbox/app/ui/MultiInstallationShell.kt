@@ -2229,6 +2229,7 @@ fun InstallationPane(
                                     coordinator = lightManagementCoordinator,
                                     workspace = inboxCoordinator.workspace,
                                     focusId = focusRoutine,
+                                    onFocusConsumed = { focusRoutine = null },
                                     openChat = {
                                         openConversation(it, ConversationSelection.Origin.BOARD)
                                         activeDest = WorkspacePrimaryDestination.CONVERSATIONS

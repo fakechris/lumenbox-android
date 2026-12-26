@@ -611,6 +611,7 @@ fun ComposerAutocompleteSuggestionBar(
 fun RoutineLightManagementSection(
     workspace: com.lumenopen.lumenbox.inbox.WorkspaceActions,
     focusId: String?,
+    onFocusConsumed: () -> Unit = {},
     openChat: (String) -> Unit,
     connectionId: String,
     isOnline: Boolean,
@@ -627,6 +628,7 @@ fun RoutineLightManagementSection(
         AutomationHistory(workspace, history, onAccessRemoved, openChat) {
             history = null
             events = false
+            onFocusConsumed()
         }
     }
     var routines by remember(connectionId) { mutableStateOf(coordinator.readCachedRoutines()) }

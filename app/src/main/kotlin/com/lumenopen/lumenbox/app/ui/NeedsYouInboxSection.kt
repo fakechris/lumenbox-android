@@ -156,11 +156,14 @@ fun NeedsYouInboxSection(
     var putOffRequest by remember { mutableStateOf<InboxDecisionItem?>(null) }
     var stopRequest by remember { mutableStateOf<InboxDecisionItem?>(null) }
     var replyRequest by remember(coordinator) { mutableStateOf<InboxDecisionItem?>(null) }
+    val drafts = remember(coordinator) { InboxRowDrafts() }
     val replyAttempts = remember(coordinator) { mutableStateMapOf<String, ReplyAttempt>() }
 
     LaunchedEffect(items) {
         val itemIds = items.mapTo(mutableSetOf()) { it.id }
         replyAttempts.keys.retainAll(itemIds)
+        drafts.answers.keys.retainAll(itemIds)
+        drafts.edits.keys.retainAll(itemIds)
     }
 
     LaunchedEffect(reconnectInboxRead, actionFeedback) {
@@ -433,6 +436,7 @@ fun NeedsYouInboxSection(
                             TextButton(onClick = { onRoutine(routineId) }) { Text(stringResource(R.string.parity_review_routine)) }
                         }
                         InboxGroupRow(
+                            drafts = drafts,
                             item = item,
                             busy = busyItemId == item.id,
                             isOnline = isOnline,
@@ -574,8 +578,14 @@ private fun groupTagSuffix(group: InboxGroup): String =
  * buttons its item's own `actions` offer, or nothing when it offers none. Tapping the row opens
  * where the thing waits; a thing that waits nowhere else is answered in the row itself.
  */
+private class InboxRowDrafts {
+    val answers = mutableStateMapOf<String, String>()
+    val edits = mutableStateMapOf<String, String>()
+}
+
 @Composable
 private fun InboxGroupRow(
+    drafts: InboxRowDrafts,
     item: InboxDecisionItem,
     busy: Boolean,
     isOnline: Boolean,
@@ -689,6 +699,7 @@ private fun InboxGroupRow(
             ReviewHandoff(item, reviewOrganisationOrigin, landing, onOpenLanding)
         }
         InboxRowActions(
+            drafts = drafts,
             item = item,
             busy = busy,
             isOnline = isOnline,
@@ -752,6 +763,7 @@ internal fun formatMomentOrRaw(raw: String?): String? {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun InboxRowActions(
+    drafts: InboxRowDrafts,
     item: InboxDecisionItem,
     busy: Boolean,
     isOnline: Boolean,
@@ -798,7 +810,7 @@ private fun InboxRowActions(
                     }
                 }
 
-                InboxAction.ANSWER -> AnswerInRow(item = item, busy = busy, onAnswer = onAnswer)
+                InboxAction.ANSWER -> AnswerInRow(drafts.answers, item = item, busy = busy, onAnswer = onAnswer)
 
                 InboxAction.APPROVE -> if (item is InboxDecisionItem.OutboxDraft) {
                     Button(onClick = onApproveDraft, enabled = !busy) {
@@ -819,7 +831,7 @@ private fun InboxRowActions(
                 }
 
                 InboxAction.EDIT -> if (item is InboxDecisionItem.OutboxDraft) {
-                    EditInRow(item = item, busy = busy, onEditDraft = onEditDraft)
+                    EditInRow(drafts.edits, item = item, busy = busy, onEditDraft = onEditDraft)
                 }
 
                 InboxAction.SAVE -> if (item is InboxDecisionItem.SecretPrompt) {
@@ -871,8 +883,8 @@ private fun InboxRowActions(
  * refused keeps its words where they were typed.
  */
 @Composable
-private fun AnswerInRow(item: InboxDecisionItem, busy: Boolean, onAnswer: (String, () -> Unit) -> Unit) {
-    var text by remember(item.id) { mutableStateOf("") }
+private fun AnswerInRow(values: MutableMap<String, String>, item: InboxDecisionItem, busy: Boolean, onAnswer: (String, () -> Unit) -> Unit) {
+    val text = values[item.id] ?: ""
     val options = (item as? InboxDecisionItem.Question)?.options.orEmpty()
     for (option in options) {
         OutlinedButton(onClick = { onAnswer(option) {} }, enabled = !busy) {
@@ -881,7 +893,7 @@ private fun AnswerInRow(item: InboxDecisionItem, busy: Boolean, onAnswer: (Strin
     }
     OutlinedTextField(
         value = text,
-        onValueChange = { text = it },
+        onValueChange = { values[item.id] = it },
         placeholder = { Text(stringResource(R.string.inbox_reply_placeholder)) },
         singleLine = true,
         enabled = !busy,
@@ -890,7 +902,7 @@ private fun AnswerInRow(item: InboxDecisionItem, busy: Boolean, onAnswer: (Strin
             .testTag("inbox-row-answer-${item.id}"),
     )
     Button(
-        onClick = { onAnswer(text) { text = "" } },
+        onClick = { onAnswer(text) { values.remove(item.id) } },
         enabled = !busy && text.isNotBlank(),
         modifier = Modifier.testTag("inbox-row-answer-submit-${item.id}"),
     ) {
@@ -900,11 +912,11 @@ private fun AnswerInRow(item: InboxDecisionItem, busy: Boolean, onAnswer: (Strin
 
 /** Rewrites a draft where it stands (`InboxAnswer { action: edit }`), then it goes. */
 @Composable
-private fun EditInRow(item: InboxDecisionItem.OutboxDraft, busy: Boolean, onEditDraft: (String) -> Unit) {
-    var text by remember(item.id) { mutableStateOf(item.draftBody.orEmpty()) }
+private fun EditInRow(values: MutableMap<String, String>, item: InboxDecisionItem.OutboxDraft, busy: Boolean, onEditDraft: (String) -> Unit) {
+    val text = values[item.id] ?: item.draftBody.orEmpty()
     OutlinedTextField(
         value = text,
-        onValueChange = { text = it },
+        onValueChange = { values[item.id] = it },
         placeholder = { Text(stringResource(R.string.inbox_reply_placeholder)) },
         singleLine = true,
         enabled = !busy,

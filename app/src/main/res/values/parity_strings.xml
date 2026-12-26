@@ -1,5 +1,5 @@
 <resources>
-    <string name="parity_held">Paused by the host: %1$s</string>
+    <string name="parity_held">Paused: %1$s</string>
     <string name="parity_last_run">Last run: %1$s</string>
     <string name="parity_more">Show more</string>
     <string name="parity_controls">Agent and background tasks</string>
@@ -124,4 +124,5 @@
     <string name="parity_deny">Deny</string>
     <string name="parity_paused_at">Paused at %1$s</string>
     <string name="parity_routine_control">%1$s %2$s</string>
+    <string name="parity_transcript">Run conversation (read-only)</string>
 </resources>

@@ -149,7 +149,7 @@ internal fun ConversationControls(
                             Text(workspaceLabel(fork.status) + " · " + workspaceMoment(fork.updatedAt.toString()))
                             listOfNotNull(fork.reason, fork.waitingFor, fork.activity, fork.handover?.doneWhen).forEach { Text(it) }
                             fork.steps.orEmpty().forEach {
-                                Text(listOfNotNull(it.at, workspaceLabel(it.event), it.detail).joinToString(" · "))
+                                Text(listOfNotNull(workspaceMoment(it.at.toString()), workspaceLabel(it.event), it.detail).joinToString(" · "))
                             }
                             if (fork.parentConversationId == conversationId && fork.id == row.id &&
                                 me.role in setOf("admin", "driver") && "chat:write" in scopes &&
@@ -182,6 +182,7 @@ internal fun AutomationHistory(
     openChat: (String) -> Unit,
     close: () -> Unit,
 ) {
+    var transcript by remember(api, routineId) { mutableStateOf<String?>(null) }
     val title = stringResource(if (routineId == null) R.string.parity_events else R.string.parity_history)
     WorkspaceDialog(title, close) {
         if (routineId != null) {
@@ -195,7 +196,7 @@ internal fun AutomationHistory(
                     HorizontalDivider()
                     Text(workspaceLabel(run.outcome) + " · " + workspaceMoment(run.startedAt.toString()))
                     listOfNotNull(run.reason, run.checkSaid, run.output).forEach { Text(it) }
-                    run.conversationId?.let { ChatLink(it, openChat) }
+                    run.conversationId?.let { id -> ChatLink(id) { transcript = it } }
                 }
             }
         } else {
@@ -207,12 +208,47 @@ internal fun AutomationHistory(
                     Text(listOfNotNull(event.routineName, event.agentName, workspaceMoment(event.at.toString())).joinToString(" · "))
                     Text(workspaceLabel(event.disposition))
                     event.words?.let { Text(it) }
-                    event.steps.forEach { Text(listOfNotNull(it.at, workspaceLabel(it.how), it.detail).joinToString(" · ")) }
-                    event.conversationId?.let { ChatLink(it, openChat) }
+                    event.steps.forEach { Text(listOfNotNull(workspaceMoment(it.at.toString()), workspaceLabel(it.how), it.detail).joinToString(" · ")) }
+                    event.conversationId?.let { id ->
+                        ChatLink(id) { if (event.routineId != null) transcript = it else openChat(it) }
+                    }
                 }
                 page.nextCursor?.let { next ->
                     TextButton(onClick = { cursor = next }) { Text(stringResource(R.string.parity_older)) }
                 }
+            }
+        }
+    }
+    transcript?.let { id ->
+        RunTranscript(api, id, onAccessRemoved) { transcript = null }
+    }
+}
+
+// A routine's own thread is not a chat target. Only the stored messages can be read.
+@Composable
+private fun RunTranscript(api: WorkspaceActions, id: String, onAccessRemoved: (() -> Unit)?, close: () -> Unit) {
+    var cursor by remember(id) { mutableStateOf<String?>(null) }
+    WorkspaceDialog(stringResource(R.string.parity_transcript), close) {
+        LiveRead(cursor, onAccessRemoved, { api.runMessages(id, cursor) }) { page ->
+            if (page.items.isEmpty()) Text(stringResource(R.string.parity_empty))
+            page.items.forEach { message ->
+                val parts = listOfNotNull(message.label, message.text, message.question?.question, message.card?.title) +
+                    message.steps.orEmpty() + message.files.orEmpty()
+                if (parts.isNotEmpty()) {
+                    val role = when (message.kind) {
+                        "agent", "teammate" -> R.string.conversation_role_agent
+                        "person" -> if (message.from == "routine") R.string.conversation_role_system else R.string.conversation_role_user
+                        else -> R.string.conversation_role_system
+                    }
+                    Text(
+                        listOfNotNull(stringResource(role), message.at?.let { workspaceMoment(it.toString()) }).joinToString(" · "),
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                    parts.forEach { Text(it) }
+                }
+            }
+            page.nextCursor?.let { next ->
+                TextButton(onClick = { cursor = next }) { Text(stringResource(R.string.parity_older)) }
             }
         }
     }
