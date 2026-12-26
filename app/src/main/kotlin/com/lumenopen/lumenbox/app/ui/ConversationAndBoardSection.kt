@@ -45,7 +45,10 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.em
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -837,7 +840,7 @@ internal fun ConversationDirectoryScreen(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                Text(stringResource(R.string.conversation_directory_title, conversations.size), style = MaterialTheme.typography.titleMedium)
+                Text(stringResource(R.string.conversation_directory_title, conversations.size), style = MaterialTheme.typography.titleLarge)
                 Text(
                     // What is not true right now (reachable, nothing to sync) leaves no trace.
                     statusLine(
@@ -923,7 +926,7 @@ internal fun ConversationDirectoryScreen(
                             ) {
                                 Text(
                                     conv.title,
-                                    style = MaterialTheme.typography.titleSmall,
+                                    style = MaterialTheme.typography.titleMedium,
                                     modifier = Modifier.weight(1f),
                                 )
                                 if (honestRunning) {
@@ -948,21 +951,13 @@ internal fun ConversationDirectoryScreen(
                                     kindTag,
                                     LocalFormats.conversationMoment(context, conv.updatedAt),
                                 ).joinToString(" · "),
-                                style = MaterialTheme.typography.labelSmall,
+                                style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                             if (conv.agentId in ownBoxAgentIds) {
                                 Text(
                                     stringResource(R.string.management_agent_in_your_box),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            conv.title.takeIf { it.isNotBlank() }?.let { preview ->
-                                Text(
-                                    preview,
                                     style = MaterialTheme.typography.bodySmall,
-                                    maxLines = 2,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
@@ -1451,7 +1446,7 @@ internal fun ImmersiveStreamingConversationScreen(
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Text(
                                         text = title,
-                                        style = MaterialTheme.typography.titleMedium,
+                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                                         modifier = Modifier.weight(1f, fill = false),
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
@@ -1494,7 +1489,13 @@ internal fun ImmersiveStreamingConversationScreen(
                                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                                 verticalAlignment = Alignment.CenterVertically,
                                             ) {
-                                                Text(conv.title, maxLines = 1, modifier = Modifier.weight(1f, fill = false))
+                                                Text(
+                                                    conv.title,
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f, fill = false),
+                                                )
                                                 val kindTag = when (conv.kind) {
                                                     "chat" -> stringResource(R.string.conversation_kind_chat)
                                                     "other" -> stringResource(R.string.conversation_kind_other)
@@ -2139,7 +2140,7 @@ private fun HonestWorkingSubtitleRow(
             )
             Text(
                 text = stringResource(R.string.conversation_working_status, agentLabel),
-                style = MaterialTheme.typography.labelSmall,
+                style = MaterialTheme.typography.bodySmall,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 color = MaterialTheme.colorScheme.primary,
@@ -2150,7 +2151,7 @@ private fun HonestWorkingSubtitleRow(
         HonestWorkingPhase.RECENTLY_COMPLETED -> {
             Text(
                 text = stringResource(R.string.conversation_recently_completed, agentLabel),
-                style = MaterialTheme.typography.labelSmall,
+                style = MaterialTheme.typography.bodySmall,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 color = MaterialTheme.colorScheme.secondary,
@@ -2159,7 +2160,7 @@ private fun HonestWorkingSubtitleRow(
 
         HonestWorkingPhase.OFFLINE -> Text(
             text = agentLabel,
-            style = MaterialTheme.typography.labelSmall,
+            style = MaterialTheme.typography.bodySmall,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -2169,7 +2170,7 @@ private fun HonestWorkingSubtitleRow(
             Text(
                 text = if (titleNamesAgent) stringResource(R.string.conversation_online)
                     else stringResource(R.string.conversation_idle_online, agentLabel),
-                style = MaterialTheme.typography.labelSmall,
+                style = MaterialTheme.typography.bodySmall,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 color = MaterialTheme.colorScheme.primary,
@@ -2734,35 +2735,60 @@ fun MarkdownRichContent(
 ) {
     val context = LocalContext.current
     val blocks = remember(markdown) { MarkdownBlockParser.parse(markdown) }
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        for (block in blocks) {
+    val body = MaterialTheme.typography.bodyLarge.copy(
+        letterSpacing = 0.sp,
+        lineHeight = 1.625.em,
+        lineBreak = LineBreak.Paragraph,
+    )
+    val measure = Modifier.widthIn(max = 640.dp)
+    Column {
+        for ((index, block) in blocks.withIndex()) {
+            if (index > 0) {
+                val gap = when {
+                    block is MarkdownBlock.Heading -> 20.dp
+                    blocks[index - 1] is MarkdownBlock.Heading -> 6.dp
+                    else -> 12.dp
+                }
+                Spacer(Modifier.height(gap))
+            }
             when (block) {
                 is MarkdownBlock.Heading -> {
-                    val style = when (block.level) {
-                        1 -> MaterialTheme.typography.titleLarge
-                        2 -> MaterialTheme.typography.titleMedium
-                        else -> MaterialTheme.typography.titleSmall
+                    val size = when (block.level) {
+                        1 -> 22.sp
+                        2 -> 19.sp
+                        else -> 16.sp
                     }
                     Text(
                         text = highlightMatchesAnnotated(block.text, highlightQuery),
-                        style = style,
+                        modifier = measure,
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontSize = size,
+                            fontWeight = FontWeight.SemiBold,
+                            lineHeight = 1.35.em,
+                            lineBreak = LineBreak.Heading,
+                        ),
                     )
                 }
 
                 is MarkdownBlock.Paragraph -> {
                     Text(
                         text = highlightMatchesAnnotated(block.text, highlightQuery),
-                        style = MaterialTheme.typography.bodyLarge,
+                        modifier = measure,
+                        style = body,
                     )
                 }
 
                 is MarkdownBlock.BulletList -> {
-                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Column(modifier = measure, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         for (bulletItem in block.items) {
-                            Text(
-                                text = highlightMatchesAnnotated("• $bulletItem", highlightQuery),
-                                style = MaterialTheme.typography.bodyLarge,
-                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("•", style = body, modifier = Modifier.alignByBaseline())
+                                Text(
+                                    text = highlightMatchesAnnotated(bulletItem, highlightQuery),
+                                    style = body.copy(lineBreak = LineBreak.Heading),
+                                    modifier = Modifier.alignByBaseline(),
+                                )
+                            }
                         }
                     }
                 }
@@ -2926,26 +2952,17 @@ private fun highlightMatchesAnnotated(
     text: String,
     query: String?,
 ): AnnotatedString {
-    val needle = query?.trim()?.takeIf { it.isNotEmpty() }
-    if (needle == null) return AnnotatedString(text)
-    val highlightBg = MaterialTheme.colorScheme.tertiaryContainer
-    val highlightFg = MaterialTheme.colorScheme.onTertiaryContainer
-    return buildAnnotatedString {
-        var cursor = 0
-        while (cursor < text.length) {
-            val matchIdx = text.indexOf(needle, startIndex = cursor, ignoreCase = true)
-            if (matchIdx < 0) {
-                append(text.substring(cursor))
-                break
-            }
-            if (matchIdx > cursor) {
-                append(text.substring(cursor, matchIdx))
-            }
-            withStyle(SpanStyle(background = highlightBg, color = highlightFg, fontWeight = FontWeight.SemiBold)) {
-                append(text.substring(matchIdx, matchIdx + needle.length))
-            }
-            cursor = matchIdx + needle.length
-        }
+    val colors = MaterialTheme.colorScheme
+    return remember(text, query, colors) {
+        readingText(
+            text,
+            query,
+            SpanStyle(
+                background = colors.tertiaryContainer,
+                color = colors.onTertiaryContainer,
+                fontWeight = FontWeight.SemiBold,
+            ),
+        )
     }
 }
 
