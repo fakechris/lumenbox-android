@@ -1201,7 +1201,7 @@ internal fun ImmersiveStreamingConversationScreen(
     var activeMatchCursor by rememberSaveable(conversationId) { mutableIntStateOf(0) }
 
     // Virtualized timeline projection
-    val timelineItems = remember(messages, liveTurn, isHostReachable) {
+    val allItems = remember(messages, liveTurn, isHostReachable) {
         ConversationNoiseReducer.projectTimeline(
             messages = messages,
             liveTurn = liveTurn,
@@ -1209,9 +1209,12 @@ internal fun ImmersiveStreamingConversationScreen(
         )
     }
 
-    val turns = remember(messages) { processTurns(messages, timelineItems) }
+    val turns = remember(messages) { processTurns(messages, allItems) }
     var processChoices by rememberSaveable(conversationId) { mutableStateOf(hashMapOf<String, Boolean>()) }
 
+    val timelineItems = remember(allItems, turns, processChoices) {
+        visibleTurnItems(allItems, turns, processChoices)
+    }
     val searchMatches = remember(timelineItems, searchQuery) {
         ConversationKeywordSearch.search(timelineItems, searchQuery)
     }
@@ -1271,7 +1274,7 @@ internal fun ImmersiveStreamingConversationScreen(
 
     // Smart auto-follow scroll anchor state machine
     var scrollAnchor by remember(conversationId) {
-        mutableStateOf(ChatScrollAnchorState(isPinnedToBottom = true, lastObservedMessageCount = timelineItems.size))
+        mutableStateOf(ChatScrollAnchorState(isPinnedToBottom = true, lastObservedMessageCount = allItems.size))
     }
     var followLatestAfterOpen by remember(conversationId) { mutableStateOf(false) }
     var questionsOpen by remember(conversationId) { mutableStateOf(false) }
@@ -1309,10 +1312,10 @@ internal fun ImmersiveStreamingConversationScreen(
         }
     }
 
-    LaunchedEffect(scrollToLatestOnOpen, timelineItems.size) {
+    LaunchedEffect(scrollToLatestOnOpen, allItems.size) {
         if (scrollToLatestOnOpen && timelineItems.isNotEmpty()) {
             readingQuestion = false
-            scrollAnchor = ChatScrollAnchorMachine.onUserJumpToBottom(scrollAnchor, timelineItems.size)
+            scrollAnchor = ChatScrollAnchorMachine.onUserJumpToBottom(scrollAnchor, allItems.size)
             followLatestAfterOpen = true
             listState.requestScrollToItem(timelineItems.lastIndex)
             onConsumedScrollToLatest()
@@ -1320,12 +1323,12 @@ internal fun ImmersiveStreamingConversationScreen(
         }
         if (browsingQuestions) {
             // A prepended page isn't unread traffic. LazyColumn keeps the visible key and offset.
-            scrollAnchor = scrollAnchor.copy(lastObservedMessageCount = timelineItems.size)
+            scrollAnchor = scrollAnchor.copy(lastObservedMessageCount = allItems.size)
             return@LaunchedEffect
         }
         val (nextAnchor, shouldScroll) = ChatScrollAnchorMachine.onMessageCountUpdated(
             previous = scrollAnchor,
-            newMessageCount = timelineItems.size,
+            newMessageCount = allItems.size,
         )
         scrollAnchor = nextAnchor
         if (shouldScroll && timelineItems.isNotEmpty() && !isSearchOpen) {
@@ -1803,7 +1806,7 @@ internal fun ImmersiveStreamingConversationScreen(
                     onClick = {
                         scrollAnchor = ChatScrollAnchorMachine.onUserJumpToBottom(
                             previous = scrollAnchor,
-                            currentMessageCount = timelineItems.size,
+                            currentMessageCount = allItems.size,
                         )
                         readingQuestion = false
                         followLatestAfterOpen = true
@@ -2053,7 +2056,7 @@ internal fun ImmersiveStreamingConversationScreen(
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             scrollAnchor = ChatScrollAnchorMachine.onUserJumpToBottom(
                                 previous = scrollAnchor,
-                                currentMessageCount = timelineItems.size + 1,
+                                currentMessageCount = allItems.size + 1,
                             )
                             readingQuestion = false
                             onSendPrompt(prompt, files)
@@ -2433,7 +2436,7 @@ private fun CommittedMessageBubble(
                 item.processPill?.let { pill ->
                     val turn = turns[pill.id]
                     if (turn != null && turn.pills.first().id == pill.id) {
-                        val expand = turn.pills.none { turn.expanded(it, processChoices) }
+                        val expand = turn.folded(processChoices)
                         TextButton(
                             modifier = Modifier.testTag("turn-process:${message.id}"),
                             onClick = { onProcessChange(turn.toggle(processChoices, expand)) },
@@ -2443,14 +2446,19 @@ private fun CommittedMessageBubble(
                             ))
                         }
                     }
-                    ExpandableProcessDisclosurePillView(
-                        pill = pill,
-                        mark = mark,
-                        expanded = turn?.expanded(pill, processChoices) ?: processChoices[pill.id] ?: pill.defaultExpanded,
-                        onExpandedChange = { expanded ->
-                            onProcessChange(HashMap(processChoices).apply { put(pill.id, expanded) })
-                        },
-                    )
+                    if (turn?.folded(processChoices) == true) {
+                        val urgent = pill.toolCalls.filter { it.alwaysVisible() }
+                        if (urgent.isNotEmpty()) ToolProgressTimeline(urgent, mark)
+                    } else {
+                        ExpandableProcessDisclosurePillView(
+                            pill = pill,
+                            mark = mark,
+                            expanded = turn?.expanded(pill, processChoices) ?: processChoices[pill.id] ?: pill.defaultExpanded,
+                            onExpandedChange = { expanded ->
+                                onProcessChange(HashMap(processChoices).apply { put(pill.id, expanded) })
+                            },
+                        )
+                    }
                 }
 
                 if (message.text.isNotBlank()) {

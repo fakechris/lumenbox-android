@@ -33,6 +33,7 @@ import com.lumenopen.lumenbox.app.ui.ImmersiveStreamingConversationScreen
 import com.lumenopen.lumenbox.app.ui.conversationComposerSaveableStateKey
 import com.lumenopen.lumenbox.conversation.CommittedMessage
 import com.lumenopen.lumenbox.conversation.ConversationLoad
+import com.lumenopen.lumenbox.conversation.DeliverablePreviewTicket
 import com.lumenopen.lumenbox.conversation.LiveTurnDraft
 import com.lumenopen.lumenbox.conversation.ShowUiCard
 import com.lumenopen.lumenbox.conversation.ShowUiCardAction
@@ -66,10 +67,10 @@ class ConversationScrollOnDeviceTest {
 
     private val live = mutableStateOf<LiveTurnDraft?>(null)
 
-    private var openedFile: String? = null
-    private var cardAction: Pair<String, String>? = null
-
-    private fun showConversation() {
+    private fun showConversation(
+        onCardAction: (String, String) -> Unit = { _, _ -> },
+        preview: suspend (String, Boolean) -> DeliverablePreviewTicket? = { _, _ -> null },
+    ) {
         composeRule.runOnUiThread {
             composeRule.activity.setContent {
                 val holder = rememberSaveableStateHolder()
@@ -95,9 +96,10 @@ class ConversationScrollOnDeviceTest {
                                 onUndeliveredAction = { _, _ -> },
                                 onBackToList = {},
                                 onStopTurn = {},
-                                onCardAction = { card, action -> cardAction = card to action },
+                                onCardAction = onCardAction,
                                 onSendPrompt = { _, _ -> },
-                                onOpenDeliverableId = { openedFile = it },
+                                onOpenDeliverableId = {},
+                                resolveDeliverablePreview = preview,
                                 onOpenQuestionInbox = {},
                                 modifier = Modifier.weight(1f),
                                 scrollToLatestOnOpen = scrollToLatest.value,
@@ -125,12 +127,30 @@ class ConversationScrollOnDeviceTest {
                     ToolTimelineEntry("b", "Export", ToolRunStatus.fromWire("failed"), "Disk full"),
                 ),
                 cards = listOf(ShowUiCard("review", "Publish report?", actions = listOf(ShowUiCardAction("yes", "Approve report")))),
-                deliverableIds = listOf("report.pdf"),
+                deliverableIds = listOf("report.md"),
             ),
         )
         val second = listOf(message(4, "Check the appendix"), process(5, "Reading appendix"), process(6, "Checking dates"))
         messages.value = first + second + history.drop(6)
-        showConversation()
+        showConversation(
+            onCardAction = { card, action ->
+                check(card == "review" && action == "yes")
+                messages.value = messages.value.map {
+                    if (it.id != "message-3") it else it.copy(
+                        cards = emptyList(),
+                        text = "Publication approved.",
+                        toolCalls = it.toolCalls.filterNot { tool -> tool.id == "a" },
+                    )
+                }
+            },
+            preview = { id, _ ->
+                check(id == "report.md")
+                DeliverablePreviewTicket(
+                    id, "Quarterly report", "text/markdown", url = "https://example.invalid/report",
+                    expiresAt = "2030-01-01T00:00:00Z", inlinePreviewText = "Revenue increased by 12%.",
+                )
+            },
+        )
         fun at(index: Int) = composeRule.onNodeWithTag("conversation-timeline").performScrollToIndex(index)
         fun control(index: Int) = composeRule.onNodeWithTag("turn-process:message-$index")
         at(4)
@@ -144,21 +164,26 @@ class ConversationScrollOnDeviceTest {
         composeRule.onNodeWithText("Publish request", substring = true).assertIsDisplayed()
         composeRule.onNodeWithText("The report is ready.").assertIsDisplayed()
         composeRule.onNodeWithText("Approve report").performScrollTo().performClick()
-        composeRule.onNodeWithText("report.pdf").performScrollTo().performClick()
+        composeRule.onNodeWithText("Publication approved.").assertIsDisplayed()
+        composeRule.onNodeWithText("Approve report").assertDoesNotExist()
+        composeRule.onNodeWithText("report.md").performScrollTo().performClick()
+        composeRule.onNodeWithText("Revenue increased by 12%.").assertIsDisplayed()
+        composeRule.onNodeWithText(composeRule.activity.getString(R.string.board_close)).performClick()
         composeRule.runOnIdle {
-            check(cardAction == ("review" to "yes"))
-            check(openedFile == "report.pdf")
-            messages.value = first + process(40, "Checking citations") + second + history.drop(6)
+            messages.value = messages.value.toMutableList().apply { add(3, process(40, "Checking citations")) }
         }
-        at(5)
+        at(4)
         composeRule.onNodeWithText("Reading appendix").assertIsDisplayed()
         at(3)
+        composeRule.onNodeWithText("Check the appendix").assertIsDisplayed()
         composeRule.onNodeWithText("Checking citations").assertDoesNotExist()
         at(1)
         val before = control(2).getUnclippedBoundsInRoot().top
         control(2).performClick()
         composeRule.onNodeWithText("Reading the report").assertIsDisplayed()
         check(control(2).getUnclippedBoundsInRoot().top == before)
+        composeRule.onNodeWithText("Reading the report").performClick()
+        composeRule.onNodeWithText("Reading the report").assertDoesNotExist()
         at(3)
         composeRule.onNodeWithText("Checking citations").assertIsDisplayed()
     }

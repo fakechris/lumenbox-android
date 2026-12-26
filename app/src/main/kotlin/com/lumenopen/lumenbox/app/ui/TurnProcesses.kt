@@ -16,6 +16,10 @@ internal fun ProcessDisclosurePill.canCollapse() =
     !thinkingText.isNullOrBlank() || toolCalls.any { !it.alwaysVisible() }
 
 internal class TurnProcesses(val key: String, val pills: List<ProcessDisclosurePill>) {
+    private val initiallyOpen = pills.any { it.defaultExpanded }
+
+    fun folded(choices: Map<String, Boolean>) = !(choices[key] ?: initiallyOpen)
+
     fun expanded(pill: ProcessDisclosurePill, choices: Map<String, Boolean>) =
         choices[pill.id] ?: choices[key] ?: pill.defaultExpanded
 
@@ -59,3 +63,19 @@ internal fun processTurns(
 }
 
 private val processTurnKinds = setOf("agent", "steps", "card", "question")
+
+internal fun visibleTurnItems(
+    items: List<VirtualizedChatTimelineItem>,
+    turns: Map<String, TurnProcesses>,
+    choices: Map<String, Boolean>,
+): List<VirtualizedChatTimelineItem> = items.filterNot { item ->
+    if (item !is VirtualizedChatTimelineItem.CommittedTurnItem) return@filterNot false
+    val pill = item.processPill ?: return@filterNot false
+    val turn = turns[pill.id] ?: return@filterNot false
+    val message = item.message
+    // The first row owns the control and stays keyed in place across both transitions.
+    turn.pills.first().id != pill.id && turn.folded(choices) &&
+        message.text.isBlank() && message.question.isNullOrBlank() &&
+        message.cards.isEmpty() && message.attachments.isEmpty() && message.deliverableIds.isEmpty() &&
+        pill.toolCalls.none { it.alwaysVisible() }
+}

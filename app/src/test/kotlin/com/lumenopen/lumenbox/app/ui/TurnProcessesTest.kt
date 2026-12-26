@@ -22,6 +22,20 @@ class TurnProcessesTest {
     }
 
     @Test
+    fun foldingRemovesOnlyRedundantProcessRows() {
+        val messages = listOf(
+            row("prompt", "person"), row("header"), row("hidden"), row("reply").copy(text = "Ready"),
+            row("file").copy(deliverableIds = listOf("report")), row("question").copy(question = "Publish?"),
+        )
+        val items = ConversationNoiseReducer.projectTimeline(messages, null, true)
+        val turns = processTurns(messages, items)
+        val turn = turns.getValue("pill:header")
+        val folded = visibleTurnItems(items, turns, turn.toggle(emptyMap(), false))
+        assertEquals(items.filterNot { it.stableKey == "msg:hidden" }, folded)
+        assertEquals(items, visibleTurnItems(items, turns, turn.toggle(emptyMap(), true)))
+    }
+
+    @Test
     fun partialPagesAndUncertainBoundariesDoNotJoin() {
         for (boundary in listOf("teammate", "future", "status", "person", "notice")) {
             val groups = turns(row("a"), row("b"), row("q", "person"), row("c"), row("x", boundary), row("d"))
