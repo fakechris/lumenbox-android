@@ -1,0 +1,11 @@
+<resources>
+    <string name="health_safe_title">Safe mode</string>
+    <string name="health_safe_detail">LumenBox could not finish opening twice. Your connections are still saved. Try again, or install an update if this keeps happening.</string>
+    <string name="health_retry">Try opening again</string>
+    <string name="health_local">Keep startup and crash diagnostics on this device</string>
+    <string name="health_managed">Your administrator turned off release diagnostics.</string>
+    <string name="health_share">Send release diagnostics to %1$s</string>
+    <string name="health_detail">Includes app and system versions, build channel, launch and exit status, and a crash fingerprint when available. No messages or screenshots. Changes apply to new launches. Turning off diagnostics deletes saved reports.</string>
+    <string name="health_origin">Release diagnostics HTTPS origin</string>
+    <string name="health_token">Release diagnostics write token</string>
+</resources>

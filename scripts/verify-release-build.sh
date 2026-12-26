@@ -34,3 +34,7 @@ if [[ ! -s "${R8_MAPPING}" ]]; then
 fi
 
 echo "[release-check] ok: APK=$(basename "${UNSIGNED_OR_SIGNED_APK}"), AAB=$(basename "${RELEASE_AAB}"), R8 mapping verified"
+
+if [[ -n "${LUMENBOX_SYMBOLS_DIR:-}" ]]; then
+  python3 scripts/archive-release-symbols.py release
+fi

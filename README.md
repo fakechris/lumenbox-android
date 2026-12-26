@@ -235,3 +235,41 @@ format string whose arguments do not agree.
 ## License
 
 Licensed under the **PolyForm Shield License 1.0.0** — see [LICENSE](LICENSE) and [NOTICE](NOTICE).
+
+### Release diagnostics
+
+Each process creates a random v4 UUID. On the next start the app retains the last outcome locally.
+The first rendered foreground activity marks startup ready. Two unfinished foreground launches
+open a minimal retry screen before sessions or shared content are opened. Retry runs the normal
+lock and login flow; only a successful render clears the counter. A background worker alone
+does not increment it. This guard cannot bypass a failure in Android or an initialization provider.
+
+Me → Troubleshooting can disable collection and clear reports. Managed configurations can force
+it off with `release_health_enabled=false`. To offer **opt-in** reporting, provide both
+`release_health_origin` (HTTPS origin only) and `release_health_write_token` (dedicated,
+revocable, ingestion-only Bearer credential, never a login token) via Android Enterprise.
+Only launches begun with consent for that origin qualify. WorkManager sends at most 16 queued
+terminal records when connected to POST /v1/release-health, rechecking policy and using the
+current token; no redirects, at most three attempts for IO errors, 429 and 5xx.
+Turning off sharing discards the queue. No intent, device identity, content, screenshot, trace,
+file name, or exception message enters the report. Only app class/method sequences are hashed.
+
+Group by version, build, API level and channel (standard, gms, dev). Count failed / known
+startups, clean / known sessions and ANR / known ANR outcomes. Missing evidence is unknown,
+not zero. Android 11+ exit reasons must match the process UUID. ANR means a confirmed ANR
+exit, not a slow frame; recovered hangs are not measured. Older devices can confirm an
+uncaught JVM crash but not ANR. Sessions without a subsequent launch cannot be reported.
+
+For distributions pass a unique `-PlumenboxBuild=123` and numeric dotted
+`-PlumenboxVersionName=0.5.11` to both APK and bundle builds. Set `LUMENBOX_SYMBOLS_DIR` to
+private persistent storage outside the checkout before running the release verification script.
+For the GMS build also run `python3 scripts/archive-release-symbols.py gmsRelease` after assembling
+and bundling. Keep this directory restricted: the script verifies the bundle mapping and saves
+it and any available native debug symbols under channel/version-build/bundle SHA-256.
+Already stripped third-party libraries may not supply symbols. Do not publish these archives.
+
+Signed APK runs use the workflow run number for the build. Configure the Actions variable
+`LUMENBOX_SYMBOLS_PUBLIC_KEY` with a single ASCII-armored OpenPGP **public** encryption key.
+Keep the private key offline. The workflow uploads a separate encrypted artifact (never a
+draft release asset); download it to private storage before Actions retention expires.
+Without the variable the workflow warns and skips symbol retention rather than exposing mappings.
