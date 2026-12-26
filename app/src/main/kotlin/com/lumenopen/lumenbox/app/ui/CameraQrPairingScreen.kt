@@ -1,5 +1,7 @@
 package com.lumenopen.lumenbox.app.ui
 
+import com.lumenopen.lumenbox.app.health.End
+import com.lumenopen.lumenbox.app.health.loginJourney
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
@@ -72,6 +74,7 @@ fun CameraQrPairingScreen(
     onCancel: () -> Unit,
 ) {
     val context = LocalContext.current
+    val login = loginJourney()
     val lifecycleOwner = LocalLifecycleOwner.current
     var hasCameraPermission by remember {
         mutableStateOf(
@@ -81,6 +84,7 @@ fun CameraQrPairingScreen(
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
     ) { granted ->
+        if (!granted) login?.finish(End.UNAVAILABLE)
         hasCameraPermission = granted
     }
 
@@ -107,15 +111,19 @@ fun CameraQrPairingScreen(
 
     var scanMode by remember(startWithCamera) { mutableStateOf(startWithCamera) }
     LaunchedEffect(startWithCamera) {
+        if (startWithCamera) login?.begin()
         if (startWithCamera && !hasCameraPermission) permissionLauncher.launch(Manifest.permission.CAMERA)
     }
-    fun scanErrorMessage(code: String) = context.getString(
-        if (code == "expired_pairing_offer") R.string.pairing_expired else R.string.pairing_invalid,
-    )
+    fun scanErrorMessage(code: String): String {
+        val expired = code == "expired_pairing_offer"
+        login?.finish(if (expired) End.TIMEOUT else End.INVALID)
+        return context.getString(if (expired) R.string.pairing_expired else R.string.pairing_invalid)
+    }
 
     LaunchedEffect(initialPairingUri) {
         val uri = initialPairingUri?.trim().orEmpty()
         if (uri.isNotEmpty() && scanGate.accept(uri, fromCamera = false)) {
+            login?.begin()
             when (val outcome = PairingQrDecoder.evaluateDecodedText(uri)) {
                 is QrScanOutcome.ValidOffer -> {
                     scanError = null
@@ -180,6 +188,7 @@ fun CameraQrPairingScreen(
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = {
                 scanGate.release()
+                login?.begin()
                 scanMode = true
                 if (!hasCameraPermission) permissionLauncher.launch(Manifest.permission.CAMERA)
             }, enabled = !isBusy) { Text(stringResource(R.string.pairing_scan)) }
@@ -236,6 +245,7 @@ fun CameraQrPairingScreen(
             CameraPreviewBox(
                 lifecycleOwner = lifecycleOwner,
                 onQrOutcome = { outcome ->
+                    if (outcome !is QrScanOutcome.RejectedOffer || scanError == null) login?.begin()
                     when (outcome) {
                         is QrScanOutcome.ValidOffer -> {
                             if (scanGate.accept(outcome.rawUri, fromCamera = true)) {
@@ -284,6 +294,7 @@ fun CameraQrPairingScreen(
             )
             Button(
                 onClick = {
+                    login?.begin()
                     when (val outcome = PairingQrDecoder.evaluateDecodedText(manualUri)) {
                         is QrScanOutcome.ValidOffer -> {
                             if (scanGate.accept(outcome.rawUri, fromCamera = false)) {
@@ -320,6 +331,7 @@ fun CameraQrPairingScreen(
         OrganisationDiscoveryConfirmationDialog(
             serverUrl = serverUrl,
             onCancel = {
+                login?.finish(End.CANCELLED)
                 organisationDiscoveryConfirmationGate.cancel(serverUrl)
                 organisationDiscoveryServerUrl = null
                 scanGate.release(serverUrl)
@@ -418,13 +430,17 @@ fun OrganisationDiscoveryQrScannerDialog(
     onContinue: (String) -> Unit,
 ) {
     val context = LocalContext.current
+    val login = loginJourney()
     val lifecycleOwner = LocalLifecycleOwner.current
     var hasCameraPermission by remember {
         mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)
     }
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
-    ) { granted -> hasCameraPermission = granted }
+    ) { granted ->
+        if (!granted) login?.finish(End.UNAVAILABLE)
+        hasCameraPermission = granted
+    }
     var serverUrl by remember { mutableStateOf<String?>(null) }
     var scanError by remember { mutableStateOf<String?>(null) }
     val scanGate = remember { PairingScanGate() }
@@ -451,6 +467,7 @@ fun OrganisationDiscoveryQrScannerDialog(
                             when (outcome) {
                                 is QrScanOutcome.OrganisationDiscoveryOffer -> {
                                     if (scanGate.accept(outcome.serverUrl, fromCamera = true)) {
+                                        login?.begin()
                                         confirmationGate.offer(outcome.serverUrl)
                                         serverUrl = outcome.serverUrl
                                         scanError = null
@@ -459,6 +476,7 @@ fun OrganisationDiscoveryQrScannerDialog(
                                 is QrScanOutcome.RejectedOffer,
                                 is QrScanOutcome.ValidOffer,
                                 is QrScanOutcome.OrganisationOffer -> {
+                                    login?.finish(End.INVALID)
                                     scanError = context.getString(R.string.organisation_discovery_invalid_qr)
                                 }
                                 is QrScanOutcome.IgnoredNonLumenBox, QrScanOutcome.NoQrFound -> Unit

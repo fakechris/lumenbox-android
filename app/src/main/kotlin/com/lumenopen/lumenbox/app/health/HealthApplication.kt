@@ -10,6 +10,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.Build
+import android.os.SystemClock
 import androidx.core.content.ContextCompat
 import com.lumenopen.lumenbox.app.BuildConfig
 import kotlinx.serialization.encodeToString
@@ -124,7 +125,12 @@ internal class HealthStore(private val app: Application) {
                 }
             }
         }
-        if (queue().isNotEmpty()) HealthWorker.schedule(app)
+        val saved = journal()
+        val recovered = saved.active.fold(saved) { state, attempt ->
+            state.finish(attempt.start.id, End.ABANDONED, SystemClock.elapsedRealtime())
+        }
+        if (saved != recovered) save(recovered)
+        if (queue().isNotEmpty() || recovered.queue.isNotEmpty()) HealthWorker.schedule(app)
     }
 
     var settings by androidx.compose.runtime.mutableStateOf(HealthSettings(false, false, null, false))
@@ -145,11 +151,15 @@ internal class HealthStore(private val app: Application) {
         if (destination == null || prefs.getString("authorized", null) != destination.origin) {
             cancel?.invoke()
             if (!policy.enabled) {
+                shares.clear()
                 prefs.edit().clear().commit()
                 if (Build.VERSION.SDK_INT >= 30) {
                     runCatching { app.getSystemService(ActivityManager::class.java).setProcessStateSummary(null) }
                 }
-            } else prefs.edit().remove("queue").remove("authorized").commit()
+            } else if (prefs.contains("authorized") || prefs.contains("queue")) {
+                prefs.edit().remove("queue").remove("authorized")
+                    .putString("journeys", codec.encodeToString(journal().localOnly())).commit()
+            }
         }
         return policy
     }
@@ -158,19 +168,77 @@ internal class HealthStore(private val app: Application) {
         codec.decodeFromString<List<Pending>>(prefs.getString("queue", null) ?: "[]")
     }.getOrDefault(emptyList())
 
-    @Synchronized
-    fun next(): Pending? = if (refresh().destination != null) queue().firstOrNull() else null
+    private fun journal() = runCatching {
+        codec.decodeFromString<Journal>(prefs.getString("journeys", null) ?: "{}")
+    }.getOrDefault(Journal())
+
+    private fun save(state: Journal) {
+        prefs.edit().putString("journeys", codec.encodeToString(state)).apply()
+    }
 
     @Synchronized
-    fun authorize(item: Pending, destination: Destination, onCancel: () -> Unit): Boolean {
-        if (refresh().destination != destination || queue().firstOrNull() != item) return false
+    fun startJourney(event: Event): Attempt? {
+        val policy = refresh()
+        if (!policy.enabled) return null
+        val build = current() ?: return null
+        val share = policy.destination != null && prefs.getString("authorized", null) == policy.destination.origin
+        val before = journal()
+        val after = before.begin(build, event, SystemClock.elapsedRealtime(), share)
+        if (before === after) return null
+        save(after)
+        if (share) runCatching { HealthWorker.schedule(app) }
+        return Attempt(this, after.active.last().start.id)
+    }
+
+    // Only the running process knows which outbox receipt belongs to which attempt.
+    private val shares = mutableMapOf<String, String>()
+
+    @Synchronized
+    fun trackShare(key: String, id: String) {
+        if (journal().active.any { it.start.id == id }) shares[key] = id
+    }
+
+    @Synchronized
+    fun shareDelivery(key: String, accepted: Boolean) {
+        val id = shares.remove(key) ?: return
+        if (accepted && id in shares.values) return
+        runCatching { finishJourney(id, if (accepted) End.SUCCESS else End.OTHER) }
+    }
+
+    @Synchronized
+    fun finishJourney(id: String, end: End) {
+        shares.values.removeAll { it == id }
+        if (!refresh().enabled) return
+        val before = journal()
+        val after = before.finish(id, end, SystemClock.elapsedRealtime())
+        if (before === after) return
+        save(after)
+        if (after.queue != before.queue) HealthWorker.schedule(app)
+    }
+
+    @Synchronized
+    fun next(): Upload? {
+        if (refresh().destination == null) return null
+        return queue().firstOrNull() ?: journal().queue.firstOrNull()
+    }
+
+    @Synchronized
+    fun authorize(item: Upload, destination: Destination, onCancel: () -> Unit): Boolean {
+        if (next() != item || refresh().destination != destination) return false
         cancel = onCancel
         return true
     }
 
     @Synchronized
-    fun finish(item: Pending, retry: Boolean): Boolean {
+    fun finish(item: Upload, retry: Boolean): Boolean {
         cancel = null
+        if (item is Journey) {
+            val state = journal()
+            if (state.queue.firstOrNull() != item) return false
+            if (!retry) save(state.copy(queue = state.queue.drop(1)))
+            return retry
+        }
+        require(item is Pending)
         val items = queue()
         if (items.firstOrNull() != item) return false
         val keep = retry && item.attempts < 2

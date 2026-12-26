@@ -50,7 +50,10 @@ class ShareIntakeSenderTest {
     /** [opensInTheAgentsOwn]: the installation opens a conversation in the agent's own; else elsewhere. */
     private class Host(val supportsStart: Boolean = true, val opensInTheAgentsOwn: Boolean = true) {
         val root = Files.createTempDirectory("lumenbox-share-send").toFile()
-        val store = InstallationStore(InMemoryKeyStoreVault(), File(root, "store"))
+        val receipts = mutableListOf<Pair<String, Boolean>>()
+        val store = InstallationStore(InMemoryKeyStoreVault(), File(root, "store")) { key, accepted ->
+            receipts += key to accepted
+        }
         val starts = mutableListOf<String>()
         val uploads = mutableListOf<String>()
         val messages = mutableListOf<SendMessage>()
@@ -165,6 +168,28 @@ class ShareIntakeSenderTest {
         attachments: List<LocalUploadAttachment> = emptyList(),
         blankText: String = "",
     ): ShareSendOutcome = send(target, text, saidOthersRead = true, attachments = attachments, blankText = blankText)
+
+    @Test
+    fun `only a host receipt resolves the staged share, including the last file after opening`() = runTest {
+        for (target in listOf(ShareTarget.Conversation("main-for-ada"), ShareTarget.Agent("ada", "Ada"))) {
+            for (files in listOf(emptyList(), listOf(file("test.pdf")))) {
+                val host = host()
+                val online = Coordinators(host, online = true)
+                online.light.refreshConversationCreationSupport()
+                val offline = Coordinators(host, online = false)
+                val staged = mutableListOf<String>()
+                val sender = ShareIntakeSender(offline.chat, offline.light, true) { staged += it }
+                sender.told(target, "hello", files)
+                assertTrue(host.receipts.isEmpty())
+                val key = staged.last()
+                online.light.flushPendingConversationCreations()
+                if (files.isNotEmpty()) assertTrue(host.receipts.none { it.first == key })
+                online.chat.flushPendingConversationsQueue()
+                online.chat.flushPendingConversationsQueue()
+                assertEquals(listOf(key to true), host.receipts.filter { it.first == key })
+            }
+        }
+    }
 
     @Test
     fun `a place that became one others can read after the sheet was made has nothing staged for it on the word that was given`() = runTest {

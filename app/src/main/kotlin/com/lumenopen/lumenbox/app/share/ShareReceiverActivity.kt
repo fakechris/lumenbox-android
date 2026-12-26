@@ -1,5 +1,6 @@
 package com.lumenopen.lumenbox.app.share
 
+import com.lumenopen.lumenbox.app.health.End
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
@@ -128,6 +129,7 @@ class ShareReceiverActivity : ComponentActivity() {
 @Composable
 internal fun ShareReceiver(share: () -> RawShare?, locked: Boolean, unlock: suspend () -> Boolean, onDone: () -> Unit) {
     val context = LocalContext.current
+    val attempt = shareSendAttempt(context)
     var stage by remember { mutableStateOf<ShareStage>(ShareStage.Looking) }
     // Each time the person asks to have it looked at again.
     var tries by remember { mutableIntStateOf(0) }
@@ -159,8 +161,10 @@ internal fun ShareReceiver(share: () -> RawShare?, locked: Boolean, unlock: susp
         if (!locked && stage === ShareStage.Looking) {
             // What was shared is taken out of the intent here, and not before: while the sheet is
             // covered, nothing of the share is read.
+            attempt.importing()
             val raw = share()
             if (raw == null) {
+                attempt.finish(End.INVALID)
                 onDone()
                 return@LaunchedEffect
             }
@@ -173,6 +177,12 @@ internal fun ShareReceiver(share: () -> RawShare?, locked: Boolean, unlock: susp
                 // and the sheet offers to look again.
                 Log.w(TAG, "the share could not be read", err)
                 ShareStage.NotRead
+            }
+            when (val result = stage) {
+                ShareStage.NotConnected -> attempt.finish(End.AUTH)
+                ShareStage.NotRead -> attempt.finish(End.UNAVAILABLE)
+                is ShareStage.Ready -> if (result.draft.isEmpty) attempt.finish(End.INVALID)
+                ShareStage.Looking -> Unit
             }
         }
     }
@@ -193,6 +203,7 @@ internal fun ShareReceiver(share: () -> RawShare?, locked: Boolean, unlock: susp
                 choice = choice,
                 message = message,
                 draft = ready.draft,
+                onStaging = attempt::staged,
             )
         },
         // WorkManager would not take the asking to carry the outbox (`INV-2955`): asked again on the person's word.
@@ -327,12 +338,13 @@ internal object ShareIntakeSession {
         choice: ShareChoice,
         message: String,
         draft: ShareDraft,
+        onStaging: (String) -> Unit = {},
     ): ShareSent = withContext(Dispatchers.IO) {
         val files = context.resources.getQuantityString(R.plurals.share_files, draft.attachments.size, draft.attachments.size)
         val outcome = try {
             // The installation as it is on this phone: gone, there is nowhere this could be put.
             val connection = store.findById(connectionId) ?: throw ShareSendException(ShareSendProblem.NOT_SAVED)
-            ShareIntakeSender(chat(store, connectionId), light(store, connectionId), isOrganisation = connection.kind == InstallationConnection.Kind.ORGANISATION)
+            ShareIntakeSender(chat(store, connectionId), light(store, connectionId), isOrganisation = connection.kind == InstallationConnection.Kind.ORGANISATION, onStaging = onStaging)
                 .send(
                     target = choice.target(),
                     text = message,

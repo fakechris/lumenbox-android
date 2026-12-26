@@ -18,8 +18,10 @@ import okhttp3.Request
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
 
+internal sealed interface Upload
+
 @Serializable
-internal data class Pending(val record: HealthRecord, val attempts: Int = 0)
+internal data class Pending(val record: HealthRecord, val attempts: Int = 0) : Upload
 
 internal class Destination(val origin: String, val token: String) {
     override fun equals(other: Any?) = other is Destination && origin == other.origin && token == other.token
@@ -60,10 +62,16 @@ internal fun managedPolicy(context: Context): Policy = runCatching {
 
 internal fun shouldRetry(status: Int) = status == 429 || status in 500..599
 
-internal fun healthRequest(target: Destination, record: HealthRecord): Request = Request.Builder()
-    .url(target.origin + "/v1/release-health")
+internal fun healthRequest(target: Destination, record: HealthRecord) =
+    uploadRequest(target, "/v1/release-health", record.payload())
+
+internal fun journeyRequest(target: Destination, record: Journey) =
+    uploadRequest(target, "/v1/journeys", record.payload())
+
+private fun uploadRequest(target: Destination, path: String, payload: String): Request = Request.Builder()
+    .url(target.origin + path)
     .header("Authorization", "Bearer " + target.token)
-    .post(record.payload().toRequestBody("application/json".toMediaType()))
+    .post(payload.toRequestBody("application/json".toMediaType()))
     .build()
 
 class HealthWorker(context: Context, params: WorkerParameters) : Worker(context, params) {
@@ -76,7 +84,10 @@ class HealthWorker(context: Context, params: WorkerParameters) : Worker(context,
             val item = store.next() ?: break
             val target = store.refresh().destination ?: break
             val retry = try {
-                val call = client.newCall(healthRequest(target, item.record))
+                val call = client.newCall(when (item) {
+                    is Pending -> healthRequest(target, item.record)
+                    is Journey -> journeyRequest(target, item)
+                })
                 if (!store.authorize(item, target, call::cancel)) break
                 call.execute().use { shouldRetry(it.code) }
             } catch (_: IOException) {
@@ -94,7 +105,7 @@ class HealthWorker(context: Context, params: WorkerParameters) : Worker(context,
             val work = OneTimeWorkRequestBuilder<HealthWorker>()
                 .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
                 .build()
-            WorkManager.getInstance(context).enqueueUniqueWork("release_health", ExistingWorkPolicy.KEEP, work)
+            WorkManager.getInstance(context).enqueueUniqueWork("release_health", ExistingWorkPolicy.APPEND_OR_REPLACE, work)
         }
     }
 }

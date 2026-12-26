@@ -1,5 +1,10 @@
 package com.lumenopen.lumenbox.app.ui
 
+import com.lumenopen.lumenbox.app.health.End
+import com.lumenopen.lumenbox.app.health.Event
+import com.lumenopen.lumenbox.app.health.FirstReply
+import com.lumenopen.lumenbox.app.health.journeyEnd
+import com.lumenopen.lumenbox.app.health.startJourney
 import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -252,7 +257,7 @@ internal fun conversationComposerSaveableStateKey(installationId: String, conver
  *   cut-off and `2.5s` completion hold, plus in-conversation keyword search.
  */
 @Composable
-fun ConversationsSection(
+internal fun ConversationsSection(
     connectionId: String,
     isOnline: Boolean,
     coordinator: ConversationAndBoardCoordinator,
@@ -288,6 +293,7 @@ fun ConversationsSection(
     dockCardUpInboxId: String? = null,
     scrollToLatestOnOpen: Boolean = false,
     onConsumedScrollToLatest: () -> Unit = {},
+    firstReply: FirstReply = remember(connectionId) { FirstReply() },
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -487,6 +493,9 @@ fun ConversationsSection(
     }
 
     if (selectedConversationId == null) {
+        fun newThread(agentId: String) = !startsInMainConversation ||
+            conversations.none { it.agentId == agentId && it.kind == "main" }
+
         ConversationDirectoryScreen(
             conversations = conversations,
             isHostReachable = isOnline,
@@ -502,9 +511,18 @@ fun ConversationsSection(
             onUndeliveredAction = { key, retry ->
                 scope.launch {
                     feedback = null
+                    var opening = false
                     try {
                         if (retry) {
-                            lightManagementCoordinator?.retryUndeliveredConversation(key)?.let {
+                            lightManagementCoordinator?.retryUndeliveredConversation(
+                                key,
+                                onRetryPrompt = { agent ->
+                                    opening = newThread(agent)
+                                    if (opening) firstReply.begin(context.startJourney(Event.FIRST_REPLY))
+                                },
+                                onOpeningMessage = { if (opening) firstReply.sent(it) },
+                            )?.let {
+                                if (opening && firstReply.question == null) firstReply.finish(End.UNAVAILABLE)
                                 conversations = coordinator.readCachedConversations()
                                 onSelectConversationId(it.id, startsInMainConversation)
                             }
@@ -512,6 +530,7 @@ fun ConversationsSection(
                             lightManagementCoordinator?.deleteUndeliveredConversation(key)
                         }
                     } catch (err: Exception) {
+                        if (opening) firstReply.finish(err.journeyEnd())
                         if (err is CancellationException) throw err
                         if (err is ApiEnvelopeException && err.envelope.isAccessRemoved) onAccessRemoved?.invoke()
                         else feedback = actionFailedMessage
@@ -551,7 +570,9 @@ fun ConversationsSection(
                 onCreateRequested = { primaryId, primaryName, participantIds, title, templateId, initialText ->
                     creatingConversation = true
                     createConversationError = null
+                    val opening = !initialText.isNullOrBlank() && newThread(primaryId)
                     scope.launch {
+                        if (opening) firstReply.begin(context.startJourney(Event.FIRST_REPLY))
                         try {
                             val created = lightManagementCoordinator.createConversation(
                                 primaryAgentId = primaryId,
@@ -560,12 +581,15 @@ fun ConversationsSection(
                                 title = title,
                                 templateId = templateId,
                                 initialText = initialText,
+                                onOpeningMessage = { if (opening) firstReply.sent(it) },
                             )
                             conversations = coordinator.readCachedConversations()
                             showNewConversationSheet = false
                             onConsumeNewConversationRequest()
+                            if (opening && firstReply.question == null) firstReply.finish(End.UNAVAILABLE)
                             onSelectConversationId(created.id, startsInMainConversation)
                         } catch (err: ApiEnvelopeException) {
+                            if (opening) firstReply.finish(err.journeyEnd())
                             if (err.envelope.isAccessRemoved) {
                                 showNewConversationSheet = false
                                 onConsumeNewConversationRequest()
@@ -583,6 +607,7 @@ fun ConversationsSection(
                                 }
                             }
                         } catch (err: Exception) {
+                            if (opening) firstReply.finish(err.journeyEnd())
                             if (err is CancellationException) throw err
                             showNewConversationSheet = false
                             onConsumeNewConversationRequest()
@@ -637,6 +662,19 @@ fun ConversationsSection(
             }
         }
         val activeLiveTurn = liveTurnsMap[selectedConversationId]
+        DisposableEffect(firstReply, selectedConversationId) {
+            onDispose {
+                if (firstReply.question?.conversation == selectedConversationId) firstReply.finish(End.ABANDONED)
+            }
+        }
+        val streaming = !activeLiveTurn?.responseText.isNullOrBlank()
+        LaunchedEffect(messages, firstReply.question, streaming, timelineLoad) {
+            val question = firstReply.question ?: return@LaunchedEffect
+            if (question.conversation == selectedConversationId) {
+                question.result(messages, streaming)?.let(firstReply::finish)
+                if (timelineLoad == ConversationLoad.Missing) firstReply.finish(End.UNAVAILABLE)
+            }
+        }
         val streamTurnRunning by remember(coordinator, selectedConversationId) {
             coordinator.observeTurnRunning(selectedConversationId)
         }.collectAsState(initial = null)
@@ -664,12 +702,19 @@ fun ConversationsSection(
             onRetry = { if (isOnline) timelineAttempt++ else onReconnect() },
             onUndeliveredAction = { clientMessageId, retry ->
                 scope.launch {
+                    val retried = if (retry) messages.firstOrNull {
+                        (it.role as? OpenEnum.Known)?.value == MessageRole.USER
+                    }?.takeIf { it.clientMessageId == clientMessageId } else null
+                    if (retried != null) firstReply.begin(context.startJourney(Event.FIRST_REPLY))
                     try {
                         if (retry) coordinator.retryUndeliveredMessage(selectedConversationId, clientMessageId)
                         else coordinator.deleteUndeliveredMessage(selectedConversationId, clientMessageId)
+                        if (retried != null) firstReply.sent(retried)
+                        if (!retry && firstReply.question?.clientId == clientMessageId) firstReply.finish(End.CANCELLED)
                         // Asked for only where something is left that goes by itself (`INV-2955`).
                         if (coordinator.hasAutomaticallyRetriablePrompts()) carryOutboxNow(somethingToCarry = true)
                     } catch (err: Exception) {
+                        if (retried != null) firstReply.finish(err.journeyEnd())
                         if (err is CancellationException) throw err
                         if (err is ApiEnvelopeException && err.envelope.isAccessRemoved) onAccessRemoved?.invoke()
                         else feedback = actionFailedMessage
@@ -684,6 +729,7 @@ fun ConversationsSection(
                     feedback = null
                     runCatching {
                         coordinator.stopConversationTurn(selectedConversationId)
+                        firstReply.finish(End.CANCELLED)
                         conversations = coordinator.readCachedConversations()
                     }.onFailure { err ->
                         if (err is ApiEnvelopeException && err.envelope.isAccessRemoved) {
@@ -721,18 +767,26 @@ fun ConversationsSection(
             onSendPrompt = { promptText, stagedFiles ->
                 val replacing = composerAttachmentDrafts.editingRefusals.remove(selectedConversationId)
                 scope.launch {
+                    val first = timelineLoad == ConversationLoad.Loaded &&
+                        messages.none {
+                            (it.role as? OpenEnum.Known)?.value == MessageRole.USER &&
+                                (replacing == null || it.clientMessageId != replacing)
+                        }
+                    if (first) firstReply.begin(context.startJourney(Event.FIRST_REPLY))
                     feedback = null
                     try {
-                        coordinator.sendMessageWithAttachments(
+                        val sent = coordinator.sendMessageWithAttachments(
                             conversationId = selectedConversationId,
                             text = promptText,
                             attachments = stagedFiles,
                             replacingRefusal = replacing,
                         )
+                        if (first) firstReply.sent(sent)
                         messages = coordinator.readCachedMessages(selectedConversationId)
                         // Asked for only where something is left that goes by itself (`INV-2955`).
                         if (coordinator.hasAutomaticallyRetriablePrompts()) carryOutboxNow(somethingToCarry = true)
                     } catch (err: ApiEnvelopeException) {
+                        if (first) firstReply.finish(err.journeyEnd())
                         if (err.envelope.isAccessRemoved) {
                             onAccessRemoved?.invoke()
                         } else {
@@ -740,6 +794,7 @@ fun ConversationsSection(
                             feedback = context.getString(R.string.conversation_send_failed, err.envelope.code, err.envelope.error)
                         }
                     } catch (err: Throwable) {
+                        if (first) firstReply.finish(err.journeyEnd())
                         // Nothing is said to be saved where nothing was: only where a prompt is left that goes by itself (`INV-2964`).
                         carryOutboxNow(somethingToCarry = coordinator.hasAutomaticallyRetriablePrompts())
                         messages = coordinator.readCachedMessages(selectedConversationId)

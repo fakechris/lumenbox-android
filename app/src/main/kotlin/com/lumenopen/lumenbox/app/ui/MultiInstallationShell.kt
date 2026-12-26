@@ -1,5 +1,10 @@
 package com.lumenopen.lumenbox.app.ui
 
+import androidx.compose.runtime.DisposableEffect
+import com.lumenopen.lumenbox.app.health.FirstReply
+import com.lumenopen.lumenbox.app.health.End
+import com.lumenopen.lumenbox.app.health.journeyEnd
+import com.lumenopen.lumenbox.app.health.loginJourney
 import android.os.Build
 import androidx.annotation.StringRes
 import androidx.compose.foundation.horizontalScroll
@@ -12,9 +17,12 @@ import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.activity.compose.BackHandler
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -27,6 +35,9 @@ import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuAnchorType
@@ -226,6 +237,7 @@ fun MultiInstallationShell(
     onConsumeExternalOrganisationUri: () -> Unit = {},
 ) {
     val context = LocalContext.current
+    val login = loginJourney()
     val decisionLanguageTag by rememberUpdatedState(LocalConfiguration.current.locales[0].toLanguageTag())
     val projections by store.projections.collectAsState()
     val activeId by store.activeInstallationId.collectAsState()
@@ -250,6 +262,7 @@ fun MultiInstallationShell(
     var externalOrganisationErrorMessage by remember { mutableStateOf<Int?>(null) }
     val externalOrganisationConfirmationGate = remember { OrganisationDiscoveryConfirmationGate() }
     fun requestOrganisationDestinationConfirmation(serverUrl: String, messageResourceId: Int) {
+        login?.begin()
         externalOrganisationErrorMessage = null
         externalOrganisationConfirmationGate.offer(serverUrl)
         pendingOrganisationConfirmation = PendingOrganisationDestinationConfirmation(serverUrl, messageResourceId)
@@ -257,6 +270,8 @@ fun MultiInstallationShell(
     fun rejectExternalOrganisationLink(messageResourceId: Int) {
         pendingOrganisationConfirmation?.let { externalOrganisationConfirmationGate.cancel(it.serverUrl) }
         pendingOrganisationConfirmation = null
+        login?.begin()
+        login?.finish(End.INVALID)
         externalOrganisationErrorMessage = messageResourceId
     }
     fun openPersonalPairing(uri: String) {
@@ -437,6 +452,7 @@ fun MultiInstallationShell(
         val callbackUri = pendingOAuthCallbackUri
         if (!callbackUri.isNullOrBlank()) {
             if (activeModal !is ActiveModal.AddOrganisation) activeModal = ActiveModal.AddOrganisation()
+            val attempt = login?.current
             handlePendingOAuthCallback(
                 callbackUri = callbackUri,
                 onConsumed = onConsumeOAuthCallbackUri,
@@ -445,9 +461,12 @@ fun MultiInstallationShell(
                     callbackUriString = pendingCallbackUri,
                     deviceName = defaultDeviceName,
                 )
-            }.onSuccess { outcome ->
+            }.onFailure { login?.finish(it.journeyEnd(), attempt) }.onSuccess { outcome ->
                 if (outcome is OAuthExchangeOutcome.Authenticated) {
+                    login?.finish(End.SUCCESS, attempt)
                     activeModal = ActiveModal.None
+                } else {
+                    login?.finish(End.AUTH, attempt)
                 }
             }
         }
@@ -476,7 +495,7 @@ fun MultiInstallationShell(
 
     Scaffold(
         topBar = {
-            if (!isImmersiveConversationOpen || activeModal != ActiveModal.None) {
+            if (activeModal != ActiveModal.None || (selectedProjection != null && !isImmersiveConversationOpen)) {
                 TopAppBar(
                     title = { Text(stringResource(R.string.app_name)) },
                     actions = {
@@ -543,6 +562,7 @@ fun MultiInstallationShell(
                         isBusy = pairingBusy,
                         externalError = pairingError,
                         onPairRequested = { qrUri, macName, devName ->
+                            val attempt = login?.begin()
                             pairingBusy = true
                             pairingError = null
                             scope.launch {
@@ -552,14 +572,19 @@ fun MultiInstallationShell(
                                         displayName = macName,
                                         deviceName = devName,
                                     )
+                                    val signedIn = store.findPersonalInstallation()?.personalMetadata?.signedIn == true
+                                    login?.finish(if (signedIn) End.SUCCESS else End.AUTH, attempt)
                                     onPairOfferHandled(qrUri)
                                     activeModal = ActiveModal.None
                                     pairInitialUri = null
                                 } catch (_: PersonalInstallationAlreadyExistsException) {
+                                    login?.finish(End.INVALID, attempt)
                                     pairingError = context.getString(R.string.pairing_already)
                                 } catch (err: kotlinx.coroutines.CancellationException) {
+                                    login?.finish(End.CANCELLED, attempt)
                                     throw err
-                                } catch (_: Exception) {
+                                } catch (err: Exception) {
+                                    login?.finish(err.journeyEnd(), attempt)
                                     pairingError = context.getString(R.string.pairing_failed)
                                 } finally {
                                     pairingBusy = false
@@ -567,6 +592,7 @@ fun MultiInstallationShell(
                             }
                         },
                         onCancel = {
+                            login?.finish(End.CANCELLED)
                             pairInitialUri?.let(onPairOfferHandled)
                             activeModal = ActiveModal.None
                             pairInitialUri = null
@@ -587,7 +613,10 @@ fun MultiInstallationShell(
                         OrganisationSignInScreen(
                             state = orgOnboardingState,
                             coordinator = organisationCoordinator,
-                            onClose = { activeModal = ActiveModal.None },
+                            onClose = {
+                                login?.finish(End.CANCELLED)
+                                activeModal = ActiveModal.None
+                            },
                             initialServerUrl = modal.offerServerUrl,
                         )
                     }
@@ -890,6 +919,7 @@ fun MultiInstallationShell(
             serverUrl = pending.serverUrl,
             messageResourceId = pending.messageResourceId,
             onCancel = {
+                login?.finish(End.CANCELLED)
                 externalOrganisationConfirmationGate.cancel(pending.serverUrl)
                 if (pendingOrganisationConfirmation?.serverUrl == pending.serverUrl) {
                     pendingOrganisationConfirmation = null
@@ -1115,9 +1145,30 @@ private fun EmptyInstallationsPane(
     onStartPersonalPairing: (scan: Boolean) -> Unit,
     onStartOrganisationSignIn: () -> Unit,
 ) {
+    var showDiagnostics by rememberSaveable { mutableStateOf(false) }
+    if (showDiagnostics) {
+        BackHandler { showDiagnostics = false }
+        Column(Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 12.dp)) {
+            TextButton(onClick = { showDiagnostics = false }) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text(stringResource(R.string.health_back))
+            }
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text(
+                    stringResource(R.string.health_title),
+                    modifier = Modifier.padding(vertical = 8.dp),
+                    style = MaterialTheme.typography.titleLarge,
+                )
+                HealthSettings()
+            }
+        }
+        return
+    }
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .verticalScroll(rememberScrollState())
             .padding(24.dp),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -1128,26 +1179,22 @@ private fun EmptyInstallationsPane(
             style = MaterialTheme.typography.bodyMedium,
             modifier = Modifier.padding(top = 8.dp, bottom = 20.dp),
         )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(
-                onClick = { onStartPersonalPairing(true) },
-                modifier = Modifier.weight(1f),
-            ) {
-                Text(stringResource(R.string.pairing_scan))
-            }
-            OutlinedButton(
-                onClick = { onStartPersonalPairing(false) },
-                modifier = Modifier.weight(1f),
-            ) {
-                Text(stringResource(R.string.pairing_paste))
-            }
+        Button(onClick = { onStartPersonalPairing(true) }, modifier = Modifier.fillMaxWidth()) {
+            Text(stringResource(R.string.pairing_scan))
         }
-        Spacer(modifier = Modifier.height(10.dp))
+        Spacer(Modifier.height(8.dp))
+        OutlinedButton(onClick = { onStartPersonalPairing(false) }, modifier = Modifier.fillMaxWidth()) {
+            Text(stringResource(R.string.pairing_paste))
+        }
+        Spacer(Modifier.height(8.dp))
         OutlinedButton(
             onClick = onStartOrganisationSignIn,
             modifier = Modifier.fillMaxWidth(),
         ) {
             Text(stringResource(R.string.pairing_organisation))
+        }
+        TextButton(onClick = { showDiagnostics = true }) {
+            Text(stringResource(R.string.health_title))
         }
     }
 }
@@ -1216,6 +1263,10 @@ fun InstallationPane(
     var focusRoutine by remember(connectionId) { mutableStateOf<String?>(null) }
     var segment by rememberSaveable(connectionId, stateSaver = mattersSegmentSaver) { mutableStateOf(MattersSegment.BOARD_DELIVERABLES) }
     val destinationStateHolder = rememberSaveableStateHolder()
+    val firstReply = remember(connectionId) { FirstReply() }
+    DisposableEffect(firstReply) {
+        onDispose { firstReply.finish(End.ABANDONED) }
+    }
     val composerAttachmentDrafts = remember(connectionId) { ConversationComposerAttachmentDrafts(connectionId) }
     val quietHoursSync = remember(connectionId, scope) { QuietHoursSync(scope) }
     var highlightedInboxId by remember(connectionId) { mutableStateOf<String?>(null) }
@@ -2073,6 +2124,7 @@ fun InstallationPane(
                                 conversationComposerSaveableStateKey(connectionId, selectedConversationId),
                             ) {
                                 ConversationsSection(
+                                    firstReply = firstReply,
                                     connectionId = connectionId,
                                     isOnline = isOnline,
                                     coordinator = conversationCoordinator,

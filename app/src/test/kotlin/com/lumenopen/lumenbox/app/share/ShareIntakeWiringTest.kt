@@ -220,12 +220,12 @@ class ShareIntakeWiringTest {
         val attempt = read("$main/share/ShareSendAttempt.kt")
         assertTrue(attempt.contains("class ShareSendAttempt(application: Application) : AndroidViewModel(application)"), "kept by the activity: it outlives the sheet's being made again")
         assertTrue(
-            attempt.contains("        if (state == State.Sending || state is State.Went) return\n        state = State.Sending\n        viewModelScope.launch {"),
+            attempt.contains("        if (state == State.Sending || state is State.Went) return\n        importing()\n        state = State.Sending\n        viewModelScope.launch {"),
             "no second send while one is going, nor after one went — and under way, on the main thread the sheet is drawn on, before anything is asked of the send",
         )
         assertTrue(attempt.contains("            val came = withContext(NonCancellable) {\n"), "which goes to its end though every sheet goes away under it")
         assertTrue(
-            attempt.contains("                    val sent = send()\n                    State.Went(waiting = sent.waiting, place = place, connectionId = sent.connectionId, carried = sent.carried)\n"),
+            attempt.contains("                    val sent = send()\n                    if (!sent.waiting) finish(End.SUCCESS)\n                    State.Went(waiting = sent.waiting, place = place, connectionId = sent.connectionId, carried = sent.carried)\n"),
             "the share's text with the note under it, and where it goes — and, for the outbox, whether WorkManager took the asking to carry it",
         )
         assertTrue(attempt.contains("state = if (sheetsUp.get() == 0) saidOutLoud(came) else came"), "what comes of it is kept for a sheet that is up to show it in, and said out loud with none")
@@ -342,7 +342,7 @@ class ShareIntakeWiringTest {
         val looking = between(receiver, "        if (!locked && stage === ShareStage.Looking) {", "            } catch (err: CancellationException) {")
         assertTrue(looking.contains("val raw = share()"), "and taken out once it is not covered")
         assertTrue(
-            looking.contains("            val raw = share()\n            if (raw == null) {\n                onDone()\n"),
+            looking.contains("            val raw = share()\n            if (raw == null) {\n                attempt.finish(End.INVALID)\n                onDone()\n"),
             "taken for a share at the door and found not to be one, the sheet closes: it does not stay looking for ever",
         )
         // A share is told by its action, and by nothing else an intent carries — not by its subject, its text, or its addresses.

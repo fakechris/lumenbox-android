@@ -2,10 +2,19 @@
     <string name="health_safe_title">Safe mode</string>
     <string name="health_safe_detail">LumenBox could not finish opening twice. Your connections are still saved. Try again, or install an update if this keeps happening.</string>
     <string name="health_retry">Try opening again</string>
-    <string name="health_local">Keep startup and crash diagnostics on this device</string>
-    <string name="health_managed">Your administrator turned off release diagnostics.</string>
-    <string name="health_share">Send release diagnostics to %1$s</string>
-    <string name="health_detail">Includes app and system versions, build channel, launch and exit status, and a crash fingerprint when available. No messages or screenshots. Changes apply to new launches. Turning off diagnostics deletes saved reports.</string>
+    <string name="health_back">Back to pairing</string>
+    <string name="health_scope_off">What would be recorded if enabled</string>
+    <string name="health_title">Launch and activity diagnostics</string>
+    <string name="health_local">Keep diagnostics</string>
+    <string name="health_managed">Your administrator turned off diagnostics. Nothing is recorded or sent.</string>
+    <string name="health_device_only">On this device only. Nothing is sent.</string>
+    <string name="health_off">Off. Nothing is recorded or sent. Turn on to keep diagnostics on this device only from the next launch.</string>
+    <string name="health_share">Send future diagnostics to %1$s</string>
+    <string name="health_sending">New diagnostics go to %1$s from the next launch.</string>
+    <string name="health_scope">What gets recorded</string>
+    <string name="health_detail">App version, build, channel, Android version, launch and exit status, safe mode and crash fingerprints. Release builds also record outcomes, time ranges and error categories for sign-in, first replies, sharing and push wakes (GMS only). No messages, screenshots, file paths or raw errors.</string>
+    <string name="health_clear_title">When you turn diagnostics off</string>
+    <string name="health_clear">Local launch, crash and activity reports are deleted and pending uploads are cancelled. Reports already sent to your organisation are not deleted.</string>
     <string name="health_origin">Release diagnostics HTTPS origin</string>
     <string name="health_token">Release diagnostics write token</string>
 </resources>

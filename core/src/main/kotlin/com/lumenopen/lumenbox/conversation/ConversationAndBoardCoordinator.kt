@@ -450,6 +450,7 @@ class ConversationAndBoardCoordinator(
         val offline = store.openOfflineStore(connectionId)
         offline.discardWhenNotSubmitting(clientMessageId) {
             removeUndeliveredMessage(offline, conversationId, clientMessageId)
+            store.onDelivery(clientMessageId, false)
         }
     }
 
@@ -880,7 +881,11 @@ class ConversationAndBoardCoordinator(
         }
         // Commit before retiring the outbox entry so a crash can only repeat the merge.
         val merged = mergeMessagesIntoCache(offline, conversationId, incoming + matches + confirmed)
-        confirmed.forEach { removeUndeliveredMessage(offline, conversationId, checkNotNull(it.clientMessageId)) }
+        confirmed.forEach {
+            val key = checkNotNull(it.clientMessageId)
+            removeUndeliveredMessage(offline, conversationId, key)
+            store.onDelivery(key, true)
+        }
         return merged
     }
 
@@ -1391,6 +1396,7 @@ class ConversationAndBoardCoordinator(
                 val bytes = offline.get(STAGED_BLOBS_TABLE, blobKey)
                 if (!offline.containsRow(STAGED_BUNDLES_TABLE, key)) continue@bundleLoop
                 if (bytes == null) {
+                    store.onDelivery(key, false)
                     offline.putJsonIfPresent(
                         STAGED_BUNDLES_TABLE, key, StagedPromptBundle.serializer(),
                         currentBundle.copy(uploadProblem = PendingUploadProblem.SOURCE_MISSING),
@@ -1419,6 +1425,9 @@ class ConversationAndBoardCoordinator(
                     break
                 }
 
+                if (uploadRes.statusCode in 400..499 && uploadRes.statusCode !in setOf(408, 425, 429)) {
+                    store.onDelivery(key, false)
+                }
                 if (uploadRes.statusCode == 401) {
                     throwIfError(uploadRes.statusCode, uploadRes.body)
                 }
@@ -1488,11 +1497,13 @@ class ConversationAndBoardCoordinator(
                 }
 
                 if (msgRes.statusCode == 401) {
+                    store.onDelivery(key, false)
                     throwIfError(msgRes.statusCode, msgRes.body)
                 }
                 val refusal = if (msgRes.statusCode >= 400) ApiErrorEnvelope.inBody(msgRes.body) else null
                 val errorCode = refusal?.code
                 if (msgRes.statusCode == 409 && errorCode == "model-not-configured") {
+                    store.onDelivery(key, false)
                     val next = if (wasPosted) {
                         currentBundle.copy(uploadProblem = PendingUploadProblem.DELIVERY_UNCONFIRMED)
                     } else {
@@ -1516,6 +1527,7 @@ class ConversationAndBoardCoordinator(
                         refreshedUploadsFor == key -> PendingUploadProblem.UPLOADS_REJECTED
                         else -> null
                     }
+                    if (problem != null) store.onDelivery(key, false)
                     val next = if (wasPosted || problem == PendingUploadProblem.SOURCE_MISSING) {
                         currentBundle.copy(uploadProblem = problem)
                     } else {
@@ -1541,6 +1553,7 @@ class ConversationAndBoardCoordinator(
                     continue
                 }
                 if (msgRes.statusCode in 400..499 && msgRes.statusCode !in setOf(408, 425, 429)) {
+                    store.onDelivery(key, false)
                     val uncertain = wasPosted || errorCode == "api-idempotency-conflict" || refusal == null
                     val next = currentBundle.copy(
                         // Older readers also keep this non-retryable; the reason distinguishes a refusal.
@@ -1560,6 +1573,7 @@ class ConversationAndBoardCoordinator(
                 val committed = currentBundle.accepted(ack.messageId, ack.acceptedAt.isoInstant())
                 mergeMessagesIntoCache(offline, currentBundle.conversationId, listOf(committed))
                 removeUndeliveredMessage(offline, currentBundle.conversationId, key)
+                store.onDelivery(key, true)
                 deliveredCount += 1
             } finally {
                 offline.endConversationSubmission()

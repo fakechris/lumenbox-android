@@ -244,7 +244,10 @@ open a minimal retry screen before sessions or shared content are opened. Retry 
 lock and login flow; only a successful render clears the counter. A background worker alone
 does not increment it. This guard cannot bypass a failure in Android or an initialization provider.
 
-Me → Troubleshooting can disable collection and clear reports. Managed configurations can force
+Before pairing, open **Launch and activity diagnostics** on the connection screen. After pairing,
+use Me → Troubleshooting. Turning diagnostics off clears local reports and queued uploads,
+not previously sent reports. Turning it back on starts local-only collection on next launch.
+Managed configurations can force
 it off with `release_health_enabled=false`. To offer **opt-in** reporting, provide both
 `release_health_origin` (HTTPS origin only) and `release_health_write_token` (dedicated,
 revocable, ingestion-only Bearer credential, never a login token) via Android Enterprise.
@@ -253,6 +256,23 @@ terminal records when connected to POST /v1/release-health, rechecking policy an
 current token; no redirects, at most three attempts for IO errors, 429 and 5xx.
 Turning off sharing discards the queue. No intent, device identity, content, screenshot, trace,
 file name, or exception message enters the report. Only app class/method sequences are hashed.
+
+The same settings cover POST /v1/journeys (release builds only). Each attempt sends a
+random UUIDv4 at start and again at success, failure or interruption. Only the release
+dimensions, event, outcome, duration bucket and fixed code go on the wire. On-device
+diagnostics retain the last outcome; only launches authorized for the same origin can
+queue or replay reports. Up to 64 rows wait for connectivity. IO failures, 429 and 5xx
+retry with the original ID. A new user attempt gets a fresh ID.
+
+- Login: scanning/pasting or organization discovery through authenticated pairing or OAuth.
+- First reply: an opening prompt or first question in an empty conversation through the
+  first visible answer following its receipt. Leaving before a reply interrupts observation.
+- Notification: a valid GMS wake through enrichment, not a tap. Standard builds never emit it.
+- Share: unlocked import through the host receipt, not outbox insertion. For a new
+  conversation with files, the attachment message must also be accepted.
+
+Receipt matching is process-local. A process restart closes outstanding observations as
+abandoned; this never cancels, restarts or changes delivery of the underlying work.
 
 Group by version, build, API level and channel (standard, gms, dev). Count failed / known
 startups, clean / known sessions and ANR / known ANR outcomes. Missing evidence is unknown,

@@ -58,10 +58,8 @@ internal data class HealthRecord(
     }
 
     fun payload(): String {
-        require(schema == 1 && platform == "android" && channel in setOf("standard", "gms", "dev"))
-        require(version.matches(Regex("[0-9]{1,6}(\\.[0-9]{1,6}){0,3}")))
-        require(build.matches(Regex("[0-9]{1,20}")) && osMajor in 1..999)
-        require(UUID.fromString(id).let { it.version() == 4 && it.variant() == 2 && it.toString() == id })
+        validateBuild(schema, platform, version, build, osMajor, id)
+        require(channel in setOf("standard", "gms", "dev"))
         require(startup in setOf("ready", "failed", "unknown") && session in setOf("clean", "crash", "unknown"))
         require(stackHash == null || stackHash.matches(Regex("[0-9a-f]{64}")))
         val fields = codec.encodeToJsonElement(serializer(), this) as JsonObject
@@ -70,3 +68,10 @@ internal data class HealthRecord(
 }
 
 internal val codec = Json { encodeDefaults = true }
+
+internal fun validateBuild(schema: Int, platform: String, version: String, build: String, osMajor: Int, id: String) {
+    require(schema == 1 && platform == "android")
+    require(version.matches(Regex("[0-9]{1,6}(\\.[0-9]{1,6}){0,3}")))
+    require(build.matches(Regex("[0-9]{1,20}")) && osMajor in 1..999)
+    require(UUID.fromString(id).let { it.version() == 4 && it.variant() == 2 && it.toString() == id })
+}
