@@ -9,10 +9,16 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toArgb
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
@@ -108,6 +114,8 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             MeTheme(appearanceState) {
+                val surface = MaterialTheme.colorScheme.surface
+                SideEffect { updateSystemBars(surface) }
                 Box(modifier = Modifier.fillMaxSize()) {
                     MultiInstallationShell(
                         store = installationStore,
@@ -134,6 +142,18 @@ class MainActivity : ComponentActivity() {
                     MeAppLockCover(controller = appLock, onUnlocked = { askAppLockCredential() })
                 }
             }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun updateSystemBars(surface: Color) {
+        val light = surface.luminance() > 0.5f
+        val controller = WindowCompat.getInsetsController(window, window.decorView)
+        controller.isAppearanceLightStatusBars = light
+        controller.isAppearanceLightNavigationBars = light
+        if (Build.VERSION.SDK_INT < 35) {
+            window.statusBarColor = surface.toArgb()
+            window.navigationBarColor = surface.toArgb()
         }
     }
 

@@ -17,12 +17,9 @@ import android.net.Uri
 import android.os.Build
 import android.provider.OpenableColumns
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.LocalActivity
-import androidx.core.view.WindowCompat
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.toArgb
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -47,7 +44,6 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
@@ -2174,47 +2170,8 @@ internal fun ImmersiveStreamingConversationScreen(
 
 @Composable
 private fun ChatSurface(modifier: Modifier, content: @Composable ColumnScope.() -> Unit) {
-    val colors = MaterialTheme.colorScheme
-    val light = colors.surface.luminance() > 0.5f
-    val chatColors = if (!light) colors else colors.copy(
-        surface = Color.White,
-        surfaceContainer = Color.White,
-        surfaceTint = Color.Transparent,
-        onSurface = Color(0xFF171B21),
-        onSurfaceVariant = Color(0xFF525E68),
-        primary = Color(0xFF006B59),
-        secondaryContainer = Color(0xFFE7F4F0),
-        onSecondaryContainer = Color(0xFF00594A),
-        surfaceContainerHigh = Color(0xFFEDF0F3),
-        surfaceContainerLow = Color(0xFFF7F8FA),
-        outlineVariant = Color(0xFFDAE0E3),
-    )
-    ChatSystemBars(chatColors.surface, light)
-    MaterialTheme(colorScheme = chatColors) {
-        Surface(modifier = modifier.fillMaxSize()) {
-            Column(modifier = Modifier.imePadding(), content = content)
-        }
-    }
-}
-
-@Suppress("DEPRECATION")
-@Composable
-private fun ChatSystemBars(surface: Color, light: Boolean) {
-    val activity = LocalActivity.current ?: return
-    DisposableEffect(activity, surface, light) {
-        val bar = activity.actionBar?.takeIf { it.isShowing }
-        val window = activity.window
-        val controller = WindowCompat.getInsetsController(window, window.decorView)
-        val wasLight = controller.isAppearanceLightStatusBars
-        val previous = window.statusBarColor
-        bar?.hide()
-        controller.isAppearanceLightStatusBars = light
-        if (Build.VERSION.SDK_INT < 35) window.statusBarColor = surface.toArgb()
-        onDispose {
-            if (Build.VERSION.SDK_INT < 35) window.statusBarColor = previous
-            controller.isAppearanceLightStatusBars = wasLight
-            bar?.show()
-        }
+    Surface(modifier = modifier.fillMaxSize()) {
+        Column(modifier = Modifier.imePadding(), content = content)
     }
 }
 
