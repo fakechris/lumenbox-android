@@ -1209,6 +1209,9 @@ internal fun ImmersiveStreamingConversationScreen(
         )
     }
 
+    val turns = remember(messages) { processTurns(messages, timelineItems) }
+    var processChoices by rememberSaveable(conversationId) { mutableStateOf(hashMapOf<String, Boolean>()) }
+
     val searchMatches = remember(timelineItems, searchQuery) {
         ConversationKeywordSearch.search(timelineItems, searchQuery)
     }
@@ -1741,6 +1744,12 @@ internal fun ImmersiveStreamingConversationScreen(
                                 ChatTimeSeparator(previous?.message?.createdAt, item.message.createdAt)
                                 CommittedMessageBubble(
                                     item = item,
+                                    turns = turns,
+                                    processChoices = processChoices,
+                                    onProcessChange = {
+                                        followLatestAfterOpen = false
+                                        processChoices = it
+                                    },
                                     conversationMessages = messages,
                                     showAttribution = isOrganisation || summary?.kind == "chat" || summary == null,
                                     searchHighlightQuery = searchQuery.trim().takeIf { isSearchOpen && it.isNotEmpty() },
@@ -2251,10 +2260,11 @@ private fun BreathingStatusChip(label: String) {
 @Composable
 private fun ExpandableProcessDisclosurePillView(
     pill: ProcessDisclosurePill,
+    expanded: Boolean,
+    onExpandedChange: (Boolean) -> Unit,
     mark: SearchMark? = null,
 ) {
-    var expanded by rememberSaveable(pill.id) { mutableStateOf(pill.defaultExpanded) }
-
+    val collapsible = pill.canCollapse()
     val containerColor = when {
         pill.isAwaitingApproval -> MaterialTheme.colorScheme.tertiaryContainer
         pill.hasFailure -> MaterialTheme.colorScheme.errorContainer
@@ -2287,7 +2297,7 @@ private fun ExpandableProcessDisclosurePillView(
         shape = RoundedCornerShape(10.dp),
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(enabled = pill.hasDetails) { expanded = !expanded },
+            .then(if (collapsible) Modifier.clickable { onExpandedChange(!expanded) } else Modifier),
     ) {
         Column(
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
@@ -2307,28 +2317,23 @@ private fun ExpandableProcessDisclosurePillView(
                     maxLines = 1,
                     modifier = Modifier.weight(1f),
                 )
-                Text(
-                    text = if (expanded) stringResource(R.string.conversation_collapse) else stringResource(R.string.conversation_details),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = contentColor,
-                )
-            }
-
-            AnimatedVisibility(visible = expanded) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    HorizontalDivider()
-                    pill.thinkingText?.takeIf { it.isNotBlank() }?.let { thought ->
-                        Text(
-                            text = thought,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = contentColor,
-                        )
-                    }
-                    if (pill.toolCalls.isNotEmpty()) {
-                        ToolProgressTimeline(entries = pill.toolCalls, mark = mark)
-                    }
+                if (collapsible) {
+                    Text(
+                        text = stringResource(if (expanded) R.string.conversation_collapse else R.string.conversation_details),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = contentColor,
+                    )
                 }
             }
+
+            if (expanded) {
+                HorizontalDivider()
+                pill.thinkingText?.takeIf { it.isNotBlank() }?.let { thought ->
+                    Text(thought, style = MaterialTheme.typography.bodySmall, color = contentColor)
+                }
+            }
+            val visibleTools = if (expanded) pill.toolCalls else pill.toolCalls.filter { it.alwaysVisible() }
+            if (visibleTools.isNotEmpty()) ToolProgressTimeline(entries = visibleTools, mark = mark)
         }
     }
 }
@@ -2336,6 +2341,9 @@ private fun ExpandableProcessDisclosurePillView(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CommittedMessageBubble(
+    turns: Map<String, TurnProcesses>,
+    processChoices: HashMap<String, Boolean>,
+    onProcessChange: (HashMap<String, Boolean>) -> Unit,
     item: VirtualizedChatTimelineItem.CommittedTurnItem,
     conversationMessages: List<CommittedMessage>,
     showAttribution: Boolean,
@@ -2423,7 +2431,26 @@ private fun CommittedMessageBubble(
 
                 // Single-line collapsed pill for thinking + tool runs (noise reduction)
                 item.processPill?.let { pill ->
-                    ExpandableProcessDisclosurePillView(pill = pill, mark = mark)
+                    val turn = turns[pill.id]
+                    if (turn != null && turn.pills.first().id == pill.id) {
+                        val expand = turn.pills.none { turn.expanded(it, processChoices) }
+                        TextButton(
+                            modifier = Modifier.testTag("turn-process:${message.id}"),
+                            onClick = { onProcessChange(turn.toggle(processChoices, expand)) },
+                        ) {
+                            Text(stringResource(
+                                if (expand) R.string.conversation_expand_turn else R.string.conversation_collapse_turn,
+                            ))
+                        }
+                    }
+                    ExpandableProcessDisclosurePillView(
+                        pill = pill,
+                        mark = mark,
+                        expanded = turn?.expanded(pill, processChoices) ?: processChoices[pill.id] ?: pill.defaultExpanded,
+                        onExpandedChange = { expanded ->
+                            onProcessChange(HashMap(processChoices).apply { put(pill.id, expanded) })
+                        },
+                    )
                 }
 
                 if (message.text.isNotBlank()) {
@@ -2699,7 +2726,8 @@ private fun LiveTurnStreamingBubble(
             }
 
             item.processPill?.let { pill ->
-                ExpandableProcessDisclosurePillView(pill = pill)
+                var expanded by rememberSaveable(pill.id) { mutableStateOf(pill.defaultExpanded) }
+                ExpandableProcessDisclosurePillView(pill, expanded, { expanded = it })
             }
 
             if (draft.responseText.isNotBlank()) {
