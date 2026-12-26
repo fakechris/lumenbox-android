@@ -9,6 +9,7 @@ import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -34,7 +35,7 @@ class PageBackgroundOnDeviceTest {
                 appearance.chooseTheme(mode)
                 ActivityScenario.launch(MainActivity::class.java).use {
                     assertPageColor(expected)
-                    compose.onNodeWithText(context.getString(R.string.health_title)).performClick()
+                    compose.onNodeWithText(context.getString(R.string.health_title)).performScrollTo().performClick()
                     compose.onNodeWithText(context.getString(R.string.health_back)).assertExists()
                     assertPageColor(expected)
                 }
