@@ -19,8 +19,8 @@
     <string name="pairing_verify">Review pairing link</string>
     <string name="pairing_already">Unpair your current Mac before connecting another one.</string>
     <string name="pairing_failed">Could not connect to your Mac. Check that LumenBox is running on your Mac and try again with a new code.</string>
-    <string name="pairing_signed_out">No LumenBox installations connected</string>
-    <string name="pairing_organisation">Connect an organisation server</string>
+    <string name="pairing_signed_out">Connect your Mac</string>
+    <string name="pairing_organisation">Sign in with your organisation</string>
     <string name="pairing_add_organisation">+ Organisation</string>
     <string name="pairing_add_installation">Add installation</string>
 </resources>

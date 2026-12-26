@@ -16,9 +16,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.activity.compose.BackHandler
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -31,6 +34,9 @@ import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuAnchorType
@@ -488,7 +494,7 @@ fun MultiInstallationShell(
 
     Scaffold(
         topBar = {
-            if (!isImmersiveConversationOpen || activeModal != ActiveModal.None) {
+            if (activeModal != ActiveModal.None || (selectedProjection != null && !isImmersiveConversationOpen)) {
                 TopAppBar(
                     title = { Text(stringResource(R.string.app_name)) },
                     actions = {
@@ -1137,9 +1143,30 @@ private fun EmptyInstallationsPane(
     onStartPersonalPairing: (scan: Boolean) -> Unit,
     onStartOrganisationSignIn: () -> Unit,
 ) {
+    var showDiagnostics by rememberSaveable { mutableStateOf(false) }
+    if (showDiagnostics) {
+        BackHandler { showDiagnostics = false }
+        Column(Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 12.dp)) {
+            TextButton(onClick = { showDiagnostics = false }) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text(stringResource(R.string.health_back))
+            }
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text(
+                    stringResource(R.string.health_title),
+                    modifier = Modifier.padding(vertical = 8.dp),
+                    style = MaterialTheme.typography.titleLarge,
+                )
+                HealthSettings()
+            }
+        }
+        return
+    }
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .verticalScroll(rememberScrollState())
             .padding(24.dp),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -1150,26 +1177,22 @@ private fun EmptyInstallationsPane(
             style = MaterialTheme.typography.bodyMedium,
             modifier = Modifier.padding(top = 8.dp, bottom = 20.dp),
         )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(
-                onClick = { onStartPersonalPairing(true) },
-                modifier = Modifier.weight(1f),
-            ) {
-                Text(stringResource(R.string.pairing_scan))
-            }
-            OutlinedButton(
-                onClick = { onStartPersonalPairing(false) },
-                modifier = Modifier.weight(1f),
-            ) {
-                Text(stringResource(R.string.pairing_paste))
-            }
+        Button(onClick = { onStartPersonalPairing(true) }, modifier = Modifier.fillMaxWidth()) {
+            Text(stringResource(R.string.pairing_scan))
         }
-        Spacer(modifier = Modifier.height(10.dp))
+        Spacer(Modifier.height(8.dp))
+        OutlinedButton(onClick = { onStartPersonalPairing(false) }, modifier = Modifier.fillMaxWidth()) {
+            Text(stringResource(R.string.pairing_paste))
+        }
+        Spacer(Modifier.height(8.dp))
         OutlinedButton(
             onClick = onStartOrganisationSignIn,
             modifier = Modifier.fillMaxWidth(),
         ) {
             Text(stringResource(R.string.pairing_organisation))
+        }
+        TextButton(onClick = { showDiagnostics = true }) {
+            Text(stringResource(R.string.health_title))
         }
     }
 }

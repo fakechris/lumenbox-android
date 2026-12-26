@@ -2,10 +2,19 @@
     <string name="health_safe_title">安全模式</string>
     <string name="health_safe_detail">LumenBox 连续两次未能完成启动，已保留你的连接。请重试，若仍无法启动，请更新应用。</string>
     <string name="health_retry">重新启动</string>
-    <string name="health_local">在此设备上保留诊断信息</string>
-    <string name="health_managed">管理员已关闭版本诊断。</string>
-    <string name="health_share">将版本诊断发送至 %1$s</string>
-    <string name="health_detail">包括应用与系统版本、构建渠道、启动和退出状态，以及可用的崩溃指纹。也包括登录、首答、推送唤醒和分享的结果、耗时区间与错误类别。不包含消息或截图。开启后从下次启动生效，关闭诊断会删除已保存的报告。</string>
+    <string name="health_back">返回配对页</string>
+    <string name="health_scope_off">开启后会记录哪些信息</string>
+    <string name="health_title">启动与使用诊断</string>
+    <string name="health_local">保留诊断记录</string>
+    <string name="health_managed">管理员已关闭诊断，不记录也不发送。</string>
+    <string name="health_device_only">仅保存在此设备上，不会发送。</string>
+    <string name="health_off">已关闭，不记录也不发送。重新开启后，从下次启动起仅保存在此设备上。</string>
+    <string name="health_share">将今后的诊断记录发送至 %1$s</string>
+    <string name="health_sending">从下次启动起，新的诊断记录将发送至 %1$s。</string>
+    <string name="health_scope">记录哪些信息</string>
+    <string name="health_detail">应用版本、构建号、渠道、Android 版本、启动和退出状态、安全模式及崩溃指纹。正式版还记录登录、首答、分享和推送唤醒（仅限 GMS 版）的结果、耗时区间和错误类别。不包含消息、截图、文件路径或原始错误。</string>
+    <string name="health_clear_title">关闭诊断后</string>
+    <string name="health_clear">清除此设备上的启动、崩溃和使用诊断记录，并取消待上传的报告。已发送给组织的报告不会被删除。</string>
     <string name="health_origin">版本诊断 HTTPS 源站</string>
     <string name="health_token">版本诊断写入令牌</string>
 </resources>

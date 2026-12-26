@@ -244,7 +244,10 @@ open a minimal retry screen before sessions or shared content are opened. Retry 
 lock and login flow; only a successful render clears the counter. A background worker alone
 does not increment it. This guard cannot bypass a failure in Android or an initialization provider.
 
-Me → Troubleshooting can disable collection and clear reports. Managed configurations can force
+Before pairing, open **Launch and activity diagnostics** on the connection screen. After pairing,
+use Me → Troubleshooting. Turning diagnostics off clears local reports and queued uploads,
+not previously sent reports. Turning it back on starts local-only collection on next launch.
+Managed configurations can force
 it off with `release_health_enabled=false`. To offer **opt-in** reporting, provide both
 `release_health_origin` (HTTPS origin only) and `release_health_write_token` (dedicated,
 revocable, ingestion-only Bearer credential, never a login token) via Android Enterprise.

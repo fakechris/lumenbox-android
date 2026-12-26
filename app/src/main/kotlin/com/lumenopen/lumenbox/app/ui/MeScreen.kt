@@ -29,6 +29,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -897,26 +899,50 @@ private const val BLOCKED_MARK = "✕"
 private const val CANNOT_SEE_MARK = "?"
 
 @Composable
-private fun HealthSettings() {
+internal fun HealthSettings() {
     val app = LocalContext.current.applicationContext as? HealthApplication ?: return
     val settings = app.health.settings
-    if (!settings.allowed) {
-        Text(stringResource(R.string.health_managed))
-        return
-    }
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(stringResource(R.string.health_local), Modifier.weight(1f))
-        Switch(settings.enabled, { app.health.refresh(enabled = it) })
-    }
-    settings.origin?.let { origin ->
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(stringResource(R.string.health_share, origin), Modifier.weight(1f))
-            Switch(
-                checked = settings.sharing,
-                onCheckedChange = { app.health.refresh(shareWith = if (it) origin else "") },
-                enabled = settings.enabled,
-            )
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (settings.allowed) {
+            HealthSwitch(stringResource(R.string.health_local), settings.enabled) {
+                app.health.refresh(enabled = it)
+            }
         }
+        val origin = settings.origin
+        val status = when {
+            !settings.allowed -> stringResource(R.string.health_managed)
+            !settings.enabled -> stringResource(R.string.health_off)
+            settings.sharing && origin != null -> stringResource(R.string.health_sending, origin)
+            else -> stringResource(R.string.health_device_only)
+        }
+        Text(status, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
+        if (settings.enabled && origin != null) {
+            HealthSwitch(stringResource(R.string.health_share, origin), settings.sharing) {
+                app.health.refresh(shareWith = if (it) origin else "")
+            }
+        }
+        if (!settings.allowed) {
+            Text(stringResource(R.string.health_clear), style = MaterialTheme.typography.bodyMedium)
+            return@Column
+        }
+        Text(
+            stringResource(if (settings.enabled) R.string.health_scope else R.string.health_scope_off),
+            style = MaterialTheme.typography.titleSmall,
+        )
+        Text(stringResource(R.string.health_detail), style = MaterialTheme.typography.bodyMedium)
+        Text(stringResource(R.string.health_clear_title), style = MaterialTheme.typography.titleSmall)
+        Text(stringResource(R.string.health_clear), style = MaterialTheme.typography.bodyMedium)
     }
-    Text(stringResource(R.string.health_detail), style = MaterialTheme.typography.bodySmall)
+}
+
+@Composable
+private fun HealthSwitch(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().toggleable(checked, role = Role.Switch, onValueChange = onChange),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(label, Modifier.weight(1f))
+        Switch(checked, onCheckedChange = null)
+    }
 }
