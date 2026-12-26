@@ -85,7 +85,10 @@
     <string name="conversation_uploads_rejected">主机无法使用这些已上传文件。重试可重新上传附件。</string>
     <string name="conversation_upload_source_missing">此设备上已没有原附件。请新建消息并重新添加原文件。</string>
     <string name="conversation_message_queued">已排队，将自动发送</string>
-    <string name="conversation_delivery_unconfirmed">尚未确认送达。再次发送前，请先查看此对话。</string>
+    <string name="conversation_delivery_unconfirmed">送达确认中。请先查看对话，避免重复发送。</string>
+    <string name="conversation_message_accepted">已送达，等待智能体处理</string>
+    <string name="conversation_message_refused">消息被拒绝</string>
+    <string name="conversation_edit_refused">取回编辑</string>
     <string name="conversation_remove_from_queue">从队列移除</string>
     <string name="conversation_delete">删除</string>
     <string name="conversation_image_attachment">图片附件 · %1$s%2$s</string>
