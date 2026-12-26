@@ -14,6 +14,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.InterceptPlatformTextInput
 import androidx.compose.ui.platform.PlatformTextInputInterceptor
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotDisplayed
@@ -83,6 +84,7 @@ class ApprovalConsentOnDeviceTest {
         val inbox = NeedsYouInboxCoordinator("test-org", inboxStore(), { host.transport })
         val pending = runBlocking { inbox.refreshInbox() }
         val needs = mutableStateOf(emptyList<InboxDecisionItem>())
+        val online = mutableStateOf(true)
         val drafts = ConversationComposerAttachmentDrafts("test-org")
         val body = "|项目|状态|\n|---|---|\n" + (1..40).joinToString("\n") { "|任务$it|完成|" } +
             "\n\n```kotlin\nval answer = 42\n```\n\n"
@@ -108,7 +110,7 @@ class ApprovalConsentOnDeviceTest {
                     templates = emptyList(),
                     skills = emptyList(),
                     skillStatus = null,
-                    isHostReachable = true,
+                    isHostReachable = online.value,
                     feedback = null,
                     load = ConversationLoad.Loaded,
                     onRetry = {},
@@ -136,13 +138,25 @@ class ApprovalConsentOnDeviceTest {
             input.assertTextEquals(pinyin)
             send.assertIsNotEnabled()
         }
+        send.performClick()
+        compose.runOnIdle {
+            assertTrue(sent.isEmpty())
+            needs.value = pending
+        }
+        compose.onNodeWithTag("need-dock-expand").assertIsDisplayed()
+        input.assertTextEquals("zhongwen")
         feedback(R.string.conversation_stop).assertIsDisplayed().performClick()
         compose.runOnIdle { assertEquals(1, stops) }
         send.assertIsNotEnabled()
+        compose.runOnIdle { online.value = false }
+        feedback(R.string.conversation_queue).assertIsNotEnabled().performClick()
+        input.assertTextEquals("zhongwen")
         compose.runOnIdle {
+            assertTrue(sent.isEmpty())
             check(connection.commitText("中文", 1))
-            needs.value = pending
         }
+        feedback(R.string.conversation_queue).assertIsEnabled()
+        compose.runOnIdle { online.value = true }
         input.assertTextEquals("中文")
         compose.onNodeWithTag("need-dock-expand").assertIsDisplayed().performClick()
         feedback(R.string.inbox_refuse).performScrollTo().performClick()

@@ -1825,7 +1825,11 @@ internal fun ImmersiveStreamingConversationScreen(
             notices.values.lastOrNull {
                 it.conversationId == conversationId ||
                     (it.conversationId.isNullOrBlank() && agentId != null && it.agentId == agentId)
-            }?.let { ApprovalFeedback(it) }
+            }?.let { notice ->
+                Box(Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
+                    ApprovalFeedback(notice)
+                }
+            }
             ConversationNeedDock(
                 approvalRecovery = approvalRecovery,
                 item = dockItem,
