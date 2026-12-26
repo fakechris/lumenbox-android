@@ -1,5 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <style name="Theme.LumenBox" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:colorBackground">@android:color/white</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+    </style>
+
     <!-- The sheet another app's share opens in (INV-2276): no window of this app behind the sheet
          and no title — what the person sees is the sheet over the app they shared from. -->
     <style name="Theme.LumenBox.ShareIntake" parent="android:Theme.Material.NoActionBar">
