@@ -1,5 +1,7 @@
 package com.lumenopen.lumenbox
 
+import com.lumenopen.lumenbox.auth.AuthProblem
+import com.lumenopen.lumenbox.auth.OrganisationAuthException
 import com.lumenopen.lumenbox.conversation.ConversationLoad
 import com.lumenopen.lumenbox.conversation.ConversationNotFoundException
 
@@ -1022,6 +1024,38 @@ class ConversationStreamingSyncAndUploadTest {
     }
 
     @Test
+    fun `editing a refused upload preserves its bytes across restart until replacement is staged`() = runTest {
+        val directory = Files.createTempDirectory("refused-upload").toFile()
+        try {
+            val vault = InMemoryKeyStoreVault()
+            val store = InstallationStore(vault, directory)
+            store.addConnection(connection("org", InstallationConnection.Kind.ORGANISATION, "https://example.org"))
+            val bytes = byteArrayOf(23, 42)
+            val file = LocalUploadAttachment("file", "draft.txt", "text/plain", AttachmentMediaKind.FILE, bytes)
+            val transport = ApiTransport { request ->
+                if (request.path.startsWith("/api/v1/uploads?")) {
+                    ok(Upload.serializer(), Upload("upload", "conv", file.fileName, file.mimeType, "file", 2, at(2)))
+                } else {
+                    TransportResponse(409, body = """{"code":"read-only","error":"Read-only chat"}""".toByteArray())
+                }
+            }
+            val chat = ConversationAndBoardCoordinator("org", store, { transport })
+            chat.sendMessageWithAttachments("conv", "Original", listOf(file), "original")
+            assertTrue(bytes.contentEquals(chat.refusedAttachments("conv", "original")!!.single().bytes))
+            val reopened = InstallationStore(vault, directory)
+            val offline = ConversationAndBoardCoordinator("org", reopened, { null })
+            val files = checkNotNull(offline.refusedAttachments("conv", "original"))
+            offline.sendMessageWithAttachments("conv", "Changed", files, "replacement", replacingRefusal = "original")
+            assertEquals("replacement", offline.readCachedMessages("conv").single().clientMessageId)
+            val blobs = reopened.openOfflineStore("org")
+            assertEquals(null, blobs.get("stagedUploadBlobs", "original_file"))
+            assertTrue(bytes.contentEquals(blobs.get("stagedUploadBlobs", "replacement_file")!!))
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
     fun `model configuration retries the same attachment draft and a lost retry receipt reuses its new identity`() = runTest {
         val directory = Files.createTempDirectory("lumenbox-model-retry").toFile()
         try {
@@ -1464,12 +1498,20 @@ class ConversationStreamingSyncAndUploadTest {
             for (id in listOf("org", "other")) {
                 store.addConnection(connection(id, InstallationConnection.Kind.ORGANISATION, "https://$id.example.org"))
             }
+            val unauthenticated = ApiTransport { throw OrganisationAuthException(AuthProblem.MISSING_REFRESH_TOKEN) }
+            val queued = ConversationAndBoardCoordinator("org", store, { unauthenticated })
+                .sendMessageWithAttachments("chat", "Hello", explicitClientMessageId = "draft")
+            assertEquals(PendingMessageDelivery.Queued, queued.pendingDelivery)
             val posts = mutableListOf<TransportRequest>()
             var records = emptyList<Message>()
             val transport = ApiTransport { request ->
                 when {
                     request.path == "/api/v1/me" -> TransportResponse(200, body = """{"id":"person"}""".toByteArray())
-                    request.method == "GET" -> ok(MessagePage.serializer(), MessagePage(items = records))
+                    request.method == "GET" -> ok(MessagePage.serializer(), when {
+                        "cursor=older" in request.path -> MessagePage(items = records)
+                        records.isNotEmpty() -> MessagePage(items = emptyList(), nextCursor = "older")
+                        else -> MessagePage(items = emptyList())
+                    })
                     else -> {
                         posts += request
                         when (posts.size) {
@@ -1482,8 +1524,7 @@ class ConversationStreamingSyncAndUploadTest {
                     }
                 }
             }
-            ConversationAndBoardCoordinator("org", store, { transport })
-                .sendMessageWithAttachments("chat", "Hello", explicitClientMessageId = "draft")
+            assertEquals(0, ConversationAndBoardCoordinator("org", store, { transport }).flushPendingConversationsQueue())
             val reopened = InstallationStore(vault, directory)
             val coordinator = ConversationAndBoardCoordinator("org", reopened, { transport })
             val other = ConversationAndBoardCoordinator("other", reopened, { null })

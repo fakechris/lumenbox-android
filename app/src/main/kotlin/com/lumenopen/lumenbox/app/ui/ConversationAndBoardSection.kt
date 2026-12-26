@@ -189,6 +189,7 @@ import java.io.File
 import java.util.UUID
 
 class ConversationComposerAttachmentDrafts(private val installationId: String) {
+    val editingRefusals = mutableMapOf<String, String>()
     private val attachmentsByConversation =
         mutableMapOf<Pair<String, String>, MutableState<List<LocalUploadAttachment>>>()
 
@@ -691,6 +692,7 @@ fun ConversationsSection(
                 }
             },
             onSendPrompt = { promptText, stagedFiles ->
+                val replacing = composerAttachmentDrafts.editingRefusals.remove(selectedConversationId)
                 scope.launch {
                     feedback = null
                     try {
@@ -698,6 +700,7 @@ fun ConversationsSection(
                             conversationId = selectedConversationId,
                             text = promptText,
                             attachments = stagedFiles,
+                            replacingRefusal = replacing,
                         )
                         messages = coordinator.readCachedMessages(selectedConversationId)
                         // Asked for only where something is left that goes by itself (`INV-2955`).
@@ -1136,16 +1139,26 @@ internal fun ImmersiveStreamingConversationScreen(
     fun editRefused(message: CommittedMessage): (() -> Unit)? {
         val coordinator = conversationCoordinator ?: return null
         val id = message.clientMessageId ?: return null
-        if (message.pendingDelivery !is PendingMessageDelivery.Failed || inputDraft.isNotEmpty() || stagedAttachments.isNotEmpty()) return null
+        val failure = message.pendingDelivery as? PendingMessageDelivery.Failed ?: return null
+        if (failure.problem != PendingUploadProblem.REFUSED || inputDraft.isNotEmpty() || stagedAttachments.isNotEmpty()) return null
         return {
             scope.launch {
-                val files = withContext(Dispatchers.IO) { coordinator.refusedAttachments(conversationId, id) }
+                val files = try {
+                    withContext(Dispatchers.IO) { coordinator.refusedAttachments(conversationId, id) }
+                } catch (err: Exception) {
+                    if (err is CancellationException) throw err
+                    null
+                }
                 if (files == null) {
                     localPickerError = context.getString(R.string.conversation_upload_source_missing)
                 } else if (inputDraft.isEmpty() && stagedAttachments.isEmpty()) {
                     inputDraft = message.text
                     stagedAttachments = files
-                    onUndeliveredAction(id, false)
+                    if (files.isEmpty()) {
+                        onUndeliveredAction(id, false)
+                    } else {
+                        composerAttachmentDrafts.editingRefusals[conversationId] = id
+                    }
                 }
             }
         }

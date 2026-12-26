@@ -15,6 +15,7 @@ import com.lumenopen.lumenbox.generated.models.ConversationEvent
 import com.lumenopen.lumenbox.generated.models.ConversationPage
 import com.lumenopen.lumenbox.generated.models.Deliverable
 import com.lumenopen.lumenbox.generated.models.InboxPage
+import com.lumenopen.lumenbox.auth.OrganisationAuthException
 import com.lumenopen.lumenbox.generated.models.MessagePage
 import com.lumenopen.lumenbox.generated.models.MessageSent
 import com.lumenopen.lumenbox.generated.models.SendMessage
@@ -88,7 +89,11 @@ private data class StagedPromptBundle(
     val mayHavePosted get() = messagePostAttempted ?: uploads.all { it.uploadedAttachmentId != null }
 
     fun delivery(): PendingMessageDelivery = when (val problem = uploadProblem) {
-        PendingUploadProblem.DELIVERY_UNCONFIRMED -> PendingMessageDelivery.Unconfirmed
+        PendingUploadProblem.DELIVERY_UNCONFIRMED -> if (refusalReason != null) {
+            PendingMessageDelivery.Failed(PendingUploadProblem.REFUSED, refusalReason)
+        } else {
+            PendingMessageDelivery.Unconfirmed
+        }
         null -> if (mayHavePosted) PendingMessageDelivery.Unconfirmed else PendingMessageDelivery.Queued
         else -> PendingMessageDelivery.Failed(problem, refusalReason)
     }
@@ -845,16 +850,36 @@ class ConversationAndBoardCoordinator(
         val incoming = page.items.filter { it.conversationId == conversationId }.map { it.toDomain() }
         val pending = stagedPromptsInOrder(offline).filter { it.conversationId == conversationId && it.mayHavePosted }
         if (pending.isEmpty()) return mergeMessagesIntoCache(offline, conversationId, incoming)
-        val sentIds = (incoming + readCachedMessages(conversationId))
-            .filter { it.kind == "person" }
-            .flatMap { it.sentIds }.toSet()
-        val personId = if (sentIds.isEmpty()) null else lookupPerson(transport)
-        val confirmed = if (personId == null) emptyList() else pending.mapNotNull { draft ->
-            val id = draft.sentId(personId)
-            if (id in sentIds) draft.accepted(id, draft.createdAt) else null
+        val personId = lookupPerson(transport) ?: return mergeMessagesIntoCache(offline, conversationId, incoming)
+        val missing = pending.associateBy { it.sentId(personId) }.toMutableMap()
+        val confirmed = mutableListOf<CommittedMessage>()
+        fun checkReceipts(rows: List<CommittedMessage>) {
+            for (row in rows) {
+                if (row.kind != "person") continue
+                for (id in row.sentIds) {
+                    val draft = missing.remove(id) ?: continue
+                    confirmed += draft.accepted(id, draft.createdAt)
+                }
+            }
+        }
+        checkReceipts(incoming + readCachedMessages(conversationId))
+        val matches = mutableListOf<CommittedMessage>()
+        val seen = mutableSetOf<String>()
+        var next = page.nextCursor
+        while (missing.isNotEmpty() && !next.isNullOrBlank() && seen.add(next)) {
+            val older = fetch(
+                transport,
+                "/api/v1/conversations/${urlEncodePath(conversationId)}/messages?limit=100&cursor=${urlEncode(next)}",
+                MessagePage.serializer(),
+            ) ?: break
+            val rows = older.items.filter { it.conversationId == conversationId && it.sentIds.orEmpty().any(missing::containsKey) }
+                .map { it.toDomain() }
+            matches += rows
+            checkReceipts(rows)
+            next = older.nextCursor
         }
         // Commit before retiring the outbox entry so a crash can only repeat the merge.
-        val merged = mergeMessagesIntoCache(offline, conversationId, incoming + confirmed)
+        val merged = mergeMessagesIntoCache(offline, conversationId, incoming + matches + confirmed)
         confirmed.forEach { removeUndeliveredMessage(offline, conversationId, checkNotNull(it.clientMessageId)) }
         return merged
     }
@@ -1169,6 +1194,7 @@ class ConversationAndBoardCoordinator(
         text: String,
         attachments: List<LocalUploadAttachment> = emptyList(),
         explicitClientMessageId: String? = null,
+        replacingRefusal: String? = null,
     ): CommittedMessage {
         val trimmedText = text.trim()
         if (trimmedText.isEmpty() && attachments.isEmpty()) {
@@ -1217,6 +1243,14 @@ class ConversationAndBoardCoordinator(
             // in the conversation's cache too, where the cache took it and the record then did not go in.
             takeBackStaged(offline, conversationId, clientMessageId, attachments.map { it.localId })
             throw err
+        }
+
+        // Only retire the original files once the replacement has its own durable copy.
+        if (replacingRefusal != null) {
+            val original = offline.getJson(STAGED_BUNDLES_TABLE, replacingRefusal, StagedPromptBundle.serializer())
+            if (original?.conversationId == conversationId && original.refusalReason != null) {
+                deleteUndeliveredMessage(conversationId, replacingRefusal)
+            }
         }
 
         // A message waiting under a conversation's local name is not the queue's to send — the queue
@@ -1425,6 +1459,7 @@ class ConversationAndBoardCoordinator(
                     ),
                 ).toByteArray(StandardCharsets.UTF_8)
 
+                val beforePost = currentBundle
                 if (!wasPosted) {
                     currentBundle = currentBundle.copy(messagePostAttempted = true, firstPostAt = clock().toString())
                     if (!offline.putJsonIfPresent(STAGED_BUNDLES_TABLE, key, StagedPromptBundle.serializer(), currentBundle)) continue
@@ -1445,6 +1480,9 @@ class ConversationAndBoardCoordinator(
                         )
                     )
                 } catch (err: Throwable) {
+                    if (!wasPosted && err is OrganisationAuthException) {
+                        offline.putJsonIfPresent(STAGED_BUNDLES_TABLE, key, StagedPromptBundle.serializer(), beforePost)
+                    }
                     if (err is CancellationException || err is ApiEnvelopeException && err.envelope.isAccessRemoved) throw err
                     break
                 }
@@ -1505,7 +1543,8 @@ class ConversationAndBoardCoordinator(
                 if (msgRes.statusCode in 400..499 && msgRes.statusCode !in setOf(408, 425, 429)) {
                     val uncertain = wasPosted || errorCode == "api-idempotency-conflict" || refusal == null
                     val next = currentBundle.copy(
-                        uploadProblem = if (uncertain) PendingUploadProblem.DELIVERY_UNCONFIRMED else PendingUploadProblem.REFUSED,
+                        // Older readers also keep this non-retryable; the reason distinguishes a refusal.
+                        uploadProblem = PendingUploadProblem.DELIVERY_UNCONFIRMED,
                         messagePostAttempted = uncertain,
                         refusalReason = if (uncertain) null else refusal?.error,
                     )
