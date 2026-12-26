@@ -10,7 +10,6 @@ import android.content.pm.PackageManager
 import android.media.MediaRecorder
 import android.net.Uri
 import android.os.Build
-import android.view.WindowManager
 import android.provider.OpenableColumns
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
@@ -2055,14 +2054,11 @@ private fun ChatSystemBars(surface: Color, light: Boolean) {
         val controller = WindowCompat.getInsetsController(window, window.decorView)
         val wasLight = controller.isAppearanceLightStatusBars
         val previous = window.statusBarColor
-        val previousInputMode = window.attributes.softInputMode
-        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         bar?.hide()
         controller.isAppearanceLightStatusBars = light
         if (Build.VERSION.SDK_INT < 35) window.statusBarColor = surface.toArgb()
         onDispose {
             if (Build.VERSION.SDK_INT < 35) window.statusBarColor = previous
-            window.setSoftInputMode(previousInputMode)
             controller.isAppearanceLightStatusBars = wasLight
             bar?.show()
         }
