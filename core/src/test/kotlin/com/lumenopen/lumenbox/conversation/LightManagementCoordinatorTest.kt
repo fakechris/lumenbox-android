@@ -287,6 +287,7 @@ class LightManagementCoordinatorTest {
             assertEquals(0, coordinator.pendingCreateConversationCount())
             assertTrue(requests.isEmpty())
 
+            val revision = requireNotNull(coordinator.conversationDeliveryRevision)
             val disconnected = runCatching { coordinator.createConversation("ada", initialText = "Hello Ada") }
             assertTrue(disconnected.exceptionOrNull() is ConversationCreationUndelivered)
             assertTrue(chat.readCachedConversations().isEmpty())
@@ -298,10 +299,13 @@ class LightManagementCoordinatorTest {
             assertFalse(restored.hasAutomaticallyRetriableConversationDrafts())
             assertEquals(ConversationStartMode.SEND_TO_AGENT, restored.conversationStartMode())
             assertTrue(restored.flushPendingConversationCreations().isEmpty())
+            assertEquals(0L, revision.value)
+            assertEquals(key, coordinator.undeliveredConversations().single().key)
             assertEquals(2, requests.size, "A missing target leaves a manual draft, not repeated automatic sends")
 
             result = 200
             val opened = restored.retryUndeliveredConversation(key)!!
+            assertEquals(1L, revision.value)
             assertEquals("main-for-ada", opened.id)
             assertEquals("main", opened.kind)
             assertEquals(0, restored.pendingCreateConversationCount())
@@ -320,6 +324,21 @@ class LightManagementCoordinatorTest {
                 assertNotNull(request.idempotencyKey)
                 assertEquals(requests.first().idempotencyKey, request.idempotencyKey)
             }
+
+            requests.clear()
+            result = 0
+            val lost = runCatching { coordinator.createConversation("ada", initialText = "Hello again") }
+            assertTrue(lost.exceptionOrNull() is ConversationCreationUndelivered)
+            assertEquals(1L, revision.value)
+            result = 200
+            assertEquals(opened.id, restored.flushPendingConversationCreations().single().id)
+            assertEquals(2L, revision.value)
+            assertTrue(coordinator.undeliveredConversations().isEmpty())
+            assertEquals(opened.id, chat.readCachedConversations().single().id)
+            assertTrue(restored.flushPendingConversationCreations().isEmpty())
+            assertEquals(2, requests.size)
+            assertEquals(requests.first().idempotencyKey, requests.last().idempotencyKey)
+            assertTrue(requests.first().body.contentEquals(requests.last().body))
         } finally {
             directory.deleteRecursively()
         }

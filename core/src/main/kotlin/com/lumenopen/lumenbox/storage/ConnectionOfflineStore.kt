@@ -2,6 +2,7 @@ package com.lumenopen.lumenbox.storage
 
 import com.lumenopen.lumenbox.crypto.ChaCha20Poly1305
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
@@ -81,6 +82,7 @@ class ConnectionOfflineStore private constructor(
     private val directory: File,
     private val dbKey: ByteArray,
 ) {
+    internal val conversationDeliveryRevision = MutableStateFlow(0L)
     internal val conversationOutboxMutex = Mutex()
     internal val decisionOutboxMutex = Mutex()
     private val lock = Any()
