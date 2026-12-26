@@ -322,7 +322,7 @@ class OrganisationTokenManager(
         roundTrip: suspend (String, TransportRequest, Map<String, String>) -> TransportResponse,
     ): TransportResponse {
         val mergedHeaders = LinkedHashMap<String, String>()
-        request.headers
+        request.authenticatedHeaders()
             .filterKeys { !it.equals("cookie", ignoreCase = true) }
             .forEach { (k, v) -> mergedHeaders[k] = v }
         request.idempotencyKey?.let { mergedHeaders["Idempotency-Key"] = it }

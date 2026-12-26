@@ -13,6 +13,8 @@ import android.os.Build
 import android.os.SystemClock
 import androidx.core.content.ContextCompat
 import com.lumenopen.lumenbox.app.BuildConfig
+import com.lumenopen.lumenbox.transport.SendTracing
+import java.util.UUID
 import kotlinx.serialization.encodeToString
 
 class HealthApplication : Application() {
@@ -139,15 +141,32 @@ internal class HealthStore(private val app: Application) {
     private val choices = app.getSharedPreferences("health_choices", Context.MODE_PRIVATE)
     private var cancel: (() -> Unit)? = null
 
+    val sendTracing = SendTracing(channel(BuildConfig.BUILD_TYPE) == "gms", ::traceConsent)
+
     @Synchronized
-    fun refresh(enabled: Boolean? = null, shareWith: String? = null): Policy {
+    private fun traceConsent(): String? {
+        if (!refresh().enabled) return null
+        return choices.getString("traceConsent", null)
+    }
+
+    @Synchronized
+    fun refresh(enabled: Boolean? = null, shareWith: String? = null, tracing: Boolean? = null): Policy {
         val managed = managedPolicy(app)
         if (enabled != null) choices.edit().putBoolean("enabled", enabled).commit()
         val saved = choices.getString("share", null)
         val policy = managed.effective(choices.getBoolean("enabled", true), shareWith ?: saved)
         val destination = policy.destination
         if (saved != destination?.origin) choices.edit().putString("share", destination?.origin).commit()
-        settings = HealthSettings(managed.enabled, policy.enabled, managed.destination?.origin, destination != null)
+        // Revoking either switch invalidates even offline drafts from the previous opt-in.
+        if (!policy.enabled || tracing == false) {
+            if (choices.contains("traceConsent")) choices.edit().remove("traceConsent").commit()
+        } else if (tracing == true && !choices.contains("traceConsent")) {
+            choices.edit().putString("traceConsent", UUID.randomUUID().toString()).commit()
+        }
+        settings = HealthSettings(
+            managed.enabled, policy.enabled, managed.destination?.origin, destination != null,
+            tracing = choices.contains("traceConsent"),
+        )
         if (destination == null || prefs.getString("authorized", null) != destination.origin) {
             cancel?.invoke()
             if (!policy.enabled) {

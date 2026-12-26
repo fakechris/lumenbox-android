@@ -238,6 +238,14 @@ Licensed under the **PolyForm Shield License 1.0.0** — see [LICENSE](LICENSE) 
 
 ### Release diagnostics
 
+**Trace sends with my hosts** is a separate opt-in (off by default) under diagnostics.
+Only an authenticated conversation opening with text or a follow-up carries
+`X-LumenBox-Send-Trace: v1:<android|android-gms>:<32 lowercase UUIDv4 hex digits>:<Unix ms>`.
+The encrypted outbox preserves the original submission across retries and process restarts.
+After 15 minutes or disabling tracing or diagnostics, the header is omitted even if tracing
+is enabled again. No backfill, report upload or change to request bodies or idempotency keys.
+
+
 Each process creates a random v4 UUID. On the next start the app retains the last outcome locally.
 The first rendered foreground activity marks startup ready. Two unfinished foreground launches
 open a minimal retry screen before sessions or shared content are opened. Retry runs the normal

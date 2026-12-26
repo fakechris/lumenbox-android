@@ -17,4 +17,7 @@
     <string name="health_clear">Local launch, crash and activity reports are deleted and pending uploads are cancelled. Reports already sent to your organisation are not deleted.</string>
     <string name="health_origin">Release diagnostics HTTPS origin</string>
     <string name="health_token">Release diagnostics write token</string>
+    <string name="health_trace">Trace sends with my hosts</string>
+    <string name="health_trace_status">Send tracing is on. Launch and activity reports stay on this device.</string>
+    <string name="health_trace_detail">Each new send includes a random ID, Android channel and submission time for its host to diagnose delays and duplicate runs. Retries reuse the ID for up to 15 minutes. The trace contains no message text.</string>
 </resources>

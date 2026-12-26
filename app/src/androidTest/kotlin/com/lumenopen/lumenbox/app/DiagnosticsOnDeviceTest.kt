@@ -28,12 +28,16 @@ class DiagnosticsOnDeviceTest {
         node(R.string.health_detail).performScrollTo().assertIsDisplayed()
         node(R.string.health_clear).performScrollTo().assertIsDisplayed()
         try {
+            node(R.string.health_trace).performScrollTo().assertIsOff().performClick()
+            node(R.string.health_trace).assertIsOn()
+            assertTrue(choices.contains("traceConsent"))
             reports.edit().putString("journeys", "{}").putString("queue", "[]").commit()
             choices.edit().putString("share", "https://example.org").commit()
             node(R.string.health_local).performScrollTo().assertIsOn().performClick()
             node(R.string.health_off).assertIsDisplayed()
             node(R.string.health_scope_off).assertIsDisplayed()
             assertTrue(reports.all.isEmpty())
+            assertFalse(choices.contains("traceConsent"))
             assertFalse(choices.contains("share"))
             assertFalse(choices.getBoolean("enabled", true))
             ui.activityRule.scenario.recreate()
@@ -44,7 +48,7 @@ class DiagnosticsOnDeviceTest {
             node(R.string.health_back).performClick()
             node(R.string.pairing_scan).assertIsDisplayed()
         } finally {
-            ui.runOnIdle { app.health.refresh(enabled = true) }
+            ui.runOnIdle { app.health.refresh(enabled = true, tracing = false) }
         }
     }
 }

@@ -21,7 +21,11 @@ data class TransportRequest(
     val headers: Map<String, String> = emptyMap(),
     val body: ByteArray? = null,
     val idempotencyKey: String? = if (method.equals("POST", ignoreCase = true)) UUID.randomUUID().toString() else null,
-)
+    internal val sendTrace: (() -> String?)? = null,
+) {
+    internal fun authenticatedHeaders(): Map<String, String> =
+        sendTrace?.invoke()?.let { headers + ("X-LumenBox-Send-Trace" to it) } ?: headers
+}
 
 data class TransportResponse(
     val statusCode: Int,
@@ -66,9 +70,10 @@ class DirectHttpsTransport(
 ) : ApiTransport {
 
     override suspend fun send(request: TransportRequest): TransportResponse {
-        val mergedHeaders = LinkedHashMap<String, String>(request.headers)
+        val token = accessTokenInMemory
+        val mergedHeaders = LinkedHashMap(if (token != null) request.authenticatedHeaders() else request.headers)
         request.idempotencyKey?.let { mergedHeaders["Idempotency-Key"] = it }
-        accessTokenInMemory?.let { mergedHeaders["Authorization"] = "Bearer $it" }
+        token?.let { mergedHeaders["Authorization"] = "Bearer $it" }
 
         val response = roundTrip(request, mergedHeaders)
         if (response.statusCode == 401 && response.body.isNotEmpty()) {
@@ -147,7 +152,7 @@ class EncryptedRelayTransport(
     companion object {
         /** Adapts an active [RelayMux] into an [ApiTransport] carrying `/api/v1` requests with `Idempotency-Key`. */
         fun overMux(mux: RelayMux): ApiTransport = ApiTransport { request ->
-            val merged = LinkedHashMap<String, String>(request.headers)
+            val merged = LinkedHashMap<String, String>(request.authenticatedHeaders())
             request.idempotencyKey?.let { merged["Idempotency-Key"] = it }
             val res = mux.request(
                 VirtualHttpRequest(

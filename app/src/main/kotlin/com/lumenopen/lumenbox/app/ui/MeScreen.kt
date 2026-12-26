@@ -913,9 +913,16 @@ internal fun HealthSettings() {
             !settings.allowed -> stringResource(R.string.health_managed)
             !settings.enabled -> stringResource(R.string.health_off)
             settings.sharing && origin != null -> stringResource(R.string.health_sending, origin)
+            settings.tracing -> stringResource(R.string.health_trace_status)
             else -> stringResource(R.string.health_device_only)
         }
         Text(status, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
+        if (settings.enabled) {
+            HealthSwitch(stringResource(R.string.health_trace), settings.tracing) {
+                app.health.refresh(tracing = it)
+            }
+            Text(stringResource(R.string.health_trace_detail), style = MaterialTheme.typography.bodyMedium)
+        }
         if (settings.enabled && origin != null) {
             HealthSwitch(stringResource(R.string.health_share, origin), settings.sharing) {
                 app.health.refresh(shareWith = if (it) origin else "")
