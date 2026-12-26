@@ -43,6 +43,7 @@ import java.util.concurrent.atomic.AtomicInteger
 object LumenBoxMessagingBridge {
     private const val NOTIFICATION_ID = 1000
     private const val REQUEST_ALLOW_ONCE = 1001
+    private const val REQUEST_DENY = 1003
     private const val REQUEST_LATER = 1002
     const val CHANNEL_ID = "lumenbox_needs_you"
     const val ACTION_PUSH_WAKE = "com.lumenopen.lumenbox.action.PUSH_WAKE"
@@ -53,6 +54,7 @@ object LumenBoxMessagingBridge {
     const val EXTRA_PUSH_CHANNEL = "pushChannel"
     /** A notification's buttons (`INV-2276`), and what each carries. */
     const val ACTION_ALLOW_ONCE = "com.lumenopen.lumenbox.action.NOTIFICATION_ALLOW_ONCE"
+    const val ACTION_DENY = "com.lumenopen.lumenbox.action.NOTIFICATION_DENY"
     const val ACTION_LATER = "com.lumenopen.lumenbox.action.NOTIFICATION_LATER"
     internal const val EXTRA_CONNECTION_ID = "notificationConnectionId"
     internal const val EXTRA_ITEM_ID = "notificationItemId"
@@ -138,6 +140,9 @@ object LumenBoxMessagingBridge {
             builder.addAction(
                 notificationAction(context, ACTION_ALLOW_ONCE, REQUEST_ALLOW_ONCE, displayed.notificationKey, quickAction, answers = true),
             )
+            if (quickAction.canDeny) builder.addAction(
+                notificationAction(context, ACTION_DENY, REQUEST_DENY, displayed.notificationKey, quickAction, answers = true),
+            )
             builder.addAction(
                 notificationAction(context, ACTION_LATER, REQUEST_LATER, displayed.notificationKey, quickAction, answers = false),
             )
@@ -184,7 +189,11 @@ object LumenBoxMessagingBridge {
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        val label = if (answers) R.string.inbox_allow_once else R.string.notification_action_later
+        val label = when (action) {
+            ACTION_ALLOW_ONCE -> R.string.inbox_allow_once
+            ACTION_DENY -> R.string.parity_deny
+            else -> R.string.notification_action_later
+        }
         return Notification.Action.Builder(
             Icon.createWithResource(context, android.R.drawable.ic_dialog_info),
             context.getString(label),

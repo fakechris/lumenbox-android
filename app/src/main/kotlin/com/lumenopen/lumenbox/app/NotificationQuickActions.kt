@@ -21,7 +21,7 @@ private const val TAG = "NotificationAction"
 
 /**
  * A notification's quick action on this phone (`INV-2276`): whether the card a wake names may be
- * answered from its notification, and carrying "allow once" out when it is tapped.
+ * answered from its notification, and carrying allow or deny out when it is tapped.
  */
 internal object NotificationQuickActions {
 
@@ -54,16 +54,17 @@ internal object NotificationQuickActions {
         }
     }
 
-    /** "Allow once", tapped on a notification. What came of it decides what becomes of the notice. */
-    suspend fun allowOnce(context: Context, action: NotificationQuickAction): Outcome = try {
+    /** Allow or deny, tapped on a notification. What came of it decides what becomes of the notice. */
+    suspend fun decide(context: Context, action: NotificationQuickAction, deny: Boolean): Outcome = try {
         val app = context.applicationContext
         // From Android 12 on, the button goes to the system as needing an unlocked phone and it asks
         // before letting the tap through; before that nothing asked, so it is looked at here.
         val phoneLocked = Build.VERSION.SDK_INT < Build.VERSION_CODES.S &&
             app.getSystemService(KeyguardManager::class.java)?.isDeviceLocked == true
-        allowOnce(
+        decide(
             store = AppInstallationStore.get(app),
             action = action,
+            deny = deny,
             appLockOn = MeAppLockController.lockIsOn(app),
             phoneLocked = phoneLocked,
         ) { connectionId ->
@@ -72,7 +73,7 @@ internal object NotificationQuickActions {
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (err: Exception) {
-        Log.w(TAG, "allow-once from a notification could not be put in the outbox", err)
+        Log.w(TAG, "decision from a notification could not be put in the outbox", err)
         Outcome.NOT_DONE
     }
 
@@ -82,11 +83,12 @@ internal object NotificationQuickActions {
      * nothing is asked of the server here — and [setOutboxGoing] makes the outbox go for that
      * installation, saying whether WorkManager took the asking (`INV-2955`).
      */
-    internal suspend fun allowOnce(
+    internal suspend fun decide(
         store: InstallationStore,
         action: NotificationQuickAction,
         appLockOn: Boolean = false,
         phoneLocked: Boolean = false,
+        deny: Boolean = false,
         setOutboxGoing: suspend (String) -> Boolean,
     ): Outcome {
         // The app's credential, and on an older system the phone's, are the app's to ask for.
@@ -101,13 +103,15 @@ internal object NotificationQuickActions {
         }
         val card = cached.firstOrNull { it.id == action.itemId }
         val approval = card as? InboxDecisionItem.ToolApproval ?: return Outcome.CARD_GONE
-        if (NotificationQuickAction.forCard(action.connectionId, card) == null) return Outcome.NEEDS_THE_APP
+        val offered = NotificationQuickAction.forCard(action.connectionId, card) ?: return Outcome.NEEDS_THE_APP
+        if (deny && !offered.canDeny) return Outcome.NEEDS_THE_APP
+        val decision = if (deny) ToolApprovalDecision.Deny() else ToolApprovalDecision.Allow(ApprovalGrantScope.ONCE)
         // No transport and no authenticator: a proof can never be made here, and none is needed.
         val delivered = NeedsYouInboxCoordinator(connectionId = action.connectionId, store = store, transportProvider = { null })
-            .submitToolApproval(approval, ToolApprovalDecision.Allow(ApprovalGrantScope.ONCE))
+            .submitToolApproval(approval, decision)
         // In the outbox: said as going only where WorkManager took the asking to carry it.
         if (!delivered && !setOutboxGoing(action.connectionId)) return Outcome.SAVED_NOT_CARRIED
-        return Outcome.ALLOWED
+        return Outcome.ANSWERED
     }
 
     private fun cardOf(store: InstallationStore, connectionId: String, itemId: String): InboxDecisionItem? =
@@ -116,7 +120,7 @@ internal object NotificationQuickActions {
     /** What came of "allow once" tapped on a notification. */
     enum class Outcome {
         /** In the outbox, going when the installation can be reached. */
-        ALLOWED,
+        ANSWERED,
 
         /**
          * In the outbox, and WorkManager would not take the asking to carry it (`INV-2955`): nothing is

@@ -69,7 +69,7 @@ class NotificationActionWiringTest {
     fun `buttons go on a notice only when it has a quick action, on the private version alone`() {
         val service = read("$app/LumenBoxMessagingService.kt")
         val added = Regex("""(\w+)\.addAction\(""").findAll(service).map { it.groupValues[1] }.toList()
-        assertEquals(listOf("builder", "builder"), added, "two buttons, both on the notice the person sees when the phone is unlocked")
+        assertEquals(listOf("builder", "builder", "builder"), added, "three buttons, all on the notice the person sees when the phone is unlocked")
         assertTrue(service.contains("displayed.quickAction?.let { quickAction ->"), "and only a notice that has one")
         assertTrue(service.contains("R.string.inbox_allow_once"), "allow once is the inbox's own words")
         assertTrue(service.contains("R.string.notification_action_later"))
@@ -79,13 +79,13 @@ class NotificationActionWiringTest {
     fun `later only puts the notice off, and allow once takes it down only once it is answered`() {
         val receiver = read("$app/NotificationActionReceiver.kt")
         assertTrue(receiver.contains("LumenBoxMessagingBridge.ACTION_LATER -> LumenBoxMessagingBridge.cancelNotification(context, notice)"))
-        val afterTap = receiver.substringAfter("when (NotificationQuickActions.allowOnce(context, action))")
+        val afterTap = receiver.substringAfter("when (NotificationQuickActions.decide(context, action, deny))")
         val outcomes = Regex("""Outcome\.(\w+)""")
         val notCarried = "NotificationQuickActions.Outcome.SAVED_NOT_CARRIED -> {"
         val takenDown = afterTap.substringBefore(notCarried)
         val leftStanding = afterTap.substringAfter(notCarried).substringBefore("-> Unit")
         assertEquals(
-            listOf("ALLOWED", "CARD_GONE"),
+            listOf("ANSWERED", "CARD_GONE"),
             outcomes.findAll(takenDown).map { it.groupValues[1] }.toList(),
             "only an answered card, or none left, takes the notice down",
         )
@@ -98,12 +98,12 @@ class NotificationActionWiringTest {
     }
 
     @Test
-    fun `the first button answers and is held for an unlocked phone, the second only puts the notice off`() {
+    fun `allow and deny need an unlocked phone and later only puts the notice off`() {
         val service = read("$app/LumenBoxMessagingService.kt")
         val added = Regex("""notificationAction\(context, ACTION_(\w+), REQUEST_\w+, displayed\.notificationKey, quickAction, answers = (true|false)\)""")
             .findAll(service).map { "${it.groupValues[1]}=${it.groupValues[2]}" }.toList()
-        assertEquals(listOf("ALLOW_ONCE=true", "LATER=false"), added)
-        assertTrue(service.contains("val label = if (answers) R.string.inbox_allow_once else R.string.notification_action_later"), "allow once is the inbox's own words")
+        assertEquals(listOf("ALLOW_ONCE=true", "DENY=true", "LATER=false"), added)
+        assertTrue(service.contains("ACTION_ALLOW_ONCE -> R.string.inbox_allow_once"), "allow once is the inbox's own words")
     }
 
     @Test

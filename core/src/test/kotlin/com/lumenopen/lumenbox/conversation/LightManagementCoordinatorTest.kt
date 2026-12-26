@@ -498,7 +498,6 @@ class LightManagementCoordinatorTest {
                                   "agentName": "值班管家",
                                   "schedule": "0 9 * * 1-5",
                                   "enabled": true,
-                                  "muted": false,
                                   "nextRunAt": "2026-04-20T01:00:00Z",
                                   "lastRunAt": "2026-04-17T01:00:12Z",
                                   "lastStatus": "completed",
@@ -510,9 +509,9 @@ class LightManagementCoordinatorTest {
                                   "agentId": "analyst",
                                   "schedule": "*/15 * * * *",
                                   "enabled": false,
-                                  "muted": true,
-                                  "spendGuardPaused": true,
-                                  "spendGuardReason": "超出日限额 $20"
+                                  "kind":"schedule","mode":"auto","running":false,"failures":3,"described":"Every quarter hour",
+                                  "lastRunAt":"2026-04-17T01:00:12Z",
+                                  "hold":{"at":"2026-04-17T01:01:12Z","by":"host","code":"failures","reason":"Repeated failures"}
                                 }
                               ]
                             }
@@ -525,6 +524,7 @@ class LightManagementCoordinatorTest {
                             PlannedPatchRoutineRequest.serializer(),
                             String(req.body ?: ByteArray(0), StandardCharsets.UTF_8),
                         )
+                        assertEquals("""{"enabled":${patch.enabled}}""", String(req.body!!, StandardCharsets.UTF_8))
                         patchPayloads.add(patch)
                         if (patchShouldFail500) {
                             val errBody = """{"code":"ROUTINE_LOCKED","error":"Scheduler busy"}"""
@@ -537,8 +537,7 @@ class LightManagementCoordinatorTest {
                                   "agentId": "ops",
                                   "agentName": "值班管家",
                                   "schedule": "0 9 * * 1-5",
-                                  "enabled": ${patch.enabled ?: true},
-                                  "muted": ${patch.muted ?: false},
+                                  "enabled": ${patch.enabled},
                                   "nextRunAt": "2026-04-20T01:00:00Z",
                                   "lastStatus": "completed"
                                 }
@@ -560,8 +559,9 @@ class LightManagementCoordinatorTest {
             val initial = coord.refreshRoutines()
             assertEquals(2, initial.size)
             assertTrue(initial[0].enabled)
-            assertFalse(initial[0].muted)
-            assertTrue(initial[1].spendGuardPaused)
+            assertEquals("Repeated failures", initial[1].hold?.reason)
+            assertEquals("2026-04-17T01:00:12Z", initial[1].lastRunAt)
+            assertEquals(null, initial[1].lastStatus)
 
             // 1. Successful optimistic pause (`enabled = false`)
             val optimisticSeenOnSuccess = mutableListOf<Boolean>()
@@ -574,22 +574,21 @@ class LightManagementCoordinatorTest {
             assertFalse(afterPause.first().enabled)
             assertFalse(coord.readCachedRoutines().first().enabled)
 
-            // 2. Server HTTP 500 error triggers automatic rollback to exact prior snapshot (`enabled == false`, `muted == false`)
+            // 2. Server HTTP 500 error triggers automatic rollback to exact prior snapshot (`enabled == false`)
             patchShouldFail500 = true
             val optimisticSeenOnFailure = mutableListOf<Boolean>()
             assertThrows(ApiEnvelopeException::class.java) {
                 kotlinx.coroutines.runBlocking {
                     coord.setRoutinePatchOptimistic(
                         routineId = "rt_morning",
-                        muted = true,
-                        onOptimisticApplied = { list -> optimisticSeenOnFailure.add(list.first().muted) },
+                        enabled = true,
+                        onOptimisticApplied = { list -> optimisticSeenOnFailure.add(list.first().enabled) },
                     )
                 }
             }
             assertEquals(listOf(true), optimisticSeenOnFailure, "UI sees immediate optimistic flip before server responds")
             val rolledBack = coord.readCachedRoutines().first()
             assertFalse(rolledBack.enabled)
-            assertFalse(rolledBack.muted, "Encrypted cache must roll back muted=false after HTTP 500")
 
             // 3. Offline attempt also rolls back cleanly
             patchShouldFail500 = false
@@ -612,7 +611,7 @@ class LightManagementCoordinatorTest {
 
             val notFoundError = assertThrows(LightManagementException::class.java) {
                 kotlinx.coroutines.runBlocking {
-                    coord.setRoutinePatchOptimistic(routineId = "rt_missing")
+                    coord.setRoutinePatchOptimistic(routineId = "rt_missing", enabled = true)
                 }
             }
             assertEquals(LightManagementProblem.ROUTINE_NOT_FOUND, notFoundError.reason)

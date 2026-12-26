@@ -89,6 +89,7 @@ import kotlinx.coroutines.launch
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun MeScreen(
+    serverCheck: @Composable () -> Unit = {},
     installationId: String,
     store: InstallationStore,
     projections: List<NeedsYouProjection>,
@@ -181,6 +182,7 @@ internal fun MeScreen(
     if (showDiagnosis) {
         val readings = facts?.let { NotificationDiagnosis.check(it) } ?: emptyList()
         MeNotificationDiagnosisPage(
+            serverCheck = serverCheck,
             readings = readings,
             stoppedAt = NotificationDiagnosis.stoppedAt(readings),
             onBack = { showDiagnosis = false },
@@ -786,6 +788,7 @@ private fun openFixExternally(context: Context, fix: StageFix) {
 /** 「为什么没收到通知」: one row per link, in the order the notification passes them. */
 @Composable
 internal fun MeNotificationDiagnosisPage(
+    serverCheck: @Composable () -> Unit = {},
     readings: List<StageReading>,
     stoppedAt: StageReading?,
     onBack: () -> Unit,
@@ -813,6 +816,7 @@ internal fun MeNotificationDiagnosisPage(
                 modifier = Modifier.padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
+                serverCheck()
                 for (reading in readings) {
                     MeDiagnosisRow(reading = reading, stopped = reading == stoppedAt, onFix = onFix)
                 }

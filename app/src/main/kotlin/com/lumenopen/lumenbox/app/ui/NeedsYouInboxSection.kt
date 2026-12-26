@@ -132,6 +132,7 @@ fun NeedsYouInboxSection(
     // an agent and in no conversation of its own.
     mainConversationOf: (agentId: String) -> String? = { null },
     // INV-2762: where a tapped row opens — its conversation with the card up, or the task's detail.
+    onRoutine: (String) -> Unit = {},
     onOpenLanding: (InboxLanding) -> Unit = {},
 
     // INV-2760: this inbox was read again from the installation — the box over every installation
@@ -375,11 +376,16 @@ fun NeedsYouInboxSection(
                 )
             }
 
-            if (items.isEmpty()) {
+            var filter by remember(coordinator, highlightedInboxId) { mutableStateOf(InboxFilter.ALL) }
+            val filtered = remember(items, filter) { items.filter(filter::matches) }
+            InboxTools(coordinator, filtered, isOnline && busyItemId == null, filter, { filter = it }, onAccessRemoved, onItemsChanged)
+            if (filtered.isEmpty() && items.isNotEmpty()) {
+                Text(stringResource(R.string.parity_no_match))
+            } else if (items.isEmpty()) {
                 Text(stringResource(R.string.inbox_empty), style = MaterialTheme.typography.bodyMedium)
             } else {
                 // Keep the opened card above other groups so it is visible without searching the list.
-                val highlighted = items.firstOrNull { it.id == highlightedInboxId }
+                val highlighted = filtered.firstOrNull { it.id == highlightedInboxId }
                 if (highlighted != null) {
                     Row(modifier = Modifier.fillMaxWidth()) {
                         AssistChip(
@@ -388,8 +394,8 @@ fun NeedsYouInboxSection(
                         )
                     }
                 }
-                val groups = remember(items, highlightedInboxId) {
-                    val groups = InboxGrouping.grouped(items).map { grouped ->
+                val groups = remember(filtered, highlightedInboxId) {
+                    val groups = InboxGrouping.grouped(filtered).map { grouped ->
                         if (highlighted == null || grouped.items.firstOrNull { it.id == highlighted.id } == null) {
                             grouped
                         } else {
@@ -412,13 +418,20 @@ fun NeedsYouInboxSection(
                             .padding(top = 4.dp)
                             .testTag("inbox-group-${groupTagSuffix(grouped.group)}"),
                     )
-                    for (item in grouped.items) {
+                    var visible by remember(coordinator) { mutableStateOf(50) }
+                    if (grouped.items.size > visible) {
+                        TextButton(onClick = { visible += 50 }) { Text(stringResource(R.string.parity_more)) }
+                    }
+                    for (item in grouped.items.take(visible)) {
                         key(item.id) {
                         val bringIntoView = if (item.id == highlightedInboxId) {
                             val requester = remember { BringIntoViewRequester() }
                             LaunchedEffect(requester) { requester.bringIntoView() }
                             Modifier.bringIntoViewRequester(requester)
                         } else Modifier
+                        item.wire.routineId?.let { routineId ->
+                            TextButton(onClick = { onRoutine(routineId) }) { Text(stringResource(R.string.parity_review_routine)) }
+                        }
                         InboxGroupRow(
                             item = item,
                             busy = busyItemId == item.id,

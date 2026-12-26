@@ -13,7 +13,7 @@ import kotlinx.coroutines.withContext
 
 /**
  * A notification's buttons, tapped (`INV-2276`): "later" puts the notice off and nothing else — the
- * card waits in the app; "allow once" is carried out on this phone and put in the outbox. Reached
+ * card waits in the app; allow or deny is carried out on this phone and put in the outbox. Reached
  * through a PendingIntent this app made, on its behalf by the notification manager; no other app
  * can send it anything, and it carries no words of the card.
  */
@@ -25,21 +25,22 @@ class NotificationActionReceiver : BroadcastReceiver() {
         val itemId = intent.getStringExtra(LumenBoxMessagingBridge.EXTRA_ITEM_ID)?.takeIf { it.isNotBlank() }
         when (intent.action) {
             LumenBoxMessagingBridge.ACTION_LATER -> LumenBoxMessagingBridge.cancelNotification(context, notice)
-            LumenBoxMessagingBridge.ACTION_ALLOW_ONCE -> {
+            LumenBoxMessagingBridge.ACTION_ALLOW_ONCE, LumenBoxMessagingBridge.ACTION_DENY -> {
                 if (connectionId == null || itemId == null) return
-                allowOnce(context.applicationContext, notice, NotificationQuickAction(connectionId = connectionId, itemId = itemId))
+                decide(context.applicationContext, notice, NotificationQuickAction(connectionId, itemId),
+                    deny = intent.action == LumenBoxMessagingBridge.ACTION_DENY)
             }
         }
     }
 
-    private fun allowOnce(context: Context, notice: String, action: NotificationQuickAction) {
+    private fun decide(context: Context, notice: String, action: NotificationQuickAction, deny: Boolean) {
         // The receiver is gone once this returns; the system gives the answer a few seconds more.
         val pending = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                when (NotificationQuickActions.allowOnce(context, action)) {
+                when (NotificationQuickActions.decide(context, action, deny)) {
                     // Answered, or nothing left to answer: the notice has nothing more to say.
-                    NotificationQuickActions.Outcome.ALLOWED,
+                    NotificationQuickActions.Outcome.ANSWERED,
                     NotificationQuickActions.Outcome.CARD_GONE,
                     -> LumenBoxMessagingBridge.cancelNotification(context, notice)
 
@@ -49,7 +50,7 @@ class NotificationActionReceiver : BroadcastReceiver() {
                     NotificationQuickActions.Outcome.SAVED_NOT_CARRIED -> {
                         LumenBoxMessagingBridge.cancelNotification(context, notice)
                         withContext(Dispatchers.Main) {
-                            Toast.makeText(context, context.getString(R.string.notification_allowed_not_carried), Toast.LENGTH_LONG).show()
+                            Toast.makeText(context, context.getString(R.string.notification_decision_not_carried), Toast.LENGTH_LONG).show()
                         }
                     }
 
@@ -61,7 +62,7 @@ class NotificationActionReceiver : BroadcastReceiver() {
                     -> Unit
                 }
             } catch (err: Exception) {
-                Log.w(TAG, "allow-once from a notification was not carried out", err)
+                Log.w(TAG, "decision from a notification was not carried out", err)
             } finally {
                 pending.finish()
             }
