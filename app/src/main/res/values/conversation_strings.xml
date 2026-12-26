@@ -121,4 +121,12 @@
     <string name="conversation_copy_code">Copy code</string>
     <string name="conversation_code_block_language_fallback">code</string>
     <string name="conversation_model_not_configured">Not sent. Set up a model for this agent in LumenBox Settings → Model, or ask your administrator. Then retry here.</string>
+    <string name="conversation_questions">Question history</string>
+    <string name="conversation_question_scope">Only questions in loaded messages are shown, oldest first.</string>
+    <string name="conversation_question_empty">No questions in loaded messages yet.</string>
+    <string name="conversation_question_number">Question %1$d · %2$s</string>
+    <string name="conversation_question_jump">Jump to question</string>
+    <string name="conversation_question_cancel">Cancel</string>
+    <string name="conversation_question_back">Back to questions</string>
+    <string name="conversation_question_attachment">Attachment</string>
 </resources>

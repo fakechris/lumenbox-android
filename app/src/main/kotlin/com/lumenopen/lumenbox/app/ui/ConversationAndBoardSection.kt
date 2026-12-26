@@ -37,6 +37,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
@@ -1270,6 +1271,9 @@ internal fun ImmersiveStreamingConversationScreen(
         mutableStateOf(ChatScrollAnchorState(isPinnedToBottom = true, lastObservedMessageCount = timelineItems.size))
     }
     var followLatestAfterOpen by remember(conversationId) { mutableStateOf(false) }
+    var questionsOpen by remember(conversationId) { mutableStateOf(false) }
+    var readingQuestion by rememberSaveable(conversationId) { mutableStateOf(false) }
+    val browsingQuestions = questionsOpen || readingQuestion
     val timelineUserScroll = remember(conversationId) {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
@@ -1292,7 +1296,8 @@ internal fun ImmersiveStreamingConversationScreen(
         }
     }
 
-    LaunchedEffect(isViewportAtBottom, listState.isScrollInProgress) {
+    LaunchedEffect(isViewportAtBottom, listState.isScrollInProgress, browsingQuestions) {
+        if (browsingQuestions) return@LaunchedEffect
         if (listState.isScrollInProgress || isViewportAtBottom) {
             scrollAnchor = ChatScrollAnchorMachine.onViewportPositionChanged(
                 previous = scrollAnchor,
@@ -1303,10 +1308,16 @@ internal fun ImmersiveStreamingConversationScreen(
 
     LaunchedEffect(scrollToLatestOnOpen, timelineItems.size) {
         if (scrollToLatestOnOpen && timelineItems.isNotEmpty()) {
+            readingQuestion = false
             scrollAnchor = ChatScrollAnchorMachine.onUserJumpToBottom(scrollAnchor, timelineItems.size)
             followLatestAfterOpen = true
             listState.requestScrollToItem(timelineItems.lastIndex)
             onConsumedScrollToLatest()
+            return@LaunchedEffect
+        }
+        if (browsingQuestions) {
+            // A prepended page isn't unread traffic. LazyColumn keeps the visible key and offset.
+            scrollAnchor = scrollAnchor.copy(lastObservedMessageCount = timelineItems.size)
             return@LaunchedEffect
         }
         val (nextAnchor, shouldScroll) = ChatScrollAnchorMachine.onMessageCountUpdated(
@@ -1345,7 +1356,7 @@ internal fun ImmersiveStreamingConversationScreen(
         if (liveTurn != null &&
             ChatScrollAnchorMachine.onStreamingDeltaArrived(scrollAnchor) &&
             timelineItems.isNotEmpty() &&
-            !isSearchOpen
+            !isSearchOpen && !browsingQuestions
         ) {
             listState.scrollToItem(timelineItems.lastIndex)
         }
@@ -1407,6 +1418,24 @@ internal fun ImmersiveStreamingConversationScreen(
     val agentLabel = summary?.agentName?.takeIf { it.isNotBlank() } ?: stringResource(R.string.conversation_role_agent)
     val title = summary?.title ?: stringResource(R.string.conversation_untitled, conversationId)
     ChatSurface(modifier) {
+        if (questionsOpen) {
+            QuestionDirectory(
+                timeline = timelineItems,
+                onDismiss = {
+                    questionsOpen = false
+                    if (listState.canScrollForward) readingQuestion = true
+                },
+                onJump = { key ->
+                    val index = timelineItems.indexOfFirst { it.stableKey == key }
+                    if (index >= 0) {
+                        readingQuestion = true
+                        questionsOpen = false
+                        listState.requestScrollToItem(index)
+                    }
+                },
+            )
+        }
+
         var controlsOpen by remember(conversationId, inboxCoordinator) { mutableStateOf(false) }
         if (controlsOpen && inboxCoordinator != null) {
             ConversationControls(inboxCoordinator.workspace, conversationId, summary?.agentId, onAccessRemoved) {
@@ -1533,6 +1562,12 @@ internal fun ImmersiveStreamingConversationScreen(
                             onOpenInboxItem = { onOpenQuestionInbox(it) },
                             modifier = Modifier.widthIn(max = (LocalConfiguration.current.screenWidthDp * 0.32f).dp),
                         )
+                        IconButton(onClick = {
+                            followLatestAfterOpen = false
+                            questionsOpen = true
+                        }) {
+                            Icon(Icons.AutoMirrored.Filled.List, stringResource(R.string.conversation_questions))
+                        }
                         IconButton(
                             onClick = {
                                 isSearchOpen = !isSearchOpen
@@ -1689,7 +1724,10 @@ internal fun ImmersiveStreamingConversationScreen(
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize().nestedScroll(timelineUserScroll).testTag("conversation-timeline"),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                    contentPadding = PaddingValues(
+                        start = 16.dp, end = 16.dp, top = 12.dp,
+                        bottom = if (readingQuestion) 64.dp else 12.dp,
+                    ),
                     verticalArrangement = Arrangement.spacedBy(18.dp),
                 ) {
                     itemsIndexed(
@@ -1751,22 +1789,22 @@ internal fun ImmersiveStreamingConversationScreen(
                 }
             }
 
-            if (scrollAnchor.showJumpToBottomPill && timelineItems.isNotEmpty()) {
+            if ((readingQuestion || scrollAnchor.showJumpToBottomPill) && timelineItems.isNotEmpty()) {
                 Button(
                     onClick = {
                         scrollAnchor = ChatScrollAnchorMachine.onUserJumpToBottom(
                             previous = scrollAnchor,
                             currentMessageCount = timelineItems.size,
                         )
-                        scope.launch {
-                            listState.animateScrollToItem(timelineItems.lastIndex)
-                        }
+                        readingQuestion = false
+                        followLatestAfterOpen = true
+                        listState.requestScrollToItem(timelineItems.lastIndex)
                     },
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .padding(bottom = 12.dp),
                 ) {
-                    val unreadCount = scrollAnchor.unreadCountWhilePaused
+                    val unreadCount = if (readingQuestion) 0 else scrollAnchor.unreadCountWhilePaused
                     Text(
                         if (unreadCount > 0) {
                             stringResource(R.string.conversation_jump_to_bottom) + " · " +
@@ -1927,7 +1965,7 @@ internal fun ImmersiveStreamingConversationScreen(
                         cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                         maxLines = if (dockLayout.composerOneLine) 1 else 5,
                         modifier = Modifier.weight(1f).heightIn(min = 48.dp).onFocusChanged {
-                            if (it.isFocused && !listState.canScrollForward && !isSearchOpen) {
+                            if (it.isFocused && !listState.canScrollForward && !isSearchOpen && !browsingQuestions) {
                                 followLatestAfterOpen = true
                             }
                         },
@@ -2008,6 +2046,7 @@ internal fun ImmersiveStreamingConversationScreen(
                                 previous = scrollAnchor,
                                 currentMessageCount = timelineItems.size + 1,
                             )
+                            readingQuestion = false
                             onSendPrompt(prompt, files)
                         },
                         enabled = inputDraft.isNotBlank() || stagedAttachments.isNotEmpty(),
