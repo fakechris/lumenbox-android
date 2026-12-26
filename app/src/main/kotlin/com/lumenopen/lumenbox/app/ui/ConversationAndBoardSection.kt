@@ -240,6 +240,11 @@ internal fun conversationComposerSaveableStateKey(installationId: String, conver
         }
     }
 
+internal data class DirectoryFeedback(val message: String, val draftKey: String? = null) {
+    fun visibleMessage(drafts: List<UndeliveredConversation>): String? =
+        message.takeIf { draftKey == null || drafts.any { it.key == draftKey } }
+}
+
 /**
  * Virtualized conversation directory (`LazyColumn`) + dedicated full-screen immersive conversation
  * screen (`INV-2257`, `INV-2271`).
@@ -369,8 +374,12 @@ internal fun ConversationsSection(
         }
     }
 
-    LaunchedEffect(connectionId, directoryRefreshRevision) {
-        if (directoryRefreshRevision != null) {
+    val deliveryRevision = remember(lightManagementCoordinator) {
+        lightManagementCoordinator?.conversationDeliveryRevision
+    }?.collectAsState()?.value
+    LaunchedEffect(connectionId, directoryRefreshRevision, deliveryRevision) {
+        if (directoryRefreshRevision != null || deliveryRevision != null) {
+            undeliveredConversations = lightManagementCoordinator?.undeliveredConversations().orEmpty()
             conversations = coordinator.readCachedConversations()
         }
     }
@@ -489,6 +498,7 @@ internal fun ConversationsSection(
     }
 
     if (selectedConversationId == null) {
+        var directoryFeedback by remember(connectionId) { mutableStateOf<DirectoryFeedback?>(null) }
         fun newThread(agentId: String) = !startsInMainConversation ||
             conversations.none { it.agentId == agentId && it.kind == "main" }
 
@@ -497,7 +507,7 @@ internal fun ConversationsSection(
             isHostReachable = isOnline,
             pendingPromptCount = coordinator.pendingPromptCount() + (lightManagementCoordinator?.pendingCreateConversationCount() ?: 0),
             durableSeq = coordinator.currentDurableSeq(),
-            feedback = feedback,
+            feedback = directoryFeedback?.visibleMessage(undeliveredConversations),
             outboxNotCarried = outboxNotCarried, onCarryOutbox = carryOutbox,
             load = directoryLoad,
             canCreateConversation = canCreate && isOnline,
@@ -506,7 +516,7 @@ internal fun ConversationsSection(
             undeliveredConversations = undeliveredConversations,
             onUndeliveredAction = { key, retry ->
                 scope.launch {
-                    feedback = null
+                    directoryFeedback = null
                     var opening = false
                     try {
                         if (retry) {
@@ -529,7 +539,7 @@ internal fun ConversationsSection(
                         if (opening) firstReply.finish(err.journeyEnd())
                         if (err is CancellationException) throw err
                         if (err is ApiEnvelopeException && err.envelope.isAccessRemoved) onAccessRemoved?.invoke()
-                        else feedback = actionFailedMessage
+                        else directoryFeedback = DirectoryFeedback(actionFailedMessage, key)
                     } finally {
                         conversationStartMode = lightManagementCoordinator?.conversationStartMode() ?: ConversationStartMode.UNAVAILABLE
                         undeliveredConversations = lightManagementCoordinator?.undeliveredConversations().orEmpty()
@@ -541,7 +551,7 @@ internal fun ConversationsSection(
                 showNewConversationSheet = true
             },
             onRefresh = {
-                feedback = null
+                directoryFeedback = null
                 if (isOnline) directoryAttempt++ else onReconnect()
             },
             onOpenConversation = { convId -> onSelectConversationId(convId, false) },
@@ -566,11 +576,13 @@ internal fun ConversationsSection(
                 onCreateRequested = { primaryId, primaryName, participantIds, title, templateId, initialText ->
                     creatingConversation = true
                     createConversationError = null
+                    val draftKey = LightManagementCoordinator.newConversationKey()
                     val opening = !initialText.isNullOrBlank() && newThread(primaryId)
                     scope.launch {
                         if (opening) firstReply.begin(context.startJourney(Event.FIRST_REPLY))
                         try {
                             val created = lightManagementCoordinator.createConversation(
+                                explicitClientConversationKey = draftKey,
                                 primaryAgentId = primaryId,
                                 primaryAgentName = primaryName,
                                 participantAgentIds = participantIds,
@@ -596,11 +608,12 @@ internal fun ConversationsSection(
                                 // its own the next time the directory is shown; the draft stays.
                                 showNewConversationSheet = false
                                 onConsumeNewConversationRequest()
-                                feedback = if (startsInMainConversation) {
+                                val message = if (startsInMainConversation) {
                                     context.getString(R.string.conversation_problem_creation_undelivered)
                                 } else {
                                     createFailedDraftMessage
                                 }
+                                directoryFeedback = DirectoryFeedback(message, draftKey)
                             }
                         } catch (err: Exception) {
                             if (opening) firstReply.finish(err.journeyEnd())
@@ -611,10 +624,13 @@ internal fun ConversationsSection(
                             if (startsInMainConversation && err is ConversationCreationUndelivered &&
                                 lightManagementCoordinator.hasAutomaticallyRetriableConversationDrafts()
                             ) carryOutboxNow(somethingToCarry = true)
-                            feedback = when (err) {
+                            val message = when (err) {
                                 is LightManagementException -> err.reason.text(context, err.argument)
                                 is OrganisationAuthException -> err.failureText(context)
                                 else -> err.message ?: createFailedMessage
+                            }
+                            directoryFeedback = message?.let {
+                                DirectoryFeedback(it, draftKey.takeIf { err is ConversationCreationUndelivered })
                             }
                         } finally {
                             conversationStartMode = lightManagementCoordinator.conversationStartMode()

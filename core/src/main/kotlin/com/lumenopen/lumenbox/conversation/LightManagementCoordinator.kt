@@ -10,6 +10,8 @@ import com.lumenopen.lumenbox.storage.InstallationStore
 import com.lumenopen.lumenbox.transport.ApiTransport
 import com.lumenopen.lumenbox.transport.TransportRequest
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
@@ -307,6 +309,8 @@ class LightManagementCoordinator(
     private val clock: () -> Instant = { Instant.now() },
 ) {
     companion object {
+        fun newConversationKey(): String = "cconv_${UUID.randomUUID()}"
+
         private const val AGENTS_TABLE = "agentsSnapshot"
         private const val AGENTS_ROW = "items"
         private const val TEMPLATES_TABLE = "starterTemplatesSnapshot"
@@ -392,6 +396,10 @@ class LightManagementCoordinator(
         store.openOfflineStore(connectionId).put(CREATE_SUPPORT_TABLE, CREATE_SUPPORT_ROW, byteArrayOf(mode))
         mode != 0.toByte()
     }
+
+    // The background worker and the directory use separate coordinators over one connection.
+    val conversationDeliveryRevision: StateFlow<Long>?
+        get() = openStoreOrNull()?.conversationDeliveryRevision
 
     fun undeliveredConversations(): List<UndeliveredConversation> {
         val offline = openStoreOrNull() ?: return emptyList()
@@ -603,7 +611,7 @@ class LightManagementCoordinator(
         }
 
         val clientKey = explicitClientConversationKey?.takeIf { it.isNotBlank() }
-            ?: "cconv_${UUID.randomUUID()}"
+            ?: newConversationKey()
         val nowIso = clock().toString()
         val offline = store.openOfflineStore(connectionId)
 
@@ -776,6 +784,7 @@ class LightManagementCoordinator(
         clearLegacyPlaceholder(offline, record.localPlaceholderConversationId)
 
         offline.deleteRow(PENDING_CREATE_CONV_TABLE, record.clientConversationKey)
+        offline.conversationDeliveryRevision.update { it + 1 }
         store.onDelivery(record.clientConversationKey, true)
         initialMessage?.let(onOpeningMessage)
         return serverSummary
