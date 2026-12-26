@@ -105,6 +105,7 @@ class ChatLayoutOnDeviceTest {
         compose.onNodeWithText("Task 0").assertDoesNotExist()
 
         compose.onNodeWithText("Ada").performClick()
+        compose.onNodeWithText("Ada").assertIsDisplayed()
         compose.onNodeWithText(label(R.string.desktop_watch_live)).performClick()
         compose.runOnIdle { check(desktopOpened) }
         compose.onNodeWithText("Ada").performClick()

@@ -1063,7 +1063,8 @@ internal fun ImmersiveStreamingConversationScreen(
     // top, a task's detail and a deliverable's preview — all opened from inside the conversation.
     var dockOpened by rememberSaveable(conversationId) { mutableStateOf(false) }
     var pinBarExpanded by rememberSaveable(conversationId) { mutableStateOf(false) }
-    var otherConversationsOpen by remember { mutableStateOf(false) }
+    val hasTitleMenu = inboxCoordinator != null || canWatchDesktop || otherConversations.isNotEmpty()
+    var otherConversationsOpen by remember(conversationId, hasTitleMenu) { mutableStateOf(false) }
     // INV-2762: the task whose detail stands over the conversation — the detail reads, decides and
     // reloads by itself over the coordinators, so only the id is kept here.
     var detailWorkId by remember { mutableStateOf<String?>(null) }
@@ -1409,7 +1410,8 @@ internal fun ImmersiveStreamingConversationScreen(
                         }
                         Box(modifier = Modifier.weight(1f)) {
                             Column(
-                                modifier = Modifier.fillMaxWidth().clickable { otherConversationsOpen = true }
+                                modifier = Modifier.fillMaxWidth()
+                                    .then(if (hasTitleMenu) Modifier.clickable { otherConversationsOpen = true } else Modifier)
                                     .heightIn(min = 48.dp).padding(horizontal = 4.dp),
                                 verticalArrangement = Arrangement.Center,
                             ) {
@@ -1421,7 +1423,7 @@ internal fun ImmersiveStreamingConversationScreen(
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
-                                    if (inboxCoordinator != null || canWatchDesktop || otherConversations.isNotEmpty()) {
+                                    if (hasTitleMenu) {
                                         Icon(Icons.Default.KeyboardArrowDown, null, Modifier.size(18.dp))
                                     }
                                 }
@@ -1447,12 +1449,10 @@ internal fun ImmersiveStreamingConversationScreen(
                                         onClick = { otherConversationsOpen = false; controlsOpen = true },
                                     )
                                 }
-                                val agentConversations = listOfNotNull(summary) + otherConversations
-                                if (agentConversations.size <= 1) {
-                                    DropdownMenuItem(
-                                        text = { Text(stringResource(R.string.conversation_other_conversations_empty)) },
-                                        onClick = { otherConversationsOpen = false },
-                                    )
+                                val agentConversations = if (otherConversations.isEmpty()) {
+                                    emptyList()
+                                } else {
+                                    listOfNotNull(summary) + otherConversations
                                 }
                                 for (conv in agentConversations) {
                                     DropdownMenuItem(
@@ -2025,6 +2025,8 @@ private fun ChatSurface(modifier: Modifier, content: @Composable ColumnScope.() 
     val light = colors.surface.luminance() > 0.5f
     val chatColors = if (!light) colors else colors.copy(
         surface = Color.White,
+        surfaceContainer = Color.White,
+        surfaceTint = Color.Transparent,
         onSurface = Color(0xFF171B21),
         onSurfaceVariant = Color(0xFF525E68),
         primary = Color(0xFF006B59),
