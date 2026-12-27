@@ -270,6 +270,8 @@ internal fun ConversationsSection(
     lightManagementCoordinator: LightManagementCoordinator? = null,
     selectedConversationId: String?,
     onSelectConversationId: (String?, Boolean) -> Unit,
+    sidechatParent: String? = null,
+    onOpenSidechat: (String, String) -> Unit = { _, child -> onSelectConversationId(child, true) },
     pendingQuestions: List<InboxDecisionItem.Question>,
     composerAttachmentDrafts: ConversationComposerAttachmentDrafts,
     onOpenQuestionInbox: (String?) -> Unit,
@@ -345,6 +347,9 @@ internal fun ConversationsSection(
     }
     var directoryAttempt by remember(connectionId) { mutableIntStateOf(0) }
     var timelineAttempt by remember(connectionId, selectedConversationId) { mutableIntStateOf(0) }
+    var supportsSidechat by remember(connectionId) {
+        mutableStateOf(lightManagementCoordinator?.canStartSidechat() == true)
+    }
     var conversationStartMode by remember(connectionId) {
         mutableStateOf(lightManagementCoordinator?.conversationStartMode() ?: ConversationStartMode.UNAVAILABLE)
     }
@@ -401,6 +406,7 @@ internal fun ConversationsSection(
                 lightManagementCoordinator?.let { manager ->
                     try {
                         manager.refreshConversationCreationSupport()
+                        supportsSidechat = manager.canStartSidechat()
                     } catch (err: Exception) {
                         if (err is CancellationException || err is ApiEnvelopeException && err.envelope.isAccessRemoved) throw err
                     }
@@ -648,6 +654,7 @@ internal fun ConversationsSection(
         }
     } else {
         val summary = conversations.firstOrNull { it.id == selectedConversationId }
+        val mainId = sidechatParent ?: summary?.mainConversationId
         val skillAgentId = summary?.agentId
         val languageTag = LocalConfiguration.current.locales[0].toLanguageTag()
         var skills by remember(lightManagementCoordinator, skillAgentId, languageTag, isOnline) {
@@ -742,7 +749,12 @@ internal fun ConversationsSection(
                     }
                 }
             },
-            onBackToList = { onSelectConversationId(null, false) },
+            isSidechat = mainId != null,
+            onStartSidechat = if (supportsSidechat) {
+                { point, text, id -> coordinator.startSidechat(selectedConversationId, point, text, id) }
+            } else null,
+            onOpenSidechat = { onOpenSidechat(selectedConversationId, it) },
+            onBackToList = { onSelectConversationId(mainId, false) },
             onStopTurn = {
                 scope.launch {
                     feedback = null
@@ -1078,6 +1090,9 @@ internal fun ImmersiveStreamingConversationScreen(
     onRetry: () -> Unit,
     onUndeliveredAction: (String, Boolean) -> Unit,
     onBackToList: () -> Unit,
+    isSidechat: Boolean = false,
+    onStartSidechat: (suspend (String, String, String) -> String)? = null,
+    onOpenSidechat: (String) -> Unit = {},
     onStopTurn: () -> Unit,
     onCardAction: (cardId: String, event: ShowUiEvent) -> Unit,
     acceptedCardActions: Set<String> = emptySet(),
@@ -1116,6 +1131,7 @@ internal fun ImmersiveStreamingConversationScreen(
     streamTurnRunning: Boolean? = null,
 ) {
     BackHandler(onBack = onBackToList)
+    val backLabel = stringResource(if (isSidechat) R.string.sidechat_back else R.string.conversation_back_to_list)
 
     if (load == ConversationLoad.Missing) {
         Column(
@@ -1124,7 +1140,7 @@ internal fun ImmersiveStreamingConversationScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
         ) {
             Text(stringResource(R.string.conversation_no_longer_exists))
-            OutlinedButton(onClick = onBackToList) { Text(stringResource(R.string.conversation_back_to_list)) }
+            OutlinedButton(onClick = onBackToList) { Text(backLabel) }
         }
         return
     }
@@ -1377,8 +1393,9 @@ internal fun ImmersiveStreamingConversationScreen(
     }
 
     // Smart auto-follow scroll anchor state machine
+    var returningFromSidechat by rememberSaveable(conversationId) { mutableStateOf(false) }
     var scrollAnchor by remember(conversationId) {
-        mutableStateOf(ChatScrollAnchorState(isPinnedToBottom = true, lastObservedMessageCount = allItems.size))
+        mutableStateOf(ChatScrollAnchorState(isPinnedToBottom = !returningFromSidechat, lastObservedMessageCount = allItems.size))
     }
     var followLatestAfterOpen by remember(conversationId) { mutableStateOf(false) }
     var questionsOpen by remember(conversationId) { mutableStateOf(false) }
@@ -1409,6 +1426,7 @@ internal fun ImmersiveStreamingConversationScreen(
     LaunchedEffect(isViewportAtBottom, listState.isScrollInProgress, browsingQuestions) {
         if (browsingQuestions) return@LaunchedEffect
         if (listState.isScrollInProgress || isViewportAtBottom) {
+            returningFromSidechat = false
             scrollAnchor = ChatScrollAnchorMachine.onViewportPositionChanged(
                 previous = scrollAnchor,
                 isAtBottom = isViewportAtBottom,
@@ -1526,7 +1544,42 @@ internal fun ImmersiveStreamingConversationScreen(
     }
 
     val agentLabel = summary?.agentName?.takeIf { it.isNotBlank() } ?: stringResource(R.string.conversation_role_agent)
-    val title = summary?.title ?: stringResource(R.string.conversation_untitled, conversationId)
+    val title = when {
+        isSidechat -> stringResource(R.string.sidechat_title)
+        else -> summary?.title ?: stringResource(R.string.conversation_untitled, conversationId)
+    }
+    var sourceId by rememberSaveable(conversationId) { mutableStateOf<String?>(null) }
+    var dialogId by rememberSaveable(conversationId) { mutableStateOf("") }
+    var sideDraft by rememberSaveable(conversationId) { mutableStateOf("") }
+    val source = sourceId?.let { id -> messages.firstOrNull { it.id == id } }
+    val canStart = !isSidechat && summary?.canWrite != false && onStartSidechat != null
+    if (source != null) key(dialogId) {
+        SidechatDialog(
+            source = source,
+            draft = sideDraft,
+            onDraftChanged = { sideDraft = it },
+            canStart = canStart,
+            online = isHostReachable,
+            onSend = { point, text, id ->
+                checkNotNull(onStartSidechat)(point, text, id)
+            },
+            onOpen = {
+                sourceId = null
+                sideDraft = ""
+                returningFromSidechat = true
+                onOpenSidechat(it)
+            },
+            onDismiss = {
+                sourceId = null
+                sideDraft = ""
+            },
+            onRefresh = {
+                sourceId = null
+                onRetry()
+            },
+            onAccessRemoved = onAccessRemoved,
+        )
+    }
     ChatSurface(modifier) {
         if (questionsOpen) {
             QuestionDirectory(
@@ -1572,7 +1625,7 @@ internal fun ImmersiveStreamingConversationScreen(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         IconButton(onClick = onBackToList) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.conversation_back_to_list))
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, backLabel)
                         }
                         Box(modifier = Modifier.weight(1f)) {
                             Column(
@@ -1853,6 +1906,13 @@ internal fun ImmersiveStreamingConversationScreen(
                                 ChatTimeSeparator(previous?.message?.createdAt, item.message.createdAt)
                                 CommittedMessageBubble(
                                     item = item,
+                                    onSidechat = if (item.message.sidePoint != null &&
+                                        (canStart || item.message.sidechats.isNotEmpty())) {
+                                        {
+                                            dialogId = UUID.randomUUID().toString()
+                                            sourceId = item.message.id
+                                        }
+                                    } else null,
                                     turns = turns,
                                     processChoices = processChoices,
                                     onProcessChange = {
@@ -2415,6 +2475,7 @@ private fun CommittedMessageBubble(
     processChoices: HashMap<String, Boolean>,
     onProcessChange: (HashMap<String, Boolean>) -> Unit,
     item: VirtualizedChatTimelineItem.CommittedTurnItem,
+    onSidechat: (() -> Unit)?,
     conversationMessages: List<CommittedMessage>,
     showAttribution: Boolean,
     searchHighlightQuery: String?,
@@ -2484,7 +2545,7 @@ private fun CommittedMessageBubble(
                 .semantics {
                     if (!showAttribution && (isUser || isAssistant)) stateDescription = roleLabel
                 }
-                .copyMessageOnLongPress(displayText),
+                .copyMessageOnLongPress(displayText, onSidechat),
         ) {
             Column(
                 modifier = when {
@@ -2555,6 +2616,9 @@ private fun CommittedMessageBubble(
                     }
                 }
 
+                if (onSidechat != null && message.sidechats.isNotEmpty()) {
+                    TextButton(onClick = onSidechat) { Text(stringResource(R.string.sidechat_open)) }
+                }
                 val fileCards = mutableSetOf<String>()
                 if (message.attachments.isNotEmpty()) {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -3081,8 +3145,10 @@ private fun InlineMarkdownTableView(
 }
 
 @Composable
-internal fun Modifier.copyMessageOnLongPress(text: String): Modifier {
-    if (text.isBlank()) return this
+internal fun Modifier.copyMessageOnLongPress(text: String, onSidechat: (() -> Unit)? = null): Modifier {
+    if (text.isBlank() && onSidechat == null) return this
+    val sideLabel = stringResource(R.string.sidechat_title)
+    val currentSidechat by androidx.compose.runtime.rememberUpdatedState(onSidechat)
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
     val label = stringResource(R.string.conversation_copy_message)
@@ -3093,12 +3159,17 @@ internal fun Modifier.copyMessageOnLongPress(text: String): Modifier {
         Toast.makeText(context, feedback, Toast.LENGTH_SHORT).show()
     }
     return semantics(mergeDescendants = true) {
-        customActions = listOf(CustomAccessibilityAction(label) {
-            copy()
-            true
-        })
+        customActions = buildList {
+            if (text.isNotBlank()) add(CustomAccessibilityAction(label) { copy(); true })
+            if (onSidechat != null) add(CustomAccessibilityAction(sideLabel) { onSidechat(); true })
+        }
     }.pointerInput(text, context, haptic, feedback) {
-        detectTapGestures(onLongPress = { copy() })
+        detectTapGestures(onLongPress = {
+            currentSidechat?.let {
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                it()
+            } ?: copy()
+        })
     }
 }
 

@@ -144,4 +144,14 @@
     <string name="message_export_range_hint">长按文字，拖动两端选取要遮盖的内容。</string>
     <string name="message_export_apply">遮盖选中文字</string>
     <string name="message_export_restore">重置遮盖</string>
+    <string name="sidechat_title">旁聊</string>
+    <string name="sidechat_back">返回主对话</string>
+    <string name="sidechat_open">打开旁聊</string>
+    <string name="sidechat_context">新旁聊只会带入截至这条消息（含）的可见文字，回复不会发到主对话。</string>
+    <string name="sidechat_new">新建旁聊</string>
+    <string name="sidechat_missing">这条消息已不可用。请刷新后重新选择。</string>
+    <string name="sidechat_offline">请重新连接后再开启旁聊。</string>
+    <string name="sidechat_failed">无法确认是否送达，请重新发送。</string>
+    <string name="sidechat_refresh">刷新</string>
+    <string name="sidechat_sending">正在发送…</string>
 </resources>

@@ -147,4 +147,14 @@
     <string name="message_export_range_hint">Touch and hold a word, then drag the handles to select what to hide.</string>
     <string name="message_export_apply">Hide selection</string>
     <string name="message_export_restore">Reset masks</string>
+    <string name="sidechat_title">Side chat</string>
+    <string name="sidechat_back">Back to main conversation</string>
+    <string name="sidechat_open">Open side chat</string>
+    <string name="sidechat_context">A new side chat uses only the visible text up to and including this message. Replies stay separate.</string>
+    <string name="sidechat_new">New side chat</string>
+    <string name="sidechat_missing">This message is no longer available. Refresh and choose another message.</string>
+    <string name="sidechat_offline">Reconnect to start a side chat.</string>
+    <string name="sidechat_failed">Could not confirm delivery. Send again to retry.</string>
+    <string name="sidechat_refresh">Refresh</string>
+    <string name="sidechat_sending">Sending…</string>
 </resources>

@@ -59,6 +59,8 @@ import com.lumenopen.lumenbox.generated.models.InboxPage
 import com.lumenopen.lumenbox.generated.models.Me
 import com.lumenopen.lumenbox.generated.models.MessagePage
 import com.lumenopen.lumenbox.generated.models.MessageSent
+import com.lumenopen.lumenbox.generated.models.MessageExport
+import com.lumenopen.lumenbox.generated.models.StartSidechat
 import com.lumenopen.lumenbox.generated.models.Meta
 import com.lumenopen.lumenbox.generated.models.Notification
 import com.lumenopen.lumenbox.generated.models.OAuthExchange
@@ -153,6 +155,7 @@ class ContractPackageTest {
         "InboxPage" to InboxPage.serializer(),
         "Me" to Me.serializer(),
         "MessagePage" to MessagePage.serializer(),
+        "MessageExport" to MessageExport.serializer(),
         "MessageSent" to MessageSent.serializer(),
         "Meta" to Meta.serializer(),
         "Notification" to Notification.serializer(),
@@ -191,7 +194,7 @@ class ContractPackageTest {
         val responses = entries("response")
         val errors = entries("error")
         val events = entries("event")
-        assertEquals(58, responses.size, "a real answer of every JSON operation")
+        assertEquals(60, responses.size, "a real answer of every JSON operation")
         assertEquals(48, errors.size, "a refusal for every documented code")
         assertEquals(5, events.size)
         for (entry in responses + errors + events) {
@@ -209,7 +212,7 @@ class ContractPackageTest {
     @Test
     fun `every answer as a newer server sends it still decodes`() {
         val compat = entries("forward-compat")
-        assertEquals(64, compat.size)
+        assertEquals(66, compat.size)
         for (entry in compat) {
             val path = entry["path"]!!.jsonPrimitive.content
             val schema = entry["schema"]!!.jsonPrimitive.content
@@ -291,6 +294,8 @@ class ContractPackageTest {
             }
             assertEquals(expected, drawn.role.rawValue, "${message.id} is drawn as ${message.kind}")
             assertEquals(message.at?.isoInstant(), drawn.createdAt)
+            assertEquals(message.sidePoint, drawn.sidePoint)
+            assertEquals(message.sidechats.orEmpty(), drawn.sidechats)
         }
         assertTrue(timeline.any { it.role.rawValue == "assistant" && it.text.isNotEmpty() })
         assertEquals("user", messageRoleFor("person").rawValue)
@@ -396,6 +401,7 @@ class ContractPackageTest {
         assertSendable("InboxReplyDecision", keysOf(InboxReplyDecision.serializer(), InboxReplyDecision(action = "resend", recoveryToken = "preview")))
         assertSendable("InboxAnswer", keysOf(InboxAnswer.serializer(), InboxAnswer(action = "save", value = "v", stepUp = com.lumenopen.lumenbox.generated.models.StepUpProof("k", "s"))))
         assertSendable("WorkDecision", keysOf(WorkDecision.serializer(), WorkDecision(decision = "put-off", until = OffsetDateTime.parse("2026-11-29T10:00:00Z"), note = "later")))
+        assertSendable("StartSidechat", keysOf(StartSidechat.serializer(), StartSidechat(sidePoint = "a".repeat(32), clientMessageId = "client-1", text = "hi")))
         assertSendable("SendMessage", keysOf(SendMessage.serializer(), SendMessage(clientMessageId = "c", text = "hi", attachmentIds = listOf("u1"))))
         assertSendable("CardAction", keysOf(CardAction.serializer(), CardAction(clientMessageId = "c", surfaceId = "s", action = "press", contextJson = "{}")))
         assertSendable("DevicePushRequest", keysOf(DevicePushRequest.serializer(), DevicePushRequest(pushToken = "LumenPushToken[x]", connId = "conn_1", level = "needs-you", quietFrom = "22:00", quietUntil = "08:00", timeZone = "Asia/Shanghai")))
