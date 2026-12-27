@@ -40,4 +40,16 @@ class ShowUiSurfaceTest {
         val view = card(root).surface()!!
         assertEquals(ShowUiEvent("reject"), view.root.event(view.data, "onReject"))
     }
+
+    @Test
+    fun onlySentActionLinesForKnownControlsBecomeSummaries() {
+        val card = card("""{"id":"root","component":"Approve","rejectLabel":"Hold"}""")
+        val line = """[Action "reject" on card demo]"""
+        val row = CommittedMessage("1", "chat", role = messageRoleFor("person"), text = line,
+            createdAt = "", kind = "person", sentIds = listOf("sent"))
+        val messages = listOf(row.copy(id = "0", text = "", cards = listOf(card)), row,
+            row.copy(id = "2", kind = "agent"), row.copy(id = "3", text = "Example: $line"),
+            row.copy(id = "4", sentIds = emptyList()), row.copy(id = "5", text = line.replace("reject", "unknown")))
+        assertEquals(mapOf("1" to CardReceipt("demo", "demo", "Hold")), cardReceipts(messages))
+    }
 }

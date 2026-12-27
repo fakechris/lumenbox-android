@@ -104,25 +104,34 @@ internal fun CardChart(raw: JsonElement?, kind: String, unit: String, height: In
     val range = (max.toDouble() - min).takeIf { it > 0 } ?: 1.0
     val color = MaterialTheme.colorScheme.primary
     val axis = MaterialTheme.colorScheme.outline
-    Canvas(Modifier.fillMaxWidth().height(height.coerceIn(60, 600).dp).padding(5.dp)) {
-        fun y(value: Float) = ((max.toDouble() - value) / range * size.height).toFloat()
-        val step = size.width / points.size
-        val zero = y(0f)
-        drawLine(axis, Offset(0f, zero), Offset(size.width, zero))
-        var previous: Offset? = null
-        points.forEachIndexed { index, (_, value) ->
-            val point = Offset(step * (index + .5f), y(value))
-            if (kind == "line") {
-                previous?.let { drawLine(color, it, point, 2.dp.toPx()) }
-                drawCircle(color, 4.dp.toPx(), point)
-                previous = point
-            } else {
-                drawRect(color, Offset(point.x - step * .3f, minOf(point.y, zero)),
-                    Size(step * .6f, kotlin.math.abs(point.y - zero)))
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val plotWidth = maxOf(maxWidth, 72.dp * points.size)
+        Row(Modifier.horizontalScroll(rememberScrollState())) {
+            Column(Modifier.width(plotWidth)) {
+                Canvas(Modifier.fillMaxWidth().height(height.coerceIn(60, 600).dp).padding(5.dp)) {
+                    fun y(value: Float) = ((max.toDouble() - value) / range * size.height).toFloat()
+                    val step = size.width / points.size
+                    val zero = y(0f)
+                    drawLine(axis, Offset(0f, zero), Offset(size.width, zero))
+                    var previous: Offset? = null
+                    points.forEachIndexed { index, (_, value) ->
+                        val point = Offset(step * (index + .5f), y(value))
+                        if (kind == "line") {
+                            previous?.let { drawLine(color, it, point, 2.dp.toPx()) }
+                            drawCircle(color, 4.dp.toPx(), point)
+                            previous = point
+                        } else {
+                            drawRect(color, Offset(point.x - step * .3f, minOf(point.y, zero)),
+                                Size(step * .6f, kotlin.math.abs(point.y - zero)))
+                        }
+                    }
+                }
+                Row(Modifier.fillMaxWidth().padding(horizontal = 5.dp)) {
+                    for ((label, _) in points) {
+                        Text(label, Modifier.weight(1f), textAlign = TextAlign.Center, style = MaterialTheme.typography.labelMedium)
+                    }
+                }
             }
         }
-    }
-    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        for ((label, _) in points) Text(label, style = MaterialTheme.typography.labelMedium)
     }
 }

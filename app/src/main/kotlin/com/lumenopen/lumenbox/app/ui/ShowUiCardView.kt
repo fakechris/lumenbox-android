@@ -20,6 +20,8 @@ import kotlinx.serialization.json.*
 import java.net.URI
 
 internal class CardHost(
+    val accepted: Set<String>,
+    val receipts: Map<String, CardReceipt>,
     val drafts: MutableMap<String, CardDraft>,
     val work: List<WorkItemSummary>,
     val openWork: (String) -> Unit,
@@ -31,7 +33,7 @@ internal class CardDraft(val card: ShowUiCard, val surface: ShowUiSurface, previ
     private val edited = mutableSetOf<String>()
     var data by mutableStateOf(surface.data)
     val local = mutableStateMapOf<ShowUiNode, JsonElement>()
-    val decisions = mutableStateMapOf<ShowUiNode, String>()
+    val decisions = mutableStateMapOf<ShowUiNode, Pair<String, String>>()
 
     init {
         // The host resends the whole model on a progress update. Keep fields it did not change.
@@ -103,7 +105,10 @@ private fun Component(node: ShowUiNode, draft: CardDraft, host: CardHost, mark: 
             Toast.makeText(context, R.string.card_too_long, Toast.LENGTH_LONG).show()
             return
         }
-        if (node.kind == "Approve") draft.decisions[node] = key
+        if (node.kind == "Approve") {
+            if (node in draft.decisions) return
+            draft.decisions[node] = key to event.clientMessageId
+        }
         host.send(draft.card.cardId, event)
     }
     if (title.isNotBlank()) Text(mark.plainText(title), style = type.titleSmall)
@@ -193,13 +198,23 @@ private fun Component(node: ShowUiNode, draft: CardDraft, host: CardHost, mark: 
         }
         "Approve" -> {
             if (text("detail").isNotBlank()) Text(text("detail"))
+            val approve = node.event(draft.data, "onApprove")
+            val reject = node.event(draft.data, "onReject")
             val choice = draft.decisions[node]
-            val allow = text("approveLabel").ifBlank { stringResource(R.string.card_approve) }
-            val reject = text("rejectLabel").ifBlank { stringResource(R.string.card_reject) }
-            if (choice != null) StatusBadge(if (choice == "onApprove") allow else reject, "neutral")
-            else Row(horizontalArrangement = gap) {
-                Button({ send("onApprove") }, enabled = node.event(draft.data, "onApprove") != null) { Text(allow) }
-                OutlinedButton({ send("onReject") }, enabled = node.event(draft.data, "onReject") != null) { Text(reject) }
+            val allowLabel = text("approveLabel").ifBlank { stringResource(R.string.card_approve) }
+            val rejectLabel = text("rejectLabel").ifBlank { stringResource(R.string.card_reject) }
+            Row(horizontalArrangement = gap) {
+                Button({ send("onApprove") }, Modifier.weight(1f), enabled = choice == null && approve != null) { Text(allowLabel) }
+                OutlinedButton({ send("onReject") }, Modifier.weight(1f), enabled = choice == null && reject != null) { Text(rejectLabel) }
+            }
+            if (choice != null) {
+                val accepted = choice.first == "onApprove"
+                val received = choice.second in host.accepted
+                Text(
+                    stringResource(if (received) R.string.card_sent else R.string.card_waiting,
+                        if (accepted) allowLabel else rejectLabel),
+                    color = colors.primary, style = type.titleSmall,
+                )
             }
         }
         "Tabs" -> {

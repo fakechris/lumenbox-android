@@ -9,6 +9,9 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
@@ -149,10 +152,11 @@ class ConversationScrollOnDeviceTest {
         composeRule.onNodeWithText("Tests").performScrollTo().performClick()
         composeRule.onNodeWithText("Beta").performScrollTo().performClick()
         composeRule.onNodeWithText("Owner").performScrollTo().performTextInput("Mina")
-        composeRule.onNodeWithText("Notify team").performScrollTo().performClick()
-        composeRule.onNodeWithText("Send review").performScrollTo().performClick()
+        composeRule.onNodeWithText("Notify team").performScrollTo().performSemanticsAction(SemanticsActions.OnClick).assertIsOn()
+        composeRule.onNodeWithText("Send review").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
         at(2)
-        composeRule.onNodeWithText("Publish").performScrollTo().performClick()
+        composeRule.onNodeWithText("Hold").assertExists()
+        composeRule.onNodeWithText("Publish").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
         composeRule.runOnIdle { assertEquals(examples.mapNotNull { it.jsonObject["expected"] }, sent) }
     }
 

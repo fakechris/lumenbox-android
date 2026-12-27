@@ -9,4 +9,7 @@
     <string name="card_select_all">全选所有行</string>
     <string name="card_filter">筛选选项</string>
     <string name="card_date_time">选择日期或时间</string>
+    <string name="card_action_summary">%1$s · %2$s</string>
+    <string name="card_sent">已提交：%1$s</string>
+    <string name="card_waiting">已选择：%1$s · 等待确认</string>
 </resources>

@@ -199,6 +199,7 @@ import com.lumenopen.lumenbox.conversation.MessageRole
 import com.lumenopen.lumenbox.conversation.UndeliveredConversation
 import com.lumenopen.lumenbox.conversation.ProcessDisclosurePill
 import com.lumenopen.lumenbox.conversation.ShowUiEvent
+import com.lumenopen.lumenbox.conversation.cardReceipts
 import com.lumenopen.lumenbox.conversation.SlashSkillSummary
 import com.lumenopen.lumenbox.conversation.StarterTemplateSummary
 import com.lumenopen.lumenbox.conversation.statusLine
@@ -695,7 +696,9 @@ internal fun ConversationsSection(
             coordinator.observeTurnRunning(selectedConversationId)
         }.collectAsState(initial = null)
         val otherConversations = conversations.filter { it.agentId == summary?.agentId && it.id != selectedConversationId }
+        val acceptedCardActions by coordinator.acceptedCardActions.collectAsState()
         ImmersiveStreamingConversationScreen(
+            acceptedCardActions = acceptedCardActions,
             conversationId = selectedConversationId,
             scrollToLatestOnOpen = scrollToLatestOnOpen,
             onConsumedScrollToLatest = onConsumedScrollToLatest,
@@ -769,6 +772,7 @@ internal fun ConversationsSection(
                             cardId = cardId,
                             actionId = event.name,
                             payload = event.context,
+                            clientMessageId = event.clientMessageId,
                         )
                     }.onFailure { err ->
                         if (err is ApiEnvelopeException && err.envelope.isAccessRemoved) {
@@ -1076,6 +1080,7 @@ internal fun ImmersiveStreamingConversationScreen(
     onBackToList: () -> Unit,
     onStopTurn: () -> Unit,
     onCardAction: (cardId: String, event: ShowUiEvent) -> Unit,
+    acceptedCardActions: Set<String> = emptySet(),
     onSendPrompt: (text: String, attachments: List<LocalUploadAttachment>) -> Unit,
     onOpenDeliverableId: (String) -> Unit,
     onOpenQuestionInbox: (String?) -> Unit,
@@ -1289,6 +1294,8 @@ internal fun ImmersiveStreamingConversationScreen(
     }
     val cardHost = CardHost(
         drafts = cardDrafts,
+        accepted = acceptedCardActions,
+        receipts = remember(messages) { cardReceipts(messages) },
         work = agentWork,
         openWork = { openWorkDetail(it) },
         send = { cardId, event ->
@@ -1807,13 +1814,9 @@ internal fun ImmersiveStreamingConversationScreen(
         if (outboxNotCarried) OutboxNotCarriedNotice(onCarryOutbox, Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
 
         if (!showingOfflineHistory) ConversationLoadStatus(load, onRetry)
-        // 2. Virtualized LazyColumn Message Stream + Floating "Jump to Bottom" Pill
+        // 2. Virtualized LazyColumn Message Stream + Docked "Jump to Bottom" Pill
         val highlightedMessageId = searchMatches.getOrNull(matchCursor)?.messageId
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f),
-        ) {
+        Column(Modifier.fillMaxWidth().weight(1f)) {
             if (load.showsEmpty(timelineItems.size)) {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
@@ -1832,10 +1835,10 @@ internal fun ImmersiveStreamingConversationScreen(
             } else {
                 LazyColumn(
                     state = listState,
-                    modifier = Modifier.fillMaxSize().nestedScroll(timelineUserScroll).testTag("conversation-timeline"),
+                    modifier = Modifier.fillMaxWidth().weight(1f).nestedScroll(timelineUserScroll).testTag("conversation-timeline"),
                     contentPadding = PaddingValues(
                         start = 16.dp, end = 16.dp, top = 12.dp,
-                        bottom = if (readingQuestion) 64.dp else 12.dp,
+                        bottom = 12.dp,
                     ),
                     verticalArrangement = Arrangement.spacedBy(18.dp),
                 ) {
@@ -1910,8 +1913,8 @@ internal fun ImmersiveStreamingConversationScreen(
                         listState.requestScrollToItem(timelineItems.lastIndex)
                     },
                     modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(bottom = 12.dp),
+                        .align(Alignment.CenterHorizontally)
+                        .padding(vertical = 4.dp),
                 ) {
                     val unreadCount = if (readingQuestion) 0 else scrollAnchor.unreadCountWhilePaused
                     Text(
@@ -2435,8 +2438,12 @@ private fun CommittedMessageBubble(
     val message = item.message
     val isUser = (message.role as? OpenEnum.Known)?.value == MessageRole.USER
     val isAssistant = (message.role as? OpenEnum.Known)?.value == MessageRole.ASSISTANT
-    val taskMentions = remember(message.text, agentWork) {
-        AgentWork.mentions(message.text, agentWork).distinctBy { it.work.id }
+    val receipt = cardHost.receipts[message.id]
+    val displayText = if (receipt == null) message.text else stringResource(
+        R.string.card_action_summary, receipt.title, receipt.label,
+    )
+    val taskMentions = remember(displayText, agentWork) {
+        AgentWork.mentions(displayText, agentWork).distinctBy { it.work.id }
     }
     val questionText = message.question?.takeIf { it.isNotBlank() }
     val hasPendingQuestionInConversation = questionText != null &&
@@ -2477,7 +2484,7 @@ private fun CommittedMessageBubble(
                 .semantics {
                     if (!showAttribution && (isUser || isAssistant)) stateDescription = roleLabel
                 }
-                .copyMessageOnLongPress(message.text),
+                .copyMessageOnLongPress(displayText),
         ) {
             Column(
                 modifier = when {
@@ -2527,7 +2534,7 @@ private fun CommittedMessageBubble(
 
                 if (message.text.isNotBlank()) {
                     MarkdownRichContent(
-                        markdown = message.text,
+                        markdown = displayText,
                         attachments = if (isAssistant) message.attachments else emptyList(),
                         onReport = onOpenDeliverableId,
                         mark = mark,

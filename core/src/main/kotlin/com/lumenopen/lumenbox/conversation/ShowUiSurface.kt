@@ -2,7 +2,9 @@ package com.lumenopen.lumenbox.conversation
 
 import kotlinx.serialization.json.*
 
-data class ShowUiEvent(val name: String, val context: JsonObject? = null)
+data class ShowUiEvent(val name: String, val context: JsonObject? = null) {
+    val clientMessageId by lazy { "card_${java.util.UUID.randomUUID()}" }
+}
 
 val JsonElement?.scalar: String get() = (this as? JsonPrimitive)?.contentOrNull.orEmpty()
 val JsonElement?.objects: List<JsonObject> get() = (this as? JsonArray).orEmpty().filterIsInstance<JsonObject>()
@@ -135,4 +137,40 @@ fun JsonElement.withValue(path: String, value: JsonElement?): JsonElement {
         return JsonObject(copy)
     }
     return update(this, 0) ?: JsonObject(emptyMap())
+}
+
+data class CardReceipt(val cardId: String, val title: String, val label: String)
+
+private val actionLine = Regex("""\[Action "([^"]+)" on card ([^\s:\]]+)(?:: (.*))?\]""")
+
+// The phone API includes the host action line as person text. Match only complete lines
+// with a sent ID and a preceding card declaring this event. Never rewrite stored messages.
+fun cardReceipts(messages: List<CommittedMessage>): Map<String, CardReceipt> {
+    val cards = mutableMapOf<String, ShowUiCard>()
+    val receipts = mutableMapOf<String, CardReceipt>()
+    for (message in messages) {
+        message.cards.forEach { cards[it.cardId] = it }
+        if (message.kind != "person" || message.sentIds.isEmpty() || message.pendingSend) continue
+        val (name, id, raw) = actionLine.matchEntire(message.text)?.destructured ?: continue
+        val card = cards[id] ?: continue
+        val surface = card.surface() ?: continue
+        if (raw.isNotEmpty() && runCatching { Json.parseToJsonElement(raw) }.getOrNull() !is JsonObject) continue
+        fun label(node: ShowUiNode): String? {
+            fun text(item: ShowUiNode, key: String) = item.resolve(surface.data, item.props[key]).scalar
+            when (node.kind) {
+                "Approve" -> for (key in listOf("onApprove", "onReject")) {
+                    if (node.event(surface.data, key)?.name == name) {
+                        return text(node, if (key == "onApprove") "approveLabel" else "rejectLabel").ifBlank { name }
+                    }
+                }
+                "Button" -> if (node.event(surface.data)?.name == name) {
+                    return text(node.children.single(), "text").ifBlank { name }
+                }
+            }
+            return node.children.firstNotNullOfOrNull(::label)
+        }
+        val caption = label(surface.root) ?: continue
+        receipts[message.id] = CardReceipt(id, card.title.ifBlank { id }, caption)
+    }
+    return receipts
 }

@@ -340,6 +340,9 @@ class ConversationAndBoardCoordinator(
      * work, a read of one piece of work, a refresh. A change of work alone moves no conversation,
      * so this is what a screen showing work watches to know its copy is old.
      */
+    private val _acceptedCardActions = MutableStateFlow<Set<String>>(emptySet())
+    val acceptedCardActions = _acceptedCardActions.asStateFlow()
+
     private val _workRevision = MutableStateFlow(0)
     val workRevision: StateFlow<Int> = _workRevision.asStateFlow()
     private data class LiveTurnTextReconciliation(
@@ -1280,9 +1283,9 @@ class ConversationAndBoardCoordinator(
         cardId: String,
         actionId: String,
         payload: JsonObject? = null,
+        clientMessageId: String = "card_${UUID.randomUUID()}",
     ) {
         val offline = store.openOfflineStore(connectionId)
-        val clientMessageId = "card_${UUID.randomUUID()}"
         val idempotencyKey = UUID.randomUUID().toString()
         val contextJson = payload?.takeIf { it.isNotEmpty() }?.toString()
         val payloadJson = LumenBoxJson.default.encodeToString(
@@ -1622,6 +1625,9 @@ class ConversationAndBoardCoordinator(
                 throwIfError(res.statusCode, res.body)
             }
             if (res.statusCode in 200..299 || res.statusCode == 409) {
+                if (res.statusCode in 200..299) {
+                    _acceptedCardActions.value = _acceptedCardActions.value.toList().takeLast(127).toSet() + pending.clientMessageId
+                }
                 offline.acknowledgeOutboundAction(pending.clientMessageId)
                 sent += 1
             } else {
