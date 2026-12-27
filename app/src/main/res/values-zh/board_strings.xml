@@ -19,7 +19,8 @@
     <string name="board_deliverable_list_title">交付物列表 (%1$d)</string>
     <string name="board_deliverable_list_empty">从对话或看板中点击交付物，或同步增量后在此查看。</string>
     <string name="board_preview_link">短链预览</string>
-    <string name="board_preview_type_and_expiry">类型：%1$s · 短时链接有效期至：%2$s</string>
+    <string name="board_preview_expiry">私密链接有效期至 %1$s，请勿转发。</string>
+    <string name="board_preview_expiry_unknown">临时私密链接，请勿转发。</string>
     <string name="board_renew_link">续期链接</string>
     <string name="board_open_securely">安全打开</string>
     <string name="board_close">关闭</string>

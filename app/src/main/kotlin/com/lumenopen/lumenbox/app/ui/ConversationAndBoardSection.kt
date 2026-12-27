@@ -2538,14 +2538,21 @@ private fun CommittedMessageBubble(
                     }
                 }
 
-                // Fixed-aspect-ratio attachment cards to prevent layout shift
+                val fileCards = mutableSetOf<String>()
                 if (message.attachments.isNotEmpty()) {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         for (att in message.attachments) {
                             val kind = AttachmentMediaKind.infer(att.kind, att.mimeType)
                             val ratio = item.fixedAspectSkeletonRatios["att:${att.id}"]
                                 ?: ConversationNoiseReducer.defaultAspectRatioForAttachment(kind)
-                            val deliverableId = att.deliverableId?.takeIf { isAssistant && it.isNotBlank() && it !in message.deliverableIds }
+                            val id = att.deliverableId?.takeIf { isAssistant && it.isNotBlank() }
+                            if (kind == AttachmentMediaKind.FILE && id != null) {
+                                if (fileCards.add(id)) {
+                                    InlineDeliverableCard(id, onOpenDeliverableId, att.name, att.sizeBytes)
+                                }
+                                continue
+                            }
+                            val deliverableId = id?.takeUnless { it in message.deliverableIds }
                             if (isAssistant && kind == AttachmentMediaKind.IMAGE && att.attachmentId != null) {
                                 key(att.attachmentId) {
                                     AgentImageAttachment(
@@ -2575,9 +2582,10 @@ private fun CommittedMessageBubble(
                 }
 
                 // Inline deliverable cards with fixed-height preview frame
-                if (message.deliverableIds.isNotEmpty()) {
+                val remainingIds = message.deliverableIds.distinct().filterNot { it in fileCards }
+                if (remainingIds.isNotEmpty()) {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        for (delivId in message.deliverableIds) {
+                        for (delivId in remainingIds) {
                             InlineDeliverableCard(
                                 deliverableId = delivId,
                                 onOpenDeliverableId = onOpenDeliverableId,
@@ -2721,6 +2729,7 @@ internal fun InlineDeliverableCard(
     deliverableId: String,
     onOpenDeliverableId: (String) -> Unit,
     title: String? = null,
+    sizeBytes: Long? = null,
 ) {
     Surface(
         color = MaterialTheme.colorScheme.secondaryContainer,
@@ -2738,7 +2747,8 @@ internal fun InlineDeliverableCard(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    stringResource(R.string.conversation_deliverable_card_title),
+                    stringResource(R.string.conversation_deliverable_card_title) +
+                        sizeBytes?.let { " · ${byteSize(it)}" }.orEmpty(),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSecondaryContainer,
                 )
@@ -3604,8 +3614,10 @@ internal fun DeliverablePreviewDialog(
                     Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
+                    val expiry = LocalFormats.conversationMoment(context, ticket.expiresAt)
                     Text(
-                        stringResource(R.string.board_preview_type_and_expiry, ticket.mimeType, ticket.expiresAt),
+                        if (expiry != null) stringResource(R.string.board_preview_expiry, expiry)
+                        else stringResource(R.string.board_preview_expiry_unknown),
                         style = MaterialTheme.typography.bodySmall,
                     )
                     (error ?: failure)?.takeIf { it.isNotBlank() }?.let { said ->

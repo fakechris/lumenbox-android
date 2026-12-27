@@ -77,7 +77,8 @@ class MarkdownReportOnDeviceTest {
         val message = CommittedMessage(
             id = "reply", conversationId = "demo", role = messageRoleFor("agent"), text = sample,
             createdAt = "2026-01-01T12:00:00Z",
-            attachments = listOf(AttachmentSummary("a", ticket.title, ticket.mimeType, deliverableId = ticket.id)),
+            attachments = listOf(AttachmentSummary("a", ticket.title, ticket.mimeType, sizeBytes = 776L, deliverableId = ticket.id)),
+            deliverableIds = listOf(ticket.id),
         )
         val drafts = ConversationComposerAttachmentDrafts("demo")
         compose.runOnUiThread {
@@ -102,8 +103,12 @@ class MarkdownReportOnDeviceTest {
         tapLink("可用，详见官网", "官网")
         tapLink("详见公开资料与要点。", "公开资料")
         assertEquals(listOf("https://example.org/", "https://example.org/details/overview"), opened)
+        compose.onAllNodesWithText(ticket.title, substring = true, useUnmergedTree = true).assertCountEquals(1)
+        compose.onNodeWithText("776", substring = true, useUnmergedTree = true).assertExists()
         tapLink("下载 示例报告", "示例报告")
         compose.waitUntil(10_000) { compose.onAllNodesWithText("报告结束").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText(ticket.mimeType, substring = true).assertDoesNotExist()
+        compose.onNodeWithText(ticket.expiresAt, substring = true).assertDoesNotExist()
         compose.onNodeWithText("报告结束").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText(compose.activity.getString(R.string.board_close)).assertIsDisplayed().performClick()
         compose.onNodeWithText("报告结束").assertDoesNotExist()
