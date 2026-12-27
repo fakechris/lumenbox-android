@@ -1798,6 +1798,9 @@ fun InstallationPane(
     LaunchedEffect(rosterVisible) {
         if (rosterVisible) rosterRevision += 1
     }
+    var rosterRead by remember(connectionId, isOnline, rosterRevision) {
+        mutableStateOf(if (isOnline) RosterRead.LOADING else RosterRead.OFFLINE)
+    }
     LaunchedEffect(connectionId, isOnline, rosterRevision) {
         if (!rosterVisible) return@LaunchedEffect
         rosterConversations = conversationCoordinator.readCachedConversations()
@@ -1812,7 +1815,10 @@ fun InstallationPane(
         rosterConversationsComplete = false
         // Every agent, page by page; when the list could not be read to its end, what was kept
         // whole before stays, rather than half a roster.
-        runCatching { rosterAgents = lightManagementCoordinator.readAllAgents() ?: lightManagementCoordinator.readCachedAgents() }
+        val agents = runCatching { lightManagementCoordinator.readAllAgents() }.getOrNull()
+        coroutineContext.ensureActive()
+        rosterAgents = agents ?: lightManagementCoordinator.readCachedAgents()
+        rosterRead = if (agents == null) RosterRead.FAILED else RosterRead.COMPLETE
         // Before the list is read, and after a read that fails: an agent whose main conversation
         // is not among those held is not known either way, and a tap looks before offering
         // anything. Only a list read to its end, or a lookup, settles it.
@@ -2016,7 +2022,7 @@ fun InstallationPane(
                                 ) {
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(stringResource(R.string.shell_mac_offline, state.displayName), style = MaterialTheme.typography.labelLarge)
-                                        state.lastSeenAt?.let {
+                                        LocalFormats.conversationMoment(context, state.lastSeenAt)?.let {
                                             Text(stringResource(R.string.shell_last_online, it), style = MaterialTheme.typography.bodySmall)
                                         }
                                     }
@@ -2173,9 +2179,11 @@ fun InstallationPane(
                             RosterScreen(
                                 rows = rosterFilteredRows,
                                 teams = rosterTeams,
+                                emptyMessage = rosterRead.emptyMessage(installation is InstallationContext.PersonalMac),
+                                onRetryRoster = if (rosterRead == RosterRead.FAILED) ({ rosterRevision += 1 }) else null,
                                 waitingLevelByAgent = waitingLevelByAgent,
                                 totals = needsYouTotals,
-                                showInstallationNames = projections.size > 1,
+                                installationCount = projections.size,
                                 selectedTeam = rosterTeamFilter,
                                 onSelectTeam = { rosterTeamFilter = it },
                                 onOpenAgent = { row -> openAgentFromRoster(row) },
@@ -2403,7 +2411,9 @@ fun HostSleepingBanner(
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Text(
-                text = stringResource(R.string.shell_mac_asleep_title, lastSeenAt),
+                text = LocalFormats.conversationMoment(LocalContext.current, lastSeenAt)?.let {
+                    stringResource(R.string.shell_mac_asleep_title, it)
+                } ?: stringResource(R.string.shell_mac_asleep),
                 style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.onTertiaryContainer,
             )

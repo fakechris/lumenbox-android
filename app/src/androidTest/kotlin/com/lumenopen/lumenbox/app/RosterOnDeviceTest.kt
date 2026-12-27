@@ -1,8 +1,12 @@
 package com.lumenopen.lumenbox.app
 
+import android.content.res.Configuration
 import androidx.activity.compose.setContent
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -15,6 +19,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.lumenopen.lumenbox.app.R
 import com.lumenopen.lumenbox.app.ui.InstallationContext
 import com.lumenopen.lumenbox.app.ui.InstallationPane
+import com.lumenopen.lumenbox.app.ui.LocalFormats
 import com.lumenopen.lumenbox.contract.LumenBoxJson
 import com.lumenopen.lumenbox.conversation.ConversationAndBoardCoordinator
 import com.lumenopen.lumenbox.conversation.LightManagementCoordinator
@@ -45,6 +50,7 @@ import java.io.File
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.time.OffsetDateTime
+import java.util.Locale
 
 /**
  * The roster, the first screen (INV-2760), on a device: the three tabs of the shell, one row per
@@ -461,8 +467,108 @@ class RosterOnDeviceTest {
         composeRule.onNodeWithTag("roster-row-agent-1", useUnmergedTree = true).assertExists()
     }
 
+    @Test
+    fun needsYouCoverageEnglish() = checkCoverage(Locale.US)
+
+    @Test
+    fun needsYouCoverageChinese() = checkCoverage(Locale.SIMPLIFIED_CHINESE)
+
+    private fun checkCoverage(locale: Locale) {
+        val config = Configuration(composeRule.activity.resources.configuration).apply { setLocale(locale) }
+        val context = composeRule.activity.createConfigurationContext(config)
+        val store = InstallationStore(InMemoryKeyStoreVault(), Files.createTempDirectory("coverage").toFile())
+        val lastSeen = "2026-12-25T17:42:30.123Z"
+        store.addConnection(
+            InstallationConnection(
+                "org-a", "c_a", InstallationConnection.Kind.PERSONAL_MAC, "Studio Mac", "https://a.lumenbox.example",
+                presence = InstallationPresence.Disconnected(lastSeen),
+            ),
+        )
+        val failAgents = java.util.concurrent.atomic.AtomicBoolean(true)
+        val transport = ApiTransport { request ->
+            val status = if (request.path.startsWith("/api/v1/agents") && failAgents.get()) 503 else 200
+            TransportResponse(status, emptyMap(), """{"items":[]}""".toByteArray())
+        }
+        showRoster(store, transport, config) { store.updatePresence("org-a", InstallationPresence.OnlineDirect) }
+
+        fun text(id: Int, vararg args: Any) = composeRule.onNodeWithText(context.getString(id, *args))
+        fun notEmptyClaim() {
+            text(R.string.inbox_box_title, 0).assertDoesNotExist()
+            text(R.string.inbox_box_none).assertDoesNotExist()
+        }
+        text(R.string.roster_offline_mac).assertExists()
+        text(R.string.roster_empty_installation).assertDoesNotExist()
+        text(R.string.inbox_box_unknown).assertIsDisplayed()
+        notEmptyClaim()
+        text(R.string.shell_last_online, requireNotNull(LocalFormats.conversationMoment(context, lastSeen))).assertIsDisplayed()
+        composeRule.onNodeWithText(lastSeen, substring = true).assertDoesNotExist()
+        store.updatePresence("org-a", InstallationPresence.Disconnected("invalid"))
+        composeRule.onNodeWithText("invalid", substring = true).assertDoesNotExist()
+
+        store.addConnection(
+            InstallationConnection(
+                "org-b", "c_b", InstallationConnection.Kind.ORGANISATION, "Work", "https://b.lumenbox.example",
+                presence = InstallationPresence.OnlineDirect,
+            ),
+        )
+        text(R.string.inbox_box_partial_none).assertIsDisplayed()
+        notEmptyClaim()
+        InboxCache.write(
+            store.openOfflineStore("org-b"),
+            listOf(
+                InboxItem(
+                    id = "question:q_9", kind = "question", title = "Which region?", detail = "Choose one",
+                    decision = true, actions = listOf("answer"), stepUpRequired = false,
+                ),
+            ),
+        )
+        store.updatePresence("org-b", InstallationPresence.OnlineRelay)
+        text(R.string.inbox_box_partial_title, 1).assertIsDisplayed()
+        composeRule.onNodeWithTag("roster-box-row-0").assertIsDisplayed()
+        composeRule.onNodeWithTag("roster-box-unreachable").assertIsDisplayed()
+
+        InboxCache.write(store.openOfflineStore("org-b"), emptyList())
+        text(R.string.shell_reconnect).performClick()
+        text(R.string.inbox_box_title, 0).assertIsDisplayed()
+        text(R.string.inbox_box_none).assertIsDisplayed()
+        composeRule.onNodeWithTag("roster-box-unreachable").assertDoesNotExist()
+        text(R.string.roster_load_failed).assertExists()
+        text(R.string.roster_empty_installation).assertDoesNotExist()
+        failAgents.set(false)
+        text(R.string.organisation_discovery_retry).performScrollTo().performClick()
+        text(R.string.roster_empty_installation).assertExists()
+
+        val agent = Agent(
+            id = "cached", name = "Nova", boxId = "box", boxName = "Studio", teams = emptyList(),
+            status = "idle", isHome = false, hasDesktop = false,
+        )
+        val page = LumenBoxJson.default.encodeToString(AgentPage.serializer(), AgentPage(items = listOf(agent)))
+        val seed = ApiTransport { TransportResponse(200, emptyMap(), page.toByteArray()) }
+        runBlocking { LightManagementCoordinator("org-a", store, transportProvider = { seed }).readAllAgents() }
+        store.updatePresence("org-a", InstallationPresence.Disconnected(lastSeen))
+        composeRule.onNodeWithTag("roster-row-cached", useUnmergedTree = true).assertExists()
+        text(R.string.roster_offline_mac).assertDoesNotExist()
+        text(R.string.organisation_discovery_retry).assertDoesNotExist()
+        text(R.string.inbox_box_partial_none).assertExists()
+
+        failAgents.set(true)
+        text(R.string.shell_reconnect).performClick()
+        text(R.string.roster_refresh_failed).assertExists()
+        composeRule.onNodeWithTag("roster-row-cached", useUnmergedTree = true).assertExists()
+        failAgents.set(false)
+        text(R.string.organisation_discovery_retry).performScrollTo().performClick()
+        text(R.string.roster_empty_installation).assertExists()
+        text(R.string.organisation_discovery_retry).assertDoesNotExist()
+    }
+
     /** The roster of one installation, on screen, reading everything from [transport]. */
-    private fun showRoster(store: InstallationStore, transport: ApiTransport) {
+    private fun showRoster(
+        store: InstallationStore,
+        transport: ApiTransport,
+        config: Configuration = composeRule.activity.resources.configuration,
+        onReconnect: () -> Unit = {},
+    ) {
+        val localized = composeRule.activity.createConfigurationContext(config)
         val inboxCoordinator = NeedsYouInboxCoordinator(connectionId = "org-a", store = store, transportProvider = { transport })
         val conversationCoordinator = ConversationAndBoardCoordinator(connectionId = "org-a", store = store, transportProvider = { transport })
         val lightManagementCoordinator = LightManagementCoordinator(connectionId = "org-a", store = store, transportProvider = { transport })
@@ -476,15 +582,18 @@ class RosterOnDeviceTest {
 
         composeRule.runOnUiThread {
             composeRule.activity.setContent {
-                MaterialTheme {
+                CompositionLocalProvider(LocalContext provides localized, LocalConfiguration provides config) {
                     val projections by store.projections.collectAsState()
+                    val offline = projections.first { it.installationId == "org-a" }.presence as? InstallationPresence.Disconnected
                     InstallationPane(
                         installationId = "org-a",
                         installationName = "Roster Corp",
                         store = store,
                         projections = projections,
                         installation = InstallationContext.PersonalMac(
-                            state = PersonalMacSessionState.Online(
+                            state = if (offline != null) {
+                                PersonalMacSessionState.Disconnected("org-a", "Studio Mac", null, lastSeenAt = offline.lastSeenAt)
+                            } else PersonalMacSessionState.Online(
                                 installationId = "org-a",
                                 displayName = "Roster Corp",
                                 deviceId = "dev-test",
@@ -495,7 +604,7 @@ class RosterOnDeviceTest {
                             ),
                             pendingOfflineActions = 0,
                             pairedDevices = emptyList(),
-                            onReconnect = {},
+                            onReconnect = onReconnect,
                             onRefreshDevices = {},
                             onRevokeDevice = {},
                             onUnpairMac = {},
