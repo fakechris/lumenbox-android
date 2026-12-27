@@ -1307,6 +1307,13 @@ class ConversationAndBoardCoordinator(
         flushPendingCardActions()
     }
 
+    suspend fun previewMessageExport(conversationId: String, messageIds: List<String>): MessageExport {
+        val ids = messageIds.toList()
+        val path = "/api/v1/conversations/${urlEncodePath(conversationId)}/message-export"
+        suspend fun load() = checkNotNull(transportProvider()).readMessageExport(path, ids)
+        return MessageExport(load(), ::load)
+    }
+
     /** Stops the active agent turn in [conversationId] (`POST /api/v1/conversations/{id}/stop`). */
     suspend fun stopConversationTurn(conversationId: String) {
         val transport = transportProvider()

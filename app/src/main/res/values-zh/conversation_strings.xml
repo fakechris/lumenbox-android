@@ -128,4 +128,20 @@
     <string name="conversation_question_cancel">取消</string>
     <string name="conversation_question_back">返回目录</string>
     <string name="conversation_question_attachment">附件</string>
+    <string name="message_export_title">分享聊天长图</string>
+    <string name="message_export_select">选择文字消息 · %1$d / %2$d</string>
+    <string name="message_export_empty">没有可选的已发送文字消息，请换一个对话。</string>
+    <string name="message_export_review">检查并遮盖</string>
+    <string name="message_export_hint">请检查脱敏后的内容，可勾选整条消息或只遮盖部分文字。</string>
+    <string name="message_export_hidden">[已遮盖]</string>
+    <string name="message_export_preview">预览长图</string>
+    <string name="message_export_share">分享图片</string>
+    <string name="message_export_access">无法访问。请检查登录状态和导出权限后重试。</string>
+    <string name="message_export_failed">导出失败，请检查主机连接后重试。</string>
+    <string name="message_export_changed">消息有变动，请重新检查后再分享。</string>
+    <string name="message_export_large">图片过长，请减少消息数量或改选较短的消息。</string>
+    <string name="message_export_partial">遮盖部分文字</string>
+    <string name="message_export_range_hint">长按文字，拖动两端选取要遮盖的内容。</string>
+    <string name="message_export_apply">遮盖选中文字</string>
+    <string name="message_export_restore">重置遮盖</string>
 </resources>

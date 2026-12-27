@@ -131,4 +131,20 @@
     <string name="conversation_question_cancel">Cancel</string>
     <string name="conversation_question_back">Back to questions</string>
     <string name="conversation_question_attachment">Attachment</string>
+    <string name="message_export_title">Share as long image</string>
+    <string name="message_export_select">Select text messages · %1$d / %2$d</string>
+    <string name="message_export_empty">No sent text messages available. Try another conversation.</string>
+    <string name="message_export_review">Review and mask</string>
+    <string name="message_export_hint">Check the redacted text. Check a box to hide a whole message, or hide part of its text.</string>
+    <string name="message_export_hidden">[Hidden]</string>
+    <string name="message_export_preview">Preview image</string>
+    <string name="message_export_share">Share image</string>
+    <string name="message_export_access">Access unavailable. Check your sign-in and export permissions, then retry.</string>
+    <string name="message_export_failed">Could not export. Check the host connection and try again.</string>
+    <string name="message_export_changed">Messages changed. Review them again before sharing.</string>
+    <string name="message_export_large">Image too long. Select fewer or shorter messages.</string>
+    <string name="message_export_partial">Hide part of text</string>
+    <string name="message_export_range_hint">Touch and hold a word, then drag the handles to select what to hide.</string>
+    <string name="message_export_apply">Hide selection</string>
+    <string name="message_export_restore">Reset masks</string>
 </resources>
