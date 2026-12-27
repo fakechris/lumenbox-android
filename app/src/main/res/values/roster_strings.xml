@@ -9,6 +9,7 @@
     <string name="roster_offline_mac">Reconnect to your Mac to see your agents.</string>
     <string name="roster_offline_org">Retry the connection to see your organisation’s agents.</string>
     <string name="roster_loading">Loading agents…</string>
+    <string name="roster_refresh_failed">Could not refresh agents. Showing the saved list.</string>
     <string name="roster_load_failed">Could not load agents.</string>
     <string name="roster_empty_org">No agents are available to you in this organisation. Contact your administrator for access.</string>
     <string name="roster_empty_installation">No agents yet. Create one on your Mac.</string>

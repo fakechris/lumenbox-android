@@ -135,7 +135,18 @@ fun RosterScreen(
             )
         }
 
-        if (rows.isEmpty()) {
+        if (onRetryRoster != null) {
+            Text(
+                text = stringResource(if (rows.isEmpty() && teams.isEmpty()) emptyMessage else R.string.roster_refresh_failed),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            TextButton(onClick = onRetryRoster) {
+                Text(stringResource(R.string.organisation_discovery_retry))
+            }
+        }
+
+        if (rows.isEmpty() && (onRetryRoster == null || teams.isNotEmpty())) {
             Text(
                 text = stringResource(
                     // No team is a team the filter can name: no agents at all against none on this team.
@@ -148,11 +159,6 @@ fun RosterScreen(
                     .padding(vertical = 32.dp)
                     .testTag("roster-empty"),
             )
-            if (teams.isEmpty() && onRetryRoster != null) {
-                TextButton(onClick = onRetryRoster) {
-                    Text(stringResource(R.string.organisation_discovery_retry))
-                }
-            }
         } else {
             for (row in rows) {
                 AgentRosterRow(

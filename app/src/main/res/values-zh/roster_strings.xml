@@ -9,6 +9,7 @@
     <string name="roster_offline_mac">重新连接 Mac 后即可查看智能体。</string>
     <string name="roster_offline_org">请重试连接，查看组织的智能体。</string>
     <string name="roster_loading">正在加载智能体…</string>
+    <string name="roster_refresh_failed">无法刷新智能体，当前显示的是已保存的列表。</string>
     <string name="roster_load_failed">无法加载智能体。</string>
     <string name="roster_empty_org">当前组织中暂无可用的智能体。如需访问，请联系管理员。</string>
     <string name="roster_empty_installation">这台 Mac 上还没有智能体。请在 Mac 上创建一个。</string>

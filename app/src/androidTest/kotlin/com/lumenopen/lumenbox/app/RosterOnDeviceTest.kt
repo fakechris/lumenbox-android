@@ -548,6 +548,17 @@ class RosterOnDeviceTest {
         store.updatePresence("org-a", InstallationPresence.Disconnected(lastSeen))
         composeRule.onNodeWithTag("roster-row-cached", useUnmergedTree = true).assertExists()
         text(R.string.roster_offline_mac).assertDoesNotExist()
+        text(R.string.organisation_discovery_retry).assertDoesNotExist()
+        text(R.string.inbox_box_partial_none).assertExists()
+
+        failAgents.set(true)
+        text(R.string.shell_reconnect).performClick()
+        text(R.string.roster_refresh_failed).assertExists()
+        composeRule.onNodeWithTag("roster-row-cached", useUnmergedTree = true).assertExists()
+        failAgents.set(false)
+        text(R.string.organisation_discovery_retry).performScrollTo().performClick()
+        text(R.string.roster_empty_installation).assertExists()
+        text(R.string.organisation_discovery_retry).assertDoesNotExist()
     }
 
     /** The roster of one installation, on screen, reading everything from [transport]. */
