@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.lumenopen.lumenbox.app.ui.ConversationComposerAttachmentDrafts
 import com.lumenopen.lumenbox.app.ui.ImmersiveStreamingConversationScreen
+import com.lumenopen.lumenbox.app.ui.MeTheme
 import com.lumenopen.lumenbox.app.ui.conversationComposerSaveableStateKey
 import com.lumenopen.lumenbox.conversation.CommittedMessage
 import com.lumenopen.lumenbox.conversation.ConversationLoad
@@ -90,43 +91,45 @@ class ConversationScrollOnDeviceTest {
     ) {
         composeRule.runOnUiThread {
             composeRule.activity.setContent {
-                val holder = rememberSaveableStateHolder()
-                if (opened.value) {
-                    val active = side.value ?: conversationId
-                    holder.SaveableStateProvider(conversationComposerSaveableStateKey("personal", active)) {
-                        Column(Modifier.safeDrawingPadding()) {
-                            if (workBarShown.value) Spacer(Modifier.height(160.dp))
-                            ImmersiveStreamingConversationScreen(
-                                conversationId = active,
-                                isSidechat = side.value != null,
-                                composerAttachmentDrafts = drafts,
-                                summary = null,
-                                messages = if (side.value == null) messages.value else
-                                    listOf(message(100, "Side answer").copy(conversationId = active)),
-                                pendingQuestions = emptyList(),
-                                liveTurn = live.value.takeIf { side.value == null },
-                                agents = emptyList(),
-                                templates = emptyList(),
-                                skills = emptyList(),
-                                skillStatus = null,
-                                isHostReachable = true,
-                                feedback = null,
-                                load = ConversationLoad.Loaded,
-                                onRetry = {},
-                                onUndeliveredAction = { _, _ -> },
-                                onBackToList = { side.value = null },
-                                onStartSidechat = startSidechat,
-                                onOpenSidechat = openSidechat,
-                                onStopTurn = {},
-                                onCardAction = onCardAction,
-                                onSendPrompt = { _, _ -> },
-                                onOpenDeliverableId = {},
-                                resolveDeliverablePreview = preview,
-                                onOpenQuestionInbox = {},
-                                modifier = Modifier.weight(1f),
-                                scrollToLatestOnOpen = scrollToLatest.value,
-                                onConsumedScrollToLatest = { scrollToLatest.value = false },
-                            )
+                MeTheme(appearance = null) {
+                    val holder = rememberSaveableStateHolder()
+                    if (opened.value) {
+                        val active = side.value ?: conversationId
+                        holder.SaveableStateProvider(conversationComposerSaveableStateKey("personal", active)) {
+                            Column(Modifier.safeDrawingPadding()) {
+                                if (workBarShown.value) Spacer(Modifier.height(160.dp))
+                                ImmersiveStreamingConversationScreen(
+                                    conversationId = active,
+                                    isSidechat = side.value != null,
+                                    composerAttachmentDrafts = drafts,
+                                    summary = null,
+                                    messages = if (side.value == null) messages.value else
+                                        listOf(message(100, "Side answer").copy(conversationId = active)),
+                                    pendingQuestions = emptyList(),
+                                    liveTurn = live.value?.takeIf { it.conversationId == active },
+                                    agents = emptyList(),
+                                    templates = emptyList(),
+                                    skills = emptyList(),
+                                    skillStatus = null,
+                                    isHostReachable = true,
+                                    feedback = null,
+                                    load = ConversationLoad.Loaded,
+                                    onRetry = {},
+                                    onUndeliveredAction = { _, _ -> },
+                                    onBackToList = { side.value = null },
+                                    onStartSidechat = startSidechat,
+                                    onOpenSidechat = openSidechat,
+                                    onStopTurn = {},
+                                    onCardAction = onCardAction,
+                                    onSendPrompt = { _, _ -> },
+                                    onOpenDeliverableId = {},
+                                    resolveDeliverablePreview = preview,
+                                    onOpenQuestionInbox = {},
+                                    modifier = Modifier.weight(1f),
+                                    scrollToLatestOnOpen = scrollToLatest.value,
+                                    onConsumedScrollToLatest = { scrollToLatest.value = false },
+                                )
+                            }
                         }
                     }
                 }
@@ -172,9 +175,13 @@ class ConversationScrollOnDeviceTest {
                 set(12, history[12].copy(sidePoint = "b".repeat(32)))
                 set(11, source.copy(sidechats = listOf(SidechatLink("side", "Existing thread"))))
             }
-            live.value = LiveTurnDraft(conversationId, "live", responseText = "Incoming reply")
+            live.value = LiveTurnDraft("side", "live", responseText = "Side reply in progress")
         }
+        val stop = composeRule.activity.getString(R.string.conversation_stop)
+        composeRule.onNodeWithText(stop).assertExists()
         composeRule.onNodeWithContentDescription(composeRule.activity.getString(R.string.sidechat_back)).performClick()
+        composeRule.onNodeWithText(stop).assertDoesNotExist()
+        composeRule.onNodeWithText("Side reply in progress").assertDoesNotExist()
         composeRule.onNodeWithText("Main draft").assertExists()
         composeRule.onNodeWithText("History 12").assertIsDisplayed()
         longPress()
