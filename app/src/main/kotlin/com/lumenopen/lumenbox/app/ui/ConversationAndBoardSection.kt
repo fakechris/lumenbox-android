@@ -1549,10 +1549,11 @@ internal fun ImmersiveStreamingConversationScreen(
         else -> summary?.title ?: stringResource(R.string.conversation_untitled, conversationId)
     }
     var sourceId by rememberSaveable(conversationId) { mutableStateOf<String?>(null) }
+    var dialogId by rememberSaveable(conversationId) { mutableStateOf("") }
     var sideDraft by rememberSaveable(conversationId) { mutableStateOf("") }
     val source = sourceId?.let { id -> messages.firstOrNull { it.id == id } }
     val canStart = !isSidechat && summary?.canWrite != false && onStartSidechat != null
-    if (source != null) {
+    if (source != null) key(dialogId) {
         SidechatDialog(
             source = source,
             draft = sideDraft,
@@ -1907,7 +1908,10 @@ internal fun ImmersiveStreamingConversationScreen(
                                     item = item,
                                     onSidechat = if (item.message.sidePoint != null &&
                                         (canStart || item.message.sidechats.isNotEmpty())) {
-                                        { sourceId = item.message.id }
+                                        {
+                                            dialogId = UUID.randomUUID().toString()
+                                            sourceId = item.message.id
+                                        }
                                     } else null,
                                     turns = turns,
                                     processChoices = processChoices,

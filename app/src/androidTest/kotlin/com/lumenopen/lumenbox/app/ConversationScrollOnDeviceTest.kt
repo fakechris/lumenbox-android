@@ -52,6 +52,7 @@ import com.lumenopen.lumenbox.generated.models.MessageCard
 import com.lumenopen.lumenbox.generated.models.SidechatLink
 import com.lumenopen.lumenbox.conversation.ConversationNotFoundException
 import kotlinx.serialization.json.*
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -168,6 +169,7 @@ class ConversationScrollOnDeviceTest {
             assertEquals(2, requests.size)
             assertEquals(Triple(point, "Why?", requests.first().third), requests.last())
             messages.value = history.toMutableList().apply {
+                set(12, history[12].copy(sidePoint = "b".repeat(32)))
                 set(11, source.copy(sidechats = listOf(SidechatLink("side", "Existing thread"))))
             }
             live.value = LiveTurnDraft(conversationId, "live", responseText = "Incoming reply")
@@ -180,6 +182,14 @@ class ConversationScrollOnDeviceTest {
         composeRule.runOnIdle {
             assertEquals(listOf("side", "side"), visits)
             assertEquals(2, requests.size)
+        }
+        composeRule.onNodeWithContentDescription(composeRule.activity.getString(R.string.sidechat_back)).performClick()
+        composeRule.onNodeWithText("History 13").performTouchInput { longClick() }
+        composeRule.onNode(hasSetTextAction() and hasAnyAncestor(isDialog())).performTextInput("Another question")
+        send()
+        composeRule.runOnIdle {
+            assertEquals("b".repeat(32), requests.last().first)
+            assertNotEquals(requests.first().third, requests.last().third)
         }
     }
 
