@@ -67,11 +67,17 @@ class PersonalPairingAndShellTest {
             return PairingQrDecoder.decodeYPlane(frame, 400, 400)
         }
 
-        for (origin in listOf("http%3A%2F%2F127.0.0.1%3A8080", "https://localhost", "https://%5B::1%5D")) {
+        val loopbacks = listOf(
+            "http%3A%2F%2F127.0.0.1%3A8080", "https://localhost", "https://%5B::1%5D",
+            "https://%5B0::1%5D", "https://%5B::ffff:127.0.0.1%5D",
+        )
+        for (origin in loopbacks) {
             val rejected = scan(origin) as QrScanOutcome.RejectedOffer
             assertEquals("invalid_organisation_loopback", rejected.code)
+            assertEquals(rejected, PairingQrDecoder.evaluateDecodedText("lumenbox://org#server=$origin"))
             assertFalse(rejected.reason.contains("fixture-code"))
         }
+        assertEquals(QrScanOutcome.OrganisationOffer("https://[2001:db8::1]"), scan("https://%5B2001:db8::1%5D"))
         assertEquals("invalid_organisation_origin", (scan("http://org.example") as QrScanOutcome.RejectedOffer).code)
         assertEquals(QrScanOutcome.OrganisationOffer("https://org.example"), scan("https://org.example"))
     }

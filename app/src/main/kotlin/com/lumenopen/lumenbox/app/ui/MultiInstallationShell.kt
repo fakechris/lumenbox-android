@@ -6,6 +6,7 @@ import com.lumenopen.lumenbox.app.health.End
 import com.lumenopen.lumenbox.app.health.journeyEnd
 import com.lumenopen.lumenbox.app.health.loginJourney
 import android.os.Build
+import android.util.Log
 import androidx.annotation.StringRes
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -567,6 +568,7 @@ fun MultiInstallationShell(
                                     throw err
                                 } catch (err: Exception) {
                                     login?.finish(err.journeyEnd(), attempt)
+                                    Log.w("PersonalPairing", "pairAndConnect: " + failureName(err))
                                     pairingError = context.getString(R.string.pairing_failed)
                                 } finally {
                                     pairingBusy = false

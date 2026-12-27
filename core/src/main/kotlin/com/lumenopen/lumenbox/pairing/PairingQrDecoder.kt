@@ -11,6 +11,7 @@ import com.google.zxing.multi.qrcode.QRCodeMultiReader
 import com.google.zxing.qrcode.QRCodeReader
 import com.lumenopen.lumenbox.relay.NoiseRelayException
 import com.lumenopen.lumenbox.relay.ParsedPairingOffer
+import java.net.InetAddress
 import java.net.URI
 import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
@@ -47,8 +48,11 @@ object PairingQrDecoder {
 
     private fun URI.isLocalServer(): Boolean {
         val name = host?.lowercase()?.removeSuffix(".") ?: return false
+        if (name.startsWith('[') && name.endsWith(']')) {
+            val literal = name.substring(1, name.lastIndex).substringBefore('%')
+            return ':' in literal && runCatching { InetAddress.getByName(literal).isLoopbackAddress }.getOrDefault(false)
+        }
         return name == "localhost" || name.endsWith(".localhost") ||
-            name == "[::1]" || name == "[0:0:0:0:0:0:0:1]" ||
             (name.startsWith("127.") && name.all { it.isDigit() || it == '.' })
     }
 
