@@ -45,6 +45,8 @@ class DeliverableOpeningTest {
     fun `the file a deliverable is kept as carries its id and a name a file system holds`() {
         assertEquals("d_1-Week 3_report_ final.md", deliverableFileName(ticket))
         assertEquals("d_1-file", deliverableFileName(ticket.copy(title = "///")))
+        assertEquals("示例报告.md", deliverableDisplayName(ticket.copy(title = "示例报告.md")))
+        assertEquals("报告".repeat(30) + "报.md", deliverableDisplayName(ticket.copy(title = "报告".repeat(80) + ".md")))
     }
 
     @Test

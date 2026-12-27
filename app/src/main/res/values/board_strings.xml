@@ -26,4 +26,5 @@
     <string name="board_open_deliverable_failed">Could not open the deliverable (%1$s): %2$s</string>
     <string name="board_signed_link_unavailable">Could not get a short-lived signed link for the deliverable</string>
     <string name="board_open_preview_link_failed">Could not open the preview link: %1$s</string>
+    <string name="markdown_link_unavailable">No app could open this link.</string>
 </resources>

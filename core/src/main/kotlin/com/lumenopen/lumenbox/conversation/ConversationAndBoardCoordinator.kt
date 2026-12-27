@@ -1717,6 +1717,17 @@ class ConversationAndBoardCoordinator(
         return ticket
     }
 
+    /** Only automatically fetch this installation's own content route, never a third-party URL. */
+    suspend fun readMarkdownPreview(ticket: DeliverablePreviewTicket): String? {
+        val limit = 256 * 1024
+        if (ticket.sizeBytes != null && ticket.sizeBytes !in 0L..limit.toLong()) return null
+        val origin = serverOriginProvider()?.trimEnd('/').orEmpty()
+        val path = ticket.url.removePrefix(origin)
+        if (path.substringBefore('?') != "/api/v1/deliverables/${urlEncodePath(ticket.id)}/content") return null
+        val bytes = downloadDeliverable(ticket.copy(url = path))
+        return bytes.takeIf { it.size <= limit }?.decodeToString(throwOnInvalidSequence = true)
+    }
+
     /** `GET /api/v1/deliverables/{id}/content`: the deliverable's bytes, through this installation's own transport. */
     suspend fun downloadDeliverable(ticket: DeliverablePreviewTicket): ByteArray {
         val transport = transportProvider()

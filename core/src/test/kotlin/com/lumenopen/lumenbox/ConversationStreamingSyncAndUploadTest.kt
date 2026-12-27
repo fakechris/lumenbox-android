@@ -1601,7 +1601,11 @@ class ConversationStreamingSyncAndUploadTest {
 
             // The bytes come through this installation's own transport, as a path.
             assertEquals("# Summary\n- All checks green", String(coordinator.downloadDeliverable(refreshedTicket), StandardCharsets.UTF_8))
+            assertEquals(null, coordinator.readMarkdownPreview(refreshedTicket.copy(sizeBytes = 1_000_000)))
+            assertEquals(null, coordinator.readMarkdownPreview(refreshedTicket.copy(id = "dlv_other")))
+            assertEquals(null, coordinator.readMarkdownPreview(refreshedTicket.copy(url = "https://example.org/report.md")))
             assertEquals(listOf("/api/v1/deliverables/dlv_42/content?link=tok_2"), fetched)
+            assertEquals("# Summary\n- All checks green", coordinator.readMarkdownPreview(refreshedTicket))
         } finally {
             tmpDir.deleteRecursively()
         }
