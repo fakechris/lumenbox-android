@@ -1,0 +1,8 @@
+<restrictions xmlns:android="http://schemas.android.com/apk/res/android">
+    <restriction android:key="release_health_enabled" android:title="@string/health_local"
+        android:restrictionType="bool" android:defaultValue="true" />
+    <restriction android:key="release_health_origin" android:title="@string/health_origin"
+        android:restrictionType="string" />
+    <restriction android:key="release_health_write_token" android:title="@string/health_token"
+        android:restrictionType="string" />
+</restrictions>

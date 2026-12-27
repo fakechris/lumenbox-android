@@ -21,6 +21,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.lumenopen.lumenbox.app.ui.ConversationNeedDock
 import com.lumenopen.lumenbox.app.ui.NeedsYouInboxSection
@@ -111,6 +113,7 @@ class OutboxDraftDecisionOnDeviceTest {
                     "agentId":"agent","conversationId":"conversation",
                     "draft":{"kind":"message","target":"#team","body":"The release is ready.","why":"Notify the team"}}"""
             }
+            val recoveries = AtomicInteger()
             val posts = AtomicInteger()
             val coordinator = NeedsYouInboxCoordinator(
                 connectionId = "org",
@@ -142,6 +145,9 @@ class OutboxDraftDecisionOnDeviceTest {
                 compose.activity.setContent {
                     CompositionLocalProvider(LocalContext provides localized, LocalConfiguration provides configuration) {
                         NeedsYouInboxSection(
+                            approvalRecovery = com.lumenopen.lumenbox.app.ui.ApprovalRecovery(R.string.me_action_sign_in_again) {
+                                recoveries.incrementAndGet()
+                            },
                             items = items.value,
                             isOnline = true,
                             coordinator = coordinator,
@@ -166,6 +172,10 @@ class OutboxDraftDecisionOnDeviceTest {
             compose.onNodeWithText("step-up-invalid", substring = true).assertDoesNotExist()
             compose.onNodeWithText("设备步进签名验证失败", substring = true).assertDoesNotExist()
             card.assertIsDisplayed()
+            if (stepUpInvalid) {
+                compose.onNodeWithText(localized.getString(R.string.me_action_sign_in_again)).performClick()
+                assertEquals(1, recoveries.get())
+            }
             assertEquals(if (stepUpInvalid) 1 else 0, posts.get())
             assertEquals(listOf(itemId), runBlocking { coordinator.readCachedItems() }.map { it.id })
         } finally {
@@ -305,6 +315,12 @@ class OutboxDraftDecisionOnDeviceTest {
                 reason.performTextInput("x")
                 reason.assertTextContains(atLimit)
                 dialogButton(R.string.pairing_cancel).performClick()
+                // The dialog disappears before the IME finishes resizing the underlying inbox.
+                val decor = compose.activity.window.decorView
+                compose.waitUntil(10_000) {
+                    decor.hasWindowFocus() &&
+                        ViewCompat.getRootWindowInsets(decor)?.isVisible(WindowInsetsCompat.Type.ime()) != true
+                }
                 reason.assertDoesNotExist()
                 card.assertIsDisplayed()
                 assertTrue(requests.isEmpty())

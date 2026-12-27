@@ -12,7 +12,7 @@ if [[ -z "${ANDROID_HOME:-}" && -d "${HOME}/Library/Android/sdk" ]]; then
   export ANDROID_HOME="${HOME}/Library/Android/sdk"
 fi
 
-./gradlew :core:openApiGenerate :core:test :app:compileDebugKotlin :app:assembleRelease :app:bundleRelease
+./gradlew "$@" :core:openApiGenerate :core:test :app:compileDebugKotlin :app:assembleRelease :app:bundleRelease
 
 UNSIGNED_OR_SIGNED_APK="$(find app/build/outputs/apk/release -maxdepth 2 -name '*.apk' | head -n 1)"
 RELEASE_AAB="$(find app/build/outputs/bundle/release -maxdepth 2 -name '*.aab' | head -n 1)"
@@ -34,3 +34,7 @@ if [[ ! -s "${R8_MAPPING}" ]]; then
 fi
 
 echo "[release-check] ok: APK=$(basename "${UNSIGNED_OR_SIGNED_APK}"), AAB=$(basename "${RELEASE_AAB}"), R8 mapping verified"
+
+if [[ -n "${LUMENBOX_SYMBOLS_DIR:-}" ]]; then
+  python3 scripts/archive-release-symbols.py release
+fi

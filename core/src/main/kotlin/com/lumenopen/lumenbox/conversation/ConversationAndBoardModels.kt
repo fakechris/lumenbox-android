@@ -203,7 +203,7 @@ data class CommittedMessage(
 sealed interface PendingMessageDelivery {
     data object Queued : PendingMessageDelivery
     data object Unconfirmed : PendingMessageDelivery
-    data class Failed(val problem: PendingUploadProblem) : PendingMessageDelivery
+    data class Failed(val problem: PendingUploadProblem, val reason: String? = null) : PendingMessageDelivery
 }
 
 @Serializable
@@ -213,6 +213,7 @@ enum class PendingUploadProblem(val canRetry: Boolean) {
     UPLOADS_REJECTED(true),
     SOURCE_MISSING(false),
     DELIVERY_UNCONFIRMED(false),
+    REFUSED(false),
 }
 
 data class LiveTurnDraft(
@@ -238,6 +239,8 @@ data class WorkItemSummary(
     val waitsOnMe: Boolean = false,
     /** What the person owes, when `waitsOnMe`: `question`, `review`, `close-proposal`, ... */
     val waitKind: String? = null,
+    val waitReason: String? = null,
+    val waitEndsWhen: String? = null,
     val summary: String? = null,
     val description: String? = null,
     val deliverableIds: List<String> = emptyList(),

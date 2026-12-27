@@ -11,9 +11,7 @@ import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import com.lumenopen.lumenbox.app.R
 import com.lumenopen.lumenbox.conversation.AttachmentSummary
@@ -47,10 +45,16 @@ internal fun isWebLink(destination: String): Boolean {
 
 internal fun renderInline(
     source: String,
-    query: String?,
-    highlight: SpanStyle,
+    mark: SearchMark?,
     link: (String) -> LinkAnnotation?,
 ): AnnotatedString = buildAnnotatedString {
+    // Keep the existing literal search, escape and double-backtick semantics.
+    if (source.contains("\\*") || source.contains("``") ||
+        (mark != null && source.contains(mark.needle, ignoreCase = true) && mark.needle.any { it in "*`[]()" })
+    ) {
+        append(readingText(source, mark))
+        return@buildAnnotatedString
+    }
     val document = inlineParser.parse(source)
     // Walk iteratively: a deeply nested message must not exhaust the UI stack.
     var node: Node? = document.firstChild
@@ -59,9 +63,12 @@ internal fun renderInline(
         val current = node
         starts.addLast(length)
         when (current) {
-            is Text -> append(current.literal)
-            is HtmlInline -> append(current.literal)
-            is Code -> append(current.literal)
+            is Text -> appendProse(current.literal, mark)
+            is HtmlInline -> appendProse(current.literal, mark)
+            is Code -> {
+                append(current.literal)
+                mark?.highlight(this, current.literal)
+            }
             is SoftLineBreak, is HardLineBreak -> append('\n')
         }
         if (current.firstChild != null) {
@@ -72,9 +79,9 @@ internal fun renderInline(
             val start = starts.removeLast()
             if (start < length) {
                 when (val end = node) {
-                    is StrongEmphasis -> addStyle(SpanStyle(fontWeight = FontWeight.Bold), start, length)
+                    is StrongEmphasis -> addStyle(strong, start, length)
                     is Emphasis -> addStyle(SpanStyle(fontStyle = FontStyle.Italic), start, length)
-                    is Code -> addStyle(SpanStyle(fontFamily = FontFamily.Monospace), start, length)
+                    is Code -> addStyle(inlineCode, start, length)
                     is Link -> when (val annotation = link(end.destination)) {
                         is LinkAnnotation.Url -> addLink(annotation, start, length)
                         is LinkAnnotation.Clickable -> addLink(annotation, start, length)
@@ -89,19 +96,13 @@ internal fun renderInline(
             node = node.parent
         }
     }
-    val needle = query?.trim()?.takeIf { it.isNotEmpty() } ?: return@buildAnnotatedString
-    val visible = toAnnotatedString().text
-    var index = visible.indexOf(needle, ignoreCase = true)
-    while (index >= 0) {
-        addStyle(highlight, index, index + needle.length)
-        index = visible.indexOf(needle, index + needle.length, ignoreCase = true)
-    }
+
 }
 
 @Composable
 internal fun markdownInline(
     source: String,
-    query: String?,
+    mark: SearchMark?,
     attachments: List<AttachmentSummary>,
     onReport: (String) -> Unit,
 ): AnnotatedString {
@@ -109,10 +110,9 @@ internal fun markdownInline(
     val handler = LocalUriHandler.current
     val colors = MaterialTheme.colorScheme
     val callback = androidx.compose.runtime.rememberUpdatedState(onReport)
-    return remember(source, query, attachments, colors, context, handler) {
+    return remember(source, mark, attachments, colors, context, handler) {
         val styles = TextLinkStyles(SpanStyle(color = colors.primary, textDecoration = TextDecoration.Underline))
-        val highlight = SpanStyle(background = colors.tertiaryContainer, color = colors.onTertiaryContainer)
-        renderInline(source, query, highlight) { destination ->
+        renderInline(source, mark) { destination ->
             if (isWebLink(destination)) {
                 LinkAnnotation.Url(destination, styles) {
                     runCatching { handler.openUri(destination) }.onFailure {

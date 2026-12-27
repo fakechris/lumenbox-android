@@ -9,6 +9,7 @@ import com.lumenopen.lumenbox.storage.InMemoryKeyStoreVault
 import com.lumenopen.lumenbox.storage.InstallationConnection
 import com.lumenopen.lumenbox.storage.InstallationStore
 import com.lumenopen.lumenbox.transport.ApiTransport
+import com.lumenopen.lumenbox.transport.SendTracing
 import com.lumenopen.lumenbox.transport.TransportRequest
 import com.lumenopen.lumenbox.transport.TransportResponse
 import java.io.File
@@ -30,9 +31,9 @@ import org.junit.jupiter.api.Test
 
 class LightManagementCoordinatorTest {
 
-    private fun newTestStore(tmpDir: File): InstallationStore {
+    private fun newTestStore(tmpDir: File, tracing: SendTracing? = null): InstallationStore {
         val vault = InMemoryKeyStoreVault()
-        val store = InstallationStore(vault, File(tmpDir, "store"))
+        val store = InstallationStore(vault, File(tmpDir, "store"), tracing)
         store.addConnection(
             InstallationConnection(
                 id = "conn_alpha",
@@ -114,7 +115,8 @@ class LightManagementCoordinatorTest {
     fun `undelivered conversation drafts leave no placeholder and retry with a stable idempotency key`() = runTest {
         val tmpDir = Files.createTempDirectory("lumenbox-inv2270-conv").toFile()
         try {
-            val store = newTestStore(tmpDir)
+            val store = newTestStore(tmpDir, SendTracing(true, { "enabled" }) { 1700000000000L })
+            val traces = mutableListOf<String?>()
             var onlineTransport: ApiTransport? = null
             val capturedRequests = mutableListOf<Pair<String?, PlannedCreateConversationRequest>>()
 
@@ -158,6 +160,7 @@ class LightManagementCoordinatorTest {
                     PlannedCreateConversationRequest.serializer(),
                     String(req.body ?: ByteArray(0), StandardCharsets.UTF_8),
                 )
+                traces += req.authenticatedHeaders()["X-LumenBox-Send-Trace"]
                 capturedRequests.add(req.idempotencyKey to parsed)
                 if (failFirstAttempt) {
                     failFirstAttempt = false
@@ -217,6 +220,8 @@ class LightManagementCoordinatorTest {
             assertEquals(0, lightCoord.pendingCreateConversationCount())
 
             assertEquals(2, capturedRequests.size)
+            assertTrue(traces.first()!!.matches(Regex("v1:android-gms:[a-f0-9]{12}4[a-f0-9]{3}[89ab][a-f0-9]{15}:1700000000000")))
+            assertEquals(traces.first(), traces.last())
             assertNotNull(capturedRequests[0].first)
             assertEquals(capturedRequests[0].first, capturedRequests[1].first, "Idempotency-Key must remain identical across retries")
             assertEquals(listOf("coder", "reviewer", "qa"), capturedRequests[1].second.participantAgentIds)
@@ -282,6 +287,7 @@ class LightManagementCoordinatorTest {
             assertEquals(0, coordinator.pendingCreateConversationCount())
             assertTrue(requests.isEmpty())
 
+            val revision = requireNotNull(coordinator.conversationDeliveryRevision)
             val disconnected = runCatching { coordinator.createConversation("ada", initialText = "Hello Ada") }
             assertTrue(disconnected.exceptionOrNull() is ConversationCreationUndelivered)
             assertTrue(chat.readCachedConversations().isEmpty())
@@ -293,10 +299,13 @@ class LightManagementCoordinatorTest {
             assertFalse(restored.hasAutomaticallyRetriableConversationDrafts())
             assertEquals(ConversationStartMode.SEND_TO_AGENT, restored.conversationStartMode())
             assertTrue(restored.flushPendingConversationCreations().isEmpty())
+            assertEquals(0L, revision.value)
+            assertEquals(key, coordinator.undeliveredConversations().single().key)
             assertEquals(2, requests.size, "A missing target leaves a manual draft, not repeated automatic sends")
 
             result = 200
             val opened = restored.retryUndeliveredConversation(key)!!
+            assertEquals(1L, revision.value)
             assertEquals("main-for-ada", opened.id)
             assertEquals("main", opened.kind)
             assertEquals(0, restored.pendingCreateConversationCount())
@@ -315,6 +324,21 @@ class LightManagementCoordinatorTest {
                 assertNotNull(request.idempotencyKey)
                 assertEquals(requests.first().idempotencyKey, request.idempotencyKey)
             }
+
+            requests.clear()
+            result = 0
+            val lost = runCatching { coordinator.createConversation("ada", initialText = "Hello again") }
+            assertTrue(lost.exceptionOrNull() is ConversationCreationUndelivered)
+            assertEquals(1L, revision.value)
+            result = 200
+            assertEquals(opened.id, restored.flushPendingConversationCreations().single().id)
+            assertEquals(2L, revision.value)
+            assertTrue(coordinator.undeliveredConversations().isEmpty())
+            assertEquals(opened.id, chat.readCachedConversations().single().id)
+            assertTrue(restored.flushPendingConversationCreations().isEmpty())
+            assertEquals(2, requests.size)
+            assertEquals(requests.first().idempotencyKey, requests.last().idempotencyKey)
+            assertTrue(requests.first().body.contentEquals(requests.last().body))
         } finally {
             directory.deleteRecursively()
         }
@@ -343,7 +367,10 @@ class LightManagementCoordinatorTest {
                     "/api/v1/conversations?limit=50" -> TransportResponse(200, body = """{"items":[]}""".toByteArray())
                     else -> {
                         sentPaths += request.path
-                        TransportResponse(409)
+                        TransportResponse(200, body = """
+                            {"messageId":"accepted","clientMessageId":"follow-up","conversationId":"conv_server",
+                             "acceptedAt":"2026-04-18T10:00:00Z"}
+                        """.trimIndent().toByteArray())
                     }
                 }
             }
@@ -498,7 +525,6 @@ class LightManagementCoordinatorTest {
                                   "agentName": "值班管家",
                                   "schedule": "0 9 * * 1-5",
                                   "enabled": true,
-                                  "muted": false,
                                   "nextRunAt": "2026-04-20T01:00:00Z",
                                   "lastRunAt": "2026-04-17T01:00:12Z",
                                   "lastStatus": "completed",
@@ -510,9 +536,9 @@ class LightManagementCoordinatorTest {
                                   "agentId": "analyst",
                                   "schedule": "*/15 * * * *",
                                   "enabled": false,
-                                  "muted": true,
-                                  "spendGuardPaused": true,
-                                  "spendGuardReason": "超出日限额 $20"
+                                  "kind":"schedule","mode":"auto","running":false,"failures":3,"described":"Every quarter hour",
+                                  "lastRunAt":"2026-04-17T01:00:12Z",
+                                  "hold":{"at":"2026-04-17T01:01:12Z","by":"host","code":"failures","reason":"Repeated failures"}
                                 }
                               ]
                             }
@@ -525,6 +551,7 @@ class LightManagementCoordinatorTest {
                             PlannedPatchRoutineRequest.serializer(),
                             String(req.body ?: ByteArray(0), StandardCharsets.UTF_8),
                         )
+                        assertEquals("""{"enabled":${patch.enabled}}""", String(req.body!!, StandardCharsets.UTF_8))
                         patchPayloads.add(patch)
                         if (patchShouldFail500) {
                             val errBody = """{"code":"ROUTINE_LOCKED","error":"Scheduler busy"}"""
@@ -537,8 +564,7 @@ class LightManagementCoordinatorTest {
                                   "agentId": "ops",
                                   "agentName": "值班管家",
                                   "schedule": "0 9 * * 1-5",
-                                  "enabled": ${patch.enabled ?: true},
-                                  "muted": ${patch.muted ?: false},
+                                  "enabled": ${patch.enabled},
                                   "nextRunAt": "2026-04-20T01:00:00Z",
                                   "lastStatus": "completed"
                                 }
@@ -560,8 +586,9 @@ class LightManagementCoordinatorTest {
             val initial = coord.refreshRoutines()
             assertEquals(2, initial.size)
             assertTrue(initial[0].enabled)
-            assertFalse(initial[0].muted)
-            assertTrue(initial[1].spendGuardPaused)
+            assertEquals("Repeated failures", initial[1].hold?.reason)
+            assertEquals("2026-04-17T01:00:12Z", initial[1].lastRunAt)
+            assertEquals(null, initial[1].lastStatus)
 
             // 1. Successful optimistic pause (`enabled = false`)
             val optimisticSeenOnSuccess = mutableListOf<Boolean>()
@@ -574,22 +601,21 @@ class LightManagementCoordinatorTest {
             assertFalse(afterPause.first().enabled)
             assertFalse(coord.readCachedRoutines().first().enabled)
 
-            // 2. Server HTTP 500 error triggers automatic rollback to exact prior snapshot (`enabled == false`, `muted == false`)
+            // 2. Server HTTP 500 error triggers automatic rollback to exact prior snapshot (`enabled == false`)
             patchShouldFail500 = true
             val optimisticSeenOnFailure = mutableListOf<Boolean>()
             assertThrows(ApiEnvelopeException::class.java) {
                 kotlinx.coroutines.runBlocking {
                     coord.setRoutinePatchOptimistic(
                         routineId = "rt_morning",
-                        muted = true,
-                        onOptimisticApplied = { list -> optimisticSeenOnFailure.add(list.first().muted) },
+                        enabled = true,
+                        onOptimisticApplied = { list -> optimisticSeenOnFailure.add(list.first().enabled) },
                     )
                 }
             }
             assertEquals(listOf(true), optimisticSeenOnFailure, "UI sees immediate optimistic flip before server responds")
             val rolledBack = coord.readCachedRoutines().first()
             assertFalse(rolledBack.enabled)
-            assertFalse(rolledBack.muted, "Encrypted cache must roll back muted=false after HTTP 500")
 
             // 3. Offline attempt also rolls back cleanly
             patchShouldFail500 = false
@@ -612,7 +638,7 @@ class LightManagementCoordinatorTest {
 
             val notFoundError = assertThrows(LightManagementException::class.java) {
                 kotlinx.coroutines.runBlocking {
-                    coord.setRoutinePatchOptimistic(routineId = "rt_missing")
+                    coord.setRoutinePatchOptimistic(routineId = "rt_missing", enabled = true)
                 }
             }
             assertEquals(LightManagementProblem.ROUTINE_NOT_FOUND, notFoundError.reason)

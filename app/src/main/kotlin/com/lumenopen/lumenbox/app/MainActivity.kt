@@ -4,14 +4,21 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import com.lumenopen.lumenbox.app.health.showRecovery
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toArgb
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
@@ -60,8 +67,14 @@ class MainActivity : ComponentActivity() {
     private var pendingOAuthCallbackUri by mutableStateOf<String?>(null)
     private var pendingOpenTarget by mutableStateOf<OpenDeepLinkTarget?>(null)
 
+    private var recovering = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Android can restore the original intent even in recovery. Save only the handled flag.
+        pairOfferHandled = savedInstanceState?.getBoolean(PAIR_OFFER_HANDLED) == true
+        recovering = showRecovery()
+        if (recovering) return
         lease = SessionRuntime.acquire(applicationContext)
         val runtime = lease.runtime
         installationStore = runtime.store
@@ -85,8 +98,6 @@ class MainActivity : ComponentActivity() {
         )
         LumenBoxMessagingBridge.ensureNotificationChannel(applicationContext)
 
-        // Android may restore the original launch intent after process death. Never save its secret.
-        pairOfferHandled = savedInstanceState?.getBoolean(PAIR_OFFER_HANDLED) == true
         if (!pairOfferHandled) routeIncomingDeepLink(intent)
 
         lifecycleScope.launch {
@@ -103,6 +114,8 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             MeTheme(appearanceState) {
+                val surface = MaterialTheme.colorScheme.surface
+                SideEffect { updateSystemBars(surface) }
                 Box(modifier = Modifier.fillMaxSize()) {
                     MultiInstallationShell(
                         store = installationStore,
@@ -132,11 +145,24 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    @Suppress("DEPRECATION")
+    private fun updateSystemBars(surface: Color) {
+        val light = surface.luminance() > 0.5f
+        val controller = WindowCompat.getInsetsController(window, window.decorView)
+        controller.isAppearanceLightStatusBars = light
+        controller.isAppearanceLightNavigationBars = light
+        if (Build.VERSION.SDK_INT < 35) {
+            window.statusBarColor = surface.toArgb()
+            window.navigationBarColor = surface.toArgb()
+        }
+    }
+
     override fun onStart() {
         // Set before super.onStart() so an API 28 confirm-credential result delivered during
         // ON_START sees the activity as started.
         activityStarted = true
         super.onStart()
+        if (recovering) return
         // The first start covers the app at once (the person has not seen anything yet); a start
         // after the background is a coming back, and it asks once.
         appLock.onEvent(
@@ -150,6 +176,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
+        if (recovering) return super.onStop()
         activityStarted = false
         appLock.onEvent(AppLockEvent.WENT_TO_BACKGROUND)
         super.onStop()
@@ -157,6 +184,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        if (recovering) return
         // Coming back asks once per cover: here, where the app is really at the front again.
         if (appLock.shouldAskNow()) {
             appLock.markAsked()
@@ -185,6 +213,7 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         pairOfferHandled = false
         setIntent(intent)
+        if (recovering) return
         routeIncomingDeepLink(intent)
     }
 

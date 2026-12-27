@@ -25,7 +25,9 @@ import androidx.compose.material.icons.outlined.List
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -35,6 +37,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -86,6 +89,7 @@ import java.time.OffsetDateTime
  */
 @Composable
 internal fun InboxDecisionCard(
+    installationName: String? = null,
     item: InboxDecisionItem,
     busy: Boolean,
     isOnline: Boolean,
@@ -100,7 +104,7 @@ internal fun InboxDecisionCard(
     onAnswerTypingChange: ((Boolean) -> Unit)? = null,
 ) {
     when (item) {
-        is InboxDecisionItem.ToolApproval -> ToolApprovalCard(item = item, busy = busy, onDecision = onToolApproval)
+        is InboxDecisionItem.ToolApproval -> ToolApprovalCard(item = item, busy = busy, onDecision = onToolApproval, installationName = installationName)
         is InboxDecisionItem.SecretPrompt -> SecretPromptCard(
             item = item,
             busy = busy,
@@ -151,6 +155,7 @@ internal fun ConversationNeedDock(
     onSeeInNeedsYou: (String) -> Unit,
     onRequestKeyboardDown: () -> Unit,
     onAccessRemoved: (() -> Unit)? = null,
+    approvalRecovery: ApprovalRecovery? = null,
     // INV-2584: the sentence of a failure about a card that is gone from the cache. The dock leaves
     // with its card, so the page says it instead — a card that left after "save" must not look saved.
     onCardGoneFeedback: (String) -> Unit = {},
@@ -165,6 +170,7 @@ internal fun ConversationNeedDock(
     val context = LocalContext.current
     var busyItemId by remember { mutableStateOf<String?>(null) }
     var feedback by remember { mutableStateOf<String?>(null) }
+    var recoverVerification by remember(item.id) { mutableStateOf(false) }
     var showEnrollScreenLockCta by remember { mutableStateOf(false) }
     var activeSecretPrompt by remember { mutableStateOf<InboxDecisionItem.SecretPrompt?>(null) }
     var rejectingDraft by remember(item.id) { mutableStateOf(false) }
@@ -177,6 +183,7 @@ internal fun ConversationNeedDock(
     fun execute(itemId: String, draftDecision: Boolean = false, block: suspend () -> Unit) {
         busyItemId = itemId
         feedback = null
+        recoverVerification = false
         showEnrollScreenLockCta = false
         var settled: List<InboxDecisionItem>? = null
         scope.launch {
@@ -194,7 +201,7 @@ internal fun ConversationNeedDock(
                     attempt = block,
                 )
             } catch (_: InboxDecisionQueuedException) {
-                feedback = if (draftDecision) queuedText else failedText
+                feedback = if (draftDecision || item is InboxDecisionItem.ToolApproval) queuedText else failedText
             } catch (_: StepUpCancelledException) {
                 feedback = cancelledText
             } catch (err: StepUpScreenLockRequiredException) {
@@ -208,6 +215,7 @@ internal fun ConversationNeedDock(
             } catch (err: StepUpAuthenticationException) {
                 feedback = err.problem.text(context)
             } catch (err: ApiEnvelopeException) {
+                recoverVerification = stepUpEnvelopeFailureResOrNull(err) != null
                 if (err.envelope.isAccessRemoved) {
                     onAccessRemoved?.invoke()
                 } else if (draftDecision) {
@@ -245,11 +253,13 @@ internal fun ConversationNeedDock(
         }
     }
 
-    val busy = busyItemId == item.id
+    val notices by coordinator.approvals.notices.collectAsState()
+    val busy = busyItemId == item.id || item.id in notices
+    val subject = (item as? InboxDecisionItem.ToolApproval)?.let { approvalSubject(it) }
     val factText = when {
         item.stepUpRequired -> stringResource(R.string.need_dock_fact_identity)
         !item.deadline.isNullOrBlank() -> stringResource(R.string.need_dock_fact_deadline, formatDockDeadline(context, item.deadline))
-        item.detail.isNotBlank() -> item.detail
+        subject == null && item.detail.isNotBlank() -> item.detail
         else -> null
     }
 
@@ -290,7 +300,7 @@ internal fun ConversationNeedDock(
                 ) {
                     DockBadge(icon = Icons.Outlined.Notifications, contentDescription = null)
                     Text(
-                        text = item.summary,
+                        text = subject ?: item.summary,
                         style = MaterialTheme.typography.bodyMedium,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -315,7 +325,7 @@ internal fun ConversationNeedDock(
                             verticalArrangement = Arrangement.spacedBy(2.dp),
                         ) {
                             Text(
-                                text = item.summary,
+                                text = subject ?: item.summary,
                                 style = MaterialTheme.typography.titleSmall,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
@@ -379,6 +389,7 @@ internal fun ConversationNeedDock(
                             .verticalScroll(rememberScrollState()),
                     ) {
                         InboxDecisionCard(
+                            installationName = remember(coordinator) { coordinator.installationName },
                             item = item,
                             busy = busy,
                             isOnline = isOnline,
@@ -421,6 +432,7 @@ internal fun ConversationNeedDock(
                                     color = MaterialTheme.colorScheme.onErrorContainer,
                                     style = MaterialTheme.typography.bodySmall,
                                 )
+                                if (recoverVerification) ApprovalRecoveryButton(approvalRecovery)
                                 if (showEnrollScreenLockCta) {
                                     OutlinedButton(
                                         onClick = {
@@ -511,130 +523,97 @@ internal fun AgentWorkPinBar(
         null
     }
 
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 6.dp),
-    ) {
-        Column {
+    Box(modifier) {
+        Surface(
+            onClick = onToggleExpanded,
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.secondaryContainer,
+            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+        ) {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable(onClick = onToggleExpanded)
-                    .padding(start = 12.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                DockBadge(
-                    icon = Icons.Outlined.List,
-                    contentDescription = null,
-                    container = MaterialTheme.colorScheme.secondaryContainer,
-                    onContainer = MaterialTheme.colorScheme.onSecondaryContainer,
+                Text(
+                    text = listOfNotNull(waiting, underway).joinToString(" · "),
+                    style = MaterialTheme.typography.labelLarge,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
                 )
-                Row(
-                    modifier = Modifier.weight(1f),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    underway?.let {
-                        Text(
-                            text = it,
-                            style = MaterialTheme.typography.labelLarge,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    if (underway != null && waiting != null) {
-                        Text(
-                            text = "·",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    waiting?.let {
-                        Text(
-                            text = it,
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.primary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
                 Icon(
                     imageVector = if (expanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
                     contentDescription = stringResource(
                         if (expanded) R.string.need_dock_pin_collapse else R.string.need_dock_pin_expand,
                     ),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(20.dp),
                 )
             }
-            if (expanded) {
-                // Every row stays reachable: the list scrolls inside its own share of the screen,
-                // and the counts above it keep the way back.
-                Column(
+        }
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = onToggleExpanded,
+            modifier = Modifier.width(300.dp).heightIn(max = 280.dp),
+        ) {
+            for (work in unfinishedWork) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 280.dp)
-                        .verticalScroll(rememberScrollState()),
+                        .clickable {
+                            onToggleExpanded()
+                            onOpenWork(work.id)
+                        }
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    for (work in unfinishedWork) {
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { onOpenWork(work.id) }
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.List,
-                                contentDescription = stringResource(R.string.need_dock_pin_task),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Text(
-                                text = work.title,
-                                style = MaterialTheme.typography.bodyMedium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
-                            )
-                            StatePill(
-                                text = workStateLabel(state = work.state, waitsOnMe = work.waitsOnMe),
-                                emphasized = work.waitsOnMe,
-                            )
+                    Icon(
+                        imageVector = Icons.Outlined.List,
+                        contentDescription = stringResource(R.string.need_dock_pin_task),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Text(
+                        text = work.title,
+                        style = MaterialTheme.typography.bodyMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    StatePill(
+                        text = workStateLabel(state = work.state, waitsOnMe = work.waitsOnMe),
+                        emphasized = work.waitsOnMe,
+                    )
+                }
+            }
+            for (item in inboxItems) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            onToggleExpanded()
+                            onOpenInboxItem(item.id)
                         }
-                    }
-                    for (item in inboxItems) {
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { onOpenInboxItem(item.id) }
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Notifications,
-                                contentDescription = stringResource(R.string.need_dock_pin_needs_you),
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Text(
-                                text = item.summary,
-                                style = MaterialTheme.typography.bodyMedium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
-                            )
-                        }
-                    }
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Notifications,
+                        contentDescription = stringResource(R.string.need_dock_pin_needs_you),
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Text(
+                        text = item.summary,
+                        style = MaterialTheme.typography.bodyMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
                 }
             }
         }

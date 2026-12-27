@@ -8,6 +8,9 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.lumenopen.lumenbox.app.ui.CameraQrPairingScreen
+import com.lumenopen.lumenbox.app.ui.OrganisationDiscoveryQrScannerDialog
+import com.lumenopen.lumenbox.pairing.PairingQrDecoder
+import com.lumenopen.lumenbox.pairing.QrScanOutcome
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -19,55 +22,83 @@ class CameraOrganisationConfirmationOnDeviceTest {
     @get:Rule
     val composeRule = createAndroidComposeRule<MainActivity>()
 
-    @Test
-    fun discoveryConfirmationContinuesDirectlyAfterItsSingleConfirmation() {
-        val serverUrl = "https://org.example.test"
-        val legacyOffers = mutableListOf<String>()
-        val confirmedOffers = mutableListOf<String>()
+    private val local = "lumenbox://pair#server=http%3A%2F%2F127.0.0.1%3A8080&code=fixture-code"
+    private val serverUrl = "https://org.example.test"
+    private val phone = "lumenbox://pair#server=https%3A%2F%2Forg.example.test&code=fixture-code"
+    private var enteringAddress = false
+    private val confirmed = mutableListOf<String>()
+
+    private fun showPersonal(uri: String? = null) {
         composeRule.runOnUiThread {
             composeRule.activity.setContent {
                 CameraQrPairingScreen(
-                    initialPairingUri = "lumenbox://org#server=https%3A%2F%2Forg.example.test",
+                    initialPairingUri = uri,
                     isBusy = false,
                     externalError = null,
-                    onPairRequested = { _, _, _ -> },
-                    onOrganisationOffer = { legacyOffers.add(it) },
-                    onOrganisationConfirmed = { confirmedOffers.add(it) },
+                    onPairRequested = { _, _, _ -> error("Unexpected personal pairing") },
+                    onEnterOrganisationAddress = { enteringAddress = true },
+                    onOrganisationConfirmed = { confirmed.add(it) },
                     onCancel = {},
                 )
             }
         }
         composeRule.waitForIdle()
+    }
 
+    private fun confirmServer(message: Int) {
+        composeRule.onNodeWithText(composeRule.activity.getString(message)).assertIsDisplayed()
         composeRule.onNodeWithText(serverUrl).assertIsDisplayed()
+        composeRule.onNodeWithText("fixture-code", substring = true).assertDoesNotExist()
+        assertTrue(confirmed.isEmpty())
         composeRule.onNodeWithTag("organisation-discovery-continue").performClick()
         composeRule.waitForIdle()
-
-        assertTrue(legacyOffers.isEmpty())
-        assertEquals(listOf(serverUrl), confirmedOffers)
+        assertEquals(listOf(serverUrl), confirmed)
     }
 
     @Test
-    fun legacyCameraOfferStillRequestsDestinationConfirmation() {
-        val serverUrl = "https://org.example.test"
-        val legacyOffers = mutableListOf<String>()
-        val confirmedOffers = mutableListOf<String>()
+    fun noNamesBeforeScanning() {
+        showPersonal()
+        for (id in listOf(R.string.pairing_mac_name, R.string.pairing_mac_default, R.string.pairing_phone_name)) {
+            composeRule.onNodeWithText(composeRule.activity.getString(id)).assertDoesNotExist()
+        }
+    }
+
+    @Test
+    fun discoveryConfirmationContinuesDirectlyAfterItsSingleConfirmation() {
+        showPersonal("lumenbox://org#server=https%3A%2F%2Forg.example.test")
+        confirmServer(R.string.organisation_discovery_confirm_message)
+    }
+
+    @Test
+    fun personalScannerConfirmsOnlyTheOrganisationServer() {
+        showPersonal(phone)
+        confirmServer(R.string.organisation_pair_server_confirm_message)
+    }
+
+    @Test
+    fun personalScannerExplainsLocalOrganisationAddress() {
+        showPersonal(local)
+        composeRule.onNodeWithText(composeRule.activity.getString(R.string.organisation_scan_loopback)).assertIsDisplayed()
+        composeRule.onNodeWithText(composeRule.activity.getString(R.string.organisation_enter_address)).performClick()
+        assertTrue(enteringAddress)
+        assertTrue(confirmed.isEmpty())
+    }
+
+    @Test
+    fun organisationScannerExplainsLocalAddressThenAcceptsReachableServer() {
+        lateinit var scan: (QrScanOutcome) -> Unit
         composeRule.runOnUiThread {
             composeRule.activity.setContent {
-                CameraQrPairingScreen(
-                    initialPairingUri = "lumenbox://pair#server=https%3A%2F%2Forg.example.test&code=PAIR-123",
-                    isBusy = false,
-                    externalError = null,
-                    onPairRequested = { _, _, _ -> },
-                    onOrganisationOffer = { legacyOffers.add(it) },
-                    onOrganisationConfirmed = { confirmedOffers.add(it) },
+                OrganisationDiscoveryQrScannerDialog(
                     onCancel = {},
+                    onContinue = { confirmed.add(it) },
+                    camera = { scan = it },
                 )
             }
         }
-        composeRule.waitForIdle()
-
-        assertEquals(listOf(serverUrl), legacyOffers)
-        assertTrue(confirmedOffers.isEmpty())
+        composeRule.runOnIdle { scan(PairingQrDecoder.evaluateDecodedText(local)) }
+        composeRule.onNodeWithText(composeRule.activity.getString(R.string.organisation_scan_loopback)).assertIsDisplayed()
+        composeRule.runOnIdle { scan(PairingQrDecoder.evaluateDecodedText(phone)) }
+        confirmServer(R.string.organisation_pair_server_confirm_message)
     }
 }

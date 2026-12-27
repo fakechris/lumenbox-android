@@ -1,6 +1,12 @@
 package com.lumenopen.lumenbox.app.ui
 
+import androidx.compose.runtime.DisposableEffect
+import com.lumenopen.lumenbox.app.health.FirstReply
+import com.lumenopen.lumenbox.app.health.End
+import com.lumenopen.lumenbox.app.health.journeyEnd
+import com.lumenopen.lumenbox.app.health.loginJourney
 import android.os.Build
+import android.util.Log
 import androidx.annotation.StringRes
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -8,12 +14,16 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.activity.compose.BackHandler
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -26,6 +36,9 @@ import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuAnchorType
@@ -132,11 +145,6 @@ private sealed interface ActiveModal {
     class AddOrganisation(val offerServerUrl: String? = null) : ActiveModal
 }
 
-private data class PendingOrganisationDestinationConfirmation(
-    val serverUrl: String,
-    val messageResourceId: Int,
-)
-
 /**
  * The shell's bottom navigation tabs, as the Mac and the iPhone name them (`INV-2764`, three since
  * `INV-2760`):
@@ -225,6 +233,7 @@ fun MultiInstallationShell(
     onConsumeExternalOrganisationUri: () -> Unit = {},
 ) {
     val context = LocalContext.current
+    val login = loginJourney()
     val decisionLanguageTag by rememberUpdatedState(LocalConfiguration.current.locales[0].toLanguageTag())
     val projections by store.projections.collectAsState()
     val activeId by store.activeInstallationId.collectAsState()
@@ -244,18 +253,21 @@ fun MultiInstallationShell(
         activeModal = ActiveModal.AddOrganisation(serverUrl)
     }
     var pendingOrganisationConfirmation by remember {
-        mutableStateOf<PendingOrganisationDestinationConfirmation?>(null)
+        mutableStateOf<QrScanOutcome.Organisation?>(null)
     }
     var externalOrganisationErrorMessage by remember { mutableStateOf<Int?>(null) }
     val externalOrganisationConfirmationGate = remember { OrganisationDiscoveryConfirmationGate() }
-    fun requestOrganisationDestinationConfirmation(serverUrl: String, messageResourceId: Int) {
+    fun requestOrganisationDestinationConfirmation(offer: QrScanOutcome.Organisation) {
+        login?.begin()
         externalOrganisationErrorMessage = null
-        externalOrganisationConfirmationGate.offer(serverUrl)
-        pendingOrganisationConfirmation = PendingOrganisationDestinationConfirmation(serverUrl, messageResourceId)
+        externalOrganisationConfirmationGate.offer(offer.serverUrl)
+        pendingOrganisationConfirmation = offer
     }
     fun rejectExternalOrganisationLink(messageResourceId: Int) {
         pendingOrganisationConfirmation?.let { externalOrganisationConfirmationGate.cancel(it.serverUrl) }
         pendingOrganisationConfirmation = null
+        login?.begin()
+        login?.finish(End.INVALID)
         externalOrganisationErrorMessage = messageResourceId
     }
     fun openPersonalPairing(uri: String) {
@@ -396,17 +408,10 @@ fun MultiInstallationShell(
     LaunchedEffect(pendingDeepLinkPairUri) {
         val uri = pendingDeepLinkPairUri ?: return@LaunchedEffect
         when (val outcome = PairingQrDecoder.evaluateDecodedText(uri)) {
-            is QrScanOutcome.OrganisationOffer -> requestOrganisationDestinationConfirmation(
-                outcome.serverUrl,
-                R.string.organisation_pair_server_confirm_message,
-            )
-            is QrScanOutcome.OrganisationDiscoveryOffer -> requestOrganisationDestinationConfirmation(
-                outcome.serverUrl,
-                R.string.organisation_discovery_confirm_message,
-            )
+            is QrScanOutcome.Organisation -> requestOrganisationDestinationConfirmation(outcome)
             is QrScanOutcome.RejectedOffer -> {
                 if (outcome.code.startsWith("invalid_organisation_")) {
-                    rejectExternalOrganisationLink(R.string.organisation_external_link_invalid)
+                    rejectExternalOrganisationLink(scanProblem(outcome.code, R.string.organisation_external_link_invalid))
                 } else {
                     openPersonalPairing(uri)
                 }
@@ -419,14 +424,8 @@ fun MultiInstallationShell(
     LaunchedEffect(pendingExternalOrganisationUri) {
         val uri = pendingExternalOrganisationUri ?: return@LaunchedEffect
         when (val outcome = PairingQrDecoder.evaluateDecodedText(uri)) {
-            is QrScanOutcome.OrganisationOffer -> requestOrganisationDestinationConfirmation(
-                outcome.serverUrl,
-                R.string.organisation_pair_server_confirm_message,
-            )
-            is QrScanOutcome.OrganisationDiscoveryOffer -> requestOrganisationDestinationConfirmation(
-                outcome.serverUrl,
-                R.string.organisation_discovery_confirm_message,
-            )
+            is QrScanOutcome.Organisation -> requestOrganisationDestinationConfirmation(outcome)
+            is QrScanOutcome.RejectedOffer -> rejectExternalOrganisationLink(scanProblem(outcome.code, R.string.organisation_external_link_invalid))
             else -> rejectExternalOrganisationLink(R.string.organisation_external_link_invalid)
         }
         onConsumeExternalOrganisationUri()
@@ -436,6 +435,7 @@ fun MultiInstallationShell(
         val callbackUri = pendingOAuthCallbackUri
         if (!callbackUri.isNullOrBlank()) {
             if (activeModal !is ActiveModal.AddOrganisation) activeModal = ActiveModal.AddOrganisation()
+            val attempt = login?.current
             handlePendingOAuthCallback(
                 callbackUri = callbackUri,
                 onConsumed = onConsumeOAuthCallbackUri,
@@ -444,9 +444,12 @@ fun MultiInstallationShell(
                     callbackUriString = pendingCallbackUri,
                     deviceName = defaultDeviceName,
                 )
-            }.onSuccess { outcome ->
+            }.onFailure { login?.finish(it.journeyEnd(), attempt) }.onSuccess { outcome ->
                 if (outcome is OAuthExchangeOutcome.Authenticated) {
+                    login?.finish(End.SUCCESS, attempt)
                     activeModal = ActiveModal.None
+                } else {
+                    login?.finish(End.AUTH, attempt)
                 }
             }
         }
@@ -475,7 +478,7 @@ fun MultiInstallationShell(
 
     Scaffold(
         topBar = {
-            if (!isImmersiveConversationOpen || activeModal != ActiveModal.None) {
+            if (activeModal != ActiveModal.None || (selectedProjection != null && !isImmersiveConversationOpen)) {
                 TopAppBar(
                     title = { Text(stringResource(R.string.app_name)) },
                     actions = {
@@ -531,7 +534,8 @@ fun MultiInstallationShell(
         Surface(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding),
+                .padding(innerPadding)
+                .consumeWindowInsets(innerPadding),
         ) {
             when (val modal = activeModal) {
                 ActiveModal.PairPersonalMac -> {
@@ -541,6 +545,7 @@ fun MultiInstallationShell(
                         isBusy = pairingBusy,
                         externalError = pairingError,
                         onPairRequested = { qrUri, macName, devName ->
+                            val attempt = login?.begin()
                             pairingBusy = true
                             pairingError = null
                             scope.launch {
@@ -550,14 +555,20 @@ fun MultiInstallationShell(
                                         displayName = macName,
                                         deviceName = devName,
                                     )
+                                    val signedIn = store.findPersonalInstallation()?.personalMetadata?.signedIn == true
+                                    login?.finish(if (signedIn) End.SUCCESS else End.AUTH, attempt)
                                     onPairOfferHandled(qrUri)
                                     activeModal = ActiveModal.None
                                     pairInitialUri = null
                                 } catch (_: PersonalInstallationAlreadyExistsException) {
+                                    login?.finish(End.INVALID, attempt)
                                     pairingError = context.getString(R.string.pairing_already)
                                 } catch (err: kotlinx.coroutines.CancellationException) {
+                                    login?.finish(End.CANCELLED, attempt)
                                     throw err
-                                } catch (_: Exception) {
+                                } catch (err: Exception) {
+                                    login?.finish(err.journeyEnd(), attempt)
+                                    Log.w("PersonalPairing", "pairAndConnect: " + failureName(err))
                                     pairingError = context.getString(R.string.pairing_failed)
                                 } finally {
                                     pairingBusy = false
@@ -565,18 +576,17 @@ fun MultiInstallationShell(
                             }
                         },
                         onCancel = {
+                            login?.finish(End.CANCELLED)
                             pairInitialUri?.let(onPairOfferHandled)
                             activeModal = ActiveModal.None
                             pairInitialUri = null
                             pairingError = null
                         },
-                        onOrganisationOffer = { serverUrl ->
-                            requestOrganisationDestinationConfirmation(
-                                serverUrl,
-                                R.string.organisation_pair_server_confirm_message,
-                            )
-                        },
                         onOrganisationConfirmed = openOrganisationOffer,
+                        onEnterOrganisationAddress = {
+                            organisationCoordinator.resetOnboarding()
+                            activeModal = ActiveModal.AddOrganisation()
+                        },
                     )
                 }
 
@@ -585,7 +595,10 @@ fun MultiInstallationShell(
                         OrganisationSignInScreen(
                             state = orgOnboardingState,
                             coordinator = organisationCoordinator,
-                            onClose = { activeModal = ActiveModal.None },
+                            onClose = {
+                                login?.finish(End.CANCELLED)
+                                activeModal = ActiveModal.None
+                            },
                             initialServerUrl = modal.offerServerUrl,
                         )
                     }
@@ -742,6 +755,7 @@ fun MultiInstallationShell(
                                 is InstallationContext.PersonalMac -> remember(selectedProjection.installationId) {
                                     ConversationAndBoardCoordinator(
                                         connectionId = selectedProjection.installationId,
+                                        languageTag = { decisionLanguageTag },
                                         store = store,
                                         transportProvider = { personalCoordinator.activeApiTransport() },
                                         sseConnectorProvider = {
@@ -752,6 +766,7 @@ fun MultiInstallationShell(
                                 is InstallationContext.Organisation -> remember(selectedProjection.installationId) {
                                     ConversationAndBoardCoordinator(
                                         connectionId = selectedProjection.installationId,
+                                        languageTag = { decisionLanguageTag },
                                         store = store,
                                         transportProvider = {
                                             organisationCoordinator.transportForOrganisation(selectedProjection.installationId)
@@ -884,8 +899,9 @@ fun MultiInstallationShell(
     pendingOrganisationConfirmation?.let { pending ->
         OrganisationDiscoveryConfirmationDialog(
             serverUrl = pending.serverUrl,
-            messageResourceId = pending.messageResourceId,
+            messageResourceId = pending.confirmationMessage,
             onCancel = {
+                login?.finish(End.CANCELLED)
                 externalOrganisationConfirmationGate.cancel(pending.serverUrl)
                 if (pendingOrganisationConfirmation?.serverUrl == pending.serverUrl) {
                     pendingOrganisationConfirmation = null
@@ -1111,9 +1127,30 @@ private fun EmptyInstallationsPane(
     onStartPersonalPairing: (scan: Boolean) -> Unit,
     onStartOrganisationSignIn: () -> Unit,
 ) {
+    var showDiagnostics by rememberSaveable { mutableStateOf(false) }
+    if (showDiagnostics) {
+        BackHandler { showDiagnostics = false }
+        Column(Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 12.dp)) {
+            TextButton(onClick = { showDiagnostics = false }) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text(stringResource(R.string.health_back))
+            }
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text(
+                    stringResource(R.string.health_title),
+                    modifier = Modifier.padding(vertical = 8.dp),
+                    style = MaterialTheme.typography.titleLarge,
+                )
+                HealthSettings()
+            }
+        }
+        return
+    }
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .verticalScroll(rememberScrollState())
             .padding(24.dp),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -1124,26 +1161,22 @@ private fun EmptyInstallationsPane(
             style = MaterialTheme.typography.bodyMedium,
             modifier = Modifier.padding(top = 8.dp, bottom = 20.dp),
         )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(
-                onClick = { onStartPersonalPairing(true) },
-                modifier = Modifier.weight(1f),
-            ) {
-                Text(stringResource(R.string.pairing_scan))
-            }
-            OutlinedButton(
-                onClick = { onStartPersonalPairing(false) },
-                modifier = Modifier.weight(1f),
-            ) {
-                Text(stringResource(R.string.pairing_paste))
-            }
+        Button(onClick = { onStartPersonalPairing(true) }, modifier = Modifier.fillMaxWidth()) {
+            Text(stringResource(R.string.pairing_scan))
         }
-        Spacer(modifier = Modifier.height(10.dp))
+        Spacer(Modifier.height(8.dp))
+        OutlinedButton(onClick = { onStartPersonalPairing(false) }, modifier = Modifier.fillMaxWidth()) {
+            Text(stringResource(R.string.pairing_paste))
+        }
+        Spacer(Modifier.height(8.dp))
         OutlinedButton(
             onClick = onStartOrganisationSignIn,
             modifier = Modifier.fillMaxWidth(),
         ) {
             Text(stringResource(R.string.pairing_organisation))
+        }
+        TextButton(onClick = { showDiagnostics = true }) {
+            Text(stringResource(R.string.health_title))
         }
     }
 }
@@ -1209,8 +1242,13 @@ fun InstallationPane(
     // Kept by name: a tab this version no longer has comes back as the first screen (SavedTabs.kt).
     var activeDest by rememberSaveable(connectionId, stateSaver = destinationSaver) { mutableStateOf(WorkspacePrimaryDestination.CONVERSATIONS) }
     // The segment the matters tab lands on when nothing waits; a tap on the tab overrides it while something does.
+    var focusRoutine by remember(connectionId) { mutableStateOf<String?>(null) }
     var segment by rememberSaveable(connectionId, stateSaver = mattersSegmentSaver) { mutableStateOf(MattersSegment.BOARD_DELIVERABLES) }
     val destinationStateHolder = rememberSaveableStateHolder()
+    val firstReply = remember(connectionId) { FirstReply() }
+    DisposableEffect(firstReply) {
+        onDispose { firstReply.finish(End.ABANDONED) }
+    }
     val composerAttachmentDrafts = remember(connectionId) { ConversationComposerAttachmentDrafts(connectionId) }
     val quietHoursSync = remember(connectionId, scope) { QuietHoursSync(scope) }
     var highlightedInboxId by remember(connectionId) { mutableStateOf<String?>(null) }
@@ -1224,7 +1262,7 @@ fun InstallationPane(
     var taskListRevision by remember(connectionId) { mutableIntStateOf(0) }
     var selectedConversationId by rememberSaveable(connectionId) { mutableStateOf<String?>(null) }
     var requestedDeliverableId by remember(connectionId) { mutableStateOf<String?>(null) }
-    var inboxItems by remember(connectionId, installation.cacheKey) {
+    var inboxItems by remember(inboxCoordinator, installation.cacheKey) {
         mutableStateOf(inboxCoordinator.readCachedItems())
     }
     var reconnectInboxRead by remember(inboxCoordinator) { mutableStateOf<ReconnectedInbox?>(null) }
@@ -1642,6 +1680,37 @@ fun InstallationPane(
     } else {
         null
     }
+    val approvalRecovery = when (installation) {
+        is InstallationContext.Organisation -> store.findById(connectionId)?.serverOriginOrRelayUrl?.let { origin ->
+            ApprovalRecovery(R.string.me_action_sign_in_again) { onMeOrganisationSignInAgain(origin) }
+        }
+        is InstallationContext.PersonalMac -> ApprovalRecovery(R.string.me_add_pair_scan) { onMeAddPersonalPairing(true) }
+    }
+    var previousApprovals by remember(inboxCoordinator) {
+        mutableStateOf(inboxItems.filterIsInstance<InboxDecisionItem.ToolApproval>())
+    }
+    LaunchedEffect(inboxCoordinator, inboxItems, isOnline, othersInboxRevision, reconnectInboxRead) {
+        val current = inboxItems.filterIsInstance<InboxDecisionItem.ToolApproval>()
+        if (!isOnline) return@LaunchedEffect
+        if (previousApprovals.isEmpty() && current.isEmpty() && inboxCoordinator.approvals.notices.value.isEmpty()) {
+            return@LaunchedEffect
+        }
+        try {
+            val reconciled = inboxCoordinator.reconcileApprovals(previousApprovals)
+            previousApprovals = reconciled.filterIsInstance<InboxDecisionItem.ToolApproval>()
+            inboxItems = reconciled
+        } catch (err: CancellationException) {
+            throw err
+        } catch (err: ApiEnvelopeException) {
+            if (err.envelope.isAccessRemoved || err.statusCode in setOf(401, 403)) {
+                previousApprovals = emptyList()
+                inboxItems = emptyList()
+                if (err.envelope.isAccessRemoved) accessRemoved()
+            }
+        } catch (_: Exception) {
+            // No authoritative result. Keep the last inbox until the next sync.
+        }
+    }
     // The 「我」 tab's 设备 section revokes an organisation device (or signs this phone out) here,
     // where the list and the access-removed word live (INV-2763).
     val onMeRevokeOrganisationDevice: (String) -> Unit = if (installation is InstallationContext.Organisation) {
@@ -1729,6 +1798,9 @@ fun InstallationPane(
     LaunchedEffect(rosterVisible) {
         if (rosterVisible) rosterRevision += 1
     }
+    var rosterRead by remember(connectionId, isOnline, rosterRevision) {
+        mutableStateOf(if (isOnline) RosterRead.LOADING else RosterRead.OFFLINE)
+    }
     LaunchedEffect(connectionId, isOnline, rosterRevision) {
         if (!rosterVisible) return@LaunchedEffect
         rosterConversations = conversationCoordinator.readCachedConversations()
@@ -1743,7 +1815,10 @@ fun InstallationPane(
         rosterConversationsComplete = false
         // Every agent, page by page; when the list could not be read to its end, what was kept
         // whole before stays, rather than half a roster.
-        runCatching { rosterAgents = lightManagementCoordinator.readAllAgents() ?: lightManagementCoordinator.readCachedAgents() }
+        val agents = runCatching { lightManagementCoordinator.readAllAgents() }.getOrNull()
+        coroutineContext.ensureActive()
+        rosterAgents = agents ?: lightManagementCoordinator.readCachedAgents()
+        rosterRead = if (agents == null) RosterRead.FAILED else RosterRead.COMPLETE
         // Before the list is read, and after a read that fails: an agent whose main conversation
         // is not among those held is not known either way, and a tap looks before offering
         // anything. Only a list read to its end, or a lookup, settles it.
@@ -1947,7 +2022,7 @@ fun InstallationPane(
                                 ) {
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(stringResource(R.string.shell_mac_offline, state.displayName), style = MaterialTheme.typography.labelLarge)
-                                        state.lastSeenAt?.let {
+                                        LocalFormats.conversationMoment(context, state.lastSeenAt)?.let {
                                             Text(stringResource(R.string.shell_last_online, it), style = MaterialTheme.typography.bodySmall)
                                         }
                                     }
@@ -2037,6 +2112,7 @@ fun InstallationPane(
                                 conversationComposerSaveableStateKey(connectionId, selectedConversationId),
                             ) {
                                 ConversationsSection(
+                                    firstReply = firstReply,
                                     connectionId = connectionId,
                                     isOnline = isOnline,
                                     coordinator = conversationCoordinator,
@@ -2077,6 +2153,7 @@ fun InstallationPane(
                                     },
                                     onAccessRemoved = onPaneAccessRemoved,
                                     onReconnect = onPaneReconnect,
+                                    approvalRecovery = approvalRecovery,
                                     onAttachmentSignIn = if (installation is InstallationContext.Organisation) {
                                         store.findById(connectionId)?.serverOriginOrRelayUrl?.let { origin ->
                                             { onMeOrganisationSignInAgain(origin) }
@@ -2102,9 +2179,11 @@ fun InstallationPane(
                             RosterScreen(
                                 rows = rosterFilteredRows,
                                 teams = rosterTeams,
+                                emptyMessage = rosterRead.emptyMessage(installation is InstallationContext.PersonalMac),
+                                onRetryRoster = if (rosterRead == RosterRead.FAILED) ({ rosterRevision += 1 }) else null,
                                 waitingLevelByAgent = waitingLevelByAgent,
                                 totals = needsYouTotals,
-                                showInstallationNames = projections.size > 1,
+                                installationCount = projections.size,
                                 selectedTeam = rosterTeamFilter,
                                 onSelectTeam = { rosterTeamFilter = it },
                                 onOpenAgent = { row -> openAgentFromRoster(row) },
@@ -2142,8 +2221,9 @@ fun InstallationPane(
                     ) {
                         SegmentSelectorRow(
                             selected = segment,
-                            onSelect = { segment = it },
+                            onSelect = { focusRoutine = null; segment = it },
                         )
+                        BoxStatus(inboxCoordinator.workspace, isOnline, onPaneAccessRemoved)
                         when (segment) {
                             MattersSegment.NEEDS_YOU -> {
                                 if (notificationItemUnavailable) {
@@ -2153,6 +2233,7 @@ fun InstallationPane(
                                     )
                                 }
                                 NeedsYouInboxSection(
+                                    approvalRecovery = approvalRecovery,
                                     items = inboxItems,
                                     reconnectInboxRead = reconnectInboxRead,
                                     isOnline = isOnline,
@@ -2165,6 +2246,7 @@ fun InstallationPane(
                                     reviewOrganisationOrigin = (installation as? InstallationContext.Organisation)
                                         ?.let { store.findById(connectionId)?.serverOriginOrRelayUrl },
                                     highlightedInboxId = highlightedInboxId,
+                                    onRoutine = { focusRoutine = it; segment = MattersSegment.ROUTINES },
                                     onClearHighlightedInboxId = { highlightedInboxId = null },
                                     onItemsChanged = { inboxItems = it },
                                     onAccessRemoved = onPaneAccessRemoved,
@@ -2224,6 +2306,13 @@ fun InstallationPane(
                                     connectionId = connectionId,
                                     isOnline = isOnline,
                                     coordinator = lightManagementCoordinator,
+                                    workspace = inboxCoordinator.workspace,
+                                    focusId = focusRoutine,
+                                    onFocusConsumed = { focusRoutine = null },
+                                    openChat = {
+                                        openConversation(it, ConversationSelection.Origin.BOARD)
+                                        activeDest = WorkspacePrimaryDestination.CONVERSATIONS
+                                    },
                                     onAccessRemoved = onPaneAccessRemoved,
                                 )
                             }
@@ -2235,6 +2324,7 @@ fun InstallationPane(
                     // The 「我」 tab, one screen for both installation kinds (INV-2763); the
                     // unpairing's confirmation stays the pane's own dialog.
                     MeScreen(
+                        serverCheck = { ServerPushCheck(inboxCoordinator.workspace, onPaneAccessRemoved) },
                         installationId = connectionId,
                         store = store,
                         projections = projections,
@@ -2321,7 +2411,9 @@ fun HostSleepingBanner(
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Text(
-                text = stringResource(R.string.shell_mac_asleep_title, lastSeenAt),
+                text = LocalFormats.conversationMoment(LocalContext.current, lastSeenAt)?.let {
+                    stringResource(R.string.shell_mac_asleep_title, it)
+                } ?: stringResource(R.string.shell_mac_asleep),
                 style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.onTertiaryContainer,
             )

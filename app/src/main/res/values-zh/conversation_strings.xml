@@ -68,7 +68,9 @@
     <string name="conversation_open_selected_failed">无法打开所选内容</string>
     <string name="conversation_start_recording_failed">启动录音失败：%1$s</string>
     <string name="conversation_finish_recording_failed">完成录音失败：%1$s</string>
-    <string name="conversation_message_hint">给智能体发消息…</string>
+    <string name="conversation_tools">消息工具</string>
+    <string name="conversation_online">● 在线就绪</string>
+    <string name="conversation_message_hint">给 %1$s 发消息</string>
     <string name="conversation_send">发送</string>
     <string name="conversation_queue">入队</string>
 
@@ -85,7 +87,10 @@
     <string name="conversation_uploads_rejected">主机无法使用这些已上传文件。重试可重新上传附件。</string>
     <string name="conversation_upload_source_missing">此设备上已没有原附件。请新建消息并重新添加原文件。</string>
     <string name="conversation_message_queued">已排队，将自动发送</string>
-    <string name="conversation_delivery_unconfirmed">尚未确认送达。再次发送前，请先查看此对话。</string>
+    <string name="conversation_delivery_unconfirmed">送达确认中。请先查看对话，避免重复发送。</string>
+    <string name="conversation_message_accepted">已送达，等待智能体处理</string>
+    <string name="conversation_message_refused">消息被拒绝</string>
+    <string name="conversation_edit_refused">取回编辑</string>
     <string name="conversation_remove_from_queue">从队列移除</string>
     <string name="conversation_delete">删除</string>
     <string name="conversation_image_attachment">图片附件 · %1$s%2$s</string>
@@ -100,6 +105,8 @@
     <string name="conversation_file_attachment">文件 · %1$s%2$s</string>
 
     <!-- 折叠的过程胶囊、工具运行、代码块与流式回合。 -->
+    <string name="conversation_expand_turn">展开本轮全部过程</string>
+    <string name="conversation_collapse_turn">收起本轮全部过程</string>
     <string name="conversation_collapse">收起 ▾</string>
     <string name="conversation_details">详情 ▸</string>
     <string name="conversation_generating_chip">生成中</string>
@@ -113,4 +120,28 @@
     <string name="conversation_copy_code">复制代码</string>
     <string name="conversation_code_block_language_fallback">代码</string>
     <string name="conversation_model_not_configured">未发送。请在 LumenBox「设置 → 模型」为此智能体配置模型，或请管理员配置，然后在这里重试。</string>
+    <string name="conversation_questions">提问目录</string>
+    <string name="conversation_question_scope">仅显示已加载消息中的提问，按时间从早到晚排列。</string>
+    <string name="conversation_question_empty">已加载的消息中还没有提问。</string>
+    <string name="conversation_question_number">第 %1$d 条提问 · %2$s</string>
+    <string name="conversation_question_jump">跳转到原文</string>
+    <string name="conversation_question_cancel">取消</string>
+    <string name="conversation_question_back">返回目录</string>
+    <string name="conversation_question_attachment">附件</string>
+    <string name="message_export_title">分享聊天长图</string>
+    <string name="message_export_select">选择文字消息 · %1$d / %2$d</string>
+    <string name="message_export_empty">没有可选的已发送文字消息，请换一个对话。</string>
+    <string name="message_export_review">检查并遮盖</string>
+    <string name="message_export_hint">请检查脱敏后的内容，可勾选整条消息或只遮盖部分文字。</string>
+    <string name="message_export_hidden">[已遮盖]</string>
+    <string name="message_export_preview">预览长图</string>
+    <string name="message_export_share">分享图片</string>
+    <string name="message_export_access">无法访问。请检查登录状态和导出权限后重试。</string>
+    <string name="message_export_failed">导出失败，请检查主机连接后重试。</string>
+    <string name="message_export_changed">消息有变动，请重新检查后再分享。</string>
+    <string name="message_export_large">图片过长，请减少消息数量或改选较短的消息。</string>
+    <string name="message_export_partial">遮盖部分文字</string>
+    <string name="message_export_range_hint">长按文字，拖动两端选取要遮盖的内容。</string>
+    <string name="message_export_apply">遮盖选中文字</string>
+    <string name="message_export_restore">重置遮盖</string>
 </resources>

@@ -5,7 +5,7 @@ import com.lumenopen.lumenbox.contract.InboxDecisionItem
 
 /**
  * What a notification offers to do where the person sees it, instead of in the app (`INV-2276`):
- * an approval allowed once — the one decision a phone may make without a proof from its key —
+ * an approval allowed once or explicitly denied,
  * and putting the notice off until later. No other card has one: what needs a proof, or words,
  * is answered in the app, where the phone's credential can be asked.
  */
@@ -14,6 +14,7 @@ data class NotificationQuickAction(
     val connectionId: String,
     /** The inbox item the approval is answered for. */
     val itemId: String,
+    val canDeny: Boolean = false,
 ) {
     companion object {
         /**
@@ -25,7 +26,7 @@ data class NotificationQuickAction(
             val approval = item as? InboxDecisionItem.ToolApproval ?: return null
             if (approval.stepUpRequired) return null
             if (!approval.may("allow") || ApprovalGrantScope.ONCE.wireName !in approval.scopes) return null
-            return NotificationQuickAction(connectionId = connectionId, itemId = approval.id)
+            return NotificationQuickAction(connectionId = connectionId, itemId = approval.id, canDeny = approval.may("deny"))
         }
     }
 }

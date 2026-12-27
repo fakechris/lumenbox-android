@@ -29,9 +29,12 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import com.lumenopen.lumenbox.app.health.HealthApplication
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -89,6 +92,7 @@ import kotlinx.coroutines.launch
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun MeScreen(
+    serverCheck: @Composable () -> Unit = {},
     installationId: String,
     store: InstallationStore,
     projections: List<NeedsYouProjection>,
@@ -181,6 +185,7 @@ internal fun MeScreen(
     if (showDiagnosis) {
         val readings = facts?.let { NotificationDiagnosis.check(it) } ?: emptyList()
         MeNotificationDiagnosisPage(
+            serverCheck = serverCheck,
             readings = readings,
             stoppedAt = NotificationDiagnosis.stoppedAt(readings),
             onBack = { showDiagnosis = false },
@@ -358,6 +363,7 @@ internal fun MeScreen(
 
         // 3 · 排障: the sync watermark of each installation, and the diagnostics bundle.
         MeSectionCard(tag = "me-section-troubleshooting", title = R.string.me_section_troubleshooting_title) {
+            HealthSettings()
             var exportFailed by remember(installationId) { mutableStateOf(false) }
             for (projection in projections) {
                 Row(
@@ -786,6 +792,7 @@ private fun openFixExternally(context: Context, fix: StageFix) {
 /** 「为什么没收到通知」: one row per link, in the order the notification passes them. */
 @Composable
 internal fun MeNotificationDiagnosisPage(
+    serverCheck: @Composable () -> Unit = {},
     readings: List<StageReading>,
     stoppedAt: StageReading?,
     onBack: () -> Unit,
@@ -813,6 +820,7 @@ internal fun MeNotificationDiagnosisPage(
                 modifier = Modifier.padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
+                serverCheck()
                 for (reading in readings) {
                     MeDiagnosisRow(reading = reading, stopped = reading == stoppedAt, onFix = onFix)
                 }
@@ -889,3 +897,62 @@ private fun MeDiagnosisRow(
 private const val PASS_MARK = "✓"
 private const val BLOCKED_MARK = "✕"
 private const val CANNOT_SEE_MARK = "?"
+
+@Composable
+internal fun HealthSettings() {
+    val app = LocalContext.current.applicationContext as? HealthApplication ?: return
+    val settings = app.health.settings
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (settings.allowed) {
+            HealthSwitch(stringResource(R.string.health_local), settings.enabled) {
+                app.health.refresh(enabled = it)
+            }
+        }
+        val origin = settings.origin
+        val status = when {
+            !settings.allowed -> stringResource(R.string.health_managed)
+            !settings.enabled -> stringResource(R.string.health_off)
+            settings.sharing && origin != null -> stringResource(R.string.health_sending, origin)
+            settings.tracing -> stringResource(R.string.health_trace_status)
+            else -> stringResource(R.string.health_device_only)
+        }
+        Text(status, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
+        if (settings.enabled) {
+            HealthSwitch(stringResource(R.string.health_trace), settings.tracing) {
+                app.health.refresh(tracing = it)
+            }
+            Text(
+                stringResource(if (settings.tracing) R.string.health_trace_on else R.string.health_trace_off),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        }
+        if (settings.enabled && origin != null) {
+            HealthSwitch(stringResource(R.string.health_share, origin), settings.sharing) {
+                app.health.refresh(shareWith = if (it) origin else "")
+            }
+        }
+        if (!settings.allowed) {
+            Text(stringResource(R.string.health_clear), style = MaterialTheme.typography.bodyMedium)
+            return@Column
+        }
+        Text(
+            stringResource(if (settings.enabled) R.string.health_scope else R.string.health_scope_off),
+            style = MaterialTheme.typography.titleSmall,
+        )
+        Text(stringResource(R.string.health_detail), style = MaterialTheme.typography.bodyMedium)
+        Text(stringResource(R.string.health_clear_title), style = MaterialTheme.typography.titleSmall)
+        Text(stringResource(R.string.health_clear), style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
+@Composable
+private fun HealthSwitch(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().toggleable(checked, role = Role.Switch, onValueChange = onChange),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(label, Modifier.weight(1f))
+        Switch(checked, onCheckedChange = null)
+    }
+}

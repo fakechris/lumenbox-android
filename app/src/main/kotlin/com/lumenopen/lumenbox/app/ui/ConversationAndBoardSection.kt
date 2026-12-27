@@ -1,5 +1,10 @@
 package com.lumenopen.lumenbox.app.ui
 
+import com.lumenopen.lumenbox.app.health.End
+import com.lumenopen.lumenbox.app.health.Event
+import com.lumenopen.lumenbox.app.health.FirstReply
+import com.lumenopen.lumenbox.app.health.journeyEnd
+import com.lumenopen.lumenbox.app.health.startJourney
 import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -12,6 +17,9 @@ import android.net.Uri
 import android.os.Build
 import android.provider.OpenableColumns
 import androidx.activity.compose.BackHandler
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -24,6 +32,25 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.Icon
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.LineBreak
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.em
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -109,8 +136,9 @@ import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -192,6 +220,7 @@ import java.io.File
 import java.util.UUID
 
 class ConversationComposerAttachmentDrafts(private val installationId: String) {
+    val editingRefusals = mutableMapOf<String, String>()
     private val attachmentsByConversation =
         mutableMapOf<Pair<String, String>, MutableState<List<LocalUploadAttachment>>>()
 
@@ -215,6 +244,11 @@ internal fun conversationComposerSaveableStateKey(installationId: String, conver
         }
     }
 
+internal data class DirectoryFeedback(val message: String, val draftKey: String? = null) {
+    fun visibleMessage(drafts: List<UndeliveredConversation>): String? =
+        message.takeIf { draftKey == null || drafts.any { it.key == draftKey } }
+}
+
 /**
  * Virtualized conversation directory (`LazyColumn`) + dedicated full-screen immersive conversation
  * screen (`INV-2257`, `INV-2271`).
@@ -228,7 +262,7 @@ internal fun conversationComposerSaveableStateKey(installationId: String, conver
  *   cut-off and `2.5s` completion hold, plus in-conversation keyword search.
  */
 @Composable
-fun ConversationsSection(
+internal fun ConversationsSection(
     connectionId: String,
     isOnline: Boolean,
     coordinator: ConversationAndBoardCoordinator,
@@ -249,6 +283,7 @@ fun ConversationsSection(
     onAccessRemoved: (() -> Unit)? = null,
     onReconnect: () -> Unit,
     onAttachmentSignIn: (() -> Unit)? = null,
+    approvalRecovery: ApprovalRecovery? = null,
     modifier: Modifier = Modifier,
     isOrganisation: Boolean = false,
     enableOrganisationStreamRecovery: Boolean = false,
@@ -263,6 +298,7 @@ fun ConversationsSection(
     dockCardUpInboxId: String? = null,
     scrollToLatestOnOpen: Boolean = false,
     onConsumedScrollToLatest: () -> Unit = {},
+    firstReply: FirstReply = remember(connectionId) { FirstReply() },
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -342,8 +378,12 @@ fun ConversationsSection(
         }
     }
 
-    LaunchedEffect(connectionId, directoryRefreshRevision) {
-        if (directoryRefreshRevision != null) {
+    val deliveryRevision = remember(lightManagementCoordinator) {
+        lightManagementCoordinator?.conversationDeliveryRevision
+    }?.collectAsState()?.value
+    LaunchedEffect(connectionId, directoryRefreshRevision, deliveryRevision) {
+        if (directoryRefreshRevision != null || deliveryRevision != null) {
+            undeliveredConversations = lightManagementCoordinator?.undeliveredConversations().orEmpty()
             conversations = coordinator.readCachedConversations()
         }
     }
@@ -462,12 +502,16 @@ fun ConversationsSection(
     }
 
     if (selectedConversationId == null) {
+        var directoryFeedback by remember(connectionId) { mutableStateOf<DirectoryFeedback?>(null) }
+        fun newThread(agentId: String) = !startsInMainConversation ||
+            conversations.none { it.agentId == agentId && it.kind == "main" }
+
         ConversationDirectoryScreen(
             conversations = conversations,
             isHostReachable = isOnline,
             pendingPromptCount = coordinator.pendingPromptCount() + (lightManagementCoordinator?.pendingCreateConversationCount() ?: 0),
             durableSeq = coordinator.currentDurableSeq(),
-            feedback = feedback,
+            feedback = directoryFeedback?.visibleMessage(undeliveredConversations),
             outboxNotCarried = outboxNotCarried, onCarryOutbox = carryOutbox,
             load = directoryLoad,
             canCreateConversation = canCreate && isOnline,
@@ -476,10 +520,19 @@ fun ConversationsSection(
             undeliveredConversations = undeliveredConversations,
             onUndeliveredAction = { key, retry ->
                 scope.launch {
-                    feedback = null
+                    directoryFeedback = null
+                    var opening = false
                     try {
                         if (retry) {
-                            lightManagementCoordinator?.retryUndeliveredConversation(key)?.let {
+                            lightManagementCoordinator?.retryUndeliveredConversation(
+                                key,
+                                onRetryPrompt = { agent ->
+                                    opening = newThread(agent)
+                                    if (opening) firstReply.begin(context.startJourney(Event.FIRST_REPLY))
+                                },
+                                onOpeningMessage = { if (opening) firstReply.sent(it) },
+                            )?.let {
+                                if (opening && firstReply.question == null) firstReply.finish(End.UNAVAILABLE)
                                 conversations = coordinator.readCachedConversations()
                                 onSelectConversationId(it.id, startsInMainConversation)
                             }
@@ -487,9 +540,10 @@ fun ConversationsSection(
                             lightManagementCoordinator?.deleteUndeliveredConversation(key)
                         }
                     } catch (err: Exception) {
+                        if (opening) firstReply.finish(err.journeyEnd())
                         if (err is CancellationException) throw err
                         if (err is ApiEnvelopeException && err.envelope.isAccessRemoved) onAccessRemoved?.invoke()
-                        else feedback = actionFailedMessage
+                        else directoryFeedback = DirectoryFeedback(actionFailedMessage, key)
                     } finally {
                         conversationStartMode = lightManagementCoordinator?.conversationStartMode() ?: ConversationStartMode.UNAVAILABLE
                         undeliveredConversations = lightManagementCoordinator?.undeliveredConversations().orEmpty()
@@ -501,7 +555,7 @@ fun ConversationsSection(
                 showNewConversationSheet = true
             },
             onRefresh = {
-                feedback = null
+                directoryFeedback = null
                 if (isOnline) directoryAttempt++ else onReconnect()
             },
             onOpenConversation = { convId -> onSelectConversationId(convId, false) },
@@ -526,21 +580,28 @@ fun ConversationsSection(
                 onCreateRequested = { primaryId, primaryName, participantIds, title, templateId, initialText ->
                     creatingConversation = true
                     createConversationError = null
+                    val draftKey = LightManagementCoordinator.newConversationKey()
+                    val opening = !initialText.isNullOrBlank() && newThread(primaryId)
                     scope.launch {
+                        if (opening) firstReply.begin(context.startJourney(Event.FIRST_REPLY))
                         try {
                             val created = lightManagementCoordinator.createConversation(
+                                explicitClientConversationKey = draftKey,
                                 primaryAgentId = primaryId,
                                 primaryAgentName = primaryName,
                                 participantAgentIds = participantIds,
                                 title = title,
                                 templateId = templateId,
                                 initialText = initialText,
+                                onOpeningMessage = { if (opening) firstReply.sent(it) },
                             )
                             conversations = coordinator.readCachedConversations()
                             showNewConversationSheet = false
                             onConsumeNewConversationRequest()
+                            if (opening && firstReply.question == null) firstReply.finish(End.UNAVAILABLE)
                             onSelectConversationId(created.id, startsInMainConversation)
                         } catch (err: ApiEnvelopeException) {
+                            if (opening) firstReply.finish(err.journeyEnd())
                             if (err.envelope.isAccessRemoved) {
                                 showNewConversationSheet = false
                                 onConsumeNewConversationRequest()
@@ -551,13 +612,15 @@ fun ConversationsSection(
                                 // its own the next time the directory is shown; the draft stays.
                                 showNewConversationSheet = false
                                 onConsumeNewConversationRequest()
-                                feedback = if (startsInMainConversation) {
+                                val message = if (startsInMainConversation) {
                                     context.getString(R.string.conversation_problem_creation_undelivered)
                                 } else {
                                     createFailedDraftMessage
                                 }
+                                directoryFeedback = DirectoryFeedback(message, draftKey)
                             }
                         } catch (err: Exception) {
+                            if (opening) firstReply.finish(err.journeyEnd())
                             if (err is CancellationException) throw err
                             showNewConversationSheet = false
                             onConsumeNewConversationRequest()
@@ -565,10 +628,13 @@ fun ConversationsSection(
                             if (startsInMainConversation && err is ConversationCreationUndelivered &&
                                 lightManagementCoordinator.hasAutomaticallyRetriableConversationDrafts()
                             ) carryOutboxNow(somethingToCarry = true)
-                            feedback = when (err) {
+                            val message = when (err) {
                                 is LightManagementException -> err.reason.text(context, err.argument)
                                 is OrganisationAuthException -> err.failureText(context)
                                 else -> err.message ?: createFailedMessage
+                            }
+                            directoryFeedback = message?.let {
+                                DirectoryFeedback(it, draftKey.takeIf { err is ConversationCreationUndelivered })
                             }
                         } finally {
                             conversationStartMode = lightManagementCoordinator.conversationStartMode()
@@ -612,6 +678,19 @@ fun ConversationsSection(
             }
         }
         val activeLiveTurn = liveTurnsMap[selectedConversationId]
+        DisposableEffect(firstReply, selectedConversationId) {
+            onDispose {
+                if (firstReply.question?.conversation == selectedConversationId) firstReply.finish(End.ABANDONED)
+            }
+        }
+        val streaming = !activeLiveTurn?.responseText.isNullOrBlank()
+        LaunchedEffect(messages, firstReply.question, streaming, timelineLoad) {
+            val question = firstReply.question ?: return@LaunchedEffect
+            if (question.conversation == selectedConversationId) {
+                question.result(messages, streaming)?.let(firstReply::finish)
+                if (timelineLoad == ConversationLoad.Missing) firstReply.finish(End.UNAVAILABLE)
+            }
+        }
         val streamTurnRunning by remember(coordinator, selectedConversationId) {
             coordinator.observeTurnRunning(selectedConversationId)
         }.collectAsState(initial = null)
@@ -639,12 +718,19 @@ fun ConversationsSection(
             onRetry = { if (isOnline) timelineAttempt++ else onReconnect() },
             onUndeliveredAction = { clientMessageId, retry ->
                 scope.launch {
+                    val retried = if (retry) messages.firstOrNull {
+                        (it.role as? OpenEnum.Known)?.value == MessageRole.USER
+                    }?.takeIf { it.clientMessageId == clientMessageId } else null
+                    if (retried != null) firstReply.begin(context.startJourney(Event.FIRST_REPLY))
                     try {
                         if (retry) coordinator.retryUndeliveredMessage(selectedConversationId, clientMessageId)
                         else coordinator.deleteUndeliveredMessage(selectedConversationId, clientMessageId)
+                        if (retried != null) firstReply.sent(retried)
+                        if (!retry && firstReply.question?.clientId == clientMessageId) firstReply.finish(End.CANCELLED)
                         // Asked for only where something is left that goes by itself (`INV-2955`).
                         if (coordinator.hasAutomaticallyRetriablePrompts()) carryOutboxNow(somethingToCarry = true)
                     } catch (err: Exception) {
+                        if (retried != null) firstReply.finish(err.journeyEnd())
                         if (err is CancellationException) throw err
                         if (err is ApiEnvelopeException && err.envelope.isAccessRemoved) onAccessRemoved?.invoke()
                         else feedback = actionFailedMessage
@@ -659,6 +745,7 @@ fun ConversationsSection(
                     feedback = null
                     runCatching {
                         coordinator.stopConversationTurn(selectedConversationId)
+                        firstReply.finish(End.CANCELLED)
                         conversations = coordinator.readCachedConversations()
                     }.onFailure { err ->
                         if (err is ApiEnvelopeException && err.envelope.isAccessRemoved) {
@@ -694,18 +781,28 @@ fun ConversationsSection(
                 }
             },
             onSendPrompt = { promptText, stagedFiles ->
+                val replacing = composerAttachmentDrafts.editingRefusals.remove(selectedConversationId)
                 scope.launch {
+                    val first = timelineLoad == ConversationLoad.Loaded &&
+                        messages.none {
+                            (it.role as? OpenEnum.Known)?.value == MessageRole.USER &&
+                                (replacing == null || it.clientMessageId != replacing)
+                        }
+                    if (first) firstReply.begin(context.startJourney(Event.FIRST_REPLY))
                     feedback = null
                     try {
-                        coordinator.sendMessageWithAttachments(
+                        val sent = coordinator.sendMessageWithAttachments(
                             conversationId = selectedConversationId,
                             text = promptText,
                             attachments = stagedFiles,
+                            replacingRefusal = replacing,
                         )
+                        if (first) firstReply.sent(sent)
                         messages = coordinator.readCachedMessages(selectedConversationId)
                         // Asked for only where something is left that goes by itself (`INV-2955`).
                         if (coordinator.hasAutomaticallyRetriablePrompts()) carryOutboxNow(somethingToCarry = true)
                     } catch (err: ApiEnvelopeException) {
+                        if (first) firstReply.finish(err.journeyEnd())
                         if (err.envelope.isAccessRemoved) {
                             onAccessRemoved?.invoke()
                         } else {
@@ -713,6 +810,7 @@ fun ConversationsSection(
                             feedback = context.getString(R.string.conversation_send_failed, err.envelope.code, err.envelope.error)
                         }
                     } catch (err: Throwable) {
+                        if (first) firstReply.finish(err.journeyEnd())
                         // Nothing is said to be saved where nothing was: only where a prompt is left that goes by itself (`INV-2964`).
                         carryOutboxNow(somethingToCarry = coordinator.hasAutomaticallyRetriablePrompts())
                         messages = coordinator.readCachedMessages(selectedConversationId)
@@ -743,6 +841,7 @@ fun ConversationsSection(
             conversationCoordinator = coordinator,
             onAccessRemoved = onAccessRemoved,
             onAttachmentSignIn = onAttachmentSignIn,
+            approvalRecovery = approvalRecovery,
             onAttachmentReconnect = onReconnect,
             modifier = modifier,
         )
@@ -812,7 +911,7 @@ internal fun ConversationDirectoryScreen(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                Text(stringResource(R.string.conversation_directory_title, conversations.size), style = MaterialTheme.typography.titleMedium)
+                Text(stringResource(R.string.conversation_directory_title, conversations.size), style = MaterialTheme.typography.titleLarge)
                 Text(
                     // What is not true right now (reachable, nothing to sync) leaves no trace.
                     statusLine(
@@ -898,7 +997,7 @@ internal fun ConversationDirectoryScreen(
                             ) {
                                 Text(
                                     conv.title,
-                                    style = MaterialTheme.typography.titleSmall,
+                                    style = MaterialTheme.typography.titleMedium,
                                     modifier = Modifier.weight(1f),
                                 )
                                 if (honestRunning) {
@@ -923,21 +1022,13 @@ internal fun ConversationDirectoryScreen(
                                     kindTag,
                                     LocalFormats.conversationMoment(context, conv.updatedAt),
                                 ).joinToString(" · "),
-                                style = MaterialTheme.typography.labelSmall,
+                                style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                             if (conv.agentId in ownBoxAgentIds) {
                                 Text(
                                     stringResource(R.string.management_agent_in_your_box),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            conv.title.takeIf { it.isNotBlank() }?.let { preview ->
-                                Text(
-                                    preview,
                                     style = MaterialTheme.typography.bodySmall,
-                                    maxLines = 2,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
@@ -1009,6 +1100,7 @@ internal fun ImmersiveStreamingConversationScreen(
     conversationCoordinator: ConversationAndBoardCoordinator? = null,
     onAccessRemoved: (() -> Unit)? = null,
     onAttachmentSignIn: (() -> Unit)? = null,
+    approvalRecovery: ApprovalRecovery? = null,
     onAttachmentReconnect: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     scrollToLatestOnOpen: Boolean = false,
@@ -1043,7 +1135,16 @@ internal fun ImmersiveStreamingConversationScreen(
     // top, a task's detail and a deliverable's preview — all opened from inside the conversation.
     var dockOpened by rememberSaveable(conversationId) { mutableStateOf(false) }
     var pinBarExpanded by rememberSaveable(conversationId) { mutableStateOf(false) }
-    var otherConversationsOpen by remember { mutableStateOf(false) }
+    var exportOpen by remember(conversationCoordinator, conversationId) { mutableStateOf(false) }
+    if (exportOpen && conversationCoordinator != null) {
+        androidx.compose.runtime.key(conversationCoordinator, conversationId) {
+            MessageExportDialog(conversationId, messages, conversationCoordinator::previewMessageExport) {
+                exportOpen = false
+            }
+        }
+    }
+    val hasTitleMenu = conversationCoordinator != null || inboxCoordinator != null || canWatchDesktop || otherConversations.isNotEmpty()
+    var otherConversationsOpen by remember(conversationId, hasTitleMenu) { mutableStateOf(false) }
     // INV-2762: the task whose detail stands over the conversation — the detail reads, decides and
     // reloads by itself over the coordinators, so only the id is kept here.
     var detailWorkId by remember { mutableStateOf<String?>(null) }
@@ -1078,7 +1179,7 @@ internal fun ImmersiveStreamingConversationScreen(
             dockAnswerDraft = ""
         }
     }
-    // The keyboard's room comes first: with it up the dock is one line and the bar is put away —
+    // The keyboard's room comes first: with it up the dock is one line —
     // unless the keyboard is up for the dock's own answer field, which needs its card.
     // Scrolling the stream never moves or resizes the dock — it is pinned above the composer.
     val keyboardUp = WindowInsets.ime.getBottom(density) > 0
@@ -1131,11 +1232,46 @@ internal fun ImmersiveStreamingConversationScreen(
         detailWorkId = null
     }
 
-    var inputDraft by rememberSaveable(conversationId) { mutableStateOf("") }
+    var editor by rememberSaveable(conversationId, stateSaver = TextFieldValue.Saver) {
+        mutableStateOf(TextFieldValue())
+    }
+    val inputDraft = editor.text
+    fun replaceDraft(text: String, cursor: Int = text.length) {
+        editor = TextFieldValue(text, selection = TextRange(cursor))
+    }
     var stagedAttachments by remember(conversationId, composerAttachmentDrafts) {
         composerAttachmentDrafts.forConversation(conversationId)
     }
+    fun canSendDraft() = editor.composition == null && (editor.text.isNotBlank() || stagedAttachments.isNotEmpty())
+
     var localPickerError by remember(conversationId) { mutableStateOf<String?>(null) }
+    fun editRefused(message: CommittedMessage): (() -> Unit)? {
+        val coordinator = conversationCoordinator ?: return null
+        val id = message.clientMessageId ?: return null
+        val failure = message.pendingDelivery as? PendingMessageDelivery.Failed ?: return null
+        if (failure.problem != PendingUploadProblem.REFUSED || inputDraft.isNotEmpty() || stagedAttachments.isNotEmpty()) return null
+        return {
+            scope.launch {
+                val files = try {
+                    withContext(Dispatchers.IO) { coordinator.refusedAttachments(conversationId, id) }
+                } catch (err: Exception) {
+                    if (err is CancellationException) throw err
+                    null
+                }
+                if (files == null) {
+                    localPickerError = context.getString(R.string.conversation_upload_source_missing)
+                } else if (editor.text.isEmpty() && stagedAttachments.isEmpty()) {
+                    replaceDraft(message.text)
+                    stagedAttachments = files
+                    if (files.isEmpty()) {
+                        onUndeliveredAction(id, false)
+                    } else {
+                        composerAttachmentDrafts.editingRefusals[conversationId] = id
+                    }
+                }
+            }
+        }
+    }
     // The sentence of a failure about a card the dock left with (INV-2584): the page's to show.
     var goneCardFeedback by remember(conversationId) { mutableStateOf<String?>(null) }
     val microphoneNeededMessage = stringResource(R.string.conversation_microphone_needed)
@@ -1146,7 +1282,7 @@ internal fun ImmersiveStreamingConversationScreen(
     var activeMatchCursor by rememberSaveable(conversationId) { mutableIntStateOf(0) }
 
     // Virtualized timeline projection
-    val timelineItems = remember(messages, liveTurn, isHostReachable) {
+    val allItems = remember(messages, liveTurn, isHostReachable) {
         ConversationNoiseReducer.projectTimeline(
             messages = messages,
             liveTurn = liveTurn,
@@ -1154,6 +1290,12 @@ internal fun ImmersiveStreamingConversationScreen(
         )
     }
 
+    val turns = remember(messages) { processTurns(messages, allItems) }
+    var processChoices by rememberSaveable(conversationId) { mutableStateOf(hashMapOf<String, Boolean>()) }
+
+    val timelineItems = remember(allItems, turns, processChoices) {
+        visibleTurnItems(allItems, turns, processChoices)
+    }
     val searchMatches = remember(timelineItems, searchQuery) {
         ConversationKeywordSearch.search(timelineItems, searchQuery)
     }
@@ -1213,9 +1355,12 @@ internal fun ImmersiveStreamingConversationScreen(
 
     // Smart auto-follow scroll anchor state machine
     var scrollAnchor by remember(conversationId) {
-        mutableStateOf(ChatScrollAnchorState(isPinnedToBottom = true, lastObservedMessageCount = timelineItems.size))
+        mutableStateOf(ChatScrollAnchorState(isPinnedToBottom = true, lastObservedMessageCount = allItems.size))
     }
     var followLatestAfterOpen by remember(conversationId) { mutableStateOf(false) }
+    var questionsOpen by remember(conversationId) { mutableStateOf(false) }
+    var readingQuestion by rememberSaveable(conversationId) { mutableStateOf(false) }
+    val browsingQuestions = questionsOpen || readingQuestion
     val timelineUserScroll = remember(conversationId) {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
@@ -1238,7 +1383,8 @@ internal fun ImmersiveStreamingConversationScreen(
         }
     }
 
-    LaunchedEffect(isViewportAtBottom, listState.isScrollInProgress) {
+    LaunchedEffect(isViewportAtBottom, listState.isScrollInProgress, browsingQuestions) {
+        if (browsingQuestions) return@LaunchedEffect
         if (listState.isScrollInProgress || isViewportAtBottom) {
             scrollAnchor = ChatScrollAnchorMachine.onViewportPositionChanged(
                 previous = scrollAnchor,
@@ -1247,17 +1393,23 @@ internal fun ImmersiveStreamingConversationScreen(
         }
     }
 
-    LaunchedEffect(scrollToLatestOnOpen, timelineItems.size) {
+    LaunchedEffect(scrollToLatestOnOpen, allItems.size) {
         if (scrollToLatestOnOpen && timelineItems.isNotEmpty()) {
-            scrollAnchor = ChatScrollAnchorMachine.onUserJumpToBottom(scrollAnchor, timelineItems.size)
+            readingQuestion = false
+            scrollAnchor = ChatScrollAnchorMachine.onUserJumpToBottom(scrollAnchor, allItems.size)
             followLatestAfterOpen = true
             listState.requestScrollToItem(timelineItems.lastIndex)
             onConsumedScrollToLatest()
             return@LaunchedEffect
         }
+        if (browsingQuestions) {
+            // A prepended page isn't unread traffic. LazyColumn keeps the visible key and offset.
+            scrollAnchor = scrollAnchor.copy(lastObservedMessageCount = allItems.size)
+            return@LaunchedEffect
+        }
         val (nextAnchor, shouldScroll) = ChatScrollAnchorMachine.onMessageCountUpdated(
             previous = scrollAnchor,
-            newMessageCount = timelineItems.size,
+            newMessageCount = allItems.size,
         )
         scrollAnchor = nextAnchor
         if (shouldScroll && timelineItems.isNotEmpty() && !isSearchOpen) {
@@ -1291,7 +1443,7 @@ internal fun ImmersiveStreamingConversationScreen(
         if (liveTurn != null &&
             ChatScrollAnchorMachine.onStreamingDeltaArrived(scrollAnchor) &&
             timelineItems.isNotEmpty() &&
-            !isSearchOpen
+            !isSearchOpen && !browsingQuestions
         ) {
             listState.scrollToItem(timelineItems.lastIndex)
         }
@@ -1350,16 +1502,41 @@ internal fun ImmersiveStreamingConversationScreen(
         }
     }
 
-    Column(modifier = modifier.fillMaxSize().imePadding()) {
+    val agentLabel = summary?.agentName?.takeIf { it.isNotBlank() } ?: stringResource(R.string.conversation_role_agent)
+    val title = summary?.title ?: stringResource(R.string.conversation_untitled, conversationId)
+    ChatSurface(modifier) {
+        if (questionsOpen) {
+            QuestionDirectory(
+                timeline = timelineItems,
+                onDismiss = {
+                    questionsOpen = false
+                    if (listState.canScrollForward) readingQuestion = true
+                },
+                onJump = { key ->
+                    val index = timelineItems.indexOfFirst { it.stableKey == key }
+                    if (index >= 0) {
+                        readingQuestion = true
+                        questionsOpen = false
+                        listState.requestScrollToItem(index)
+                    }
+                },
+            )
+        }
+
+        var controlsOpen by remember(conversationId, inboxCoordinator) { mutableStateOf(false) }
+        if (controlsOpen && inboxCoordinator != null) {
+            ConversationControls(inboxCoordinator.workspace, conversationId, summary?.agentId, onAccessRemoved) {
+                controlsOpen = false
+            }
+        }
         // 1. Immersive conversation top header + Honest Working Indicator
         Surface(
-            tonalElevation = 2.dp,
             modifier = Modifier.fillMaxWidth(),
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                    .padding(horizontal = 4.dp, vertical = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Row(
@@ -1369,110 +1546,141 @@ internal fun ImmersiveStreamingConversationScreen(
                 ) {
                     Row(
                         modifier = Modifier.weight(1f),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        TextButton(onClick = onBackToList) {
-                            Text(stringResource(R.string.conversation_back))
+                        IconButton(onClick = onBackToList) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.conversation_back_to_list))
                         }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Box {
-                                // The title is the switch (INV-2760): this agent's conversations, each
-                                // by its kind, the open one ticked. A tap moves within the same agent.
-                                TextButton(
-                                    onClick = { otherConversationsOpen = true },
-                                    contentPadding = PaddingValues(horizontal = 4.dp),
-                                ) {
+                        Box(modifier = Modifier.weight(1f)) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth()
+                                    .then(if (hasTitleMenu) Modifier.clickable { otherConversationsOpen = true } else Modifier)
+                                    .heightIn(min = 48.dp).padding(horizontal = 4.dp),
+                                verticalArrangement = Arrangement.Center,
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
                                     Text(
-                                        text = summary?.title ?: stringResource(R.string.conversation_untitled, conversationId),
-                                        style = MaterialTheme.typography.titleMedium,
+                                        text = title,
+                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        modifier = Modifier.weight(1f, fill = false),
                                         maxLines = 1,
-                                        color = MaterialTheme.colorScheme.onSurface,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    if (hasTitleMenu) {
+                                        Icon(Icons.Default.KeyboardArrowDown, null, Modifier.size(18.dp))
+                                    }
+                                }
+                                HonestWorkingSubtitleRow(agentLabel, workingState, title == agentLabel)
+                            }
+                            DropdownMenu(
+                                expanded = otherConversationsOpen,
+                                onDismissRequest = { otherConversationsOpen = false },
+                            ) {
+                                if (canWatchDesktop) {
+                                    DropdownMenuItem(
+                                        modifier = Modifier.testTag("conversation-open-desktop"),
+                                        text = { Text(stringResource(R.string.desktop_watch_live)) },
+                                        onClick = {
+                                            otherConversationsOpen = false
+                                            onOpenDesktop(agentId)
+                                        },
                                     )
                                 }
-                                DropdownMenu(
-                                    expanded = otherConversationsOpen,
-                                    onDismissRequest = { otherConversationsOpen = false },
-                                ) {
-                                    val agentConversations = listOfNotNull(summary) + otherConversations
-                                    if (agentConversations.size <= 1) {
-                                        DropdownMenuItem(
-                                            text = { Text(stringResource(R.string.conversation_other_conversations_empty)) },
-                                            onClick = { otherConversationsOpen = false },
-                                        )
-                                    }
-                                    for (conv in agentConversations) {
-                                        DropdownMenuItem(
-                                            text = {
-                                                Row(
-                                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                ) {
-                                                    Text(conv.title, maxLines = 1, modifier = Modifier.weight(1f, fill = false))
-                                                    val kindTag = when (conv.kind) {
-                                                        "chat" -> stringResource(R.string.conversation_kind_chat)
-                                                        "other" -> stringResource(R.string.conversation_kind_other)
-                                                        else -> stringResource(R.string.conversation_kind_main)
-                                                    }
-                                                    Text(
-                                                        kindTag,
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    )
+                                if (inboxCoordinator != null) {
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.parity_controls)) },
+                                        onClick = { otherConversationsOpen = false; controlsOpen = true },
+                                    )
+                                }
+                                if (conversationCoordinator != null) {
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.message_export_title)) },
+                                        onClick = { otherConversationsOpen = false; exportOpen = true },
+                                    )
+                                }
+                                val agentConversations = if (otherConversations.isEmpty()) {
+                                    emptyList()
+                                } else {
+                                    listOfNotNull(summary) + otherConversations
+                                }
+                                for (conv in agentConversations) {
+                                    DropdownMenuItem(
+                                        text = {
+                                            Row(
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                Text(
+                                                    conv.title,
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f, fill = false),
+                                                )
+                                                val kindTag = when (conv.kind) {
+                                                    "chat" -> stringResource(R.string.conversation_kind_chat)
+                                                    "other" -> stringResource(R.string.conversation_kind_other)
+                                                    else -> stringResource(R.string.conversation_kind_main)
                                                 }
-                                            },
-                                            trailingIcon = if (conv.id == conversationId) {
-                                                { Text(text = "✓", style = MaterialTheme.typography.titleSmall) }
-                                            } else {
-                                                null
-                                            },
-                                            onClick = {
-                                                otherConversationsOpen = false
-                                                onSelectConversation(conv.id)
-                                            },
-                                        )
-                                    }
+                                                Text(
+                                                    kindTag,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                )
+                                            }
+                                        },
+                                        trailingIcon = if (conv.id == conversationId) {
+                                            { Text(text = "✓", style = MaterialTheme.typography.titleSmall) }
+                                        } else {
+                                            null
+                                        },
+                                        onClick = {
+                                            otherConversationsOpen = false
+                                            onSelectConversation(conv.id)
+                                        },
+                                    )
                                 }
                             }
-                            HonestWorkingSubtitleRow(
-                                agentLabel = summary?.agentName ?: summary?.agentId ?: stringResource(R.string.conversation_role_agent),
-                                indicatorState = workingState,
-                            )
                         }
                     }
 
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        if (canWatchDesktop) {
-                            // INV-2760: the live desktop, watched over the conversations tab.
-                            val desktopLabel = stringResource(R.string.roster_desktop_watchable)
-                            IconButton(
-                                onClick = { onOpenDesktop(agentId) },
-                                modifier = Modifier
-                                    .semantics { contentDescription = desktopLabel }
-                                    .testTag("conversation-open-desktop"),
-                            ) {
-                                Text(text = "🖥", style = MaterialTheme.typography.bodyLarge)
-                            }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        AgentWorkPinBar(
+                            summary = pinSummary,
+                            expanded = pinBarExpanded,
+                            unfinishedWork = unfinishedWork,
+                            inboxItems = agentInboxItems,
+                            onToggleExpanded = { pinBarExpanded = !pinBarExpanded },
+                            onOpenWork = { openWorkDetail(it) },
+                            onOpenInboxItem = { onOpenQuestionInbox(it) },
+                            modifier = Modifier.widthIn(max = (LocalConfiguration.current.screenWidthDp * 0.32f).dp),
+                        )
+                        IconButton(onClick = {
+                            followLatestAfterOpen = false
+                            questionsOpen = true
+                        }) {
+                            Icon(Icons.AutoMirrored.Filled.List, stringResource(R.string.conversation_questions))
                         }
-                        TextButton(
+                        IconButton(
                             onClick = {
                                 isSearchOpen = !isSearchOpen
                                 if (!isSearchOpen) searchQuery = ""
-                            }
+                            },
                         ) {
-                            Text(if (isSearchOpen) stringResource(R.string.conversation_hide_search) else stringResource(R.string.conversation_search))
+                            Icon(
+                                if (isSearchOpen) Icons.Default.Close else Icons.Default.Search,
+                                stringResource(if (isSearchOpen) R.string.conversation_hide_search else R.string.conversation_search),
+                            )
                         }
                         if (workingState.isBreathingWorking) {
-                            OutlinedButton(
+                            TextButton(
+                                contentPadding = PaddingValues(horizontal = 4.dp),
                                 onClick = {
                                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                     onStopTurn()
                                 }
                             ) {
-                                Text(stringResource(R.string.conversation_stop))
+                                Text(stringResource(R.string.conversation_stop), maxLines = 1)
                             }
                         }
                     }
@@ -1559,17 +1767,7 @@ internal fun ImmersiveStreamingConversationScreen(
             }
         }
 
-        if (dockLayout.topBarShown) {
-            AgentWorkPinBar(
-                summary = pinSummary,
-                expanded = pinBarExpanded,
-                unfinishedWork = unfinishedWork,
-                inboxItems = agentInboxItems,
-                onToggleExpanded = { pinBarExpanded = !pinBarExpanded },
-                onOpenWork = { workId -> openWorkDetail(workId) },
-                onOpenInboxItem = { itemId -> onOpenQuestionInbox(itemId) },
-            )
-        }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
         // Error feedback banner if any. What was said about a card that left comes first (`INV-2584`).
         val errText = conversationPageError(goneCardFeedback, feedback, localPickerError, previewError)
@@ -1610,7 +1808,7 @@ internal fun ImmersiveStreamingConversationScreen(
                             templates = templates,
                             onSelectTemplate = { tpl ->
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                inputDraft = tpl.displayPrompt(context)
+                                replaceDraft(tpl.displayPrompt(context))
                             },
                         )
                     }
@@ -1619,19 +1817,31 @@ internal fun ImmersiveStreamingConversationScreen(
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize().nestedScroll(timelineUserScroll).testTag("conversation-timeline"),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    contentPadding = PaddingValues(
+                        start = 16.dp, end = 16.dp, top = 12.dp,
+                        bottom = if (readingQuestion) 64.dp else 12.dp,
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(18.dp),
                 ) {
                     itemsIndexed(
                         items = timelineItems,
                         key = { _, item -> item.stableKey },
                         contentType = { _, item -> item.contentType },
-                    ) { _, item ->
+                    ) { index, item ->
                         when (item) {
                             is VirtualizedChatTimelineItem.CommittedTurnItem -> {
+                                val previous = timelineItems.getOrNull(index - 1) as? VirtualizedChatTimelineItem.CommittedTurnItem
+                                ChatTimeSeparator(previous?.message?.createdAt, item.message.createdAt)
                                 CommittedMessageBubble(
                                     item = item,
+                                    turns = turns,
+                                    processChoices = processChoices,
+                                    onProcessChange = {
+                                        followLatestAfterOpen = false
+                                        processChoices = it
+                                    },
                                     conversationMessages = messages,
+                                    showAttribution = isOrganisation || summary?.kind == "chat" || summary == null,
                                     searchHighlightQuery = searchQuery.trim().takeIf { isSearchOpen && it.isNotEmpty() },
                                     isFocusedSearchMatch = item.message.id == highlightedMessageId,
                                     onCopyCode = { code ->
@@ -1648,6 +1858,7 @@ internal fun ImmersiveStreamingConversationScreen(
                                     onUndeliveredAction = item.message.clientMessageId?.let { id ->
                                         { retry -> onUndeliveredAction(id, retry) }
                                     },
+                                    onEdit = editRefused(item.message),
                                     isHostReachable = isHostReachable,
                                     loadAttachmentImage = loadAttachmentImage,
                                     onAccessRemoved = onAccessRemoved,
@@ -1677,22 +1888,22 @@ internal fun ImmersiveStreamingConversationScreen(
                 }
             }
 
-            if (scrollAnchor.showJumpToBottomPill && timelineItems.isNotEmpty()) {
+            if ((readingQuestion || scrollAnchor.showJumpToBottomPill) && timelineItems.isNotEmpty()) {
                 Button(
                     onClick = {
                         scrollAnchor = ChatScrollAnchorMachine.onUserJumpToBottom(
                             previous = scrollAnchor,
-                            currentMessageCount = timelineItems.size,
+                            currentMessageCount = allItems.size,
                         )
-                        scope.launch {
-                            listState.animateScrollToItem(timelineItems.lastIndex)
-                        }
+                        readingQuestion = false
+                        followLatestAfterOpen = true
+                        listState.requestScrollToItem(timelineItems.lastIndex)
                     },
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .padding(bottom = 12.dp),
                 ) {
-                    val unreadCount = scrollAnchor.unreadCountWhilePaused
+                    val unreadCount = if (readingQuestion) 0 else scrollAnchor.unreadCountWhilePaused
                     Text(
                         if (unreadCount > 0) {
                             stringResource(R.string.conversation_jump_to_bottom) + " · " +
@@ -1707,7 +1918,17 @@ internal fun ImmersiveStreamingConversationScreen(
 
         // INV-2761: the need dock — what waits in this conversation, above the composer.
         if (inboxCoordinator != null) {
+            val notices by inboxCoordinator.approvals.notices.collectAsState()
+            notices.values.lastOrNull {
+                it.conversationId == conversationId ||
+                    (it.conversationId.isNullOrBlank() && agentId != null && it.agentId == agentId)
+            }?.let { notice ->
+                Box(Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
+                    ApprovalFeedback(notice)
+                }
+            }
             ConversationNeedDock(
+                approvalRecovery = approvalRecovery,
                 item = dockItem,
                 layout = dockLayout,
                 opened = dockOpened,
@@ -1731,7 +1952,6 @@ internal fun ImmersiveStreamingConversationScreen(
 
         // 3. Docked Bottom Composer Bar
         Surface(
-            tonalElevation = 3.dp,
             modifier = Modifier.fillMaxWidth(),
         ) {
             Column(
@@ -1758,45 +1978,115 @@ internal fun ImmersiveStreamingConversationScreen(
                     }
                 }
 
+                val activeLexicalTrigger = remember(inputDraft) {
+                    ComposerLexicalTriggerParser.detect(inputDraft)
+                }
+                if (activeLexicalTrigger != null) {
+                    ComposerAutocompleteSuggestionBar(
+                        trigger = activeLexicalTrigger,
+                        agents = agents,
+                        skills = skills,
+                        skillStatus = skillStatus,
+                        onPickAgent = { pickedAgent ->
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            val (nextText, _) = ComposerLexicalTriggerParser.applyAgentMention(
+                                originalText = inputDraft,
+                                trigger = activeLexicalTrigger,
+                                agentNameOrId = pickedAgent.name.ifBlank { pickedAgent.id },
+                            )
+                            replaceDraft(nextText)
+                        },
+                        onPickSkill = { pickedSkill ->
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            val (nextText, _) = ComposerLexicalTriggerParser.applySlashSkill(
+                                originalText = inputDraft,
+                                trigger = activeLexicalTrigger,
+                                skill = pickedSkill,
+                            )
+                            replaceDraft(nextText)
+                        },
+                    )
+                }
+
+                if (isOrganisation && summary?.kind == "main") {
+                    MainConversationAudienceNotice(ownBoxAgentName = ownBoxAgentName)
+                }
+                var toolsOpen by remember(conversationId) { mutableStateOf(false) }
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                        .background(MaterialTheme.colorScheme.surfaceContainerLow, RoundedCornerShape(28.dp))
+                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(28.dp))
+                        .padding(4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    AssistChip(
-                        onClick = {
-                            val prefix = if (inputDraft.isEmpty() || inputDraft.endsWith(" ")) "@" else " @"
-                            inputDraft += prefix
-                        },
-                        label = { Text(stringResource(R.string.conversation_mention_chip)) },
-                    )
-                    AssistChip(
-                        onClick = {
-                            if (!inputDraft.trimStart().startsWith("/")) {
-                                inputDraft = "/$inputDraft"
+                    Box {
+                        IconButton(onClick = { toolsOpen = true }) {
+                            Icon(Icons.Default.Add, stringResource(R.string.conversation_tools))
+                        }
+                        DropdownMenu(expanded = toolsOpen, onDismissRequest = { toolsOpen = false }) {
+                            DropdownMenuItem(
+                                onClick = {
+                                    toolsOpen = false
+                                    val prefix = if (inputDraft.isEmpty() || inputDraft.endsWith(" ")) "@" else " @"
+                                    replaceDraft(inputDraft + prefix)
+                                },
+                                text = { Text(stringResource(R.string.conversation_mention_chip)) },
+                            )
+                            DropdownMenuItem(
+                                onClick = {
+                                    toolsOpen = false
+                                    if (!inputDraft.trimStart().startsWith("/")) {
+                                        replaceDraft("/$inputDraft", cursor = 1)
+                                    }
+                                },
+                                text = { Text(stringResource(R.string.conversation_skill_chip)) },
+                            )
+                            DropdownMenuItem(
+                                onClick = {
+                                    toolsOpen = false
+                                    localPickerError = null
+                                    photoPickerLauncher.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                },
+                                text = { Text(stringResource(R.string.conversation_image_chip)) },
+                            )
+                            DropdownMenuItem(
+                                onClick = {
+                                    toolsOpen = false
+                                    localPickerError = null
+                                    documentPickerLauncher.launch(arrayOf("*/*"))
+                                },
+                                text = { Text(stringResource(R.string.conversation_file_chip)) },
+                            )
+                        }
+                    }
+                    BasicTextField(
+                        value = editor,
+                        onValueChange = { editor = it },
+                        textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
+                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                        maxLines = if (dockLayout.composerOneLine) 1 else 5,
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).onFocusChanged {
+                            if (it.isFocused && !listState.canScrollForward && !isSearchOpen && !browsingQuestions) {
+                                followLatestAfterOpen = true
                             }
                         },
-                        label = { Text(stringResource(R.string.conversation_skill_chip)) },
-                    )
-                    AssistChip(
-                        onClick = {
-                            localPickerError = null
-                            photoPickerLauncher.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                            )
+                        decorationBox = { field ->
+                            Box(contentAlignment = Alignment.CenterStart) {
+                                if (inputDraft.isEmpty()) {
+                                    Text(
+                                        stringResource(R.string.conversation_message_hint, agentLabel),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                field()
+                            }
                         },
-                        label = { Text(stringResource(R.string.conversation_image_chip)) },
                     )
-                    AssistChip(
-                        onClick = {
-                            localPickerError = null
-                            documentPickerLauncher.launch(arrayOf("*/*"))
-                        },
-                        label = { Text(stringResource(R.string.conversation_file_chip)) },
-                    )
-                    AssistChip(
+                    IconButton(
                         onClick = {
                             localPickerError = null
                             if (isRecording) {
@@ -1841,76 +2131,35 @@ internal fun ImmersiveStreamingConversationScreen(
                                 }
                             }
                         },
-                        label = {
-                            Text(
-                                if (isRecording) stringResource(R.string.conversation_finish_recording)
-                                else stringResource(R.string.conversation_voice_chip)
-                            )
-                        },
-                    )
-                }
-
-                val activeLexicalTrigger = remember(inputDraft) {
-                    ComposerLexicalTriggerParser.detect(inputDraft)
-                }
-                if (activeLexicalTrigger != null) {
-                    ComposerAutocompleteSuggestionBar(
-                        trigger = activeLexicalTrigger,
-                        agents = agents,
-                        skills = skills,
-                        skillStatus = skillStatus,
-                        onPickAgent = { pickedAgent ->
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            val (nextText, _) = ComposerLexicalTriggerParser.applyAgentMention(
-                                originalText = inputDraft,
-                                trigger = activeLexicalTrigger,
-                                agentNameOrId = pickedAgent.name.ifBlank { pickedAgent.id },
-                            )
-                            inputDraft = nextText
-                        },
-                        onPickSkill = { pickedSkill ->
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            val (nextText, _) = ComposerLexicalTriggerParser.applySlashSkill(
-                                originalText = inputDraft,
-                                trigger = activeLexicalTrigger,
-                                skill = pickedSkill,
-                            )
-                            inputDraft = nextText
-                        },
-                    )
-                }
-
-                if (isOrganisation && summary?.kind == "main") {
-                    MainConversationAudienceNotice(ownBoxAgentName = ownBoxAgentName)
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.Bottom,
-                ) {
-                    OutlinedTextField(
-                        value = inputDraft,
-                        onValueChange = { inputDraft = it },
-                        placeholder = { Text(stringResource(R.string.conversation_message_hint)) },
-                        maxLines = if (dockLayout.composerOneLine) 1 else 5,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Button(
+                    ) {
+                        Icon(
+                            painterResource(if (isRecording) R.drawable.ic_finish_voice else R.drawable.ic_voice),
+                            stringResource(if (isRecording) R.string.conversation_finish_recording else R.string.conversation_voice_chip),
+                            tint = if (isRecording) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                    FilledIconButton(
                         onClick = {
-                            val prompt = inputDraft
+                            if (!canSendDraft()) return@FilledIconButton
+                            val prompt = editor.text
                             val files = stagedAttachments
-                            inputDraft = ""
+                            replaceDraft("")
                             stagedAttachments = emptyList()
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             scrollAnchor = ChatScrollAnchorMachine.onUserJumpToBottom(
                                 previous = scrollAnchor,
-                                currentMessageCount = timelineItems.size + 1,
+                                currentMessageCount = allItems.size + 1,
                             )
+                            readingQuestion = false
                             onSendPrompt(prompt, files)
                         },
-                        enabled = inputDraft.isNotBlank() || stagedAttachments.isNotEmpty(),
+                        enabled = canSendDraft(),
                     ) {
-                        Text(if (isHostReachable) stringResource(R.string.conversation_send) else stringResource(R.string.conversation_queue))
+                        if (isHostReachable) {
+                            Icon(painterResource(R.drawable.ic_chat_send), stringResource(R.string.conversation_send))
+                        } else {
+                            Text(stringResource(R.string.conversation_queue), style = MaterialTheme.typography.labelSmall)
+                        }
                     }
                 }
             }
@@ -1955,9 +2204,31 @@ internal fun ImmersiveStreamingConversationScreen(
 }
 
 @Composable
+private fun ChatSurface(modifier: Modifier, content: @Composable ColumnScope.() -> Unit) {
+    Surface(modifier = modifier.fillMaxSize()) {
+        Column(modifier = Modifier.imePadding(), content = content)
+    }
+}
+
+@Composable
+private fun ChatTimeSeparator(previous: String?, current: String) {
+    val at = remember(current) { LocalFormats.conversationInstant(current) } ?: return
+    val before = remember(previous) { LocalFormats.conversationInstant(previous) }
+    if (before != null && java.time.Duration.between(before, at).toMinutes() in 0L..14L) return
+    Box(Modifier.fillMaxWidth().padding(bottom = 16.dp), contentAlignment = Alignment.Center) {
+        Text(
+            LocalFormats.chatTime(LocalContext.current, at),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
 private fun HonestWorkingSubtitleRow(
     agentLabel: String,
     indicatorState: HonestWorkingIndicatorState,
+    titleNamesAgent: Boolean,
 ) {
     when (indicatorState.phase) {
         HonestWorkingPhase.WORKING -> {
@@ -1973,7 +2244,9 @@ private fun HonestWorkingSubtitleRow(
             )
             Text(
                 text = stringResource(R.string.conversation_working_status, agentLabel),
-                style = MaterialTheme.typography.labelSmall,
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.alpha(pulseAlpha),
             )
@@ -1982,22 +2255,29 @@ private fun HonestWorkingSubtitleRow(
         HonestWorkingPhase.RECENTLY_COMPLETED -> {
             Text(
                 text = stringResource(R.string.conversation_recently_completed, agentLabel),
-                style = MaterialTheme.typography.labelSmall,
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 color = MaterialTheme.colorScheme.secondary,
             )
         }
 
         HonestWorkingPhase.OFFLINE -> Text(
             text = agentLabel,
-            style = MaterialTheme.typography.labelSmall,
+            style = MaterialTheme.typography.bodySmall,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
 
         HonestWorkingPhase.IDLE_ONLINE -> {
             Text(
-                text = stringResource(R.string.conversation_idle_online, agentLabel),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                text = if (titleNamesAgent) stringResource(R.string.conversation_online)
+                    else stringResource(R.string.conversation_idle_online, agentLabel),
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                color = MaterialTheme.colorScheme.primary,
             )
         }
     }
@@ -2037,9 +2317,11 @@ private fun BreathingStatusChip(label: String) {
 @Composable
 private fun ExpandableProcessDisclosurePillView(
     pill: ProcessDisclosurePill,
+    expanded: Boolean,
+    onExpandedChange: (Boolean) -> Unit,
+    mark: SearchMark? = null,
 ) {
-    var expanded by rememberSaveable(pill.id) { mutableStateOf(pill.defaultExpanded) }
-
+    val collapsible = pill.canCollapse()
     val containerColor = when {
         pill.isAwaitingApproval -> MaterialTheme.colorScheme.tertiaryContainer
         pill.hasFailure -> MaterialTheme.colorScheme.errorContainer
@@ -2072,7 +2354,7 @@ private fun ExpandableProcessDisclosurePillView(
         shape = RoundedCornerShape(10.dp),
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(enabled = pill.hasDetails) { expanded = !expanded },
+            .then(if (collapsible) Modifier.clickable { onExpandedChange(!expanded) } else Modifier),
     ) {
         Column(
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
@@ -2092,28 +2374,23 @@ private fun ExpandableProcessDisclosurePillView(
                     maxLines = 1,
                     modifier = Modifier.weight(1f),
                 )
-                Text(
-                    text = if (expanded) stringResource(R.string.conversation_collapse) else stringResource(R.string.conversation_details),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = contentColor,
-                )
-            }
-
-            AnimatedVisibility(visible = expanded) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    HorizontalDivider()
-                    pill.thinkingText?.takeIf { it.isNotBlank() }?.let { thought ->
-                        Text(
-                            text = thought,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = contentColor,
-                        )
-                    }
-                    if (pill.toolCalls.isNotEmpty()) {
-                        ToolProgressTimeline(entries = pill.toolCalls)
-                    }
+                if (collapsible) {
+                    Text(
+                        text = stringResource(if (expanded) R.string.conversation_collapse else R.string.conversation_details),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = contentColor,
+                    )
                 }
             }
+
+            if (expanded) {
+                HorizontalDivider()
+                pill.thinkingText?.takeIf { it.isNotBlank() }?.let { thought ->
+                    Text(thought, style = MaterialTheme.typography.bodySmall, color = contentColor)
+                }
+            }
+            val visibleTools = if (expanded) pill.toolCalls else pill.toolCalls.filter { it.alwaysVisible() }
+            if (visibleTools.isNotEmpty()) ToolProgressTimeline(entries = visibleTools, mark = mark)
         }
     }
 }
@@ -2121,8 +2398,12 @@ private fun ExpandableProcessDisclosurePillView(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CommittedMessageBubble(
+    turns: Map<String, TurnProcesses>,
+    processChoices: HashMap<String, Boolean>,
+    onProcessChange: (HashMap<String, Boolean>) -> Unit,
     item: VirtualizedChatTimelineItem.CommittedTurnItem,
     conversationMessages: List<CommittedMessage>,
+    showAttribution: Boolean,
     searchHighlightQuery: String?,
     isFocusedSearchMatch: Boolean,
     onCopyCode: (String) -> Unit,
@@ -2131,6 +2412,7 @@ private fun CommittedMessageBubble(
     pendingQuestions: List<InboxDecisionItem.Question>,
     onOpenQuestionInbox: (String?) -> Unit,
     onUndeliveredAction: ((Boolean) -> Unit)?,
+    onEdit: (() -> Unit)?,
     isHostReachable: Boolean,
     loadAttachmentImage: AttachmentImageLoader?,
     onAccessRemoved: (() -> Unit)?,
@@ -2157,9 +2439,20 @@ private fun CommittedMessageBubble(
         is OpenEnum.Other -> r.rawValue
     }
 
+    val colors = MaterialTheme.colorScheme
+    val mark = searchHighlightQuery?.takeIf { it.isNotBlank() }?.let {
+        SearchMark(
+            it,
+            SpanStyle(
+                background = if (isFocusedSearchMatch) colors.primary else colors.secondaryContainer,
+                color = if (isFocusedSearchMatch) colors.onPrimary else colors.onSecondaryContainer,
+                fontWeight = FontWeight.Bold,
+            ),
+        )
+    }
     val bubbleContainer = when {
-        isFocusedSearchMatch -> MaterialTheme.colorScheme.tertiaryContainer
-        isUser -> MaterialTheme.colorScheme.primaryContainer
+        isUser -> MaterialTheme.colorScheme.surfaceContainerHigh
+        isAssistant -> Color.Transparent
         else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
     }
 
@@ -2169,32 +2462,57 @@ private fun CommittedMessageBubble(
     ) {
         Surface(
             color = bubbleContainer,
-            shape = RoundedCornerShape(14.dp),
+            shape = if (isUser) RoundedCornerShape(18.dp) else MaterialTheme.shapes.extraSmall,
             modifier = (if (isUser) Modifier.widthIn(max = 320.dp) else Modifier.fillMaxWidth())
+                .semantics {
+                    if (!showAttribution && (isUser || isAssistant)) stateDescription = roleLabel
+                }
                 .copyMessageOnLongPress(message.text),
         ) {
             Column(
-                modifier = Modifier.padding(12.dp),
+                modifier = when {
+                    isUser -> Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                    isAssistant -> Modifier
+                    else -> Modifier.padding(12.dp)
+                },
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
+                if (showAttribution || (!isUser && !isAssistant)) {
                     Text(roleLabel, style = MaterialTheme.typography.labelLarge)
-                    Text(
-                        message.createdAt,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
                 }
                 if (message.pendingSend) {
-                    PendingMessageNotice(message.pendingDelivery, isHostReachable, onUndeliveredAction)
+                    PendingMessageNotice(message.pendingDelivery, isHostReachable, onUndeliveredAction, onEdit)
+                } else if (isUser && message.clientMessageId != null && message.sentIds.isEmpty()) {
+                    Text(stringResource(R.string.conversation_message_accepted), style = MaterialTheme.typography.labelSmall)
                 }
 
                 // Single-line collapsed pill for thinking + tool runs (noise reduction)
                 item.processPill?.let { pill ->
-                    ExpandableProcessDisclosurePillView(pill = pill)
+                    val turn = turns[pill.id]
+                    if (turn != null && turn.pills.first().id == pill.id) {
+                        val expand = turn.folded(processChoices)
+                        TextButton(
+                            modifier = Modifier.testTag("turn-process:${message.id}"),
+                            onClick = { onProcessChange(turn.toggle(processChoices, expand)) },
+                        ) {
+                            Text(stringResource(
+                                if (expand) R.string.conversation_expand_turn else R.string.conversation_collapse_turn,
+                            ))
+                        }
+                    }
+                    if (turn?.folded(processChoices) == true) {
+                        val urgent = pill.toolCalls.filter { it.alwaysVisible() }
+                        if (urgent.isNotEmpty()) ToolProgressTimeline(urgent, mark)
+                    } else {
+                        ExpandableProcessDisclosurePillView(
+                            pill = pill,
+                            mark = mark,
+                            expanded = turn?.expanded(pill, processChoices) ?: processChoices[pill.id] ?: pill.defaultExpanded,
+                            onExpandedChange = { expanded ->
+                                onProcessChange(HashMap(processChoices).apply { put(pill.id, expanded) })
+                            },
+                        )
+                    }
                 }
 
                 if (message.text.isNotBlank()) {
@@ -2202,7 +2520,7 @@ private fun CommittedMessageBubble(
                         markdown = message.text,
                         attachments = if (isAssistant) message.attachments else emptyList(),
                         onReport = onOpenDeliverableId,
-                        highlightQuery = searchHighlightQuery,
+                        mark = mark,
                         onCopyCode = onCopyCode,
                     )
                 }
@@ -2253,7 +2571,7 @@ private fun CommittedMessageBubble(
                 }
 
                 for (card in message.cards) {
-                    ShowUiCardView(card = card, onCardAction = onCardAction)
+                    ShowUiCardView(card = card, onCardAction = onCardAction, mark = mark)
                 }
 
                 // Inline deliverable cards with fixed-height preview frame
@@ -2301,9 +2619,12 @@ private fun PendingMessageNotice(
     delivery: PendingMessageDelivery?,
     isHostReachable: Boolean,
     onAction: ((Boolean) -> Unit)?,
+    onEdit: (() -> Unit)?,
 ) {
-    val failure = (delivery as? PendingMessageDelivery.Failed)?.problem
+    val failed = delivery as? PendingMessageDelivery.Failed
+    val failure = failed?.problem
     val label = when (failure) {
+        PendingUploadProblem.REFUSED -> R.string.conversation_message_refused
         PendingUploadProblem.SANDBOX_NOT_RUNNING -> R.string.conversation_upload_sandbox_not_running
         PendingUploadProblem.MODEL_NOT_CONFIGURED -> R.string.conversation_model_not_configured
         PendingUploadProblem.UPLOADS_REJECTED -> R.string.conversation_uploads_rejected
@@ -2317,8 +2638,12 @@ private fun PendingMessageNotice(
             stringResource(label),
             color = if (failure != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        failed?.reason?.takeIf { it.isNotBlank() }?.let { Text(it) }
         if (delivery != null && onAction != null) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (onEdit != null && failure != null && failure != PendingUploadProblem.SOURCE_MISSING) {
+                    TextButton(onClick = onEdit) { Text(stringResource(R.string.conversation_edit_refused)) }
+                }
                 if (isHostReachable && failure?.canRetry == true) {
                     TextButton(onClick = { onAction(true) }) { Text(stringResource(R.string.organisation_discovery_retry)) }
                 }
@@ -2439,13 +2764,12 @@ private fun LiveTurnStreamingBubble(
     val draft = item.draft
     Card(
         colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+            containerColor = Color.Transparent,
         ),
         shape = RoundedCornerShape(14.dp),
         modifier = Modifier.fillMaxWidth().copyMessageOnLongPress(draft.responseText),
     ) {
         Column(
-            modifier = Modifier.padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Row(
@@ -2466,7 +2790,8 @@ private fun LiveTurnStreamingBubble(
             }
 
             item.processPill?.let { pill ->
-                ExpandableProcessDisclosurePillView(pill = pill)
+                var expanded by rememberSaveable(pill.id) { mutableStateOf(pill.defaultExpanded) }
+                ExpandableProcessDisclosurePillView(pill, expanded, { expanded = it })
             }
 
             if (draft.responseText.isNotBlank()) {
@@ -2484,7 +2809,7 @@ private fun LiveTurnStreamingBubble(
 }
 
 @Composable
-private fun ToolProgressTimeline(entries: List<ToolTimelineEntry>) {
+private fun ToolProgressTimeline(entries: List<ToolTimelineEntry>, mark: SearchMark?) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         for (tool in entries) {
             val statusBadge = when (val st = tool.status) {
@@ -2493,7 +2818,7 @@ private fun ToolProgressTimeline(entries: List<ToolTimelineEntry>) {
             }
             val summarySuffix = tool.summary?.takeIf { it.isNotBlank() }?.let { " — $it" }.orEmpty()
             Text(
-                text = "[$statusBadge] ${tool.name}$summarySuffix",
+                text = mark.plainText("[$statusBadge] ${tool.name}$summarySuffix"),
                 style = MaterialTheme.typography.bodySmall,
                 fontFamily = FontFamily.Monospace,
             )
@@ -2513,6 +2838,7 @@ private fun toolRunStatusBadgeRes(value: ToolRunStatus): Int = when (value) {
 @Composable
 private fun ShowUiCardView(
     card: ShowUiCard,
+    mark: SearchMark? = null,
     onCardAction: (String, String) -> Unit,
 ) {
     Card(
@@ -2523,9 +2849,9 @@ private fun ShowUiCardView(
             modifier = Modifier.padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Text(card.title, style = MaterialTheme.typography.titleSmall)
+            Text(mark.plainText(card.title), style = MaterialTheme.typography.titleSmall)
             card.body?.takeIf { it.isNotBlank() }?.let {
-                Text(it, style = MaterialTheme.typography.bodySmall)
+                Text(mark.plainText(it), style = MaterialTheme.typography.bodySmall)
             }
             if (card.actions.isNotEmpty()) {
                 FlowRow(
@@ -2544,48 +2870,73 @@ private fun ShowUiCardView(
 }
 
 @Composable
-fun MarkdownRichContent(
+internal fun MarkdownRichContent(
     markdown: String,
     attachments: List<AttachmentSummary> = emptyList(),
     onReport: (String) -> Unit = {},
-    highlightQuery: String? = null,
+    mark: SearchMark? = null,
     onCopyCode: ((String) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val inline: @Composable (String) -> AnnotatedString = { source ->
-        markdownInline(source, highlightQuery, attachments, onReport)
+        markdownInline(source, mark, attachments, onReport)
     }
     val blocks = remember(markdown) { MarkdownBlockParser.parse(markdown) }
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        for (block in blocks) {
+    val body = MaterialTheme.typography.bodyLarge.copy(
+        letterSpacing = 0.sp,
+        lineHeight = 1.625.em,
+        lineBreak = LineBreak.Paragraph,
+    )
+    val measure = Modifier.widthIn(max = 640.dp)
+    Column {
+        for ((index, block) in blocks.withIndex()) {
+            if (index > 0) {
+                val gap = when {
+                    block is MarkdownBlock.Heading -> 20.dp
+                    blocks[index - 1] is MarkdownBlock.Heading -> 6.dp
+                    else -> 12.dp
+                }
+                Spacer(Modifier.height(gap))
+            }
             when (block) {
                 MarkdownBlock.Divider -> HorizontalDivider()
                 is MarkdownBlock.Heading -> {
-                    val style = when (block.level) {
-                        1 -> MaterialTheme.typography.titleLarge
-                        2 -> MaterialTheme.typography.titleMedium
-                        else -> MaterialTheme.typography.titleSmall
+                    val size = when (block.level) {
+                        1 -> 22.sp
+                        2 -> 19.sp
+                        else -> 16.sp
                     }
                     Text(
                         text = inline(block.text),
-                        style = style,
+                        modifier = measure,
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontSize = size,
+                            fontWeight = FontWeight.SemiBold,
+                            lineHeight = 1.35.em,
+                            lineBreak = LineBreak.Heading,
+                        ),
                     )
                 }
 
                 is MarkdownBlock.Paragraph -> {
                     Text(
                         text = inline(block.text),
-                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = measure,
+                        style = body,
                     )
                 }
 
                 is MarkdownBlock.BulletList -> {
-                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Column(modifier = measure, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         for (bulletItem in block.items) {
-                            Text(
-                                text = inline("• $bulletItem"),
-                                style = MaterialTheme.typography.bodyMedium,
-                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("•", style = body, modifier = Modifier.alignByBaseline())
+                                Text(
+                                    text = inline(bulletItem),
+                                    style = body.copy(lineBreak = LineBreak.Heading),
+                                    modifier = Modifier.alignByBaseline(),
+                                )
+                            }
                         }
                     }
                 }
@@ -2598,6 +2949,7 @@ fun MarkdownRichContent(
                     SyntaxHighlightedCodeBlockView(
                         language = block.language,
                         code = block.code,
+                        mark = mark,
                         onCopy = {
                             if (onCopyCode != null) {
                                 onCopyCode(block.code)
@@ -2616,6 +2968,7 @@ fun MarkdownRichContent(
 private fun SyntaxHighlightedCodeBlockView(
     language: String?,
     code: String,
+    mark: SearchMark?,
     onCopy: () -> Unit,
 ) {
     var copiedRecently by remember { mutableStateOf(false) }
@@ -2692,7 +3045,7 @@ private fun SyntaxHighlightedCodeBlockView(
                     .padding(10.dp),
             ) {
                 Text(
-                    text = highlightedCode,
+                    text = remember(highlightedCode, mark) { mark?.applyTo(highlightedCode) ?: highlightedCode },
                     style = MaterialTheme.typography.bodySmall,
                     fontFamily = FontFamily.Monospace,
                 )

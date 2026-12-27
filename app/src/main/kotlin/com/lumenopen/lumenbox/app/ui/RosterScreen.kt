@@ -18,6 +18,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -35,11 +36,24 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import com.lumenopen.lumenbox.app.R
+import com.lumenopen.lumenbox.contract.InboxDecisionItem
 import com.lumenopen.lumenbox.inbox.NeedsYouOrdering
 import com.lumenopen.lumenbox.roster.AgentAttention
 import com.lumenopen.lumenbox.roster.NeedsYouEntry
 import com.lumenopen.lumenbox.roster.NeedsYouTotals
 import com.lumenopen.lumenbox.roster.RosterRow
+
+internal enum class RosterRead {
+    OFFLINE, LOADING, FAILED, COMPLETE;
+
+    @StringRes
+    fun emptyMessage(personal: Boolean): Int = when (this) {
+        OFFLINE -> if (personal) R.string.roster_offline_mac else R.string.roster_offline_org
+        LOADING -> R.string.roster_loading
+        FAILED -> R.string.roster_load_failed
+        COMPLETE -> if (personal) R.string.roster_empty_installation else R.string.roster_empty_org
+    }
+}
 
 /**
  * The first screen (`INV-2760`): what waits on the person over every installation in one box on
@@ -54,11 +68,12 @@ import com.lumenopen.lumenbox.roster.RosterRow
 fun RosterScreen(
     rows: List<RosterRow>,
     teams: List<String>,
+    @StringRes emptyMessage: Int,
+    onRetryRoster: (() -> Unit)?,
     /** For each waiting agent, what its tightest item waits for: which waiting word the row says. */
     waitingLevelByAgent: Map<String, NeedsYouOrdering.Level>,
     totals: NeedsYouTotals,
-    /** Whether the entries name the installation they came from (there is more than one). */
-    showInstallationNames: Boolean,
+    installationCount: Int,
     selectedTeam: String?,
     onSelectTeam: (String?) -> Unit,
     onOpenAgent: (RosterRow) -> Unit,
@@ -89,7 +104,7 @@ fun RosterScreen(
     ) {
         NeedsYouBox(
             totals = totals,
-            showInstallationNames = showInstallationNames,
+            installationCount = installationCount,
             onOpenEntry = onOpenNeedsYouEntry,
             onOpenAll = onOpenAllNeedsYou,
         )
@@ -120,11 +135,22 @@ fun RosterScreen(
             )
         }
 
-        if (rows.isEmpty()) {
+        if (onRetryRoster != null) {
+            Text(
+                text = stringResource(if (rows.isEmpty() && teams.isEmpty()) emptyMessage else R.string.roster_refresh_failed),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            TextButton(onClick = onRetryRoster) {
+                Text(stringResource(R.string.organisation_discovery_retry))
+            }
+        }
+
+        if (rows.isEmpty() && (onRetryRoster == null || teams.isNotEmpty())) {
             Text(
                 text = stringResource(
                     // No team is a team the filter can name: no agents at all against none on this team.
-                    if (teams.isEmpty()) R.string.roster_empty_installation else R.string.roster_team_empty,
+                    if (teams.isEmpty()) emptyMessage else R.string.roster_team_empty,
                 ),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -152,7 +178,7 @@ fun RosterScreen(
 @Composable
 private fun NeedsYouBox(
     totals: NeedsYouTotals,
-    showInstallationNames: Boolean,
+    installationCount: Int,
     onOpenEntry: (NeedsYouEntry) -> Unit,
     onOpenAll: () -> Unit,
 ) {
@@ -165,13 +191,25 @@ private fun NeedsYouBox(
             modifier = Modifier.padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            val showInstallationNames = installationCount > 1
+            val complete = installationCount > 0 && totals.unreachable.isEmpty()
             Text(
-                text = stringResource(R.string.inbox_box_title, totals.count),
+                text = when {
+                    complete -> stringResource(R.string.inbox_box_title, totals.count)
+                    totals.count > 0 -> stringResource(R.string.inbox_box_partial_title, totals.count)
+                    else -> stringResource(R.string.shell_segment_needs_you)
+                },
                 style = MaterialTheme.typography.titleMedium,
             )
             if (totals.count == 0) {
                 Text(
-                    text = stringResource(R.string.inbox_box_none),
+                    text = stringResource(
+                        when {
+                            complete -> R.string.inbox_box_none
+                            totals.unreachable.size < installationCount -> R.string.inbox_box_partial_none
+                            else -> R.string.inbox_box_unknown
+                        },
+                    ),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -190,7 +228,8 @@ private fun NeedsYouBox(
                             .testTag("roster-box-row-$index"),
                     ) {
                         val agent = entry.item.agentName ?: entry.item.agentId
-                        val title = entry.item.summary
+                        val title = (entry.item as? InboxDecisionItem.ToolApproval)?.let { approvalSubject(it) }
+                            ?: entry.item.summary
                         Text(
                             text = when {
                                 // With no agent to name (an organisation's own confirmation, say), the

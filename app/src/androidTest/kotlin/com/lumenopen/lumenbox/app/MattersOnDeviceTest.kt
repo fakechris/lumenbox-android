@@ -12,6 +12,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -703,7 +704,7 @@ class MattersOnDeviceTest {
     }
 
     @Test
-    fun sendingAnEarlierDecisionDoesNotHideTheLatestRefusalBeingRejected() {
+    fun aQueuedApprovalCannotBeSubmittedAgainAsARefusal() {
         val online = AtomicBoolean(false)
         val received = CopyOnWriteArrayList<String>()
         val reconnect = mutableStateOf<ReconnectedInbox?>(null)
@@ -719,15 +720,15 @@ class MattersOnDeviceTest {
         val queued = composeRule.onNodeWithText(activity.getString(R.string.inbox_decision_queued))
         composeRule.onNodeWithText(activity.getString(R.string.inbox_allow_once)).performClick()
         queued.assertIsDisplayed()
-        composeRule.onNodeWithText(activity.getString(R.string.inbox_refuse)).performClick()
+        composeRule.onNodeWithText(activity.getString(R.string.inbox_refuse)).assertIsNotEnabled()
         queued.assertIsDisplayed()
 
         online.set(true)
         val refreshed = checkNotNull(runBlocking { coordinator.replayDecisionsAfterReconnect() })
         composeRule.runOnIdle { reconnect.value = refreshed }
-        composeRule.onNodeWithText(activity.getString(R.string.inbox_action_failed)).assertIsDisplayed()
+        composeRule.onNodeWithText(activity.getString(R.string.inbox_action_failed)).assertDoesNotExist()
         queued.assertDoesNotExist()
-        assertEquals(listOf("allow", "deny"), received.toList())
+        assertEquals(listOf("allow"), received.toList())
     }
 
     @Test
@@ -824,6 +825,11 @@ class MattersOnDeviceTest {
 
         composeRule.onNodeWithTag("inbox-row-answer-question:q_1", useUnmergedTree = true)
             .performScrollTo().performTextInput("keep me")
+        for (filter in listOf(R.string.parity_approvals, R.string.parity_all)) {
+            composeRule.onNodeWithText(composeRule.activity.getString(filter)).performScrollTo().performClick()
+        }
+        composeRule.onNodeWithTag("inbox-row-answer-question:q_1", useUnmergedTree = true)
+            .performScrollTo().assertTextContains("keep me")
         composeRule.onNodeWithTag("inbox-row-answer-submit-question:q_1", useUnmergedTree = true)
             .performScrollTo().fetchSemanticsNode().config[SemanticsActions.OnClick]?.action?.invoke()
         composeRule.waitUntil(timeoutMillis = 10_000) {

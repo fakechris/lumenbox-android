@@ -7,6 +7,7 @@ plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.kotlin.serialization)
 }
 
 kotlin {
@@ -43,8 +44,9 @@ android {
         applicationId = "com.lumenopen.lumenbox"
         minSdk = 28
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = providers.gradleProperty("lumenboxBuild").orNull?.toInt() ?: 1
+        versionName = providers.gradleProperty("lumenboxVersionName").getOrElse("0.1.0")
+        require(versionName!!.matches(Regex("""[0-9]{1,6}(\.[0-9]{1,6}){0,3}""")) && versionCode!! > 0)
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -74,6 +76,7 @@ android {
         }
         release {
             isMinifyEnabled = true
+            ndk.debugSymbolLevel = "FULL"
             isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
@@ -153,6 +156,7 @@ android {
 dependencies {
     implementation(project(":core"))
     implementation("org.commonmark:commonmark:0.24.0")
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.material3)

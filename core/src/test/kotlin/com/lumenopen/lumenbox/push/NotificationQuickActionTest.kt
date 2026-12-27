@@ -34,7 +34,7 @@ class NotificationQuickActionTest {
     @Test
     fun `an approval that needs no proof and offers a single allow may be allowed once from its notice`() {
         assertEquals(
-            NotificationQuickAction(connectionId = "org-a", itemId = "approval:ap-1"),
+            NotificationQuickAction(connectionId = "org-a", itemId = "approval:ap-1", canDeny = true),
             NotificationQuickAction.forCard("org-a", card(approvalItem(stepUpRequired = false))),
         )
     }

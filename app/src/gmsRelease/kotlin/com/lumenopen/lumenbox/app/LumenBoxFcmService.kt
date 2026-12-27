@@ -1,6 +1,12 @@
 package com.lumenopen.lumenbox.app
 
 import android.content.Context
+import com.lumenopen.lumenbox.app.health.Attempt
+import com.lumenopen.lumenbox.app.health.End
+import com.lumenopen.lumenbox.app.health.Event
+import com.lumenopen.lumenbox.app.health.HealthApplication
+import com.lumenopen.lumenbox.app.health.journeyEnd
+import com.lumenopen.lumenbox.app.health.startJourney
 import android.os.Build
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
@@ -20,6 +26,7 @@ import com.lumenopen.lumenbox.push.WakeNotificationCoordinator
 import com.lumenopen.lumenbox.storage.InstallationConnection
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asExecutor
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
@@ -27,10 +34,26 @@ import kotlinx.coroutines.withContext
 class LumenBoxFcmService : FirebaseMessagingService() {
     override fun onMessageReceived(message: RemoteMessage) {
         val wake = parseFcmWake(message.data) ?: return
+        val attempt = startJourney(Event.NOTIFICATION)
+        try {
+            handleWake(wake, message.priority, attempt)
+        } catch (err: Exception) {
+            attempt?.finish(err.journeyEnd())
+            throw err
+        }
+    }
+
+    private fun handleWake(wake: WakePayload, priority: Int, attempt: Attempt?) {
         val store = AppInstallationStore.get(applicationContext)
-        val connection = store.findByConnId(wake.connId)?.takeIf { it.supportsFcmWake() } ?: return
+        val connection = store.findByConnId(wake.connId)?.takeIf { it.supportsFcmWake() } ?: run {
+            attempt?.finish(End.AUTH)
+            return
+        }
         val preferences = AppPushProvider.coordinator(applicationContext, store) { null }.readPreferences(connection.id)
-        if (preferences.level == PushNotificationLevel.OFF) return
+        if (preferences.level == PushNotificationLevel.OFF) {
+            attempt?.finish(End.CANCELLED)
+            return
+        }
         var posted = false
         WakeNotificationCoordinator(
             store,
@@ -41,15 +64,30 @@ class LumenBoxFcmService : FirebaseMessagingService() {
                 posted = LumenBoxMessagingBridge.postSystemNotification(applicationContext, displayed)
             }
         }.postFallback(wake)
-        if (!posted) return
+        if (!posted) {
+            attempt?.finish(End.UNAVAILABLE)
+            return
+        }
         val work = OneTimeWorkRequestBuilder<FcmWakeWorker>()
-            .setInputData(workDataOf("connId" to wake.connId, "seq" to wake.seq))
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && message.priority == RemoteMessage.PRIORITY_HIGH) {
+            .setInputData(workDataOf("connId" to wake.connId, "seq" to wake.seq, "journey" to attempt?.id))
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && priority == RemoteMessage.PRIORITY_HIGH) {
             work.setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
         }
-        WorkManager.getInstance(applicationContext).enqueueUniqueWork(
-            "fcm-wake:${wake.connId}:${wake.seq}", ExistingWorkPolicy.KEEP, work.build(),
+        val manager = WorkManager.getInstance(applicationContext)
+        val request = work.build()
+        val queued = manager.enqueueUniqueWork(
+            "fcm-wake:${wake.connId}:${wake.seq}", ExistingWorkPolicy.KEEP, request,
         )
+        if (attempt != null) {
+            val executor = Dispatchers.IO.asExecutor()
+            queued.result.addListener({
+                runCatching {
+                    queued.result.get()
+                    // KEEP may have coalesced this wake with a worker already handling it.
+                    if (manager.getWorkInfoById(request.id).get() == null) attempt.finish(End.ABANDONED)
+                }.onFailure { attempt.finish(End.UNAVAILABLE) }
+            }, executor)
+        }
     }
 
     override fun onNewToken(token: String) {
@@ -66,17 +104,29 @@ class FcmWakeWorker(context: Context, parameters: WorkerParameters) : CoroutineW
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         val connId = inputData.getString("connId") ?: return@withContext Result.failure()
         val seq = inputData.getLong("seq", -1).takeIf { it >= 0 } ?: return@withContext Result.failure()
+        val attempt = inputData.getString("journey")?.let { Attempt((applicationContext as HealthApplication).health, it) }
+        try {
+            val end = handle(connId, seq)
+            attempt?.finish(end)
+            Result.success()
+        } catch (err: Exception) {
+            attempt?.finish(err.journeyEnd())
+            throw err
+        }
+    }
+
+    private suspend fun handle(connId: String, seq: Long): End {
         val store = AppInstallationStore.get(applicationContext)
         val wake = WakePayload(connId, seq)
         val connection = store.findByConnId(connId)?.takeIf { it.supportsFcmWake() } ?: run {
             LumenBoxMessagingBridge.cancelConnectionNotifications(applicationContext, connId)
-            return@withContext Result.success()
+            return End.AUTH
         }
         val preferences = AppPushProvider.coordinator(applicationContext, store) { null }
-        if (preferences.readPreferences(connection.id).level == PushNotificationLevel.OFF) return@withContext Result.success()
+        if (preferences.readPreferences(connection.id).level == PushNotificationLevel.OFF) return End.CANCELLED
         val transports = SessionRuntime.acquire(applicationContext)
         try {
-            WakeNotificationCoordinator(
+            val notice = WakeNotificationCoordinator(
                 store,
                 transportForConnection = { transports.runtime.transport(it, pairedOnly = true) },
                 fallbackBody = applicationContext.getString(R.string.push_item_pending),
@@ -88,15 +138,16 @@ class FcmWakeWorker(context: Context, parameters: WorkerParameters) : CoroutineW
                     LumenBoxMessagingBridge.postSystemNotification(applicationContext, displayed, onlyIfAlreadyPosted = true)
                 }
             }.enrich(wake)
+            return if (notice == null) End.UNAVAILABLE else End.SUCCESS
         } catch (cancelled: CancellationException) {
             if (!currentCoroutineContext().isActive || store.findByConnId(connId) != null) throw cancelled
+            return End.AUTH
         } finally {
             transports.close()
             if (connection.kind == InstallationConnection.Kind.PERSONAL_MAC && store.findByConnId(connId) == null) {
                 LumenBoxMessagingBridge.cancelConnectionNotifications(applicationContext, connId)
             }
         }
-        Result.success()
     }
 }
 

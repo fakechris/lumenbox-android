@@ -1,5 +1,8 @@
 package com.lumenopen.lumenbox.app.ui
 
+import com.lumenopen.lumenbox.app.health.End
+import com.lumenopen.lumenbox.app.health.journeyEnd
+import com.lumenopen.lumenbox.app.health.loginJourney
 import android.net.Uri
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.foundation.layout.Arrangement
@@ -50,6 +53,7 @@ fun OrganisationSignInScreen(
     initialServerUrl: String? = null,
 ) {
     val context = LocalContext.current
+    val login = loginJourney()
     val scope = rememberCoroutineScope()
     var serverUrlInput by remember { mutableStateOf(initialServerUrl.orEmpty()) }
     var launchError by remember { mutableStateOf<String?>(null) }
@@ -64,7 +68,10 @@ fun OrganisationSignInScreen(
 
     if (showDiscoveryScanner) {
         OrganisationDiscoveryQrScannerDialog(
-            onCancel = { showDiscoveryScanner = false },
+            onCancel = {
+                login?.finish(End.CANCELLED)
+                showDiscoveryScanner = false
+            },
             onContinue = { serverUrl ->
                 coordinator.resetOnboarding()
                 serverUrlInput = serverUrl
@@ -115,7 +122,10 @@ fun OrganisationSignInScreen(
         )
 
         OutlinedButton(
-            onClick = { showDiscoveryScanner = true },
+            onClick = {
+                login?.begin()
+                showDiscoveryScanner = true
+            },
             enabled = !isBusy,
             modifier = Modifier.fillMaxWidth(),
         ) {
@@ -126,7 +136,9 @@ fun OrganisationSignInScreen(
             onClick = {
                 launchError = null
                 scope.launch {
+                    val attempt = login?.begin()
                     runCatching { coordinator.discoverProviders(serverUrlInput) }
+                        .onFailure { login?.finish(it.journeyEnd(), attempt) }
                 }
             },
             enabled = !isBusy && serverUrlInput.isNotBlank(),
@@ -203,7 +215,9 @@ fun OrganisationSignInScreen(
                                 onClick = {
                                     launchError = null
                                     scope.launch {
+                                        val attempt = login?.begin()
                                         if (!organisationOAuthLinkIsVerified(context)) {
+                                            login?.finish(End.UNAVAILABLE)
                                             launchError = unverifiedLinkError
                                             return@launch
                                         }
@@ -212,13 +226,17 @@ fun OrganisationSignInScreen(
                                                 discovery = state.discovery,
                                                 providerId = provider.id,
                                             )
-                                        }.getOrElse { return@launch }
+                                        }.getOrElse {
+                                            login?.finish(it.journeyEnd(), attempt)
+                                            return@launch
+                                        }
                                         runCatching {
                                             val customTabs = CustomTabsIntent.Builder()
                                                 .setShareState(CustomTabsIntent.SHARE_STATE_OFF)
                                                 .build()
                                             customTabs.launchUrl(context, Uri.parse(authUrl))
                                         }.onFailure {
+                                            login?.finish(End.UNAVAILABLE)
                                             launchError = browserLaunchError
                                         }
                                     }
@@ -252,10 +270,14 @@ fun OrganisationSignInScreen(
                         OutlinedButton(
                             onClick = {
                                 launchError = null
+                                login?.finish(End.ABANDONED)
+                                login?.begin()
                                 if (state.pending.redirectUri != BuildConfig.ORGANISATION_OAUTH_REDIRECT) {
                                     coordinator.resetOnboarding()
+                                    login?.finish(End.UNAVAILABLE)
                                     launchError = browserRetryError
                                 } else if (!organisationOAuthLinkIsVerified(context)) {
+                                    login?.finish(End.UNAVAILABLE)
                                     launchError = unverifiedLinkError
                                 } else {
                                     runCatching {
@@ -264,6 +286,7 @@ fun OrganisationSignInScreen(
                                             .build()
                                             .launchUrl(context, Uri.parse(state.pending.authorizationUrl))
                                     }.onFailure {
+                                        login?.finish(End.UNAVAILABLE)
                                         launchError = browserRetryError
                                     }
                                 }

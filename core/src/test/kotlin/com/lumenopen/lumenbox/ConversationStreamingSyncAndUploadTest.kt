@@ -1,5 +1,8 @@
 package com.lumenopen.lumenbox
 
+import com.lumenopen.lumenbox.auth.AuthProblem
+import com.lumenopen.lumenbox.auth.OrganisationAuthException
+import com.lumenopen.lumenbox.auth.OrganisationTokenManager
 import com.lumenopen.lumenbox.conversation.ConversationLoad
 import com.lumenopen.lumenbox.conversation.ConversationNotFoundException
 
@@ -61,6 +64,7 @@ import com.lumenopen.lumenbox.storage.InstallationStore
 import com.lumenopen.lumenbox.storage.OutboundActionDraft
 import com.lumenopen.lumenbox.transport.ApiTransport
 import com.lumenopen.lumenbox.transport.EncryptedRelayTransport
+import com.lumenopen.lumenbox.transport.SendTracing
 import com.lumenopen.lumenbox.transport.TransportRequest
 import com.lumenopen.lumenbox.transport.TransportResponse
 import kotlinx.coroutines.CompletableDeferred
@@ -1022,6 +1026,38 @@ class ConversationStreamingSyncAndUploadTest {
     }
 
     @Test
+    fun `editing a refused upload preserves its bytes across restart until replacement is staged`() = runTest {
+        val directory = Files.createTempDirectory("refused-upload").toFile()
+        try {
+            val vault = InMemoryKeyStoreVault()
+            val store = InstallationStore(vault, directory)
+            store.addConnection(connection("org", InstallationConnection.Kind.ORGANISATION, "https://example.org"))
+            val bytes = byteArrayOf(23, 42)
+            val file = LocalUploadAttachment("file", "draft.txt", "text/plain", AttachmentMediaKind.FILE, bytes)
+            val transport = ApiTransport { request ->
+                if (request.path.startsWith("/api/v1/uploads?")) {
+                    ok(Upload.serializer(), Upload("upload", "conv", file.fileName, file.mimeType, "file", 2, at(2)))
+                } else {
+                    TransportResponse(409, body = """{"code":"read-only","error":"Read-only chat"}""".toByteArray())
+                }
+            }
+            val chat = ConversationAndBoardCoordinator("org", store, { transport })
+            chat.sendMessageWithAttachments("conv", "Original", listOf(file), "original")
+            assertTrue(bytes.contentEquals(chat.refusedAttachments("conv", "original")!!.single().bytes))
+            val reopened = InstallationStore(vault, directory)
+            val offline = ConversationAndBoardCoordinator("org", reopened, { null })
+            val files = checkNotNull(offline.refusedAttachments("conv", "original"))
+            offline.sendMessageWithAttachments("conv", "Changed", files, "replacement", replacingRefusal = "original")
+            assertEquals("replacement", offline.readCachedMessages("conv").single().clientMessageId)
+            val blobs = reopened.openOfflineStore("org")
+            assertEquals(null, blobs.get("stagedUploadBlobs", "original_file"))
+            assertTrue(bytes.contentEquals(blobs.get("stagedUploadBlobs", "replacement_file")!!))
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
     fun `model configuration retries the same attachment draft and a lost retry receipt reuses its new identity`() = runTest {
         val directory = Files.createTempDirectory("lumenbox-model-retry").toFile()
         try {
@@ -1038,6 +1074,7 @@ class ConversationStreamingSyncAndUploadTest {
             var uploads = 0
             var accepted = 0
             val transport = ApiTransport { request ->
+                if (request.method == "GET") return@ApiTransport ok(MessagePage.serializer(), MessagePage(emptyList()))
                 if (request.path.startsWith("/api/v1/uploads?")) {
                     uploads++
                     assertTrue(bytes.contentEquals(request.body!!))
@@ -1071,6 +1108,8 @@ class ConversationStreamingSyncAndUploadTest {
             val offline = reopened.openOfflineStore("org")
             val retry = ConversationAndBoardCoordinator("org", reopened, { transport })
             assertEquals(pending, retry.readCachedMessages("conv").single())
+            assertEquals(null, retry.refusedAttachments("other", "draft"))
+            assertTrue(bytes.contentEquals(retry.refusedAttachments("conv", "draft")!!.single().bytes))
             assertTrue(bytes.contentEquals(offline.get("stagedUploadBlobs", "draft_file")!!))
             configured = true
             assertEquals(0, retry.retryUndeliveredMessage("conv", "draft"))
@@ -1100,6 +1139,7 @@ class ConversationStreamingSyncAndUploadTest {
             store.addConnection(connection("org", InstallationConnection.Kind.ORGANISATION, "https://example.org"))
             val postRequests = mutableListOf<Pair<String?, SendMessage>>()
             val transport = ApiTransport { request ->
+                if (request.method == "GET") return@ApiTransport ok(MessagePage.serializer(), MessagePage(emptyList()))
                 val message = json.decodeFromString(SendMessage.serializer(), request.body!!.toString(StandardCharsets.UTF_8))
                 postRequests += request.idempotencyKey to message
                 if (postRequests.size == 1) throw IOException("Receipt lost")
@@ -1146,6 +1186,7 @@ class ConversationStreamingSyncAndUploadTest {
             var partial = !expireAfterSubmission
             val uploadUnknown = TransportResponse(400, body = """{"code":"upload-unknown","error":"Upload unknown"}""".toByteArray())
             val transport = ApiTransport { request ->
+                if (request.method == "GET") return@ApiTransport ok(MessagePage.serializer(), MessagePage(emptyList()))
                 val requestKey = checkNotNull(request.idempotencyKey)
                 if (request.path.startsWith("/api/v1/uploads?")) {
                     uploadRequests += request
@@ -1192,6 +1233,15 @@ class ConversationStreamingSyncAndUploadTest {
             val reopenedStore = InstallationStore(vault, directory)
             val reopened = coordinator(reopenedStore)
             val foreground = async { reopened.flushPendingConversationsQueue() }
+            if (expireAfterSubmission) {
+                assertEquals(0, foreground.await())
+                assertEquals(1, messageRequests.size)
+                assertFalse(reopened.hasAutomaticallyRetriablePrompts())
+                assertEquals(PendingMessageDelivery.Unconfirmed, reopened.readCachedMessages("c1").single().pendingDelivery)
+                assertEquals(0, reopened.retryUndeliveredMessage("c1", "draft"))
+                assertEquals(1, deliveries)
+                return
+            }
             expiredPostStarted.await()
             if (discardDuringPost) {
                 val discard = launch(start = CoroutineStart.UNDISPATCHED) {
@@ -1216,17 +1266,16 @@ class ConversationStreamingSyncAndUploadTest {
             allowExpiredPostToReturn.complete(Unit)
             assertEquals(requestsBeforeWorker, requestsWithReplyPending, "a second coordinator must not resend an in-flight draft")
             assertEquals(0, foreground.await())
-            assertEquals(if (legacyMissingFile || expireAfterSubmission) 0 else 1, worker.await())
+            assertEquals(if (legacyMissingFile) 0 else 1, worker.await())
 
-            if (legacyMissingFile || expireAfterSubmission) {
-                val expected = if (legacyMissingFile) PendingMessageDelivery.Failed(PendingUploadProblem.SOURCE_MISSING)
-                    else PendingMessageDelivery.Unconfirmed
+            if (legacyMissingFile) {
+                val expected = PendingMessageDelivery.Failed(PendingUploadProblem.SOURCE_MISSING)
                 assertEquals(expected, reopened.readCachedMessages("c1").single().pendingDelivery)
                 val calls = uploadRequests.size
                 assertFalse(reopened.hasAutomaticallyRetriablePrompts())
                 assertEquals(0, reopened.retryUndeliveredMessage("c1", "draft"))
                 assertEquals(calls, uploadRequests.size)
-                assertEquals(if (expireAfterSubmission) 1 else 0, deliveries)
+                assertEquals(0, deliveries)
                 return
             }
 
@@ -1247,6 +1296,74 @@ class ConversationStreamingSyncAndUploadTest {
         } finally {
             directory.deleteRecursively()
         }
+    }
+
+    @Test
+    fun `only authenticated retries of a consented send share its original short lived trace`() = runTest {
+        val directory = Files.createTempDirectory("send-trace").toFile()
+        try {
+            var time = 1700000000000L
+            val vault = InMemoryKeyStoreVault()
+            fun store() = InstallationStore(vault, directory, SendTracing(false, { "first" }) { time })
+            val original = store()
+            original.addConnection(connection("org", InstallationConnection.Kind.ORGANISATION, "https://example.org"))
+            val offline = ConversationAndBoardCoordinator("org", original, { null })
+            offline.sendMessageWithAttachments("conv", "Hello", explicitClientMessageId = "draft")
+            time += 1000
+            val reopened = store()
+            val tokens = OrganisationTokenManager(reopened, vault, File(directory, "locks"),
+                refreshRoundTrip = { _, _ -> error("Unexpected refresh") })
+            tokens.seedAuthenticatedSession("org", "access", refreshToken = "refresh")
+            val posts = mutableListOf<TransportRequest>()
+            val header = "X-LumenBox-Send-Trace"
+            val wire = mutableListOf<Map<String, String>>()
+            val transport = tokens.createAuthenticatedTransport("org") { _, request, headers ->
+                if (request.method == "POST") {
+                    posts += request
+                    wire += headers
+                } else {
+                    assertNull(headers[header])
+                }
+                throw IOException("No receipt")
+            }
+            val online = ConversationAndBoardCoordinator("org", reopened, { transport })
+            online.flushPendingConversationsQueue()
+            val first = posts.single()
+            val trace = requireNotNull(wire.single()[header])
+            assertEquals("Bearer access", wire.single()["Authorization"])
+            assertEquals(first.idempotencyKey, wire.single()["Idempotency-Key"])
+            assertTrue(trace.matches(Regex("v1:android:[a-f0-9]{32}:1700000000000")))
+            assertNull(first.headers[header])
+            assertFalse(first.body!!.decodeToString().contains(trace.split(':')[2]))
+            time += 898999
+            online.flushPendingConversationsQueue()
+            assertEquals(2, posts.size)
+            assertEquals(first.idempotencyKey, posts.last().idempotencyKey)
+            assertEquals(trace, wire.last()[header])
+            time++
+            online.flushPendingConversationsQueue()
+            assertEquals(3, posts.size)
+            assertNull(wire.last()[header])
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `new sends get independent traces and new consent cannot backfill old drafts`() {
+        var consent: String? = null
+        val tracing = SendTracing(false, { consent })
+        val disabled = tracing.begin()
+        consent = "one"
+        assertNull(tracing.header(disabled))
+        val first = requireNotNull(tracing.header(tracing.begin()))
+        val second = requireNotNull(tracing.header(tracing.begin()))
+        assertNotEquals(first()!!.split(':')[2], second()!!.split(':')[2])
+        consent = null
+        assertNull(first())
+        consent = "two"
+        assertNull(second())
+        assertNull(SendTracing(false, { error("unavailable") }).begin())
     }
 
     @Test
@@ -1293,7 +1410,9 @@ class ConversationStreamingSyncAndUploadTest {
                 } else {
                     val prompt = json.decodeFromString(SendMessage.serializer(), req.body!!.decodeToString())
                     delivered.add(prompt.clientMessageId)
-                    TransportResponse(200)
+                    val conversation = req.path.substringBeforeLast('/').substringAfterLast('/')
+                    ok(MessageSent.serializer(), MessageSent("sent-${prompt.clientMessageId}", prompt.clientMessageId,
+                        conversation, at(time.epochSecond)))
                 }
             }
             val coordinator = ConversationAndBoardCoordinator("org", store, { transport }, clock = { time })
@@ -1419,7 +1538,8 @@ class ConversationStreamingSyncAndUploadTest {
                 if (!online) null else ApiTransport { request ->
                     val message = json.decodeFromString(SendMessage.serializer(), String(request.body!!, StandardCharsets.UTF_8))
                     sent += message.clientMessageId
-                    TransportResponse(if (message.clientMessageId == "b") 409 else 503)
+                    if (message.clientMessageId == "b") ok(MessageSent.serializer(), MessageSent("sent", "b", "conv", at(1)))
+                    else TransportResponse(503)
                 }
             })
             for (id in listOf("a", "b")) {
@@ -1434,6 +1554,73 @@ class ConversationStreamingSyncAndUploadTest {
 
             assertEquals(0, coordinator.flushPendingConversationsQueue())
             assertEquals(listOf("b", "a"), sent)
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `only a matching receipt or transcript clears an ambiguous post across restart and installations`() = runTest {
+        val directory = Files.createTempDirectory("lumenbox-receipts").toFile()
+        try {
+            val vault = InMemoryKeyStoreVault()
+            val store = InstallationStore(vault, directory)
+            for (id in listOf("org", "other")) {
+                store.addConnection(connection(id, InstallationConnection.Kind.ORGANISATION, "https://$id.example.org"))
+            }
+            val unauthenticated = ApiTransport { throw OrganisationAuthException(AuthProblem.MISSING_REFRESH_TOKEN) }
+            val queued = ConversationAndBoardCoordinator("org", store, { unauthenticated })
+                .sendMessageWithAttachments("chat", "Hello", explicitClientMessageId = "draft")
+            assertEquals(PendingMessageDelivery.Queued, queued.pendingDelivery)
+            val posts = mutableListOf<TransportRequest>()
+            var records = emptyList<Message>()
+            val transport = ApiTransport { request ->
+                when {
+                    request.path == "/api/v1/me" -> TransportResponse(200, body = """{"id":"person"}""".toByteArray())
+                    request.method == "GET" -> ok(MessagePage.serializer(), when {
+                        "cursor=older" in request.path -> MessagePage(items = records)
+                        records.isNotEmpty() -> MessagePage(items = emptyList(), nextCursor = "older")
+                        else -> MessagePage(items = emptyList())
+                    })
+                    else -> {
+                        posts += request
+                        when (posts.size) {
+                            1 -> throw IOException("Response lost")
+                            2 -> TransportResponse(200)
+                            3 -> ok(MessageSent.serializer(), MessageSent("id", "other", "chat", at(1)))
+                            4 -> ok(MessageSent.serializer(), MessageSent("id", "draft", "other", at(1)))
+                            else -> TransportResponse(409)
+                        }
+                    }
+                }
+            }
+            assertEquals(0, ConversationAndBoardCoordinator("org", store, { transport }).flushPendingConversationsQueue())
+            val reopened = InstallationStore(vault, directory)
+            val coordinator = ConversationAndBoardCoordinator("org", reopened, { transport })
+            val other = ConversationAndBoardCoordinator("other", reopened, { null })
+            other.sendMessageWithAttachments("chat", "Other", explicitClientMessageId = "draft")
+            repeat(4) {
+                assertEquals(0, coordinator.flushPendingConversationsQueue())
+                assertEquals(PendingMessageDelivery.Unconfirmed, coordinator.readCachedMessages("chat").single().pendingDelivery)
+            }
+            assertEquals(5, posts.size)
+            assertEquals(1, posts.map { it.idempotencyKey }.distinct().size)
+            assertTrue(posts.all { it.body!!.contentEquals(posts.first().body!!) })
+            assertFalse(coordinator.hasAutomaticallyRetriablePrompts())
+            val record = Message(id = "record", conversationId = "chat", kind = "person", at = at(2), text = "Hello",
+                sentIds = listOf("v1-8a86d6161e9b67163520338dd60783a658005de6"))
+            records = listOf(record.copy(conversationId = "other"))
+            assertTrue(coordinator.refreshConversationMessages("chat").single().pendingSend)
+            records = listOf(record)
+            repeat(2) {
+                val merged = coordinator.refreshConversationMessages("chat").single()
+                assertFalse(merged.pendingSend)
+                assertEquals("record", merged.id)
+                assertEquals("draft", merged.clientMessageId)
+            }
+            assertEquals(0, coordinator.pendingPromptCount())
+            assertEquals(1, other.pendingPromptCount())
+            assertEquals("Other", other.readCachedMessages("chat").single().text)
         } finally {
             directory.deleteRecursively()
         }

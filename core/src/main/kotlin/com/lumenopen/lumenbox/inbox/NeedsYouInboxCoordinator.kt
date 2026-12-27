@@ -9,6 +9,8 @@ import com.lumenopen.lumenbox.contract.InboxDecisionItem
 import com.lumenopen.lumenbox.contract.LumenBoxJson
 import com.lumenopen.lumenbox.contract.StepUpProof
 import com.lumenopen.lumenbox.generated.models.ApprovalDecision
+import com.lumenopen.lumenbox.generated.models.DecisionAck
+import com.lumenopen.lumenbox.generated.models.InboxReceiptPage
 import com.lumenopen.lumenbox.generated.models.InboxAnswer
 import com.lumenopen.lumenbox.generated.models.InboxPage
 import com.lumenopen.lumenbox.generated.models.InboxReply
@@ -181,11 +183,10 @@ class NeedsYouInboxCoordinator(
         const val MAX_OUTBOX_REJECTION_REASON_LENGTH = 1_000
 
         private const val INBOX_ETAG_TABLE = "inboxSnapshot"
-        private const val INBOX_ETAG_ROW = "etag"
+        private const val INBOX_ETAG_ROW = "complete-etag"
         private const val ORG_META_TABLE = "orgMeta"
         private const val DEVICE_ID_ROW = "selfDeviceId"
         private const val INBOX_PAGE = 100
-        private const val MAX_INBOX_PAGES = 5
         private const val DEFAULT_PUT_OFF_SECONDS = 24L * 3600
 
         /**
@@ -197,6 +198,99 @@ class NeedsYouInboxCoordinator(
             val offline = runCatching { store.openOfflineStore(connectionId) }.getOrNull() ?: return emptyList()
             return InboxCache.views(offline)
         }
+    }
+
+    val approvals = ApprovalState()
+    val installationName get() = store.findById(connectionId)?.displayName
+
+    private val receiptLock = kotlinx.coroutines.sync.Mutex()
+    private var receiptCursor = 0L
+
+    private fun recordApproval(offline: ConnectionOfflineStore, id: String, status: ApprovalStatus) {
+        val previous = offline.approvalResult(id)
+        if (previous != status && (status != ApprovalStatus.UNKNOWN || previous == null)) {
+            offline.putText(APPROVAL_RESULTS, id, status.name)
+        }
+        approvals.settle(id, offline.approvalResult(id) ?: ApprovalStatus.UNKNOWN)
+    }
+
+    private fun recordAck(offline: ConnectionOfflineStore, id: String, path: String, body: ByteArray) {
+        val ack = runCatching { decode(DecisionAck.serializer(), body) }.getOrNull()
+        val outcome = ack?.takeIf { path == "/api/v1/approvals/${urlEncodePath(it.id)}" }?.outcome
+        recordApproval(offline, id, approvalStatus(outcome))
+    }
+
+    /** The ledger is independent of inbox pagination. Only its approval outcomes survive a restart. */
+    private suspend fun syncReceipts(
+        offline: ConnectionOfflineStore,
+        transport: ApiTransport,
+        known: Map<String, InboxDecisionItem.ToolApproval> = emptyMap(),
+    ) = receiptLock.withLock {
+        try {
+            while (true) {
+                val response = transport.send(TransportRequest(
+                    method = "GET", path = "/api/v1/inbox/receipts?since=$receiptCursor", headers = decisionHeaders(),
+                ))
+                if (response.statusCode !in 200..299 && ApiErrorEnvelope.inBody(response.body) == null) {
+                    if (response.statusCode in setOf(401, 403)) {
+                        throw ApiEnvelopeException(response.statusCode, ApiErrorEnvelope("forbidden", ""))
+                    }
+                    break
+                }
+                throwIfError(response.statusCode, response.body)
+                val page = decode(InboxReceiptPage.serializer(), response.body)
+                if (page.reset && page.durableSeq < receiptCursor && receiptCursor > 0) {
+                    receiptCursor = 0
+                    continue
+                }
+                page.items.filter { it.kind == "approval" && it.itemId.startsWith("approval:") }.forEach {
+                    val status = approvalStatus(it.outcome)
+                    recordApproval(offline, it.itemId, status)
+                    known[it.itemId]?.let { item -> approvals.publish(item, status) }
+                    approvals.settle(it.itemId, status, it.by.name?.takeIf(String::isNotBlank))
+                }
+                if (page.durableSeq <= receiptCursor) break
+                receiptCursor = page.durableSeq
+                if (!page.hasMore) break
+            }
+        } catch (err: CancellationException) {
+            throw err
+        } catch (err: ApiEnvelopeException) {
+            if (err.envelope.isAccessRemoved || err.statusCode in setOf(401, 403)) {
+                approvals.clear()
+                throw err
+            }
+        } catch (_: IOException) {
+            // Older hosts and interrupted reads leave the result unconfirmed.
+        } catch (_: kotlinx.serialization.SerializationException) {
+            // A malformed response is not evidence of approval.
+        }
+    }
+
+    suspend fun reconcileApprovals(previous: List<InboxDecisionItem>): List<InboxDecisionItem> {
+        val transport = transportProvider() ?: return readCachedItems()
+        val offline = openDecisionStore()
+        val known = (previous + readCachedItems()).filterIsInstance<InboxDecisionItem.ToolApproval>().distinctBy { it.id }
+        if (known.isEmpty() && approvals.notices.value.isEmpty()) return readCachedItems()
+        syncReceipts(offline, transport, known.associateBy { it.id })
+        val gone = known.mapNotNull { item ->
+            offline.approvalResult(item.id)?.let {
+                approvals.publish(item, it)
+                item.id
+            }
+        }
+        if (gone.isNotEmpty()) removeItemsFromCache(gone.toSet())
+        approvals.notices.value.keys.forEach { id ->
+            offline.approvalResult(id)?.let { approvals.settle(id, it) }
+        }
+        val items = readCachedItems()
+        val queued = offline.pendingOutboundActions().mapNotNull { it.inboxItemId }.toSet()
+        for (item in known) {
+            if (item.id in gone) continue
+            if (item.id in queued) approvals.publish(item, ApprovalStatus.WAITING)
+            else if (items.none { it.id == item.id }) approvals.publish(item, ApprovalStatus.UNKNOWN)
+        }
+        return items
     }
 
     fun readCachedItems(): List<InboxDecisionItem> = readCachedItemsOf(store, connectionId)
@@ -211,7 +305,7 @@ class NeedsYouInboxCoordinator(
         runCatching { InboxCache.views(store.openOfflineStore(connectionId)) }.getOrNull()
 
     /**
-     * Reads `GET /api/v1/inbox`, every page up to [MAX_INBOX_PAGES], sending `If-None-Match` when an
+     * Reads `GET /api/v1/inbox`, all pages before publishing a count, sending `If-None-Match` when an
      * `ETag` is cached (`docs/106 §4.1`). What is kept is the items as the server sent them.
      */
     suspend fun refreshInbox(
@@ -232,6 +326,7 @@ class NeedsYouInboxCoordinator(
         var etag: String? = null
         val answered = InboxCache.reading(
             connectionId,
+            offline = offline,
             cache = { items, dropped ->
                 inSession {
                     InboxCache.write(offline, items)
@@ -241,7 +336,7 @@ class NeedsYouInboxCoordinator(
                     // out while this read was out — what is cached is not what the tag names, and the
                     // tag must go: kept, the next read would be answered `304` for a list this phone
                     // is not showing.
-                    if (dropped == 0) {
+                    if (dropped == 0 && !etag.isNullOrBlank()) {
                         etag?.takeIf { it.isNotBlank() }?.let { offline.putText(INBOX_ETAG_TABLE, INBOX_ETAG_ROW, it) }
                     } else {
                         offline.deleteRow(INBOX_ETAG_TABLE, INBOX_ETAG_ROW)
@@ -255,11 +350,14 @@ class NeedsYouInboxCoordinator(
             throwIfError(res.statusCode, res.body)
             etag = res.headers["etag"]
 
-            val items = decode(InboxPage.serializer(), res.body).items.toMutableList()
-            var cursor = decode(InboxPage.serializer(), res.body).nextCursor
-            var pages = 1
-            while (cursor != null && pages < MAX_INBOX_PAGES) {
-                pages += 1
+            val first = decode(InboxPage.serializer(), res.body)
+            val items = first.items.toMutableList()
+            var cursor = first.nextCursor
+            // A validator for page one cannot validate the rest of the list.
+            if (cursor != null) etag = null
+            val seen = mutableSetOf<String>()
+            while (cursor != null) {
+                if (!seen.add(cursor) || cursor.isBlank()) throw IOException()
                 val next = transport.send(
                     TransportRequest(method = "GET", path = "/api/v1/inbox?limit=$INBOX_PAGE&cursor=${urlEncode(cursor)}", headers = mapOf("Accept" to "application/json"))
                 )
@@ -268,7 +366,7 @@ class NeedsYouInboxCoordinator(
                 items += page.items
                 cursor = page.nextCursor
             }
-            items
+            items.distinctBy { it.id }
         }
         // `304`: what is cached is what the server has.
         if (answered == null) {
@@ -291,10 +389,21 @@ class NeedsYouInboxCoordinator(
         item: InboxDecisionItem.ToolApproval,
         decision: ToolApprovalDecision,
     ): Boolean {
+        if (decision is ToolApprovalDecision.Allow && decision.scope.wireName !in item.scopes) {
+            throw InboxRefusedException(InboxRefusal.ONLY_ONCE)
+        }
+        if (!approvals.start(listOf(item))) return false
+        try {
+            return sendApproval(item, decision)
+        } finally {
+            approvals.finish(setOf(item.id))
+        }
+    }
+
+    private suspend fun sendApproval(item: InboxDecisionItem.ToolApproval, decision: ToolApprovalDecision): Boolean {
         val request = when (decision) {
             is ToolApprovalDecision.Allow -> {
                 if (!item.may("allow")) throw InboxRefusedException(InboxRefusal.ALLOW_NOT_OFFERED)
-                if (decision.scope.wireName !in item.scopes) throw InboxRefusedException(InboxRefusal.ONLY_ONCE)
                 ApprovalDecision(
                     decision = "allow",
                     scope = decision.scope.wireName,
@@ -598,8 +707,12 @@ class NeedsYouInboxCoordinator(
                 if (accepted) delivered[decisionId] = itemId else rejected.add(decisionId)
             }
         }.flushed
-        if (flushed == 0 && rejected.isEmpty()) return null
-        val refreshed = if (flushed == 0) null else refreshInbox(transport, session = session)
+        if (flushed == 0 && rejected.isEmpty() && delivered.isEmpty()) return null
+        val refreshed = when {
+            flushed > 0 -> refreshInbox(transport, session = session)
+            delivered.isNotEmpty() -> readCachedItems()
+            else -> null
+        }
         val stillPending = refreshed.orEmpty().mapTo(mutableSetOf()) { it.id }
         return store.withCurrentDeviceSession(connectionId, sessionId, session.kind) {
             ReconnectedInbox(refreshed, delivered.filterValues { it !in stillPending }, rejected)
@@ -621,12 +734,24 @@ class NeedsYouInboxCoordinator(
     ): DecisionReplay {
         fun transient(status: Int) = status == 408 || status == 425 || status == 429 || status in 500..599
         var flushed = 0
-        for (pending in offline.pendingOutboundActions()) {
+        val actions = offline.pendingOutboundActions()
+        val needsReceipts = actions.any {
+            it.kind == "tool_approval" && it.inboxItemId != null && it.organisationSessionId == organisationSessionId
+        }
+        if (needsReceipts) syncReceipts(offline, transport)
+        for (pending in actions) {
             // Conversation cards have their own sender and lock.
             if (pending.kind == "conversation_card_action") continue
             if ((requireSession || pending.organisationSessionId != null) &&
                 pending.organisationSessionId != organisationSessionId
             ) continue
+            val approvalId = pending.inboxItemId?.takeIf { pending.kind == "tool_approval" }
+            if (approvalId != null && offline.approvalResult(approvalId) != null) {
+                offline.acknowledgeOutboundAction(pending.clientMessageId)
+                removeItemFromCache(approvalId)
+                onReplayResult(pending.clientMessageId, approvalId, true)
+                continue
+            }
             val res = runCatching {
                 transport.send(
                     TransportRequest(
@@ -648,6 +773,14 @@ class NeedsYouInboxCoordinator(
                     else -> throw err
                 }
                 return DecisionReplay(flushed, retry)
+            }
+            if (approvalId != null && res.saysRequestGone()) {
+                recordApproval(offline, approvalId, ApprovalStatus.UNKNOWN)
+                removeItemFromCache(approvalId)
+            }
+            if (approvalId != null && res.statusCode in 200..299) {
+                recordAck(offline, approvalId, pending.path, res.body)
+                removeItemFromCache(approvalId)
             }
             if (res.statusCode in 400..499 && !transient(res.statusCode)) {
                 pending.inboxItemId?.let { onReplayResult(pending.clientMessageId, it, false) }
@@ -676,6 +809,30 @@ class NeedsYouInboxCoordinator(
      */
     private fun TransportResponse.saysRequestGone(): Boolean =
         statusCode == 404 && ApiErrorEnvelope.inBody(body)?.code == "api-not-found"
+
+    suspend fun allowOnce(items: List<InboxDecisionItem.ToolApproval>): com.lumenopen.lumenbox.generated.models.InboxAllowResult {
+        check(approvals.start(items))
+        try {
+            val offline = openDecisionStore()
+            return offline.decisionOutboxMutex.withLock {
+                val pending = offline.pendingOutboundActions().mapNotNull { it.inboxItemId }.toSet()
+                check(items.none { it.id in pending || offline.approvalResult(it.id) != null })
+                workspace.allowOnce(items)
+            }
+        } finally {
+            approvals.finish(items.map { it.id }.toSet())
+        }
+    }
+
+    val workspace = WorkspaceActions(
+        transportProvider, ::decisionHeaders,
+        resumeProof = { id -> proofFor(null, id, "resume", StepUpChallenge.DEFAULT_DETAIL) },
+        removeAllowed = { ids ->
+            val offline = openDecisionStore()
+            ids.forEach { recordApproval(offline, it, ApprovalStatus.ALLOWED) }
+            removeItemsFromCache(ids)
+        },
+    )
 
     private suspend fun proofFor(
         item: InboxDecisionItem?,
@@ -706,7 +863,17 @@ class NeedsYouInboxCoordinator(
     ): Boolean {
         val offline = openDecisionStore()
         return offline.decisionOutboxMutex.withLock {
-            sendDurableAction(offline, itemIdToRemove, kind, path, payloadJson)
+            if (kind == "tool_approval" && (offline.approvalResult(itemIdToRemove) != null ||
+                    offline.pendingOutboundActions().any { it.inboxItemId == itemIdToRemove })) return@withLock false
+            try {
+                sendDurableAction(offline, itemIdToRemove, kind, path, payloadJson)
+            } finally {
+                if (kind == "tool_approval" && offline.approvalResult(itemIdToRemove) == null &&
+                    offline.pendingOutboundActions().any { it.inboxItemId == itemIdToRemove }
+                ) {
+                    approvals.settle(itemIdToRemove, ApprovalStatus.WAITING)
+                }
+            }
         }
     }
 
@@ -728,7 +895,7 @@ class NeedsYouInboxCoordinator(
                 payloadJson = payloadJson,
                 enqueuedAtEpochMillis = clockEpochSeconds() * 1_000L,
                 organisationSessionId = organisationSessionId,
-                inboxItemId = itemIdToRemove.takeIf { organisationSessionId != null && it.isNotBlank() },
+                inboxItemId = itemIdToRemove.takeIf { (organisationSessionId != null || kind == "tool_approval") && it.isNotBlank() },
             )
         )
 
@@ -765,20 +932,31 @@ class NeedsYouInboxCoordinator(
         // The server no longer has this request: the action is not left to be sent again, and its
         // card not left as something to be decided again (`INV-2898`). The server's error still comes back.
         if (res.saysRequestGone()) {
+            if (kind == "tool_approval") recordApproval(offline, itemIdToRemove, ApprovalStatus.UNKNOWN)
             keepingTheRefusal(res.statusCode, res.body) {
                 offline.acknowledgeOutboundAction(clientMessageId)
                 removeItemFromCache(itemIdToRemove)
             }
         }
+        if (kind == "tool_approval" && ApiErrorEnvelope.inBody(res.body)?.isAccessRemoved == true) {
+            approvals.clear()
+            throwIfError(res.statusCode, res.body)
+        }
+        if (kind == "tool_approval" && res.statusCode in 400..499 && res.statusCode !in setOf(408, 425, 429)) {
+            offline.acknowledgeOutboundAction(clientMessageId)
+        }
         throwIfError(res.statusCode, res.body)
+        if (kind == "tool_approval") recordAck(offline, itemIdToRemove, path, res.body)
         offline.acknowledgeOutboundAction(clientMessageId)
         removeItemFromCache(itemIdToRemove)
         return true
     }
 
-    private fun removeItemFromCache(itemId: String) {
-        val offline = runCatching { store.openOfflineStore(connectionId) }.getOrNull() ?: return
-        val remaining = InboxCache.remove(offline, itemId)
+    private fun removeItemFromCache(itemId: String) = removeItemsFromCache(setOf(itemId))
+
+    private fun removeItemsFromCache(ids: Set<String>) {
+        val offline = runCatching { openDecisionStore() }.getOrNull() ?: return
+        val remaining = InboxCache.removeAll(offline, ids)
         store.updateNeedsYouCount(connectionId, remaining.size)
     }
 

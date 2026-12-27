@@ -8,8 +8,11 @@ import com.lumenopen.lumenbox.generated.models.AgentPage
 import com.lumenopen.lumenbox.generated.models.Meta
 import com.lumenopen.lumenbox.storage.InstallationStore
 import com.lumenopen.lumenbox.transport.ApiTransport
+import com.lumenopen.lumenbox.transport.SendTrace
 import com.lumenopen.lumenbox.transport.TransportRequest
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
@@ -55,7 +58,7 @@ data class RoutineItemSummary(
     val agentName: String? = null,
     val schedule: String,
     val enabled: Boolean,
-    val muted: Boolean = false,
+    val hold: RoutineHold? = null,
     val nextRunAt: String? = null,
     val lastRunAt: String? = null,
     val lastStatus: String? = null,
@@ -243,6 +246,7 @@ private data class PendingCreateConversationRecord(
     val createdAt: String,
     val mode: ConversationStartMode = ConversationStartMode.CREATE,
     val autoRetry: Boolean = true,
+    val trace: SendTrace? = null,
 )
 
 data class UndeliveredConversation(val key: String, val text: String)
@@ -298,7 +302,7 @@ class ConversationOpeningNotAccepted :
  * - `GET /api/v1/agents`: Roster of single/multi-`@Agent` collaborators with busy/idle & desktop badges.
  * - `POST /api/v1/conversations`: Idempotent single/multi-Agent conversation creation with offline queue fallback.
  * - `GET /api/v1/templates` & `GET /api/v1/skills`: Starter templates & searchable `/` skill directory (fail-soft on `404` for older hosts).
- * - `GET /api/v1/routines` & `PATCH /api/v1/routines/{id}`: Routine list + optimistic one-tap pause/resume (`enabled`) and `muted` toggle with automatic rollback on failure.
+ * - `GET /api/v1/routines` & `PATCH /api/v1/routines/{id}`: Routine list + optimistic one-tap pause/resume (`enabled`) with automatic rollback on failure.
  */
 class LightManagementCoordinator(
     private val connectionId: String,
@@ -307,6 +311,8 @@ class LightManagementCoordinator(
     private val clock: () -> Instant = { Instant.now() },
 ) {
     companion object {
+        fun newConversationKey(): String = "cconv_${UUID.randomUUID()}"
+
         private const val AGENTS_TABLE = "agentsSnapshot"
         private const val AGENTS_ROW = "items"
         private const val TEMPLATES_TABLE = "starterTemplatesSnapshot"
@@ -393,6 +399,10 @@ class LightManagementCoordinator(
         mode != 0.toByte()
     }
 
+    // The background worker and the directory use separate coordinators over one connection.
+    val conversationDeliveryRevision: StateFlow<Long>?
+        get() = openStoreOrNull()?.conversationDeliveryRevision
+
     fun undeliveredConversations(): List<UndeliveredConversation> {
         val offline = openStoreOrNull() ?: return emptyList()
         return offline.rowKeys(PENDING_CREATE_CONV_TABLE).mapNotNull { key ->
@@ -407,16 +417,22 @@ class LightManagementCoordinator(
         val record = offline.getJson(PENDING_CREATE_CONV_TABLE, key, PendingCreateConversationRecord.serializer())
             ?: return@withLock
         offline.deleteRow(PENDING_CREATE_CONV_TABLE, key)
+        store.onDelivery(key, false)
         ConversationAndBoardCoordinator.discardLegacyPendingMessages(offline, record.localPlaceholderConversationId)
         clearLegacyPlaceholder(offline, record.localPlaceholderConversationId)
     }
 
-    suspend fun retryUndeliveredConversation(key: String): ConversationSummary? = mutex.withLock {
+    suspend fun retryUndeliveredConversation(
+        key: String,
+        onRetryPrompt: (String) -> Unit = {},
+        onOpeningMessage: (CommittedMessage) -> Unit = {},
+    ): ConversationSummary? = mutex.withLock {
         val offline = store.openOfflineStore(connectionId)
         val record = offline.getJson(PENDING_CREATE_CONV_TABLE, key, PendingCreateConversationRecord.serializer())
             ?: return@withLock null
         if (record.mode != conversationStartMode()) throw ConversationCreationUnavailable()
-        deliverPendingConversationRecord(offline, record) ?: throw ConversationCreationUndelivered()
+        if (!record.initialText.isNullOrBlank()) onRetryPrompt(record.primaryAgentId)
+        deliverPendingConversationRecord(offline, record, onOpeningMessage) ?: throw ConversationCreationUndelivered()
     }
 
     // ---- 1. Agents Roster (`GET /api/v1/agents`) ----
@@ -576,6 +592,7 @@ class LightManagementCoordinator(
         templateId: String? = null,
         initialText: String? = null,
         explicitClientConversationKey: String? = null,
+        onOpeningMessage: (CommittedMessage) -> Unit = {},
         openingIsAccepted: (ConversationStartMode) -> Boolean = { true },
     ): ConversationSummary = mutex.withLock {
         if (primaryAgentId.isBlank()) {
@@ -596,7 +613,7 @@ class LightManagementCoordinator(
         }
 
         val clientKey = explicitClientConversationKey?.takeIf { it.isNotBlank() }
-            ?: "cconv_${UUID.randomUUID()}"
+            ?: newConversationKey()
         val nowIso = clock().toString()
         val offline = store.openOfflineStore(connectionId)
 
@@ -614,6 +631,7 @@ class LightManagementCoordinator(
             idempotencyKey = idempotencyKey,
             clientConversationKey = clientKey,
             localPlaceholderConversationId = localPlaceholderId,
+            trace = if (initialText.isNullOrBlank()) null else store.sendTracing?.begin(),
             title = title?.trim()?.takeIf { it.isNotEmpty() },
             primaryAgentId = primaryAgentId,
             primaryAgentName = primaryAgentName,
@@ -625,7 +643,7 @@ class LightManagementCoordinator(
         )
         offline.putJson(PENDING_CREATE_CONV_TABLE, clientKey, PendingCreateConversationRecord.serializer(), record)
 
-        deliverPendingConversationRecord(offline, record) ?: throw ConversationCreationUndelivered()
+        deliverPendingConversationRecord(offline, record, onOpeningMessage) ?: throw ConversationCreationUndelivered()
     }
 
     /**
@@ -658,6 +676,7 @@ class LightManagementCoordinator(
     private suspend fun deliverPendingConversationRecord(
         offline: com.lumenopen.lumenbox.storage.ConnectionOfflineStore,
         record: PendingCreateConversationRecord,
+        onOpeningMessage: (CommittedMessage) -> Unit = {},
     ): ConversationSummary? {
         val transport = transportProvider() ?: return null
         val startsInMain = record.mode == ConversationStartMode.SEND_TO_AGENT
@@ -692,6 +711,7 @@ class LightManagementCoordinator(
                     ),
                     body = body.toByteArray(StandardCharsets.UTF_8),
                     idempotencyKey = record.idempotencyKey,
+                    sendTrace = store.sendTracing?.header(record.trace),
                 )
             )
         } catch (err: Throwable) {
@@ -699,6 +719,9 @@ class LightManagementCoordinator(
             return null
         }
 
+        if (res.statusCode in 400..499 && res.statusCode !in setOf(408, 425, 429)) {
+            store.onDelivery(record.clientConversationKey, false)
+        }
         if (res.statusCode == 401) {
             throwIfError(res.statusCode, res.body)
         }
@@ -765,6 +788,9 @@ class LightManagementCoordinator(
         clearLegacyPlaceholder(offline, record.localPlaceholderConversationId)
 
         offline.deleteRow(PENDING_CREATE_CONV_TABLE, record.clientConversationKey)
+        offline.conversationDeliveryRevision.update { it + 1 }
+        store.onDelivery(record.clientConversationKey, true)
+        initialMessage?.let(onOpeningMessage)
         return serverSummary
     }
 
@@ -820,14 +846,13 @@ class LightManagementCoordinator(
     }
 
     /**
-     * Optimistically updates `enabled` (pause/resume) and/or `muted` on [routineId] in the local
+     * Optimistically updates `enabled` (pause/resume) on [routineId] in the local
      * encrypted store, sends `PATCH /api/v1/routines/{id}`, and **automatically rolls back** to
      * the exact pre-mutation snapshot if the server rejects or fails the request (`INV-2270`).
      */
     suspend fun setRoutinePatchOptimistic(
         routineId: String,
-        enabled: Boolean? = null,
-        muted: Boolean? = null,
+        enabled: Boolean,
         onOptimisticApplied: (List<RoutineItemSummary>) -> Unit = {},
     ): List<RoutineItemSummary> = mutex.withLock {
         val offline = store.openOfflineStore(connectionId)
@@ -839,8 +864,7 @@ class LightManagementCoordinator(
 
         val previousItem = snapshotBefore[idx]
         val optimisticItem = previousItem.copy(
-            enabled = enabled ?: previousItem.enabled,
-            muted = muted ?: previousItem.muted,
+            enabled = enabled,
         )
         val optimisticList = snapshotBefore.toMutableList().apply { set(idx, optimisticItem) }
         offline.putJson(
@@ -866,7 +890,6 @@ class LightManagementCoordinator(
         try {
             val req = PlannedPatchRoutineRequest(
                 enabled = enabled,
-                muted = muted,
             )
             val bodyBytes = LumenBoxJson.default.encodeToString(
                 PlannedPatchRoutineRequest.serializer(),
@@ -996,7 +1019,7 @@ class LightManagementCoordinator(
         agentName = agentName,
         schedule = schedule,
         enabled = enabled,
-        muted = muted ?: false,
+        hold = hold,
         nextRunAt = nextRunAt,
         lastRunAt = lastRunAt,
         lastStatus = lastStatus,

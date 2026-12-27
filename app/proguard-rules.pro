@@ -47,3 +47,6 @@
 # ZXing QR decoder warnings suppression for unused Java AWT references on Android
 -dontwarn java.awt.**
 -dontwarn javax.imageio.**
+
+# Keep application frames identifiable after shrinking, without preserving class names.
+-keeppackagenames com.lumenopen.lumenbox.**

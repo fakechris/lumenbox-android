@@ -71,7 +71,9 @@
     <string name="conversation_open_selected_failed">the selected item could not be opened</string>
     <string name="conversation_start_recording_failed">Could not start the recording: %1$s</string>
     <string name="conversation_finish_recording_failed">Could not finish the recording: %1$s</string>
-    <string name="conversation_message_hint">Message the agent…</string>
+    <string name="conversation_tools">Message tools</string>
+    <string name="conversation_online">● Online</string>
+    <string name="conversation_message_hint">Message %1$s</string>
     <string name="conversation_send">Send</string>
     <string name="conversation_queue">Queue</string>
 
@@ -88,7 +90,10 @@
     <string name="conversation_uploads_rejected">The host couldn’t use these uploads. Retry to upload the attachments again.</string>
     <string name="conversation_upload_source_missing">An attachment is no longer on this device. Attach the original files to a new message.</string>
     <string name="conversation_message_queued">Queued to send automatically</string>
-    <string name="conversation_delivery_unconfirmed">Delivery not confirmed. Check this chat before sending again.</string>
+    <string name="conversation_delivery_unconfirmed">Delivery unconfirmed. Check this chat before sending again.</string>
+    <string name="conversation_message_accepted">Delivered · waiting for the agent</string>
+    <string name="conversation_message_refused">Message refused</string>
+    <string name="conversation_edit_refused">Edit message</string>
     <string name="conversation_remove_from_queue">Remove from queue</string>
     <string name="conversation_delete">Delete</string>
     <string name="conversation_image_attachment">Image attachment · %1$s%2$s</string>
@@ -103,6 +108,8 @@
     <string name="conversation_file_attachment">File · %1$s%2$s</string>
 
     <!-- Collapsed process pill, tool runs, code blocks, and the streaming turn. -->
+    <string name="conversation_expand_turn">Expand all steps in this turn</string>
+    <string name="conversation_collapse_turn">Collapse all steps in this turn</string>
     <string name="conversation_collapse">Collapse ▾</string>
     <string name="conversation_details">Details ▸</string>
     <string name="conversation_generating_chip">Generating</string>
@@ -116,4 +123,28 @@
     <string name="conversation_copy_code">Copy code</string>
     <string name="conversation_code_block_language_fallback">code</string>
     <string name="conversation_model_not_configured">Not sent. Set up a model for this agent in LumenBox Settings → Model, or ask your administrator. Then retry here.</string>
+    <string name="conversation_questions">Question history</string>
+    <string name="conversation_question_scope">Only questions in loaded messages are shown, oldest first.</string>
+    <string name="conversation_question_empty">No questions in loaded messages yet.</string>
+    <string name="conversation_question_number">Question %1$d · %2$s</string>
+    <string name="conversation_question_jump">Jump to question</string>
+    <string name="conversation_question_cancel">Cancel</string>
+    <string name="conversation_question_back">Back to questions</string>
+    <string name="conversation_question_attachment">Attachment</string>
+    <string name="message_export_title">Share as long image</string>
+    <string name="message_export_select">Select text messages · %1$d / %2$d</string>
+    <string name="message_export_empty">No sent text messages available. Try another conversation.</string>
+    <string name="message_export_review">Review and mask</string>
+    <string name="message_export_hint">Check the redacted text. Check a box to hide a whole message, or hide part of its text.</string>
+    <string name="message_export_hidden">[Hidden]</string>
+    <string name="message_export_preview">Preview image</string>
+    <string name="message_export_share">Share image</string>
+    <string name="message_export_access">Access unavailable. Check your sign-in and export permissions, then retry.</string>
+    <string name="message_export_failed">Could not export. Check the host connection and try again.</string>
+    <string name="message_export_changed">Messages changed. Review them again before sharing.</string>
+    <string name="message_export_large">Image too long. Select fewer or shorter messages.</string>
+    <string name="message_export_partial">Hide part of text</string>
+    <string name="message_export_range_hint">Touch and hold a word, then drag the handles to select what to hide.</string>
+    <string name="message_export_apply">Hide selection</string>
+    <string name="message_export_restore">Reset masks</string>
 </resources>

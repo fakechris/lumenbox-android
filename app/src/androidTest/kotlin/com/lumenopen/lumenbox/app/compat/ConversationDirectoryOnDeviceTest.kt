@@ -2,6 +2,7 @@ package com.lumenopen.lumenbox.app.compat
 
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -79,6 +80,7 @@ class ConversationDirectoryOnDeviceTest {
             }
         }
         assertVisible("agent · $formatted")
+        compose.onAllNodesWithText("Conversation", useUnmergedTree = true).assertCountEquals(1)
         compose.onNodeWithText(time, substring = true).assertDoesNotExist()
     }
 

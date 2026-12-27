@@ -52,8 +52,6 @@
     <string name="management_schedule">Schedule: %1$s</string>
     <string name="management_next_run">Next run: %1$s</string>
     <string name="management_last_result">Last result: %1$s%2$s</string>
-    <string name="management_mute">Mute notifications</string>
-    <string name="management_muted">Notifications muted</string>
     <string name="management_spend_guard">⚠ Budget circuit breaker paused (Spend Guard)</string>
     <string name="management_spend_guard_reason">⚠ Budget circuit breaker paused (Spend Guard): %1$s</string>
 

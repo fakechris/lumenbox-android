@@ -63,6 +63,7 @@ class OutboundSyncWorker(
                 )
                 val conversationCoordinator = ConversationAndBoardCoordinator(
                     connectionId = conn.id,
+                    languageTag = { applicationContext.resources.configuration.locales[0].toLanguageTag() },
                     store = store,
                     transportProvider = { transport },
                 )

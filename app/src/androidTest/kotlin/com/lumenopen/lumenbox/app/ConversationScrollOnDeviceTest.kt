@@ -1,18 +1,29 @@
 package com.lumenopen.lumenbox.app
 
+import android.view.inputmethod.InputMethodManager
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.unit.dp
@@ -22,6 +33,12 @@ import com.lumenopen.lumenbox.app.ui.ImmersiveStreamingConversationScreen
 import com.lumenopen.lumenbox.app.ui.conversationComposerSaveableStateKey
 import com.lumenopen.lumenbox.conversation.CommittedMessage
 import com.lumenopen.lumenbox.conversation.ConversationLoad
+import com.lumenopen.lumenbox.conversation.DeliverablePreviewTicket
+import com.lumenopen.lumenbox.conversation.LiveTurnDraft
+import com.lumenopen.lumenbox.conversation.ShowUiCard
+import com.lumenopen.lumenbox.conversation.ShowUiCardAction
+import com.lumenopen.lumenbox.conversation.ToolRunStatus
+import com.lumenopen.lumenbox.conversation.ToolTimelineEntry
 import com.lumenopen.lumenbox.conversation.messageRoleFor
 import org.junit.Rule
 import org.junit.Test
@@ -32,30 +49,34 @@ class ConversationScrollOnDeviceTest {
     @get:Rule
     val composeRule = createAndroidComposeRule<MainActivity>()
 
-    @Test
-    fun directorySendOverridesSavedHistoryOnceWithoutInterruptingLaterBrowsing() {
-        val conversationId = "main-chat"
-        val drafts = ConversationComposerAttachmentDrafts("personal")
-        fun message(index: Int, text: String) = CommittedMessage(
-            id = "message-$index",
-            conversationId = conversationId,
-            role = messageRoleFor("person"),
-            text = text,
-            createdAt = "2026-12-08T12:00:00Z",
-            kind = "person",
-        )
-        val history = (1..30).map { message(it, "History $it") }
-        val opened = mutableStateOf(true)
-        val messages = mutableStateOf(history)
-        val scrollToLatest = mutableStateOf(false)
-        val workBarShown = mutableStateOf(false)
+    private val conversationId = "main-chat"
+    private val drafts = ConversationComposerAttachmentDrafts("personal")
+    private fun message(index: Int, text: String) = CommittedMessage(
+        id = "message-$index",
+        conversationId = conversationId,
+        role = messageRoleFor("person"),
+        text = text,
+        createdAt = "2026-12-08T12:00:00Z",
+        kind = "person",
+    )
+    private val history = (1..30).map { message(it, "History $it") }
+    private val opened = mutableStateOf(true)
+    private val messages = mutableStateOf(history)
+    private val scrollToLatest = mutableStateOf(false)
+    private val workBarShown = mutableStateOf(false)
 
+    private val live = mutableStateOf<LiveTurnDraft?>(null)
+
+    private fun showConversation(
+        onCardAction: (String, String) -> Unit = { _, _ -> },
+        preview: suspend (String, Boolean) -> DeliverablePreviewTicket? = { _, _ -> null },
+    ) {
         composeRule.runOnUiThread {
             composeRule.activity.setContent {
                 val holder = rememberSaveableStateHolder()
                 if (opened.value) {
                     holder.SaveableStateProvider(conversationComposerSaveableStateKey("personal", conversationId)) {
-                        Column {
+                        Column(Modifier.safeDrawingPadding()) {
                             if (workBarShown.value) Spacer(Modifier.height(160.dp))
                             ImmersiveStreamingConversationScreen(
                                 conversationId = conversationId,
@@ -63,7 +84,7 @@ class ConversationScrollOnDeviceTest {
                                 summary = null,
                                 messages = messages.value,
                                 pendingQuestions = emptyList(),
-                                liveTurn = null,
+                                liveTurn = live.value,
                                 agents = emptyList(),
                                 templates = emptyList(),
                                 skills = emptyList(),
@@ -75,9 +96,10 @@ class ConversationScrollOnDeviceTest {
                                 onUndeliveredAction = { _, _ -> },
                                 onBackToList = {},
                                 onStopTurn = {},
-                                onCardAction = { _, _ -> },
+                                onCardAction = onCardAction,
                                 onSendPrompt = { _, _ -> },
                                 onOpenDeliverableId = {},
+                                resolveDeliverablePreview = preview,
                                 onOpenQuestionInbox = {},
                                 modifier = Modifier.weight(1f),
                                 scrollToLatestOnOpen = scrollToLatest.value,
@@ -88,7 +110,155 @@ class ConversationScrollOnDeviceTest {
                 }
             }
         }
+    }
 
+    @Test
+    fun wholeTurnKeepsActionsErrorsAndReadingPosition() {
+        fun process(index: Int, thought: String) = message(index, "").copy(
+            role = messageRoleFor("agent"), kind = "agent", thinking = thought,
+        )
+        val first = listOf(
+            message(1, "Review the report"),
+            process(2, "Reading the report"),
+            process(3, "Checking the figures").copy(
+                text = "The report is ready.",
+                toolCalls = listOf(
+                    ToolTimelineEntry("a", "Publish request", ToolRunStatus.fromWire("awaiting_approval")),
+                    ToolTimelineEntry("b", "Export", ToolRunStatus.fromWire("failed"), "Disk full"),
+                ),
+                cards = listOf(ShowUiCard("review", "Publish report?", actions = listOf(ShowUiCardAction("yes", "Approve report")))),
+                deliverableIds = listOf("report.md"),
+            ),
+        )
+        val second = listOf(message(4, "Check the appendix"), process(5, "Reading appendix"), process(6, "Checking dates"))
+        messages.value = first + second + history.drop(6)
+        showConversation(
+            onCardAction = { card, action ->
+                check(card == "review" && action == "yes")
+                messages.value = messages.value.map {
+                    if (it.id != "message-3") it else it.copy(
+                        cards = emptyList(),
+                        text = "Publication approved.",
+                        toolCalls = it.toolCalls.filterNot { tool -> tool.id == "a" },
+                    )
+                }
+            },
+            preview = { id, _ ->
+                check(id == "report.md")
+                DeliverablePreviewTicket(
+                    id, "Quarterly report", "text/markdown", url = "https://example.invalid/report",
+                    expiresAt = "2030-01-01T00:00:00Z", inlinePreviewText = "Revenue increased by 12%.",
+                )
+            },
+        )
+        fun at(index: Int) = composeRule.onNodeWithTag("conversation-timeline").performScrollToIndex(index)
+        fun control(index: Int) = composeRule.onNodeWithTag("turn-process:message-$index")
+        at(4)
+        control(5).performClick()
+        composeRule.onNodeWithText("Reading appendix").assertIsDisplayed()
+        at(0)
+        control(2).performClick()
+        at(2)
+        composeRule.onNodeWithText("Checking the figures").assertDoesNotExist()
+        composeRule.onNodeWithText("Disk full", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Publish request", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("The report is ready.").assertIsDisplayed()
+        composeRule.onNodeWithText("Approve report").performScrollTo().performClick()
+        composeRule.onNodeWithText("Publication approved.").assertIsDisplayed()
+        composeRule.onNodeWithText("Approve report").assertDoesNotExist()
+        composeRule.onNodeWithText("report.md").performScrollTo().performClick()
+        composeRule.onNodeWithText("Revenue increased by 12%.").assertIsDisplayed()
+        composeRule.onNodeWithText(composeRule.activity.getString(R.string.board_close)).performClick()
+        composeRule.runOnIdle {
+            messages.value = messages.value.toMutableList().apply { add(3, process(40, "Checking citations")) }
+        }
+        at(4)
+        composeRule.onNodeWithText("Reading appendix").assertIsDisplayed()
+        at(3)
+        composeRule.onNodeWithText("Check the appendix").assertIsDisplayed()
+        composeRule.onNodeWithText("Checking citations").assertDoesNotExist()
+        at(1)
+        val before = control(2).getUnclippedBoundsInRoot().top
+        control(2).performClick()
+        composeRule.onNodeWithText("Reading the report").assertIsDisplayed()
+        check(control(2).getUnclippedBoundsInRoot().top == before)
+        composeRule.onNodeWithText("Reading the report").performClick()
+        composeRule.onNodeWithText("Reading the report").assertDoesNotExist()
+        at(3)
+        composeRule.onNodeWithText("Checking citations").assertIsDisplayed()
+    }
+
+    @Test
+    fun questionDirectoryTracksLoadedMessagesAndPausesFollowUntilJumpToLatest() {
+        val question = "When is the release?"
+        fun turn(index: Int) = listOf(
+            message(index, if (index <= 2) question else "Follow-up $index"),
+            message(100 + index, "Answer $index").copy(role = messageRoleFor("agent"), kind = "agent"),
+        )
+        val turns = (1..12).flatMap(::turn)
+        fun openDirectory() = composeRule.onNodeWithContentDescription(
+            composeRule.activity.getString(R.string.conversation_questions),
+        ).performClick()
+        fun dialogText(id: Int) = composeRule.onNode(
+            hasText(composeRule.activity.getString(id)) and hasAnyAncestor(isDialog()),
+        )
+        fun previewSecond() {
+            composeRule.onAllNodes(hasText(question) and hasAnyAncestor(isDialog()))[1].performClick()
+        }
+
+        messages.value = listOf(turns.last())
+        showConversation()
+        openDirectory()
+        dialogText(R.string.conversation_question_empty).assertIsDisplayed()
+        composeRule.runOnIdle { messages.value = turns.take(2) }
+        composeRule.onNode(hasText(question) and hasAnyAncestor(isDialog())).assertIsDisplayed()
+        composeRule.runOnIdle {
+            messages.value = turns
+            scrollToLatest.value = true
+        }
+        dialogText(R.string.conversation_question_cancel).performClick()
+        composeRule.onNodeWithText("Answer 12").assertIsDisplayed()
+        val before = composeRule.onNodeWithText("Answer 12").getUnclippedBoundsInRoot()
+        openDirectory()
+        previewSecond()
+        dialogText(R.string.conversation_question_cancel).performClick()
+        check(composeRule.onNodeWithText("Answer 12").getUnclippedBoundsInRoot() == before)
+
+        openDirectory()
+        previewSecond()
+        composeRule.runOnIdle { messages.value = turn(0) + turns }
+        dialogText(R.string.conversation_question_jump).performClick()
+        fun assertSecond() {
+            composeRule.onNodeWithText("Answer 2").assertIsDisplayed()
+            composeRule.onNodeWithText("Answer 1").assertIsNotDisplayed()
+        }
+        assertSecond()
+        composeRule.runOnIdle {
+            messages.value = turn(-1) + messages.value
+            live.value = LiveTurnDraft(conversationId, "live", responseText = "Streaming")
+        }
+        assertSecond()
+        composeRule.onNode(hasSetTextAction()).performClick().performTextInput("draft")
+        composeRule.runOnIdle { live.value = live.value!!.copy(responseText = "Streaming reply") }
+        assertSecond()
+        composeRule.runOnUiThread {
+            val activity = composeRule.activity
+            activity.getSystemService(InputMethodManager::class.java)
+                .hideSoftInputFromWindow(activity.window.decorView.windowToken, 0)
+        }
+        assertSecond()
+        composeRule.onNodeWithText(composeRule.activity.getString(R.string.conversation_jump_to_bottom)).performClick()
+        composeRule.onNodeWithText("Streaming reply").assertIsDisplayed()
+        composeRule.runOnIdle {
+            live.value = null
+            messages.value += (13..25).flatMap(::turn)
+        }
+        composeRule.onNodeWithText("Answer 25").assertIsDisplayed()
+    }
+
+    @Test
+    fun directorySendOverridesSavedHistoryOnceWithoutInterruptingLaterBrowsing() {
+        showConversation()
         composeRule.onNodeWithText("History 1").assertIsDisplayed()
         composeRule.onNodeWithText("History 30").assertIsNotDisplayed()
         composeRule.runOnIdle { opened.value = false }

@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- What an app chosen to show a deliverable may read: the cache's `deliverables/`, nothing else (INV-2762). -->
+<!-- Only files prepared for explicit external handoff. -->
 <paths>
+    <cache-path name="message-images" path="message-images/" />
     <cache-path name="deliverables" path="deliverables/" />
 </paths>

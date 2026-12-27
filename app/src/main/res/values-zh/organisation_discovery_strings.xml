@@ -9,15 +9,18 @@
     <string name="organisation_discovery_start">查找企业登录渠道</string>
     <string name="organisation_discovery_scan_qr">扫描组织服务器二维码</string>
     <string name="organisation_discovery_scan_title">扫描组织服务器二维码</string>
-    <string name="organisation_discovery_scan_instructions">扫描组织管理员分发的二维码。继续登录前，请先核对 HTTPS 服务器地址。</string>
+    <string name="organisation_discovery_scan_instructions">扫描管理员分发的二维码，或「手机与设备」中的二维码。登录前请核对 HTTPS 地址。</string>
     <string name="organisation_discovery_confirm_title">确认组织服务器</string>
     <string name="organisation_discovery_confirm_message">此二维码仅用于识别服务器，不会为你登录，也不会授予成员身份。</string>
     <string name="organisation_discovery_continue">继续登录</string>
     <string name="organisation_discovery_scan_again">重新扫描</string>
-    <string name="organisation_discovery_invalid_qr">这不是无凭据的组织服务器二维码。请扫描管理员分发的二维码。</string>
-    <string name="organisation_pair_server_confirm_message">这里只使用 HTTPS 服务器地址，不会兑换此旧版链接中的配对码。继续也不会为你登录或授予成员身份。</string>
+    <string name="organisation_discovery_invalid_qr">请扫描 LumenBox 组织二维码，或输入管理员提供的 HTTPS 地址。</string>
+    <string name="organisation_pair_server_confirm_message">这是组织手机登录码。Android 只读取服务器地址，不使用一次性登录码。请核对地址，再使用组织账号登录。</string>
     <string name="organisation_external_link_invalid">组织链接无效或不安全。请联系管理员分享有效的 HTTPS 服务器链接。</string>
     <string name="organisation_discovery_prefilled">已填入组织服务器地址。请继续使用现有登录流程。</string>
     <string name="organisation_discovery_camera_needed">允许使用相机以扫描组织服务器二维码。</string>
     <string name="organisation_discovery_camera_allow">允许使用相机</string>
+    <string name="organisation_scan_loopback">这个组织二维码里的地址指向手机自己，无法连接服务器。请向管理员索取手机可访问的 HTTPS 地址。</string>
+    <string name="organisation_scan_personal">这是个人 Mac 配对码。请返回并选择「连接个人 Mac」。</string>
+    <string name="organisation_enter_address">输入组织服务器地址</string>
 </resources>

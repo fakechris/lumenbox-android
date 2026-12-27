@@ -15,16 +15,16 @@ class MarkdownInlineTest {
     fun mixedTextKeepsStylesLinksAndSearchOnVisibleOffsets() {
         val url = "https://example.org/details/a_(b)"
         val highlight = SpanStyle(fontWeight = FontWeight.Black)
-        val text = renderInline("详见[公开资料]($url)与**要点**。*说明* `**code**`", "资料与要", highlight) {
+        val text = renderInline("详见[公开资料]($url)与**要点**。*说明* `**code**`", SearchMark("资料", highlight)) {
             LinkAnnotation.Url(it)
         }
         assertEquals("详见公开资料与要点。说明 **code**", text.text)
         val link = text.getLinkAnnotations(0, text.length).single()
         assertEquals(url, (link.item as LinkAnnotation.Url).url)
         assertEquals("公开资料", text.text.substring(link.start, link.end))
-        assertEquals(listOf("要点", "说明", "资料与要"), text.spanStyles
+        assertEquals(listOf("资料", "要点", "说明"), text.spanStyles
             .filter { it.item.fontFamily == null }.map { text.text.substring(it.start, it.end) })
-        assertTrue(text.spanStyles.any { it.item.fontWeight == FontWeight.Bold })
+        assertTrue(text.spanStyles.any { it.item.fontWeight == FontWeight.SemiBold })
         assertTrue(text.spanStyles.any { it.item.fontStyle == FontStyle.Italic })
     }
 
@@ -47,6 +47,6 @@ class MarkdownInlineTest {
         val blocks = MarkdownBlockParser.parse("前文\n---\n```\n---")
         assertEquals(MarkdownBlock.Divider, blocks[1])
         assertEquals(MarkdownBlock.CodeFence(null, "---"), blocks.last())
-        assertEquals("**未完", renderInline("**未完", null, SpanStyle()) { null }.text)
+        assertEquals("**未完", renderInline("**未完", null) { null }.text)
     }
 }

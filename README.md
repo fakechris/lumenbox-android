@@ -89,6 +89,24 @@ resolution, without the app's runtime verification-state API. Complete normal Di
 test-member sign-in and confirm the browser returns to Android; a forced intent or fixture
 certificate alone does not verify the association.
 
+### Signed APK workflow
+
+Run **Signed APK** from GitHub Actions. Configure the repository Actions secrets
+`LUMENBOX_RELEASE_KEYSTORE_BASE64`, `LUMENBOX_RELEASE_STORE_PASSWORD`, `LUMENBOX_RELEASE_KEY_ALIAS`
+(the release key's alias is `lumenbox`), and `LUMENBOX_RELEASE_KEY_PASSWORD` first. The workflow
+checks the APK against the release certificate in [the App Links template](release/assetlinks.json).
+
+Leave `version_name` blank to use the app's Gradle version. If supplied, `oauth_app_link` must
+satisfy the same rules as a local release build. For `gms`, also configure the Actions secret
+`LUMENBOX_GMS_CONFIG_JSON` with the approved Firebase Android client config JSON and the Actions
+variable `LUMENBOX_GMS_GATEWAY` with the approved HTTPS gateway origin. The GMS artifact contains
+the GMS APK and an App Links file for its package. Serve the artifact's `assetlinks.json` on the
+callback host as described above.
+
+The verified APK, `SHA256SUMS`, and `assetlinks.json` are always uploaded as a workflow artifact.
+The default also creates a GitHub Release **draft** tagged `lumenbox-apk-v<version>` (or
+`lumenbox-gms-apk-v<version>`); turn off `create_draft_release` for artifact-only runs.
+
 ## Verification
 
 ```bash
@@ -97,6 +115,14 @@ certificate alone does not verify the association.
 ./gradlew :app:lintDebug                  # Android lint; a translation missing or extra fails
 ./gradlew :app:connectedDebugAndroidTest  # instrumented tests on a running emulator or device
 ```
+
+To replay just the shared iOS/Android event sequences, run
+`./gradlew :app:testDebugUnitTest --tests '*MobileReplayTest'` with the Android SDK configured.
+The JVM test uses the same `app/src/test/resources/mobile-replay.json` data as iOS, without a
+device, account or model. It holds transport responses until the fixture releases them and checks
+each step against the cached conversation, inbox, approval notices or composer state key.
+For a mismatch, look for the sample, one-based step, field and expected/actual values in
+`app/build/reports/tests/testDebugUnitTest/index.html`.
 
 `:core` runs on the JVM in unit tests but on Android's providers (Conscrypt) and Android's
 `java.*` in the app, and the two differ: OpenJDK's `ChaCha20-Poly1305` name is unknown on API 28,
@@ -209,3 +235,70 @@ format string whose arguments do not agree.
 ## License
 
 Licensed under the **PolyForm Shield License 1.0.0** — see [LICENSE](LICENSE) and [NOTICE](NOTICE).
+
+### Release diagnostics
+
+**Trace sends with my hosts** is a separate opt-in (off by default) under diagnostics.
+Only an authenticated conversation opening with text or a follow-up carries
+`X-LumenBox-Send-Trace: v1:<android|android-gms>:<32 lowercase UUIDv4 hex digits>:<Unix ms>`.
+The encrypted outbox preserves the original submission across retries and process restarts.
+After 15 minutes or disabling tracing or diagnostics, the header is omitted even if tracing
+is enabled again. No backfill, report upload or change to request bodies or idempotency keys.
+
+
+Each process creates a random v4 UUID. On the next start the app retains the last outcome locally.
+The first rendered foreground activity marks startup ready. Two unfinished foreground launches
+open a minimal retry screen before sessions or shared content are opened. Retry runs the normal
+lock and login flow; only a successful render clears the counter. A background worker alone
+does not increment it. This guard cannot bypass a failure in Android or an initialization provider.
+
+Before pairing, open **Launch and activity diagnostics** on the connection screen. After pairing,
+use Me → Troubleshooting. Turning diagnostics off clears local reports and queued uploads,
+not previously sent reports. Turning it back on starts local-only collection on next launch.
+Managed configurations can force
+it off with `release_health_enabled=false`. To offer **opt-in** reporting, provide both
+`release_health_origin` (HTTPS origin only) and `release_health_write_token` (dedicated,
+revocable, ingestion-only Bearer credential, never a login token) via Android Enterprise.
+Only launches begun with consent for that origin qualify. WorkManager sends at most 16 queued
+terminal records when connected to POST /v1/release-health, rechecking policy and using the
+current token; no redirects, at most three attempts for IO errors, 429 and 5xx.
+Turning off sharing discards the queue. No intent, device identity, content, screenshot, trace,
+file name, or exception message enters the report. Only app class/method sequences are hashed.
+
+The same settings cover POST /v1/journeys (release builds only). Each attempt sends a
+random UUIDv4 at start and again at success, failure or interruption. Only the release
+dimensions, event, outcome, duration bucket and fixed code go on the wire. On-device
+diagnostics retain the last outcome; only launches authorized for the same origin can
+queue or replay reports. Up to 64 rows wait for connectivity. IO failures, 429 and 5xx
+retry with the original ID. A new user attempt gets a fresh ID.
+
+- Login: scanning/pasting or organization discovery through authenticated pairing or OAuth.
+- First reply: an opening prompt or first question in an empty conversation through the
+  first visible answer following its receipt. Leaving before a reply interrupts observation.
+- Notification: a valid GMS wake through enrichment, not a tap. Standard builds never emit it.
+- Share: unlocked import through the host receipt, not outbox insertion. For a new
+  conversation with files, the attachment message must also be accepted.
+
+Receipt matching is process-local. A process restart closes outstanding observations as
+abandoned; this never cancels, restarts or changes delivery of the underlying work.
+
+Group by version, build, API level and channel (standard, gms, dev). Count failed / known
+startups, clean / known sessions and ANR / known ANR outcomes. Missing evidence is unknown,
+not zero. Android 11+ exit reasons must match the process UUID. ANR means a confirmed ANR
+exit, not a slow frame; recovered hangs are not measured. Older devices can confirm an
+uncaught JVM crash but not ANR. Sessions without a subsequent launch cannot be reported.
+
+For distributions pass a unique `-PlumenboxBuild=123` and numeric dotted
+`-PlumenboxVersionName=0.5.11` to both APK and bundle builds. Set `LUMENBOX_SYMBOLS_DIR` to
+private persistent storage outside the checkout. The verification script rebuilds both artifacts,
+so pass the same properties: `bash scripts/verify-release-build.sh -PlumenboxVersionName=0.5.11 -PlumenboxBuild=123`.
+For the GMS build also run `python3 scripts/archive-release-symbols.py gmsRelease` after assembling
+and bundling. Keep this directory restricted: the script verifies the bundle mapping and saves
+it and any available native debug symbols under channel/version-build/bundle SHA-256.
+Already stripped third-party libraries may not supply symbols. Do not publish these archives.
+
+Signed APK runs use the workflow run number for the build. Configure the Actions variable
+`LUMENBOX_SYMBOLS_PUBLIC_KEY` with a single ASCII-armored OpenPGP **public** encryption key.
+Keep the private key offline. The workflow uploads a separate encrypted artifact (never a
+draft release asset); download it to private storage before Actions retention expires.
+Without the variable the workflow warns and skips symbol retention rather than exposing mappings.

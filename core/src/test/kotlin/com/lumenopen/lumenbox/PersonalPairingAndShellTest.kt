@@ -59,6 +59,30 @@ class PersonalPairingAndShellTest {
     private val b64Decoder = Base64.getUrlDecoder()
 
     @Test
+    fun `organisation phone QR frames keep only a reachable HTTPS origin or a safe error`() {
+        fun scan(origin: String): QrScanOutcome {
+            val link = "lumenbox://pair#server=$origin&code=fixture-code"
+            val qr = QRCodeWriter().encode(link, BarcodeFormat.QR_CODE, 400, 400)
+            val frame = ByteArray(400 * 400) { if (qr[it % 400, it / 400]) 0 else -1 }
+            return PairingQrDecoder.decodeYPlane(frame, 400, 400)
+        }
+
+        val loopbacks = listOf(
+            "http%3A%2F%2F127.0.0.1%3A8080", "https://localhost", "https://%5B::1%5D",
+            "https://%5B0::1%5D", "https://%5B::ffff:127.0.0.1%5D",
+        )
+        for (origin in loopbacks) {
+            val rejected = scan(origin) as QrScanOutcome.RejectedOffer
+            assertEquals("invalid_organisation_loopback", rejected.code)
+            assertEquals(rejected, PairingQrDecoder.evaluateDecodedText("lumenbox://org#server=$origin"))
+            assertFalse(rejected.reason.contains("fixture-code"))
+        }
+        assertEquals(QrScanOutcome.OrganisationOffer("https://[2001:db8::1]"), scan("https://%5B2001:db8::1%5D"))
+        assertEquals("invalid_organisation_origin", (scan("http://org.example") as QrScanOutcome.RejectedOffer).code)
+        assertEquals(QrScanOutcome.OrganisationOffer("https://org.example"), scan("https://org.example"))
+    }
+
+    @Test
     fun `scanner releases after pairing fails without reopening the camera screen`() {
         val scans = PairingScanGate()
         assertTrue(scans.accept("first", fromCamera = true))

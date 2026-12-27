@@ -111,7 +111,7 @@ data class PlannedRoutineSummary(
     val agentName: String? = null,
     val schedule: String,
     val enabled: Boolean,
-    val muted: Boolean? = null,
+    val hold: RoutineHold? = null,
     val nextRunAt: String? = null,
     val lastRunAt: String? = null,
     val lastStatus: String? = null,
@@ -120,8 +120,7 @@ data class PlannedRoutineSummary(
 )
 
 @Serializable
-data class PlannedPatchRoutineRequest(
-    val enabled: Boolean? = null,
-    val muted: Boolean? = null,
-    val schedule: String? = null,
-)
+data class PlannedPatchRoutineRequest(val enabled: Boolean)
+
+@Serializable
+data class RoutineHold(val reason: String, val at: String? = null)

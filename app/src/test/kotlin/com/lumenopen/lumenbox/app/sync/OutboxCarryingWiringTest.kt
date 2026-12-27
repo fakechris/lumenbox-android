@@ -47,9 +47,12 @@ class OutboxCarryingWiringTest {
             "the asking on its own is nobody's to make outside the worker: every caller reads whether WorkManager took it",
         )
         assertEquals(
-            listOf("OutboundSyncWorker.kt: return WorkManager.getInstance(context.applicationContext).enqueueUniqueWork("),
+            listOf(
+                "HealthWorker.kt: WorkManager.getInstance(context).enqueueUniqueWork(\"release_health\", ExistingWorkPolicy.APPEND_OR_REPLACE, work)",
+                "OutboundSyncWorker.kt: return WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(",
+            ),
             linesSaying("enqueueUniqueWork("),
-            "and WorkManager is asked once, in one place",
+            "only the outbox and the separate diagnostics queue enqueue unique work",
         )
         assertEquals(
             mapOf("ShareReceiverActivity.kt" to 2, "ConversationAndBoardSection.kt" to 1, "NotificationQuickActions.kt" to 1),
@@ -159,7 +162,7 @@ class OutboxCarryingWiringTest {
                 "                    NotificationQuickActions.Outcome.SAVED_NOT_CARRIED -> {\n" +
                     "                        LumenBoxMessagingBridge.cancelNotification(context, notice)\n" +
                     "                        withContext(Dispatchers.Main) {\n" +
-                    "                            Toast.makeText(context, context.getString(R.string.notification_allowed_not_carried), Toast.LENGTH_LONG).show()\n" +
+                    "                            Toast.makeText(context, context.getString(R.string.notification_decision_not_carried), Toast.LENGTH_LONG).show()\n" +
                     "                        }\n" +
                     "                    }\n",
             ),

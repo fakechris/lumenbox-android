@@ -11,14 +11,16 @@ import com.google.zxing.multi.qrcode.QRCodeMultiReader
 import com.google.zxing.qrcode.QRCodeReader
 import com.lumenopen.lumenbox.relay.NoiseRelayException
 import com.lumenopen.lumenbox.relay.ParsedPairingOffer
+import java.net.InetAddress
 import java.net.URI
 import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
 
 sealed interface QrScanOutcome {
     data class ValidOffer(val rawUri: String, val offer: ParsedPairingOffer) : QrScanOutcome
-    data class OrganisationOffer(val serverUrl: String) : QrScanOutcome
-    data class OrganisationDiscoveryOffer(val serverUrl: String) : QrScanOutcome
+    sealed interface Organisation : QrScanOutcome { val serverUrl: String }
+    data class OrganisationOffer(override val serverUrl: String) : Organisation
+    data class OrganisationDiscoveryOffer(override val serverUrl: String) : Organisation
     data class RejectedOffer(val code: String, val reason: String) : QrScanOutcome
     data class IgnoredNonLumenBox(val rawText: String) : QrScanOutcome
     data object NoQrFound : QrScanOutcome
@@ -44,6 +46,19 @@ object PairingQrDecoder {
         DecodeHintType.TRY_HARDER to true,
     )
 
+    private fun URI.isLocalServer(): Boolean {
+        val name = host?.lowercase()?.removeSuffix(".") ?: return false
+        if (name.startsWith('[') && name.endsWith(']')) {
+            val literal = name.substring(1, name.lastIndex).substringBefore('%')
+            return ':' in literal && runCatching { InetAddress.getByName(literal).isLoopbackAddress }.getOrDefault(false)
+        }
+        return name == "localhost" || name.endsWith(".localhost") ||
+            (name.startsWith("127.") && name.all { it.isDigit() || it == '.' })
+    }
+
+    private fun localServerError() =
+        QrScanOutcome.RejectedOffer("invalid_organisation_loopback", "Local organisation address")
+
     fun evaluateDecodedText(
         rawText: String,
         nowEpochMillis: Long = System.currentTimeMillis(),
@@ -63,6 +78,7 @@ object PairingQrDecoder {
             val encodedServer = fields.singleOrNull()?.takeIf { it.startsWith("server=") }?.substringAfter('=')
             val origin = encodedServer?.takeIf { it.isNotBlank() }
                 ?.let { runCatching { URI(URLDecoder.decode(it, StandardCharsets.UTF_8.name())) }.getOrNull() }
+            if (origin?.isLocalServer() == true) return localServerError()
             if (uri.rawUserInfo == null && uri.port == -1 && uri.rawPath.isNullOrEmpty() && uri.rawQuery == null &&
                 origin != null && origin.scheme.equals("https", ignoreCase = true) && origin.host != null &&
                 origin.rawUserInfo == null && origin.rawQuery == null && origin.rawFragment == null &&
@@ -77,15 +93,15 @@ object PairingQrDecoder {
             val serverFields = fields.filter { it.startsWith("server=") }
             val codeFields = fields.filter { it.startsWith("code=") }
             if (serverFields.isNotEmpty() || codeFields.isNotEmpty()) {
-                val hasPersonalFields = fields.any {
-                    it.substringBefore('=') in setOf("hostPub", "relay", "route", "pairSecret", "direct", "exp")
-                }
                 val server = serverFields.singleOrNull()?.substringAfter('=')
                 val code = codeFields.singleOrNull()?.substringAfter('=')
-                if (uri.rawQuery != null || hasPersonalFields || server.isNullOrBlank() || code.isNullOrBlank()) {
+                if (uri.rawUserInfo != null || uri.port != -1 || !uri.rawPath.isNullOrEmpty() ||
+                    uri.rawQuery != null || fields.size != 2 || server.isNullOrBlank() || code.isNullOrBlank()
+                ) {
                     return QrScanOutcome.RejectedOffer("invalid_organisation_offer", "Invalid organisation pairing link")
                 }
                 val origin = runCatching { URI(URLDecoder.decode(server, StandardCharsets.UTF_8.name())) }.getOrNull()
+                if (origin?.isLocalServer() == true) return localServerError()
                 if (origin != null && origin.scheme.equals("https", ignoreCase = true) && origin.host != null &&
                     origin.rawUserInfo == null && origin.rawQuery == null && origin.rawFragment == null &&
                     origin.rawPath in listOf("", "/") && (origin.port == -1 || origin.port in 1..65535)
