@@ -1131,7 +1131,15 @@ internal fun ImmersiveStreamingConversationScreen(
     // top, a task's detail and a deliverable's preview — all opened from inside the conversation.
     var dockOpened by rememberSaveable(conversationId) { mutableStateOf(false) }
     var pinBarExpanded by rememberSaveable(conversationId) { mutableStateOf(false) }
-    val hasTitleMenu = inboxCoordinator != null || canWatchDesktop || otherConversations.isNotEmpty()
+    var exportOpen by remember(conversationCoordinator, conversationId) { mutableStateOf(false) }
+    if (exportOpen && conversationCoordinator != null) {
+        androidx.compose.runtime.key(conversationCoordinator, conversationId) {
+            MessageExportDialog(conversationId, messages, conversationCoordinator::previewMessageExport) {
+                exportOpen = false
+            }
+        }
+    }
+    val hasTitleMenu = conversationCoordinator != null || inboxCoordinator != null || canWatchDesktop || otherConversations.isNotEmpty()
     var otherConversationsOpen by remember(conversationId, hasTitleMenu) { mutableStateOf(false) }
     // INV-2762: the task whose detail stands over the conversation — the detail reads, decides and
     // reloads by itself over the coordinators, so only the id is kept here.
@@ -1578,6 +1586,12 @@ internal fun ImmersiveStreamingConversationScreen(
                                     DropdownMenuItem(
                                         text = { Text(stringResource(R.string.parity_controls)) },
                                         onClick = { otherConversationsOpen = false; controlsOpen = true },
+                                    )
+                                }
+                                if (conversationCoordinator != null) {
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.message_export_title)) },
+                                        onClick = { otherConversationsOpen = false; exportOpen = true },
                                     )
                                 }
                                 val agentConversations = if (otherConversations.isEmpty()) {
