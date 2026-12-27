@@ -45,11 +45,10 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
-import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
-import kotlinx.serialization.json.put
 import java.io.EOFException
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
@@ -1280,16 +1279,12 @@ class ConversationAndBoardCoordinator(
         conversationId: String,
         cardId: String,
         actionId: String,
-        payload: Map<String, String> = emptyMap(),
+        payload: JsonObject? = null,
     ) {
         val offline = store.openOfflineStore(connectionId)
         val clientMessageId = "card_${UUID.randomUUID()}"
         val idempotencyKey = UUID.randomUUID().toString()
-        val contextJson = if (payload.isEmpty()) {
-            null
-        } else {
-            buildJsonObject { payload.forEach { (key, value) -> put(key, value) } }.toString()
-        }
+        val contextJson = payload?.takeIf { it.isNotEmpty() }?.toString()
         val payloadJson = LumenBoxJson.default.encodeToString(
             CardAction.serializer(),
             CardAction(clientMessageId = clientMessageId, surfaceId = cardId, action = actionId, contextJson = contextJson),

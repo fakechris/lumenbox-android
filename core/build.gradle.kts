@@ -16,6 +16,7 @@ dependencies {
     api(libs.kotlinx.coroutines.core)
     api(libs.zxing.core)
     implementation(libs.bouncycastle.bcprov)
+    implementation("com.google.re2j:re2j:1.8")
 
     signature(variantOf(libs.gummy.bears.api28) { artifactType("signature") })
 

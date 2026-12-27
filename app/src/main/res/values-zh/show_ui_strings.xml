@@ -1,0 +1,12 @@
+<resources>
+    <string name="card_unavailable">请在网页版打开这张卡片查看内容。</string>
+    <string name="card_file_hint">请在网页版打开文件预览。</string>
+    <string name="card_approve">允许</string>
+    <string name="card_reject">拒绝</string>
+    <string name="card_invalid">请检查输入内容。</string>
+    <string name="card_too_long">请缩短填写的内容后再提交。</string>
+    <string name="card_empty_table">暂无数据</string>
+    <string name="card_select_all">全选所有行</string>
+    <string name="card_filter">筛选选项</string>
+    <string name="card_date_time">选择日期或时间</string>
+</resources>

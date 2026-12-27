@@ -1,6 +1,5 @@
 package com.lumenopen.lumenbox.conversation
 
-import com.lumenopen.lumenbox.contract.LumenBoxJson
 import com.lumenopen.lumenbox.contract.OpenEnum
 import com.lumenopen.lumenbox.generated.models.Board
 import com.lumenopen.lumenbox.generated.models.BoardColumn
@@ -9,12 +8,6 @@ import com.lumenopen.lumenbox.generated.models.Deliverable
 import com.lumenopen.lumenbox.generated.models.DeliverableRef
 import com.lumenopen.lumenbox.generated.models.Message
 import com.lumenopen.lumenbox.generated.models.Work
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonPrimitive
 import java.time.OffsetDateTime
 
 /** The contract's times as this app keeps and sorts them: UTC, to the instant. */
@@ -78,13 +71,13 @@ fun Message.toDomain(): CommittedMessage {
         } else {
             emptyList()
         },
-        cards = if (card != null && card.closed != true) {
+        cards = if (card != null) {
             listOf(
                 ShowUiCard(
                     cardId = card.surfaceId,
                     title = card.title ?: "",
                     body = card.a2ui,
-                    actions = cardActionsFromA2ui(card.a2ui),
+                    closed = card.closed == true,
                 ),
             )
         } else {
@@ -152,39 +145,3 @@ fun DeliverableRef.toDomain(workId: String?): DeliverableMetadata = DeliverableM
     conversationId = null,
     createdAt = at.isoInstant(),
 )
-
-/**
- * The actions a card offers, read from its A2UI (a JSON array in a string): every object that
- * carries an `action` gives one, named as the card names it (`CardAction.action`), and labelled by
- * the `text`, `label` or `title` nearest to it. A card that names none has none to press.
- */
-internal fun cardActionsFromA2ui(a2ui: String): List<ShowUiCardAction> {
-    val root = runCatching { LumenBoxJson.default.parseToJsonElement(a2ui) }.getOrNull() ?: return emptyList()
-    val found = LinkedHashMap<String, String>()
-
-    fun ownText(obj: JsonObject): String? =
-        listOf("text", "label", "title").firstNotNullOfOrNull { key ->
-            (obj[key] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
-        }
-
-    fun walk(element: JsonElement, inherited: String?) {
-        when (element) {
-            is JsonObject -> {
-                val text = ownText(element) ?: inherited
-                when (val action = element["action"]) {
-                    is JsonPrimitive -> action.contentOrNull?.takeIf { it.isNotBlank() }?.let { found.putIfAbsent(it, text ?: it) }
-                    is JsonObject -> {
-                        val name = (listOf("name", "type").firstNotNullOfOrNull { key -> (action[key] as? JsonPrimitive)?.contentOrNull })
-                        if (!name.isNullOrBlank()) found.putIfAbsent(name, text ?: name)
-                    }
-                    else -> Unit
-                }
-                for ((_, value) in element) walk(value, text)
-            }
-            is JsonArray -> for (value in element) walk(value, inherited)
-            else -> Unit
-        }
-    }
-    walk(root, null)
-    return found.map { (actionId, label) -> ShowUiCardAction(actionId = actionId, label = label) }
-}

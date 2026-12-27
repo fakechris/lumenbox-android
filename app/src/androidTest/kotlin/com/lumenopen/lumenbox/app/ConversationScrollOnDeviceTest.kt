@@ -37,9 +37,16 @@ import com.lumenopen.lumenbox.conversation.DeliverablePreviewTicket
 import com.lumenopen.lumenbox.conversation.LiveTurnDraft
 import com.lumenopen.lumenbox.conversation.ShowUiCard
 import com.lumenopen.lumenbox.conversation.ShowUiCardAction
+import com.lumenopen.lumenbox.conversation.ShowUiEvent
 import com.lumenopen.lumenbox.conversation.ToolRunStatus
 import com.lumenopen.lumenbox.conversation.ToolTimelineEntry
 import com.lumenopen.lumenbox.conversation.messageRoleFor
+import androidx.test.platform.app.InstrumentationRegistry
+import com.lumenopen.lumenbox.conversation.toDomain
+import com.lumenopen.lumenbox.generated.models.Message
+import com.lumenopen.lumenbox.generated.models.MessageCard
+import kotlinx.serialization.json.*
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -68,7 +75,7 @@ class ConversationScrollOnDeviceTest {
     private val live = mutableStateOf<LiveTurnDraft?>(null)
 
     private fun showConversation(
-        onCardAction: (String, String) -> Unit = { _, _ -> },
+        onCardAction: (String, ShowUiEvent) -> Unit = { _, _ -> },
         preview: suspend (String, Boolean) -> DeliverablePreviewTicket? = { _, _ -> null },
     ) {
         composeRule.runOnUiThread {
@@ -113,6 +120,43 @@ class ConversationScrollOnDeviceTest {
     }
 
     @Test
+    fun hostCardsRenderAndSendTypedSelections() {
+        val assets = InstrumentationRegistry.getInstrumentation().context.assets
+        val examples = assets.open("showui.json").bufferedReader().use { Json.parseToJsonElement(it.readText()).jsonArray }
+        messages.value = examples.mapIndexed { index, example ->
+            val card = example.jsonObject
+            val wire = card.getValue("messages").jsonArray
+            val id = wire.first().jsonObject.getValue("createSurface").jsonObject.getValue("surfaceId").jsonPrimitive.content
+            Message(
+                "card-$index", conversationId, "card",
+                card = MessageCard(id, wire.toString(), card.getValue("title").jsonPrimitive.content),
+            ).toDomain()
+        }
+        val sent = mutableListOf<JsonObject>()
+        showConversation(onCardAction = { id, event ->
+            sent += buildJsonObject {
+                put("surfaceId", id)
+                put("name", event.name)
+                put("context", event.context!!)
+            }
+        })
+        fun at(index: Int) = composeRule.onNodeWithTag("conversation-timeline").performScrollToIndex(index)
+        at(0)
+        composeRule.onNodeWithText("Tue 8s").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Verifying builds").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("updateComponents", substring = true).assertDoesNotExist()
+        at(1)
+        composeRule.onNodeWithText("Tests").performScrollTo().performClick()
+        composeRule.onNodeWithText("Beta").performScrollTo().performClick()
+        composeRule.onNodeWithText("Owner").performScrollTo().performTextInput("Mina")
+        composeRule.onNodeWithText("Notify team").performScrollTo().performClick()
+        composeRule.onNodeWithText("Send review").performScrollTo().performClick()
+        at(2)
+        composeRule.onNodeWithText("Publish").performScrollTo().performClick()
+        composeRule.runOnIdle { assertEquals(examples.mapNotNull { it.jsonObject["expected"] }, sent) }
+    }
+
+    @Test
     fun wholeTurnKeepsActionsErrorsAndReadingPosition() {
         fun process(index: Int, thought: String) = message(index, "").copy(
             role = messageRoleFor("agent"), kind = "agent", thinking = thought,
@@ -134,7 +178,7 @@ class ConversationScrollOnDeviceTest {
         messages.value = first + second + history.drop(6)
         showConversation(
             onCardAction = { card, action ->
-                check(card == "review" && action == "yes")
+                check(card == "review" && action.name == "yes")
                 messages.value = messages.value.map {
                     if (it.id != "message-3") it else it.copy(
                         cards = emptyList(),

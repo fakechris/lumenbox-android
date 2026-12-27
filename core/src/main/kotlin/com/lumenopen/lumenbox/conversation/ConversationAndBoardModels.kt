@@ -151,6 +151,7 @@ data class ShowUiCard(
     val title: String,
     val body: String? = null,
     val actions: List<ShowUiCardAction> = emptyList(),
+    val closed: Boolean = false,
 )
 
 @Serializable
