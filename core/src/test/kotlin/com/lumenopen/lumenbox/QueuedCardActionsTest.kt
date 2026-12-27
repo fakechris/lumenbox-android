@@ -10,6 +10,7 @@ import com.lumenopen.lumenbox.transport.TransportResponse
 import java.io.File
 import java.nio.file.Files
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.*
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -48,14 +49,18 @@ class QueuedCardActionsTest {
         val coordinator = ConversationAndBoardCoordinator(connectionId = "org-cards", store = store, transportProvider = { online })
         assertFalse(coordinator.hasQueuedCardActions(), "nothing was pressed")
 
-        coordinator.submitShowUiCardAction("conv_1", "card_1", "ship")
+        val context = Json.parseToJsonElement("""{"builds":["b"],"notify":true,"batch":7}""").jsonObject
+        coordinator.submitShowUiCardAction("conv_1", "card_1", "ship", context, "card_test")
+        assertTrue(coordinator.acceptedCardActions.value.isEmpty())
         assertTrue(coordinator.hasQueuedCardActions(), "pressed with no way to send it: it waits")
 
         online = ApiTransport { req ->
             sent += req.path
+            assertEquals(context.toString(), Json.parseToJsonElement(req.body!!.decodeToString()).jsonObject["contextJson"]!!.jsonPrimitive.content)
             TransportResponse(statusCode = 200, body = "{}".toByteArray())
         }
         coordinator.flushPendingConversationsQueue()
+        assertEquals(setOf("card_test"), coordinator.acceptedCardActions.value)
         assertFalse(coordinator.hasQueuedCardActions(), "sent: nothing waits")
         assertEquals(listOf("/api/v1/conversations/conv_1/card-actions"), sent, "sent once, to the card's conversation")
     }

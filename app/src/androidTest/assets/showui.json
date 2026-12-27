@@ -1,0 +1,273 @@
+[
+  {
+    "title": "Build health",
+    "messages": [
+      {
+        "version": "v0.9",
+        "createSurface": {
+          "surfaceId": "metrics",
+          "catalogId": "https://lumenbox.dev/a2ui/catalog.json"
+        }
+      },
+      {
+        "version": "v0.9",
+        "updateComponents": {
+          "surfaceId": "metrics",
+          "components": [
+            {
+              "id": "root",
+              "component": "Column",
+              "children": [
+                "summary",
+                "trend",
+                "jobs"
+              ]
+            },
+            {
+              "id": "summary",
+              "component": "Row",
+              "children": [
+                "stat",
+                "status"
+              ]
+            },
+            {
+              "id": "stat",
+              "component": "Stat",
+              "label": "Passed",
+              "value": "18",
+              "unit": "/20"
+            },
+            {
+              "id": "status",
+              "component": "Badge",
+              "text": "On track",
+              "tone": "ok"
+            },
+            {
+              "id": "trend",
+              "component": "Chart",
+              "title": "Duration",
+              "kind": "line",
+              "unit": "s",
+              "points": {
+                "path": "/points"
+              }
+            },
+            {
+              "id": "jobs",
+              "component": "Progress",
+              "value": 90,
+              "label": "Verifying builds"
+            }
+          ]
+        }
+      },
+      {
+        "version": "v0.9",
+        "updateDataModel": {
+          "surfaceId": "metrics",
+          "path": "/",
+          "value": {
+            "points": [
+              {
+                "label": "Mon",
+                "value": 12
+              },
+              {
+                "label": "Tue",
+                "value": 8
+              },
+              {
+                "label": "Wed",
+                "value": 10
+              }
+            ]
+          }
+        }
+      }
+    ]
+  },
+  {
+    "title": "Release review",
+    "messages": [
+      {
+        "version": "v0.9",
+        "createSurface": {
+          "surfaceId": "release",
+          "catalogId": "https://lumenbox.dev/a2ui/catalog.json"
+        }
+      },
+      {
+        "version": "v0.9",
+        "updateComponents": {
+          "surfaceId": "release",
+          "components": [
+            {
+              "id": "root",
+              "component": "Column",
+              "children": [
+                "builds",
+                "owner",
+                "notify",
+                "send"
+              ]
+            },
+            {
+              "id": "builds",
+              "component": "Table",
+              "columns": [
+                {
+                  "key": "name",
+                  "label": "Build"
+                },
+                {
+                  "key": "tests",
+                  "label": "Tests",
+                  "kind": "number"
+                }
+              ],
+              "rows": {
+                "path": "/rows"
+              },
+              "rowKey": "id",
+              "selectable": true,
+              "value": {
+                "path": "/picked"
+              }
+            },
+            {
+              "id": "owner",
+              "component": "TextField",
+              "label": "Owner",
+              "value": {
+                "path": "/form/owner"
+              }
+            },
+            {
+              "id": "notify",
+              "component": "CheckBox",
+              "label": "Notify team",
+              "value": {
+                "path": "/notify"
+              }
+            },
+            {
+              "id": "send",
+              "component": "Button",
+              "child": "caption",
+              "action": {
+                "event": {
+                  "name": "submit",
+                  "context": {
+                    "owner": {
+                      "path": "/form/owner"
+                    },
+                    "notify": {
+                      "path": "/notify"
+                    },
+                    "builds": {
+                      "path": "/picked"
+                    },
+                    "batch": 7
+                  }
+                }
+              }
+            },
+            {
+              "id": "caption",
+              "component": "Text",
+              "text": "Send review"
+            }
+          ]
+        }
+      },
+      {
+        "version": "v0.9",
+        "updateDataModel": {
+          "surfaceId": "release",
+          "path": "/",
+          "value": {
+            "rows": [
+              {
+                "id": "a",
+                "name": "Alpha",
+                "tests": 18
+              },
+              {
+                "id": "b",
+                "name": "Beta",
+                "tests": 20
+              }
+            ],
+            "picked": [],
+            "form": {
+              "owner": ""
+            },
+            "notify": false
+          }
+        }
+      }
+    ],
+    "expected": {
+      "name": "submit",
+      "surfaceId": "release",
+      "context": {
+        "owner": "Mina",
+        "notify": true,
+        "builds": [
+          "b"
+        ],
+        "batch": 7
+      }
+    }
+  },
+  {
+    "title": "Next step",
+    "messages": [
+      {
+        "version": "v0.9",
+        "createSurface": {
+          "surfaceId": "decision",
+          "catalogId": "https://lumenbox.dev/a2ui/catalog.json"
+        }
+      },
+      {
+        "version": "v0.9",
+        "updateComponents": {
+          "surfaceId": "decision",
+          "components": [
+            {
+              "id": "root",
+              "component": "Approve",
+              "title": "Publish notes?",
+              "detail": "Release 7",
+              "onApprove": {
+                "event": {
+                  "name": "publish",
+                  "context": {
+                    "batch": 7
+                  }
+                }
+              },
+              "approveLabel": "Publish",
+              "rejectLabel": "Hold",
+              "onReject": {
+                "event": {
+                  "name": "reject"
+                }
+              }
+            }
+          ]
+        }
+      }
+    ],
+    "expected": {
+      "name": "publish",
+      "surfaceId": "decision",
+      "context": {
+        "batch": 7
+      }
+    }
+  }
+]

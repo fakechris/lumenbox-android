@@ -132,7 +132,12 @@ object ConversationNoiseReducer {
         isHostReachable: Boolean,
     ): List<VirtualizedChatTimelineItem> {
         val items = ArrayList<VirtualizedChatTimelineItem>(messages.size + 1)
-        for (msg in messages) {
+        // A redraw replaces the old controls, and closing a surface retires its actions.
+        val latest = messages.flatMap { it.cards }.associateBy { it.cardId }
+        for (original in messages) {
+            val msg = if (original.cards.isEmpty()) original else original.copy(
+                cards = original.cards.filter { !it.closed && latest[it.cardId] === it },
+            )
             if (!shouldRenderCommittedMessage(msg)) continue
             val aspectRatios = LinkedHashMap<String, Float>()
             for (att in msg.attachments) {
@@ -435,7 +440,7 @@ object ConversationKeywordSearch {
                 }
                 for (card in msg.cards) {
                     append('\n').append(card.title)
-                    card.body?.let { append(' ').append(it) }
+                    card.surface()?.let { append(it.searchableText()) }
                 }
             }
             val count = countIgnoreCase(searchable, needle)

@@ -1,0 +1,15 @@
+<resources>
+    <string name="card_unavailable">Open this card on the web to see its content.</string>
+    <string name="card_file_hint">Open the file on the web to preview it.</string>
+    <string name="card_approve">Allow</string>
+    <string name="card_reject">Reject</string>
+    <string name="card_invalid">Check this value.</string>
+    <string name="card_too_long">Shorten your answers before submitting.</string>
+    <string name="card_empty_table">No rows</string>
+    <string name="card_select_all">Select all rows</string>
+    <string name="card_filter">Filter options</string>
+    <string name="card_date_time">Choose date or time</string>
+    <string name="card_action_summary">%1$s · %2$s</string>
+    <string name="card_sent">Submitted: %1$s</string>
+    <string name="card_waiting">Selected: %1$s · Awaiting confirmation</string>
+</resources>

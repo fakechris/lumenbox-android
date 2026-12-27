@@ -198,7 +198,8 @@ import com.lumenopen.lumenbox.conversation.MarkdownBlockParser
 import com.lumenopen.lumenbox.conversation.MessageRole
 import com.lumenopen.lumenbox.conversation.UndeliveredConversation
 import com.lumenopen.lumenbox.conversation.ProcessDisclosurePill
-import com.lumenopen.lumenbox.conversation.ShowUiCard
+import com.lumenopen.lumenbox.conversation.ShowUiEvent
+import com.lumenopen.lumenbox.conversation.cardReceipts
 import com.lumenopen.lumenbox.conversation.SlashSkillSummary
 import com.lumenopen.lumenbox.conversation.StarterTemplateSummary
 import com.lumenopen.lumenbox.conversation.statusLine
@@ -695,7 +696,9 @@ internal fun ConversationsSection(
             coordinator.observeTurnRunning(selectedConversationId)
         }.collectAsState(initial = null)
         val otherConversations = conversations.filter { it.agentId == summary?.agentId && it.id != selectedConversationId }
+        val acceptedCardActions by coordinator.acceptedCardActions.collectAsState()
         ImmersiveStreamingConversationScreen(
+            acceptedCardActions = acceptedCardActions,
             conversationId = selectedConversationId,
             scrollToLatestOnOpen = scrollToLatestOnOpen,
             onConsumedScrollToLatest = onConsumedScrollToLatest,
@@ -760,14 +763,16 @@ internal fun ConversationsSection(
                     }
                 }
             },
-            onCardAction = { cardId, actionId ->
+            onCardAction = { cardId, event ->
                 scope.launch {
                     feedback = null
                     runCatching {
                         coordinator.submitShowUiCardAction(
                             conversationId = selectedConversationId,
                             cardId = cardId,
-                            actionId = actionId,
+                            actionId = event.name,
+                            payload = event.context,
+                            clientMessageId = event.clientMessageId,
                         )
                     }.onFailure { err ->
                         if (err is ApiEnvelopeException && err.envelope.isAccessRemoved) {
@@ -1074,7 +1079,8 @@ internal fun ImmersiveStreamingConversationScreen(
     onUndeliveredAction: (String, Boolean) -> Unit,
     onBackToList: () -> Unit,
     onStopTurn: () -> Unit,
-    onCardAction: (cardId: String, actionId: String) -> Unit,
+    onCardAction: (cardId: String, event: ShowUiEvent) -> Unit,
+    acceptedCardActions: Set<String> = emptySet(),
     onSendPrompt: (text: String, attachments: List<LocalUploadAttachment>) -> Unit,
     onOpenDeliverableId: (String) -> Unit,
     onOpenQuestionInbox: (String?) -> Unit,
@@ -1280,6 +1286,23 @@ internal fun ImmersiveStreamingConversationScreen(
     var isSearchOpen by rememberSaveable(conversationId) { mutableStateOf(false) }
     var searchQuery by rememberSaveable(conversationId) { mutableStateOf("") }
     var activeMatchCursor by rememberSaveable(conversationId) { mutableIntStateOf(0) }
+
+    val cardDrafts = remember(composerAttachmentDrafts, conversationId) { mutableMapOf<String, CardDraft>() }
+    LaunchedEffect(messages, liveTurn?.cards) {
+        val visible = (messages.flatMap { it.cards } + liveTurn?.cards.orEmpty()).associateBy { it.cardId }
+        cardDrafts.keys.retainAll(visible.filterValues { !it.closed }.keys)
+    }
+    val cardHost = CardHost(
+        drafts = cardDrafts,
+        accepted = acceptedCardActions,
+        receipts = remember(messages) { cardReceipts(messages) },
+        work = agentWork,
+        openWork = { openWorkDetail(it) },
+        send = { cardId, event ->
+            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+            onCardAction(cardId, event)
+        },
+    )
 
     // Virtualized timeline projection
     val allItems = remember(messages, liveTurn, isHostReachable) {
@@ -1791,13 +1814,9 @@ internal fun ImmersiveStreamingConversationScreen(
         if (outboxNotCarried) OutboxNotCarriedNotice(onCarryOutbox, Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
 
         if (!showingOfflineHistory) ConversationLoadStatus(load, onRetry)
-        // 2. Virtualized LazyColumn Message Stream + Floating "Jump to Bottom" Pill
+        // 2. Virtualized LazyColumn Message Stream + Docked "Jump to Bottom" Pill
         val highlightedMessageId = searchMatches.getOrNull(matchCursor)?.messageId
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f),
-        ) {
+        Column(Modifier.fillMaxWidth().weight(1f)) {
             if (load.showsEmpty(timelineItems.size)) {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
@@ -1816,10 +1835,10 @@ internal fun ImmersiveStreamingConversationScreen(
             } else {
                 LazyColumn(
                     state = listState,
-                    modifier = Modifier.fillMaxSize().nestedScroll(timelineUserScroll).testTag("conversation-timeline"),
+                    modifier = Modifier.fillMaxWidth().weight(1f).nestedScroll(timelineUserScroll).testTag("conversation-timeline"),
                     contentPadding = PaddingValues(
                         start = 16.dp, end = 16.dp, top = 12.dp,
-                        bottom = if (readingQuestion) 64.dp else 12.dp,
+                        bottom = 12.dp,
                     ),
                     verticalArrangement = Arrangement.spacedBy(18.dp),
                 ) {
@@ -1848,10 +1867,7 @@ internal fun ImmersiveStreamingConversationScreen(
                                         copyTextToClipboard(context, code)
                                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                     },
-                                    onCardAction = { cardId, actionId ->
-                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        onCardAction(cardId, actionId)
-                                    },
+                                    cardHost = cardHost,
                                     onOpenDeliverableId = { delivId -> openDeliverablePreview(delivId) },
                                     pendingQuestions = pendingQuestions,
                                     onOpenQuestionInbox = onOpenQuestionInbox,
@@ -1877,10 +1893,7 @@ internal fun ImmersiveStreamingConversationScreen(
                                         copyTextToClipboard(context, code)
                                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                     },
-                                    onCardAction = { cardId, actionId ->
-                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        onCardAction(cardId, actionId)
-                                    },
+                                    cardHost = cardHost,
                                 )
                             }
                         }
@@ -1900,8 +1913,8 @@ internal fun ImmersiveStreamingConversationScreen(
                         listState.requestScrollToItem(timelineItems.lastIndex)
                     },
                     modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(bottom = 12.dp),
+                        .align(Alignment.CenterHorizontally)
+                        .padding(vertical = 4.dp),
                 ) {
                     val unreadCount = if (readingQuestion) 0 else scrollAnchor.unreadCountWhilePaused
                     Text(
@@ -2407,7 +2420,7 @@ private fun CommittedMessageBubble(
     searchHighlightQuery: String?,
     isFocusedSearchMatch: Boolean,
     onCopyCode: (String) -> Unit,
-    onCardAction: (String, String) -> Unit,
+    cardHost: CardHost,
     onOpenDeliverableId: (String) -> Unit,
     pendingQuestions: List<InboxDecisionItem.Question>,
     onOpenQuestionInbox: (String?) -> Unit,
@@ -2425,8 +2438,12 @@ private fun CommittedMessageBubble(
     val message = item.message
     val isUser = (message.role as? OpenEnum.Known)?.value == MessageRole.USER
     val isAssistant = (message.role as? OpenEnum.Known)?.value == MessageRole.ASSISTANT
-    val taskMentions = remember(message.text, agentWork) {
-        AgentWork.mentions(message.text, agentWork).distinctBy { it.work.id }
+    val receipt = cardHost.receipts[message.id]
+    val displayText = if (receipt == null) message.text else stringResource(
+        R.string.card_action_summary, receipt.title, receipt.label,
+    )
+    val taskMentions = remember(displayText, agentWork) {
+        AgentWork.mentions(displayText, agentWork).distinctBy { it.work.id }
     }
     val questionText = message.question?.takeIf { it.isNotBlank() }
     val hasPendingQuestionInConversation = questionText != null &&
@@ -2467,7 +2484,7 @@ private fun CommittedMessageBubble(
                 .semantics {
                     if (!showAttribution && (isUser || isAssistant)) stateDescription = roleLabel
                 }
-                .copyMessageOnLongPress(message.text),
+                .copyMessageOnLongPress(displayText),
         ) {
             Column(
                 modifier = when {
@@ -2517,7 +2534,7 @@ private fun CommittedMessageBubble(
 
                 if (message.text.isNotBlank()) {
                     MarkdownRichContent(
-                        markdown = message.text,
+                        markdown = displayText,
                         attachments = if (isAssistant) message.attachments else emptyList(),
                         onReport = onOpenDeliverableId,
                         mark = mark,
@@ -2578,7 +2595,7 @@ private fun CommittedMessageBubble(
                 }
 
                 for (card in message.cards) {
-                    ShowUiCardView(card = card, onCardAction = onCardAction, mark = mark)
+                    ShowUiCardView(card = card, host = cardHost, mark = mark)
                 }
 
                 // Inline deliverable cards with fixed-height preview frame
@@ -2769,7 +2786,7 @@ internal fun InlineDeliverableCard(
 private fun LiveTurnStreamingBubble(
     item: VirtualizedChatTimelineItem.LiveStreamingTurnItem,
     onCopyCode: (String) -> Unit,
-    onCardAction: (String, String) -> Unit,
+    cardHost: CardHost,
 ) {
     val draft = item.draft
     Card(
@@ -2812,7 +2829,7 @@ private fun LiveTurnStreamingBubble(
             }
 
             for (card in draft.cards) {
-                ShowUiCardView(card = card, onCardAction = onCardAction)
+                ShowUiCardView(card = card, host = cardHost)
             }
         }
     }
@@ -2842,41 +2859,6 @@ private fun toolRunStatusBadgeRes(value: ToolRunStatus): Int = when (value) {
     ToolRunStatus.COMPLETED -> R.string.conversation_tool_completed
     ToolRunStatus.FAILED -> R.string.conversation_tool_failed
     ToolRunStatus.AWAITING_APPROVAL -> R.string.conversation_tool_awaiting_approval
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun ShowUiCardView(
-    card: ShowUiCard,
-    mark: SearchMark? = null,
-    onCardAction: (String, String) -> Unit,
-) {
-    Card(
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(
-            modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Text(mark.plainText(card.title), style = MaterialTheme.typography.titleSmall)
-            card.body?.takeIf { it.isNotBlank() }?.let {
-                Text(mark.plainText(it), style = MaterialTheme.typography.bodySmall)
-            }
-            if (card.actions.isNotEmpty()) {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    for (action in card.actions) {
-                        Button(onClick = { onCardAction(card.cardId, action.actionId) }) {
-                            Text(action.label)
-                        }
-                    }
-                }
-            }
-        }
-    }
 }
 
 @Composable

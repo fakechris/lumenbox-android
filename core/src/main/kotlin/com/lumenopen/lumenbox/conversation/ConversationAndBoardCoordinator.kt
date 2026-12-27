@@ -45,11 +45,10 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
-import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
-import kotlinx.serialization.json.put
 import java.io.EOFException
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
@@ -341,6 +340,9 @@ class ConversationAndBoardCoordinator(
      * work, a read of one piece of work, a refresh. A change of work alone moves no conversation,
      * so this is what a screen showing work watches to know its copy is old.
      */
+    private val _acceptedCardActions = MutableStateFlow<Set<String>>(emptySet())
+    val acceptedCardActions = _acceptedCardActions.asStateFlow()
+
     private val _workRevision = MutableStateFlow(0)
     val workRevision: StateFlow<Int> = _workRevision.asStateFlow()
     private data class LiveTurnTextReconciliation(
@@ -1280,16 +1282,12 @@ class ConversationAndBoardCoordinator(
         conversationId: String,
         cardId: String,
         actionId: String,
-        payload: Map<String, String> = emptyMap(),
+        payload: JsonObject? = null,
+        clientMessageId: String = "card_${UUID.randomUUID()}",
     ) {
         val offline = store.openOfflineStore(connectionId)
-        val clientMessageId = "card_${UUID.randomUUID()}"
         val idempotencyKey = UUID.randomUUID().toString()
-        val contextJson = if (payload.isEmpty()) {
-            null
-        } else {
-            buildJsonObject { payload.forEach { (key, value) -> put(key, value) } }.toString()
-        }
+        val contextJson = payload?.takeIf { it.isNotEmpty() }?.toString()
         val payloadJson = LumenBoxJson.default.encodeToString(
             CardAction.serializer(),
             CardAction(clientMessageId = clientMessageId, surfaceId = cardId, action = actionId, contextJson = contextJson),
@@ -1627,6 +1625,9 @@ class ConversationAndBoardCoordinator(
                 throwIfError(res.statusCode, res.body)
             }
             if (res.statusCode in 200..299 || res.statusCode == 409) {
+                if (res.statusCode in 200..299) {
+                    _acceptedCardActions.value = _acceptedCardActions.value.toList().takeLast(127).toSet() + pending.clientMessageId
+                }
                 offline.acknowledgeOutboundAction(pending.clientMessageId)
                 sent += 1
             } else {
