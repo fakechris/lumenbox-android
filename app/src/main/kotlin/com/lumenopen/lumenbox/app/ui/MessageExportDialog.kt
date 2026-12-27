@@ -16,6 +16,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.SecureFlagPolicy
@@ -23,6 +25,7 @@ import com.lumenopen.lumenbox.app.R
 import com.lumenopen.lumenbox.conversation.CommittedMessage
 import com.lumenopen.lumenbox.conversation.ExportAccessDenied
 import com.lumenopen.lumenbox.conversation.ExportChanged
+import com.lumenopen.lumenbox.conversation.ExportMessage
 import com.lumenopen.lumenbox.conversation.MAX_EXPORT_MESSAGES
 import com.lumenopen.lumenbox.conversation.MessageExport
 import kotlinx.coroutines.CancellationException
@@ -47,6 +50,8 @@ internal fun MessageExportDialog(
     }
     var selected by remember { mutableStateOf(emptySet<String>()) }
     var masked by remember { mutableStateOf(emptySet<String>()) }
+    var edits by remember { mutableStateOf(emptyMap<ExportMessage, String>()) }
+    var editing by remember { mutableStateOf<ExportMessage?>(null) }
     var review by remember { mutableStateOf<MessageExport?>(null) }
     var image by remember { mutableStateOf<Bitmap?>(null) }
     var busy by remember { mutableStateOf(false) }
@@ -77,7 +82,8 @@ internal fun MessageExportDialog(
                 when {
                     reviewed == null -> review = preview(conversationId, ids)
                     bitmap == null -> image = withContext(Dispatchers.Default) {
-                        context.messageImage(reviewed.items, masked)
+                        val visible = reviewed.items.map { it.copy(text = edits[it] ?: it.text) }
+                        context.messageImage(visible, masked)
                     }
                     else -> {
                         reviewed.confirm()
@@ -113,6 +119,13 @@ internal fun MessageExportDialog(
         }
     }
 
+    editing?.let { item ->
+        MaskSelection(edits[item] ?: item.text, onDismiss = { editing = null }) { result ->
+            edits = edits + (item to result)
+            editing = null
+        }
+    }
+
     Dialog(onDismissRequest = ::back, properties = DialogProperties(
         usePlatformDefaultWidth = false, securePolicy = SecureFlagPolicy.SecureOn,
     )) {
@@ -139,8 +152,20 @@ internal fun MessageExportDialog(
                             }
                             reviewed != null -> items(reviewed.items, key = { it.id }) { item ->
                                 val hidden = item.id in masked
-                                ExportRow(item.kind, if (hidden) stringResource(R.string.message_export_hidden) else item.text, hidden, enabled = !busy) {
+                                ExportRow(item.kind, if (hidden) stringResource(R.string.message_export_hidden) else edits[item] ?: item.text, hidden, enabled = !busy) {
                                     masked = if (hidden) masked - item.id else masked + item.id
+                                }
+                                if (!hidden) {
+                                    Row {
+                                        TextButton(enabled = !busy, onClick = { editing = item }) {
+                                            Text(stringResource(R.string.message_export_partial))
+                                        }
+                                        if (item in edits) {
+                                            TextButton(enabled = !busy, onClick = { edits = edits - item }) {
+                                                Text(stringResource(R.string.message_export_restore))
+                                            }
+                                        }
+                                    }
                                 }
                             }
                             choices.isEmpty() -> item { Text(stringResource(R.string.message_export_empty)) }
@@ -193,4 +218,39 @@ private fun ExportRow(
             Text(text, maxLines = lines, overflow = TextOverflow.Ellipsis)
         }
     }
+}
+
+internal fun maskRange(text: String, range: TextRange): String {
+    require(!range.collapsed)
+    return text.replaceRange(range.min, range.max, "•••")
+}
+
+@Composable
+private fun MaskSelection(text: String, onDismiss: () -> Unit, onApply: (String) -> Unit) {
+    var field by remember(text) { mutableStateOf(TextFieldValue(text)) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
+        title = { Text(stringResource(R.string.message_export_partial)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(stringResource(R.string.message_export_range_hint))
+                OutlinedTextField(
+                    value = field,
+                    onValueChange = { field = field.copy(selection = it.selection) },
+                    readOnly = true,
+                    maxLines = 12,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = !field.selection.collapsed, onClick = { onApply(maskRange(text, field.selection)) }) {
+                Text(stringResource(R.string.message_export_apply))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.conversation_question_cancel)) }
+        },
+    )
 }

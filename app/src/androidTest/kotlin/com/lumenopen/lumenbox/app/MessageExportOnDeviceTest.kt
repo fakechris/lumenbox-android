@@ -10,6 +10,11 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInputSelection
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.text.TextRange
+import com.lumenopen.lumenbox.app.ui.maskRange
 import com.lumenopen.lumenbox.app.ui.MessageExportDialog
 import com.lumenopen.lumenbox.app.ui.messageImage
 import com.lumenopen.lumenbox.app.ui.prepareMessageShare
@@ -32,6 +37,7 @@ class MessageExportOnDeviceTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
 
     @Test
+    @OptIn(androidx.compose.ui.test.ExperimentalTestApi::class)
     fun revocationDiscardsTheImageAndRequiresAnotherReview() {
         val calls = AtomicInteger()
         val transport = ApiTransport {
@@ -55,7 +61,11 @@ class MessageExportOnDeviceTest {
         compose.onNodeWithText(row.text).performClick()
         button(R.string.message_export_review).performClick()
         compose.onNodeWithText(row.text).assertDoesNotExist()
-        compose.onNodeWithText("review •••").performClick()
+        button(R.string.message_export_partial).performClick()
+        compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.SetSelection))
+            .performTextInputSelection(TextRange(0, 3))
+        button(R.string.message_export_apply).performClick()
+        compose.onNodeWithText("•••iew •••").performClick()
         button(R.string.message_export_hidden).assertIsDisplayed()
         button(R.string.message_export_preview).performClick()
         compose.waitUntil(10000) {
@@ -76,8 +86,13 @@ class MessageExportOnDeviceTest {
     @Test
     fun theReadOnlyPngMatchesTheReviewedLongImagePixelForPixel() {
         val context = compose.activity
+        val intro = "你好 Android •••\n".repeat(30)
+        val report = intro + "姓名：Alex，明天交付。\n" + intro
+        val start = report.indexOf("Alex")
+        val edited = maskRange(report, TextRange(start + 4, start))
+        assertEquals(intro + "姓名：•••，明天交付。\n" + intro, edited)
         val items = listOf(ExportMessage("m_a", "person", "remove me"),
-            ExportMessage("m_b", "agent", "你好 Android •••\n".repeat(60)))
+            ExportMessage("m_b", "agent", edited))
         val image = context.messageImage(items, setOf("m_a"))
         assertTrue(image.height > 2048)
         assertFalse(image.sameAs(context.messageImage(items, emptySet())))
