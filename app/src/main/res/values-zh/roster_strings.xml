@@ -1,9 +1,17 @@
 <resources>
+    <string name="inbox_box_partial_title">需要你 · %1$d（部分统计）</string>
+    <string name="inbox_box_partial_none">已连接的部分暂无待办。</string>
+    <string name="inbox_box_unknown">暂时无法确认待办，请重新连接。</string>
     <!-- 第一屏的智能体名册（INV-2760）。 -->
     <string name="roster_open_all_conversations">全部对话</string>
     <string name="roster_team_all">全部团队</string>
     <string name="roster_team_empty">这个团队里没有智能体</string>
-    <string name="roster_empty_installation">这个安装里还没有智能体。在 Mac 上建一个。</string>
+    <string name="roster_offline_mac">重新连接 Mac 后即可查看智能体。</string>
+    <string name="roster_offline_org">请重试连接，查看组织的智能体。</string>
+    <string name="roster_loading">正在加载智能体…</string>
+    <string name="roster_load_failed">无法加载智能体。</string>
+    <string name="roster_empty_org">当前组织中暂无可用的智能体。如需访问，请联系管理员。</string>
+    <string name="roster_empty_installation">这台 Mac 上还没有智能体。请在 Mac 上创建一个。</string>
     <string name="roster_desktop_watchable">有可观看的桌面</string>
     <plurals name="roster_status_doing">
         <item quantity="other">正在做 %1$d 件事</item>
@@ -29,7 +37,7 @@
         <item quantity="other">还有 %1$d 条 ›</item>
     </plurals>
     <plurals name="inbox_box_unreachable">
-        <item quantity="other">还有 %1$d 个安装连不上，那里的事没算进来</item>
+        <item quantity="other">以下 %1$d 项无法连接，未计入统计：</item>
     </plurals>
     <string name="roster_lookup_failed">没查到这个智能体有没有对话，稍后再点一次。</string>
 </resources>
