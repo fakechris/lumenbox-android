@@ -91,12 +91,12 @@ internal fun MessageExportDialog(
                         val (file, chooser) = withContext(Dispatchers.IO) { context.prepareMessageShare(bitmap) }
                         if (closed) file.delete() else {
                             try {
+                                // Keep the secure preview behind the translucent chooser, including on cancel.
                                 context.startActivity(chooser)
                             } catch (failure: Exception) {
                                 file.delete()
                                 throw failure
                             }
-                            close()
                         }
                     }
                 }
