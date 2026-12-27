@@ -27,6 +27,7 @@ fun Conversation.toDomain(): ConversationSummary = ConversationSummary(
     running = running,
     kind = kind,
     canWrite = canWrite,
+    mainConversationId = mainConversationId,
 )
 
 /** Whose words a message is, from its `kind`. A kind this client does not know is drawn as the agent's. */
@@ -47,6 +48,8 @@ fun Message.toDomain(): CommittedMessage {
         conversationId = conversationId,
         clientMessageId = null,
         role = messageRoleFor(kind),
+        sidePoint = sidePoint?.takeIf { kind == "person" || kind == "agent" },
+        sidechats = sidechats.orEmpty(),
         text = if (isAside) "" else words,
         thinking = if (isAside) words else null,
         createdAt = at.isoInstantOrNull() ?: EARLIEST_INSTANT,

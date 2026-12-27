@@ -9,6 +9,8 @@ import com.lumenopen.lumenbox.contract.OpenEnum
 import com.lumenopen.lumenbox.generated.models.Agent
 import com.lumenopen.lumenbox.generated.models.Board
 import com.lumenopen.lumenbox.generated.models.CardAction
+import com.lumenopen.lumenbox.generated.models.SidechatLink
+import com.lumenopen.lumenbox.generated.models.StartSidechat
 import com.lumenopen.lumenbox.generated.models.ChangeRecord
 import com.lumenopen.lumenbox.generated.models.Changes
 import com.lumenopen.lumenbox.generated.models.ConversationEvent
@@ -1271,6 +1273,47 @@ class ConversationAndBoardCoordinator(
         if (!conversationId.startsWith(LEGACY_CONVERSATION_PREFIX)) flushPendingConversationsQueue()
         return readCachedMessages(conversationId).firstOrNull { it.clientMessageId == clientMessageId }
             ?: staged.pendingMessage()
+    }
+
+    suspend fun startSidechat(
+        mainId: String,
+        sidePoint: String,
+        text: String,
+        clientMessageId: String,
+    ): String {
+        require(text.isNotBlank() && text.length <= 20_000)
+        val transport = checkNotNull(transportProvider())
+        val payload = StartSidechat(sidePoint = sidePoint, clientMessageId = clientMessageId, text = text)
+        val res = transport.send(
+            TransportRequest(
+                method = "POST",
+                path = "/api/v1/conversations/${urlEncodePath(mainId)}/sidechats",
+                headers = mapOf("Content-Type" to "application/json", "Accept" to "application/json"),
+                body = LumenBoxJson.default.encodeToString(StartSidechat.serializer(), payload).toByteArray(),
+                idempotencyKey = clientMessageId,
+            ),
+        )
+        if (res.statusCode == 404) throw ConversationNotFoundException()
+        throwIfError(res.statusCode, res.body)
+        val ack = decode(MessageSent.serializer(), res.body)
+        val id = ack.conversationId
+        check(ack.clientMessageId == clientMessageId && id.isNotBlank() && id != mainId)
+        val offline = store.openOfflineStore(connectionId)
+        val first = CommittedMessage(
+            id = ack.messageId, conversationId = id, clientMessageId = clientMessageId,
+            role = messageRoleFor("person"), kind = "person", text = text, createdAt = ack.acceptedAt.isoInstant(),
+        )
+        mergeMessagesIntoCache(offline, id, listOf(first))
+        // The source may be older than the page refreshed on return.
+        val link = SidechatLink(conversationId = id, title = text.lineSequence().first().take(120))
+        offline.updateJson(MESSAGES_TABLE, mainId, ListSerializer(CommittedMessage.serializer())) { rows ->
+            rows.orEmpty().map { row ->
+                if (row.sidePoint == sidePoint && row.sidechats.none { it.conversationId == id }) {
+                    row.copy(sidechats = row.sidechats + link)
+                } else row
+            }
+        }
+        return id
     }
 
     /**

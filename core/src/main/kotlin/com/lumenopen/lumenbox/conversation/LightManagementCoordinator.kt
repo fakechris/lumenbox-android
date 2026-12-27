@@ -326,6 +326,7 @@ class LightManagementCoordinator(
         private const val PENDING_CREATE_CONV_TABLE = "pendingCreateConversations"
         private const val CREATE_SUPPORT_TABLE = "conversationCreationSupport"
         private const val CREATE_SUPPORT_ROW = "supported"
+        private const val SIDECHAT_SUPPORT_ROW = "startSidechat"
     }
 
     private val mutex = Mutex()
@@ -382,6 +383,9 @@ class LightManagementCoordinator(
         else -> ConversationStartMode.UNAVAILABLE
     }
 
+    fun canStartSidechat(): Boolean =
+        openStoreOrNull()?.get(CREATE_SUPPORT_TABLE, SIDECHAT_SUPPORT_ROW)?.firstOrNull()?.toInt() == 1
+
     fun canCreateConversation(): Boolean = conversationStartMode() != ConversationStartMode.UNAVAILABLE
 
     suspend fun refreshConversationCreationSupport(): Boolean = mutex.withLock {
@@ -395,7 +399,9 @@ class LightManagementCoordinator(
             "createConversation" in capabilities -> 1
             else -> 0
         }
-        store.openOfflineStore(connectionId).put(CREATE_SUPPORT_TABLE, CREATE_SUPPORT_ROW, byteArrayOf(mode))
+        val offline = store.openOfflineStore(connectionId)
+        offline.put(CREATE_SUPPORT_TABLE, CREATE_SUPPORT_ROW, byteArrayOf(mode))
+        offline.put(CREATE_SUPPORT_TABLE, SIDECHAT_SUPPORT_ROW, byteArrayOf(if ("startSidechat" in capabilities) 1 else 0))
         mode != 0.toByte()
     }
 

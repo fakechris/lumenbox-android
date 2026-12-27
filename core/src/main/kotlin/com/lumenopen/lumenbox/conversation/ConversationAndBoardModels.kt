@@ -166,6 +166,7 @@ data class ConversationSummary(
     val kind: String? = null,
     /** Whether this credential may send in it. */
     val canWrite: Boolean = true,
+    val mainConversationId: String? = null,
 )
 
 /**
@@ -197,6 +198,8 @@ data class CommittedMessage(
     /** A `question` the agent asked. */
     val question: String? = null,
     val sentIds: List<String> = emptyList(),
+    val sidePoint: String? = null,
+    val sidechats: List<com.lumenopen.lumenbox.generated.models.SidechatLink> = emptyList(),
     @kotlinx.serialization.Transient
     val pendingDelivery: PendingMessageDelivery? = null,
 )

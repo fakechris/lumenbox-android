@@ -19,6 +19,7 @@ import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -48,6 +49,8 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.lumenopen.lumenbox.conversation.toDomain
 import com.lumenopen.lumenbox.generated.models.Message
 import com.lumenopen.lumenbox.generated.models.MessageCard
+import com.lumenopen.lumenbox.generated.models.SidechatLink
+import com.lumenopen.lumenbox.conversation.ConversationNotFoundException
 import kotlinx.serialization.json.*
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -71,6 +74,7 @@ class ConversationScrollOnDeviceTest {
     )
     private val history = (1..30).map { message(it, "History $it") }
     private val opened = mutableStateOf(true)
+    private val side = mutableStateOf<String?>(null)
     private val messages = mutableStateOf(history)
     private val scrollToLatest = mutableStateOf(false)
     private val workBarShown = mutableStateOf(false)
@@ -78,6 +82,8 @@ class ConversationScrollOnDeviceTest {
     private val live = mutableStateOf<LiveTurnDraft?>(null)
 
     private fun showConversation(
+        startSidechat: (suspend (String, String, String) -> String)? = null,
+        openSidechat: (String) -> Unit = {},
         onCardAction: (String, ShowUiEvent) -> Unit = { _, _ -> },
         preview: suspend (String, Boolean) -> DeliverablePreviewTicket? = { _, _ -> null },
     ) {
@@ -85,16 +91,19 @@ class ConversationScrollOnDeviceTest {
             composeRule.activity.setContent {
                 val holder = rememberSaveableStateHolder()
                 if (opened.value) {
-                    holder.SaveableStateProvider(conversationComposerSaveableStateKey("personal", conversationId)) {
+                    val active = side.value ?: conversationId
+                    holder.SaveableStateProvider(conversationComposerSaveableStateKey("personal", active)) {
                         Column(Modifier.safeDrawingPadding()) {
                             if (workBarShown.value) Spacer(Modifier.height(160.dp))
                             ImmersiveStreamingConversationScreen(
-                                conversationId = conversationId,
+                                conversationId = active,
+                                isSidechat = side.value != null,
                                 composerAttachmentDrafts = drafts,
                                 summary = null,
-                                messages = messages.value,
+                                messages = if (side.value == null) messages.value else
+                                    listOf(message(100, "Side answer").copy(conversationId = active)),
                                 pendingQuestions = emptyList(),
-                                liveTurn = live.value,
+                                liveTurn = live.value.takeIf { side.value == null },
                                 agents = emptyList(),
                                 templates = emptyList(),
                                 skills = emptyList(),
@@ -104,7 +113,9 @@ class ConversationScrollOnDeviceTest {
                                 load = ConversationLoad.Loaded,
                                 onRetry = {},
                                 onUndeliveredAction = { _, _ -> },
-                                onBackToList = {},
+                                onBackToList = { side.value = null },
+                                onStartSidechat = startSidechat,
+                                onOpenSidechat = openSidechat,
                                 onStopTurn = {},
                                 onCardAction = onCardAction,
                                 onSendPrompt = { _, _ -> },
@@ -119,6 +130,83 @@ class ConversationScrollOnDeviceTest {
                     }
                 }
             }
+        }
+    }
+
+    @Test
+    fun longPressRetriesTheSameSidechatAndRestoresMainDraftAndPosition() {
+        val point = "a".repeat(32)
+        val source = history[11].copy(sidePoint = point)
+        messages.value = history.toMutableList().apply { set(11, source) }
+        val requests = mutableListOf<Triple<String, String, String>>()
+        val visits = mutableListOf<String>()
+        showConversation(
+            startSidechat = { cutoff, question, key ->
+                requests += Triple(cutoff, question, key)
+                if (requests.size == 1) throw java.io.IOException()
+                "side"
+            },
+            openSidechat = {
+                visits += it
+                side.value = it
+            },
+        )
+        composeRule.onNode(hasSetTextAction()).performTextInput("Main draft")
+        composeRule.onNodeWithTag("conversation-timeline").performScrollToIndex(11)
+        fun longPress() = composeRule.onNodeWithText("History 12").performTouchInput { longClick() }
+        fun send() = composeRule.onNode(hasText(composeRule.activity.getString(R.string.conversation_send))
+            and hasAnyAncestor(isDialog())).performClick()
+        longPress()
+        composeRule.onNode(hasSetTextAction() and hasAnyAncestor(isDialog())).performTextInput("Why?")
+        send()
+        composeRule.onNodeWithText(composeRule.activity.getString(R.string.sidechat_failed)).assertExists()
+        send()
+        composeRule.onNodeWithText("Side answer").assertIsDisplayed()
+        composeRule.onNodeWithText("Main draft").assertDoesNotExist()
+        composeRule.runOnIdle {
+            assertEquals(listOf("side"), visits)
+            assertEquals(2, requests.size)
+            assertEquals(Triple(point, "Why?", requests.first().third), requests.last())
+            messages.value = history.toMutableList().apply {
+                set(11, source.copy(sidechats = listOf(SidechatLink("side", "Existing thread"))))
+            }
+            live.value = LiveTurnDraft(conversationId, "live", responseText = "Incoming reply")
+        }
+        composeRule.onNodeWithContentDescription(composeRule.activity.getString(R.string.sidechat_back)).performClick()
+        composeRule.onNodeWithText("Main draft").assertExists()
+        composeRule.onNodeWithText("History 12").assertIsDisplayed()
+        longPress()
+        composeRule.onNodeWithText("Existing thread").performScrollTo().performClick()
+        composeRule.runOnIdle {
+            assertEquals(listOf("side", "side"), visits)
+            assertEquals(2, requests.size)
+        }
+    }
+
+    @Test
+    fun expiredSidechatPointKeepsQuestionUntilAnotherSourceIsSelected() {
+        val points = listOf("a".repeat(32), "b".repeat(32))
+        messages.value = points.mapIndexed { index, point -> history[index].copy(sidePoint = point) }
+        val requests = mutableListOf<Triple<String, String, String>>()
+        showConversation(startSidechat = { cutoff, question, key ->
+            requests += Triple(cutoff, question, key)
+            if (cutoff == points.first()) throw ConversationNotFoundException()
+            "side"
+        })
+        fun press(index: Int) = composeRule.onNodeWithText("History $index").performTouchInput { longClick() }
+        fun send() = composeRule.onNode(hasText(composeRule.activity.getString(R.string.conversation_send))
+            and hasAnyAncestor(isDialog())).performClick()
+        press(1)
+        composeRule.onNode(hasSetTextAction() and hasAnyAncestor(isDialog())).performTextInput("Why?")
+        send()
+        composeRule.onNodeWithText(composeRule.activity.getString(R.string.sidechat_refresh)).performClick()
+        press(2)
+        composeRule.onNodeWithText("Why?").assertExists()
+        send()
+        composeRule.runOnIdle {
+            assertEquals(points, requests.map { it.first })
+            assertEquals(listOf("Why?", "Why?"), requests.map { it.second })
+            assertEquals(2, requests.map { it.third }.distinct().size)
         }
     }
 

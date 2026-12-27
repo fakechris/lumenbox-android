@@ -242,6 +242,30 @@ class LightManagementCoordinatorTest {
     }
 
     @Test
+    fun `sidechat capability is independent of starting a main conversation and clears on downgrade`() = runTest {
+        val directory = Files.createTempDirectory("sidechat-support").toFile()
+        try {
+            val store = newTestStore(directory)
+            var operation = "startSidechat"
+            val transport = ApiTransport {
+                TransportResponse(200, body = """
+                    {"api":"1.33","server":"0.5.24","installation":{"mode":"organisation"},
+                     "capabilities":["$operation"],"preview":[]}
+                """.trimIndent().toByteArray())
+            }
+            val coordinator = LightManagementCoordinator("conn_alpha", store, { transport })
+            assertEquals(false, coordinator.canStartSidechat())
+            assertEquals(false, coordinator.refreshConversationCreationSupport())
+            assertTrue(coordinator.canStartSidechat())
+            operation = "startConversation"
+            assertTrue(coordinator.refreshConversationCreationSupport())
+            assertEquals(false, coordinator.canStartSidechat())
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
     fun `released startConversation sends one message to the agent main and retries idempotently`() = runTest {
         val directory = Files.createTempDirectory("lumenbox-stable-start").toFile()
         try {

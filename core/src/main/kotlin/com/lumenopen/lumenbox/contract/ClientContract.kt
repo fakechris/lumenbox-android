@@ -23,10 +23,10 @@ object VendoredContract {
     const val PACKAGE_NAME = "lumenbox-contract"
 
     /** The manifest's `version`: the pin. */
-    const val PACKAGE_VERSION = "1.29.27"
+    const val PACKAGE_VERSION = "1.33.30"
 
     /** The `/api/v1` revision the package's document names (`Meta.api`). */
-    const val API = "1.29"
+    const val API = "1.33"
 }
 
 object LumenBoxJson {

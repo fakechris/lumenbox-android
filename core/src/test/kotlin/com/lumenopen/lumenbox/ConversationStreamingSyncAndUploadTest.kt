@@ -37,6 +37,7 @@ import com.lumenopen.lumenbox.generated.models.InboxPage
 import com.lumenopen.lumenbox.generated.models.Message
 import com.lumenopen.lumenbox.generated.models.MessagePage
 import com.lumenopen.lumenbox.generated.models.MessageSent
+import com.lumenopen.lumenbox.generated.models.StartSidechat
 import com.lumenopen.lumenbox.generated.models.Board
 import com.lumenopen.lumenbox.generated.models.BoardColumn
 import com.lumenopen.lumenbox.generated.models.SendMessage
@@ -161,6 +162,56 @@ class ConversationStreamingSyncAndUploadTest {
         ChangeRecord(seq = seq, at = at(seq), type = type, id = id, op = op, conversationId = conversationId, workId = workId)
 
     // ---- 1. A conversation's live stream ----
+
+    @Test
+    fun `sidechat sends only the cutoff and new question and reconciles the returned thread once`() = runTest {
+        val directory = Files.createTempDirectory("sidechat").toFile()
+        try {
+            val store = InstallationStore(InMemoryKeyStoreVault(), directory)
+            store.addConnection(connection("org", InstallationConnection.Kind.ORGANISATION, "https://example.org"))
+            val point = "a".repeat(32)
+            val id = "question-1"
+            var attempts = 0
+            val transport = ApiTransport { request ->
+                when (request.path) {
+                    "/api/v1/conversations/main/messages?limit=100" -> ok(MessagePage.serializer(), MessagePage(listOf(
+                        agentMessage("source", "main", "History", 1).copy(sidePoint = point),
+                        agentMessage("later", "main", "Not background", 2),
+                    )))
+                    "/api/v1/conversations/main/sidechats" -> {
+                        assertEquals("POST", request.method)
+                        if (request.idempotencyKey == "missing-id") return@ApiTransport TransportResponse(404)
+                        assertEquals(id, request.idempotencyKey)
+                        val body = checkNotNull(request.body).decodeToString()
+                        assertEquals(setOf("clientMessageId", "sidePoint", "text"), json.parseToJsonElement(body).jsonObject.keys)
+                        assertEquals(StartSidechat(sidePoint = point, text = "Why?", clientMessageId = id),
+                            json.decodeFromString(StartSidechat.serializer(), body))
+                        if (++attempts == 1) throw IOException("Lost receipt")
+                        ok(MessageSent.serializer(), MessageSent("receipt", id, "side", at(3)))
+                    }
+                    "/api/v1/conversations/side/messages?limit=100" -> ok(MessagePage.serializer(), MessagePage(listOf(
+                        Message("row", "side", "person", text = "Why?", sentIds = listOf("receipt"), at = at(3)),
+                    )))
+                    else -> error(request.path)
+                }
+            }
+            val coordinator = ConversationAndBoardCoordinator("org", store, { transport })
+            coordinator.refreshConversationMessages("main")
+            suspend fun start(key: String) = coordinator.startSidechat("main", point, "Why?", key)
+            assertTrue(runCatching { start("missing-id") }.exceptionOrNull() is ConversationNotFoundException)
+            assertTrue(runCatching { start(id) }.exceptionOrNull() is IOException)
+            assertTrue(coordinator.readCachedMessages("main").all { it.sidechats.isEmpty() })
+            assertEquals("side", start(id))
+            assertEquals("side", start(id))
+            val main = coordinator.readCachedMessages("main")
+            assertEquals("side", main.first().sidechats.single().conversationId)
+            assertTrue(main.last().sidechats.isEmpty())
+            assertEquals("Why?", coordinator.readCachedMessages("side").single().text)
+            assertEquals("row", coordinator.refreshConversationMessages("side").single().id)
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
 
     @Test
     fun `only a successful empty load shows a conversation empty state`() {

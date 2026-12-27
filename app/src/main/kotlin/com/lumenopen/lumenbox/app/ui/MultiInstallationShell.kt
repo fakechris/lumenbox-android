@@ -1324,6 +1324,8 @@ fun InstallationPane(
     // A process death keeps the open id but not this; the rules then hold nothing and nothing is
     // closed behind the person's back.
     var selection by remember(connectionId) { mutableStateOf<ConversationSelection?>(null) }
+    var sidechatId by rememberSaveable(connectionId) { mutableStateOf<String?>(null) }
+    var sidechatParent by rememberSaveable(connectionId) { mutableStateOf<String?>(null) }
     var scrollToLatestConversationId by remember(connectionId) { mutableStateOf<String?>(null) }
 
     val isOnline = installation.online
@@ -2121,6 +2123,12 @@ fun InstallationPane(
                                     enableOrganisationStreamRecovery = !isPersonalMac,
                                     directoryRefreshRevision = if (installation is InstallationContext.PersonalMac) null else conversationDirectoryRevision,
                                     selectedConversationId = selectedConversationId,
+                                    sidechatParent = sidechatParent.takeIf { selectedConversationId == sidechatId },
+                                    onOpenSidechat = { main, child ->
+                                        sidechatId = child
+                                        sidechatParent = main
+                                        openConversation(child, ConversationSelection.Origin.LIST, scrollToLatest = true)
+                                    },
                                     onSelectConversationId = { conversationIdToOpen, scrollToLatest ->
                                         if (conversationIdToOpen == null) {
                                             // Going back clears the selection: the roster is the first screen again (INV-2760).
