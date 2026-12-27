@@ -1,0 +1,116 @@
+package com.lumenopen.lumenbox.app
+
+import androidx.activity.compose.setContent
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.UriHandler
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.lumenopen.lumenbox.app.ui.ConversationComposerAttachmentDrafts
+import com.lumenopen.lumenbox.app.ui.ImmersiveStreamingConversationScreen
+import com.lumenopen.lumenbox.conversation.AttachmentSummary
+import com.lumenopen.lumenbox.conversation.CommittedMessage
+import com.lumenopen.lumenbox.conversation.ConversationAndBoardCoordinator
+import com.lumenopen.lumenbox.conversation.ConversationLoad
+import com.lumenopen.lumenbox.conversation.DeliverablePreviewTicket
+import com.lumenopen.lumenbox.conversation.messageRoleFor
+import com.lumenopen.lumenbox.storage.InMemoryKeyStoreVault
+import com.lumenopen.lumenbox.storage.InstallationStore
+import com.lumenopen.lumenbox.transport.ApiTransport
+import com.lumenopen.lumenbox.transport.TransportResponse
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class MarkdownReportOnDeviceTest {
+    @get:Rule val compose = createAndroidComposeRule<MainActivity>()
+    @get:Rule val folder = TemporaryFolder()
+
+    private val sample = """
+        ## 三、主要方案
+
+        | 名称 | 说明 | 评价 |
+        | --- | --- | --- |
+        | **Aurora** | 支持中文和 English 混排 | 适合需要快速浏览资料的团队。 |
+        | **示例 Cloudberry Exchange** | 长文本表格中的换行和阅读体验 | 可用，详见[官网](https://example.org/) |
+
+        ---
+
+        详见[公开资料](https://example.org/details/overview)与**要点**。
+
+        [下载 示例报告](/home/box/work/chats/fork/demo/outbox/示例报告.md)
+
+        *以上仅为测试资料。*
+    """.trimIndent()
+
+    private fun tapLink(text: String, label: String) {
+        val node = compose.onNodeWithText(text, useUnmergedTree = true).performScrollTo()
+        val layouts = mutableListOf<TextLayoutResult>()
+        node.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        val point = layouts.single().getBoundingBox(text.indexOf(label)).center
+        node.performTouchInput { click(point) }
+        compose.waitForIdle()
+    }
+
+    @Test
+    fun conversationLinksAndScrollableReport() {
+        val opened = mutableListOf<String>()
+        val handler = object : UriHandler {
+            override fun openUri(uri: String) { opened.add(uri) }
+        }
+        val ticket = DeliverablePreviewTicket(
+            "report", "示例报告.md", "application/octet-stream",
+            url = "/api/v1/deliverables/report/content?link=sample",
+            expiresAt = "2030-01-01T12:00:00Z",
+        )
+        val transport = ApiTransport {
+            check(it.path == ticket.url)
+            TransportResponse(200, body = (sample + "\n\n" + "报告正文\n\n".repeat(20) + "报告结束").encodeToByteArray())
+        }
+        val coordinator = ConversationAndBoardCoordinator("demo", InstallationStore(InMemoryKeyStoreVault(), folder.newFolder()), { transport })
+        val message = CommittedMessage(
+            id = "reply", conversationId = "demo", role = messageRoleFor("agent"), text = sample,
+            createdAt = "2026-01-01T12:00:00Z",
+            attachments = listOf(AttachmentSummary("a", ticket.title, ticket.mimeType, sizeBytes = 776L, deliverableId = ticket.id)),
+            deliverableIds = listOf(ticket.id),
+        )
+        val drafts = ConversationComposerAttachmentDrafts("demo")
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                CompositionLocalProvider(LocalUriHandler provides handler) {
+                    ImmersiveStreamingConversationScreen(
+                        conversationId = "demo", composerAttachmentDrafts = drafts, summary = null,
+                        messages = listOf(message), pendingQuestions = emptyList(), liveTurn = null,
+                        agents = emptyList(), templates = emptyList(), skills = emptyList(), skillStatus = null,
+                        isHostReachable = true, feedback = null, load = ConversationLoad.Loaded,
+                        onRetry = {}, onUndeliveredAction = { _, _ -> }, onBackToList = {}, onStopTurn = {},
+                        onCardAction = { _, _ -> }, onSendPrompt = { _, _ -> }, onOpenDeliverableId = {},
+                        onOpenQuestionInbox = {}, conversationCoordinator = coordinator,
+                        resolveDeliverablePreview = { id, _ -> ticket.takeIf { it.id == id } },
+                    )
+                }
+            }
+        }
+        fun left(text: String) = compose.onNodeWithText(text, useUnmergedTree = true).fetchSemanticsNode().positionInRoot.x
+        assertEquals(left("名称"), left("示例 Cloudberry Exchange"), 1f)
+        assertEquals(left("说明"), left("支持中文和 English 混排"), 1f)
+        tapLink("可用，详见官网", "官网")
+        tapLink("详见公开资料与要点。", "公开资料")
+        assertEquals(listOf("https://example.org/", "https://example.org/details/overview"), opened)
+        compose.onAllNodesWithText(ticket.title, substring = true, useUnmergedTree = true).assertCountEquals(1)
+        compose.onNodeWithText("776", substring = true, useUnmergedTree = true).assertExists()
+        tapLink("下载 示例报告", "示例报告")
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("报告结束").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText(ticket.mimeType, substring = true).assertDoesNotExist()
+        compose.onNodeWithText(ticket.expiresAt, substring = true).assertDoesNotExist()
+        compose.onNodeWithText("报告结束").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText(compose.activity.getString(R.string.board_close)).assertIsDisplayed().performClick()
+        compose.onNodeWithText("报告结束").assertDoesNotExist()
+    }
+}

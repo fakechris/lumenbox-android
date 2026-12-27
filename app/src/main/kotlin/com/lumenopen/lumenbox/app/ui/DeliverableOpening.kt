@@ -34,10 +34,20 @@ internal fun deliverableOpening(url: String): DeliverableOpening =
     if (url.startsWith("https://") || url.startsWith("http://")) DeliverableOpening.IN_A_BROWSER_TAB else DeliverableOpening.THROUGH_THE_INSTALLATION
 
 /** The name a deliverable is kept under in the cache: its own title, cut to what a file name holds. */
-internal fun deliverableFileName(ticket: DeliverablePreviewTicket): String {
-    val title = ticket.title.replace(Regex("[^A-Za-z0-9._ -]"), "_").trim(' ', '_', '.', '-').take(80)
-    return ticket.id.replace(Regex("[^A-Za-z0-9_-]"), "_").take(40) + "-" + title.ifBlank { "file" }
+internal fun deliverableDisplayName(ticket: DeliverablePreviewTicket): String {
+    val title = ticket.title.replace(Regex("""[^\p{L}\p{N}\p{M}._ -]"""), "_")
+        .trim(' ', '_', '.', '-').ifBlank { "file" }
+    if (title.length <= 64) return title
+    val extension = title.substringAfterLast('.', "").takeIf { it.length in 1..10 }
+    return if (extension == null) title.take(64) else title.take(63 - extension.length) + "." + extension
 }
+
+internal fun deliverableFileName(ticket: DeliverablePreviewTicket): String =
+    ticket.id.replace(Regex("[^A-Za-z0-9_-]"), "_").take(40) + "-" + deliverableDisplayName(ticket)
+
+internal fun DeliverablePreviewTicket.isMarkdown(): Boolean =
+    title.substringAfterLast('.', "").lowercase() in setOf("md", "markdown") ||
+        deliverableViewerType(mimeType) in setOf("text/markdown", "text/x-markdown")
 
 internal fun deliverableViewerType(mimeType: String): String =
     mimeType.substringBefore(';').trim().lowercase().ifBlank { "application/octet-stream" }
@@ -64,9 +74,9 @@ internal suspend fun openDeliverableExternally(context: Context, coordinator: Co
         folder.listFiles()?.forEach { old -> if (old.lastModified() < System.currentTimeMillis() - 3_600_000L) old.delete() }
         File(folder, deliverableFileName(ticket)).apply { writeBytes(bytes) }
     }
-    val uri = FileProvider.getUriForFile(context, context.packageName + ".files", file)
+    val uri = FileProvider.getUriForFile(context, context.packageName + ".files", file, deliverableDisplayName(ticket))
     val view = Intent(Intent.ACTION_VIEW)
-        .setDataAndType(uri, deliverableViewerType(ticket.mimeType))
+        .setDataAndType(uri, if (ticket.isMarkdown()) "text/plain" else deliverableViewerType(ticket.mimeType))
         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     context.startActivity(Intent.createChooser(view, null))
 }

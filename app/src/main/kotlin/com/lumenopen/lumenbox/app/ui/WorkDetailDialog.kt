@@ -476,6 +476,7 @@ internal fun WorkDetailDialog(
             onRefreshTicket = { openDeliverablePreview(ticket.id, forceRefresh = true) },
             // Exactly as the board opens one: a link a browser can reach in a tab, a path on the
             // installation through it; what went wrong is said in the preview itself.
+            coordinator = coordinator,
             onOpenExternalUrl = { openOutsideApp(coordinator, ticket, context) { previewError = it } },
             onDismiss = {
                 activePreview = null

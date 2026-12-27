@@ -71,6 +71,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -136,6 +138,7 @@ import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -161,6 +164,7 @@ import com.lumenopen.lumenbox.conversation.LightManagementException
 import com.lumenopen.lumenbox.contract.InboxDecisionItem
 import com.lumenopen.lumenbox.contract.OpenEnum
 import com.lumenopen.lumenbox.conversation.AgentWork
+import com.lumenopen.lumenbox.conversation.AttachmentSummary
 import com.lumenopen.lumenbox.conversation.AttachmentMediaKind
 import com.lumenopen.lumenbox.conversation.BoardSnapshot
 import com.lumenopen.lumenbox.conversation.ChatScrollAnchorMachine
@@ -2190,6 +2194,7 @@ internal fun ImmersiveStreamingConversationScreen(
             DeliverablePreviewDialog(
                 ticket = ticket,
                 onRefreshTicket = { openDeliverablePreview(ticket.id, forceRefresh = true) },
+                coordinator = conversationCoordinator,
                 onOpenExternalUrl = { openOutsideApp(conversationCoordinator, ticket, context) { previewError = it } },
                 onDismiss = { activePreview = null },
                 error = previewError,
@@ -2513,6 +2518,8 @@ private fun CommittedMessageBubble(
                 if (message.text.isNotBlank()) {
                     MarkdownRichContent(
                         markdown = message.text,
+                        attachments = if (isAssistant) message.attachments else emptyList(),
+                        onReport = onOpenDeliverableId,
                         mark = mark,
                         onCopyCode = onCopyCode,
                     )
@@ -2531,14 +2538,21 @@ private fun CommittedMessageBubble(
                     }
                 }
 
-                // Fixed-aspect-ratio attachment cards to prevent layout shift
+                val fileCards = mutableSetOf<String>()
                 if (message.attachments.isNotEmpty()) {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         for (att in message.attachments) {
                             val kind = AttachmentMediaKind.infer(att.kind, att.mimeType)
                             val ratio = item.fixedAspectSkeletonRatios["att:${att.id}"]
                                 ?: ConversationNoiseReducer.defaultAspectRatioForAttachment(kind)
-                            val deliverableId = att.deliverableId?.takeIf { isAssistant && it.isNotBlank() && it !in message.deliverableIds }
+                            val id = att.deliverableId?.takeIf { isAssistant && it.isNotBlank() }
+                            if (kind == AttachmentMediaKind.FILE && id != null) {
+                                if (fileCards.add(id)) {
+                                    InlineDeliverableCard(id, onOpenDeliverableId, att.name, att.sizeBytes)
+                                }
+                                continue
+                            }
+                            val deliverableId = id?.takeUnless { it in message.deliverableIds }
                             if (isAssistant && kind == AttachmentMediaKind.IMAGE && att.attachmentId != null) {
                                 key(att.attachmentId) {
                                     AgentImageAttachment(
@@ -2568,9 +2582,10 @@ private fun CommittedMessageBubble(
                 }
 
                 // Inline deliverable cards with fixed-height preview frame
-                if (message.deliverableIds.isNotEmpty()) {
+                val remainingIds = message.deliverableIds.distinct().filterNot { it in fileCards }
+                if (remainingIds.isNotEmpty()) {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        for (delivId in message.deliverableIds) {
+                        for (delivId in remainingIds) {
                             InlineDeliverableCard(
                                 deliverableId = delivId,
                                 onOpenDeliverableId = onOpenDeliverableId,
@@ -2714,6 +2729,7 @@ internal fun InlineDeliverableCard(
     deliverableId: String,
     onOpenDeliverableId: (String) -> Unit,
     title: String? = null,
+    sizeBytes: Long? = null,
 ) {
     Surface(
         color = MaterialTheme.colorScheme.secondaryContainer,
@@ -2731,7 +2747,8 @@ internal fun InlineDeliverableCard(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    stringResource(R.string.conversation_deliverable_card_title),
+                    stringResource(R.string.conversation_deliverable_card_title) +
+                        sizeBytes?.let { " · ${byteSize(it)}" }.orEmpty(),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSecondaryContainer,
                 )
@@ -2865,10 +2882,15 @@ private fun ShowUiCardView(
 @Composable
 internal fun MarkdownRichContent(
     markdown: String,
+    attachments: List<AttachmentSummary> = emptyList(),
+    onReport: (String) -> Unit = {},
     mark: SearchMark? = null,
     onCopyCode: ((String) -> Unit)? = null,
 ) {
     val context = LocalContext.current
+    val inline: @Composable (String) -> AnnotatedString = { source ->
+        markdownInline(source, mark, attachments, onReport)
+    }
     val blocks = remember(markdown) { MarkdownBlockParser.parse(markdown) }
     val body = MaterialTheme.typography.bodyLarge.copy(
         letterSpacing = 0.sp,
@@ -2887,6 +2909,7 @@ internal fun MarkdownRichContent(
                 Spacer(Modifier.height(gap))
             }
             when (block) {
+                MarkdownBlock.Divider -> HorizontalDivider()
                 is MarkdownBlock.Heading -> {
                     val size = when (block.level) {
                         1 -> 22.sp
@@ -2894,7 +2917,7 @@ internal fun MarkdownRichContent(
                         else -> 16.sp
                     }
                     Text(
-                        text = remember(block.text, mark) { readingText(block.text, mark) },
+                        text = inline(block.text),
                         modifier = measure,
                         style = MaterialTheme.typography.titleMedium.copy(
                             fontSize = size,
@@ -2907,7 +2930,7 @@ internal fun MarkdownRichContent(
 
                 is MarkdownBlock.Paragraph -> {
                     Text(
-                        text = remember(block.text, mark) { readingText(block.text, mark) },
+                        text = inline(block.text),
                         modifier = measure,
                         style = body,
                     )
@@ -2919,7 +2942,7 @@ internal fun MarkdownRichContent(
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text("•", style = body, modifier = Modifier.alignByBaseline())
                                 Text(
-                                    text = remember(bulletItem, mark) { readingText(bulletItem, mark) },
+                                    text = inline(bulletItem),
                                     style = body.copy(lineBreak = LineBreak.Heading),
                                     modifier = Modifier.alignByBaseline(),
                                 )
@@ -2929,7 +2952,7 @@ internal fun MarkdownRichContent(
                 }
 
                 is MarkdownBlock.Table -> {
-                    InlineMarkdownTableView(headers = block.headers, rows = block.rows, mark = mark)
+                    InlineMarkdownTableView(block, inline)
                 }
 
                 is MarkdownBlock.CodeFence -> {
@@ -3043,41 +3066,31 @@ private fun SyntaxHighlightedCodeBlockView(
 
 @Composable
 private fun InlineMarkdownTableView(
-    headers: List<String>,
-    rows: List<List<String>>,
-    mark: SearchMark?,
+    table: MarkdownBlock.Table,
+    inline: @Composable (String) -> AnnotatedString,
 ) {
     Surface(
         color = MaterialTheme.colorScheme.surface,
         shape = RoundedCornerShape(8.dp),
-        tonalElevation = 1.dp,
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Column(
-            modifier = Modifier
-                .horizontalScroll(rememberScrollState())
-                .padding(8.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                for (header in headers) {
-                    Text(
-                        text = mark.plainText(header),
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.widthIn(min = 72.dp),
-                    )
-                }
-            }
-            HorizontalDivider()
-            for (row in rows) {
-                Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                    headers.indices.forEach { colIdx ->
-                        Text(
-                            text = mark.plainText(row.getOrNull(colIdx).orEmpty()),
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.widthIn(min = 72.dp),
-                        )
+        BoxWithConstraints {
+            val columns = table.headers.size
+            val tableWidth = maxOf(maxWidth, 96.dp * columns)
+            Column(Modifier.horizontalScroll(rememberScrollState()).width(tableWidth)) {
+                for (rowIndex in -1 until table.rows.size) {
+                    val header = rowIndex == -1
+                    val row = if (header) table.headers else table.rows[rowIndex]
+                    if (!header) HorizontalDivider()
+                    Row(Modifier.fillMaxWidth()) {
+                        table.headers.indices.forEach { index ->
+                            Text(
+                                text = inline(row.getOrNull(index).orEmpty()),
+                                style = if (header) MaterialTheme.typography.labelLarge else MaterialTheme.typography.bodySmall,
+                                fontWeight = if (header) FontWeight.SemiBold else null,
+                                modifier = Modifier.weight(1f).padding(8.dp),
+                            )
+                        }
                     }
                 }
             }
@@ -3392,6 +3405,7 @@ fun WorkBoardAndDeliverablesSection(
         DeliverablePreviewDialog(
             ticket = ticket,
             onRefreshTicket = { openDeliverablePreview(ticket.id) },
+            coordinator = coordinator,
             onOpenExternalUrl = { openOutsideApp(coordinator, ticket, context) { previewErrorOfBoard = it } },
             onDismiss = {
                 activePreview = null
@@ -3554,8 +3568,10 @@ internal fun DeliverableMetadataRow(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun DeliverablePreviewDialog(
+    coordinator: ConversationAndBoardCoordinator?,
     ticket: DeliverablePreviewTicket,
     onRefreshTicket: () -> Unit,
     onOpenExternalUrl: (String) -> Unit,
@@ -3564,48 +3580,67 @@ internal fun DeliverablePreviewDialog(
     // opened — said here, where the person is looking (`INV-2762`).
     error: String? = null,
 ) {
+    val context = LocalContext.current
+    var preview by remember(ticket) { mutableStateOf(ticket.inlinePreviewText) }
+    var loading by remember(ticket) { mutableStateOf(ticket.isMarkdown() && preview == null) }
+    var failure by remember(ticket) { mutableStateOf<String?>(null) }
+    LaunchedEffect(ticket, coordinator) {
+        if (!loading) return@LaunchedEffect
+        try {
+            preview = withContext(Dispatchers.IO) { coordinator?.readMarkdownPreview(ticket) }
+            if (preview.isNullOrBlank()) failure = context.getString(R.string.work_detail_preview_unavailable)
+        } catch (err: CancellationException) {
+            throw err
+        } catch (_: Exception) {
+            failure = context.getString(R.string.work_detail_preview_unavailable)
+        } finally {
+            loading = false
+        }
+    }
     Dialog(onDismissRequest = onDismiss) {
         Card(modifier = Modifier.fillMaxWidth()) {
-            Column(
-                modifier = Modifier.padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Text(ticket.title, style = MaterialTheme.typography.titleMedium)
-                Text(
-                    stringResource(R.string.board_preview_type_and_expiry, ticket.mimeType, ticket.expiresAt),
-                    style = MaterialTheme.typography.bodySmall,
-                )
-                error?.takeIf { it.isNotBlank() }?.let { said ->
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        said,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.testTag("preview-error"),
+                        ticket.title,
+                        modifier = Modifier.weight(1f),
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 2,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                     )
+                    TextButton(onClick = onDismiss) { Text(stringResource(R.string.board_close)) }
                 }
-                ticket.inlinePreviewText?.takeIf { it.isNotBlank() }?.let { preview ->
-                    HorizontalDivider()
-                    MarkdownRichContent(markdown = preview)
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
-                    verticalAlignment = Alignment.CenterVertically,
+                Column(
+                    Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    OutlinedButton(
-                        onClick = onRefreshTicket,
-                        modifier = Modifier.padding(end = 6.dp),
-                    ) {
-                        Text(stringResource(R.string.board_renew_link))
+                    val expiry = LocalFormats.conversationMoment(context, ticket.expiresAt)
+                    Text(
+                        if (expiry != null) stringResource(R.string.board_preview_expiry, expiry)
+                        else stringResource(R.string.board_preview_expiry_unknown),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    (error ?: failure)?.takeIf { it.isNotBlank() }?.let { said ->
+                        Text(
+                            said,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.testTag("preview-error"),
+                        )
                     }
-                    Button(
-                        onClick = { onOpenExternalUrl(ticket.url) },
-                        modifier = Modifier.padding(end = 6.dp),
-                    ) {
+                    if (loading) CircularProgressIndicator()
+                    preview?.takeIf { it.isNotBlank() }?.let {
+                        HorizontalDivider()
+                        MarkdownRichContent(markdown = it)
+                    }
+                }
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
+                ) {
+                    OutlinedButton(onClick = onRefreshTicket) { Text(stringResource(R.string.board_renew_link)) }
+                    Button(onClick = { onOpenExternalUrl(ticket.url) }) {
                         Text(stringResource(R.string.board_open_securely))
-                    }
-                    OutlinedButton(onClick = onDismiss) {
-                        Text(stringResource(R.string.board_close))
                     }
                 }
             }

@@ -10,15 +10,15 @@ import androidx.compose.ui.unit.em
 
 // Only complete, single-line spans. Keep incomplete streaming tokens visible.
 private val inlineMarkup = Regex("""(?<![\\`])`([^`\n]+)`(?!`)|(?<![\\*])\*\*(?!\s)([^*`\n]+)(?<![\\\s])\*\*(?!\*)""")
-private val inlineCode = SpanStyle(fontFamily = FontFamily.Monospace, fontSize = 0.9.em)
-private val strong = SpanStyle(fontWeight = FontWeight.SemiBold)
+internal val inlineCode = SpanStyle(fontFamily = FontFamily.Monospace, fontSize = 0.9.em)
+internal val strong = SpanStyle(fontWeight = FontWeight.SemiBold)
 private val boundary = SpanStyle(letterSpacing = 0.14.em)
 
 private fun Char.isLatinOrDigit() = this in 'a'..'z' || this in 'A'..'Z' || this in '0'..'9'
 private fun Char.isHan() = this in '\u3400'..'\u4dbf' || this in '\u4e00'..'\u9fff'
 
 // Track the Han glyph, not the identifier. No synthetic spaces in search or accessibility text.
-private fun AnnotatedString.Builder.appendProse(value: String, mark: SearchMark?) {
+internal fun AnnotatedString.Builder.appendProse(value: String, mark: SearchMark?) {
     val start = length
     append(value)
     mark?.highlight(this, value)

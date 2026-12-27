@@ -19,11 +19,13 @@
     <string name="board_deliverable_list_title">Deliverables (%1$d)</string>
     <string name="board_deliverable_list_empty">Tap a deliverable in a conversation or on the board, or sync to see them here.</string>
     <string name="board_preview_link">Short-link preview</string>
-    <string name="board_preview_type_and_expiry">Type: %1$s · Short-lived link valid until %2$s</string>
+    <string name="board_preview_expiry">Private link expires %1$s. Do not share it.</string>
+    <string name="board_preview_expiry_unknown">Temporary private link. Do not share it.</string>
     <string name="board_renew_link">Renew link</string>
     <string name="board_open_securely">Open securely</string>
     <string name="board_close">Close</string>
     <string name="board_open_deliverable_failed">Could not open the deliverable (%1$s): %2$s</string>
     <string name="board_signed_link_unavailable">Could not get a short-lived signed link for the deliverable</string>
     <string name="board_open_preview_link_failed">Could not open the preview link: %1$s</string>
+    <string name="markdown_link_unavailable">No app could open this link.</string>
 </resources>

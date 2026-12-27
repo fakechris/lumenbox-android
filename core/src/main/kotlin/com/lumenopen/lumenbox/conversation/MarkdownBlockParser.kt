@@ -1,6 +1,7 @@
 package com.lumenopen.lumenbox.conversation
 
 sealed interface MarkdownBlock {
+    data object Divider : MarkdownBlock
     data class Heading(val level: Int, val text: String) : MarkdownBlock
     data class Paragraph(val text: String) : MarkdownBlock
     data class CodeFence(val language: String?, val code: String) : MarkdownBlock
@@ -38,6 +39,8 @@ object MarkdownBlockParser {
         "pub", "fn", "match", "mut", "SELECT", "FROM", "WHERE", "INSERT", "UPDATE",
     )
 
+    private val divider = Regex("""(?:-{3,}|\*{3,}|_{3,})\s*""")
+
     fun parse(markdown: String): List<MarkdownBlock> {
         if (markdown.isBlank()) return emptyList()
         val blocks = mutableListOf<MarkdownBlock>()
@@ -64,6 +67,12 @@ object MarkdownBlockParser {
             }
 
             if (trimmed.isEmpty()) {
+                idx += 1
+                continue
+            }
+
+            if (divider.matches(trimmed)) {
+                blocks.add(MarkdownBlock.Divider)
                 idx += 1
                 continue
             }
@@ -127,7 +136,7 @@ object MarkdownBlockParser {
                     curTrimmed.startsWith("```") ||
                     curTrimmed.startsWith("- ") ||
                     curTrimmed.startsWith("* ") ||
-                    nextIsTable ||
+                    nextIsTable || divider.matches(curTrimmed) ||
                     (curTrimmed.takeWhile { it == '#' }.length in 1..6 && curTrimmed.getOrNull(curTrimmed.takeWhile { it == '#' }.length) == ' ')
                 ) {
                     break

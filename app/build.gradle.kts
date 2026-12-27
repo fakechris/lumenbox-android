@@ -155,6 +155,7 @@ android {
 
 dependencies {
     implementation(project(":core"))
+    implementation("org.commonmark:commonmark:0.24.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)
