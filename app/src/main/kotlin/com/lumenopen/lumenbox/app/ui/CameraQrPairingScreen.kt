@@ -55,6 +55,28 @@ import com.lumenopen.lumenbox.pairing.QrScanOutcome
 import java.security.MessageDigest
 import java.util.concurrent.Executors
 
+internal val QrScanOutcome.Organisation.confirmationMessage: Int
+    get() = when (this) {
+        is QrScanOutcome.OrganisationOffer -> R.string.organisation_pair_server_confirm_message
+        is QrScanOutcome.OrganisationDiscoveryOffer -> R.string.organisation_discovery_confirm_message
+    }
+
+internal fun scanProblem(code: String, fallback: Int): Int = when {
+    code == "invalid_organisation_loopback" -> R.string.organisation_scan_loopback
+    code.startsWith("invalid_organisation_") -> R.string.organisation_external_link_invalid
+    code == "expired_pairing_offer" -> R.string.pairing_expired
+    else -> fallback
+}
+
+@Composable
+private fun OrganisationAddressAction(problem: Int?, onClick: () -> Unit) {
+    if (problem == R.string.organisation_scan_loopback || problem == R.string.organisation_external_link_invalid) {
+        Button(onClick = onClick) {
+            Text(stringResource(R.string.organisation_enter_address))
+        }
+    }
+}
+
 /**
  * CameraX QR screen for personal pairing (`docs/110 §3.2`, INV-2254).
  *
@@ -69,8 +91,8 @@ fun CameraQrPairingScreen(
     isBusy: Boolean,
     externalError: String?,
     onPairRequested: (qrUri: String, macDisplayName: String, deviceName: String) -> Unit,
-    onOrganisationOffer: (String) -> Unit,
     onOrganisationConfirmed: (String) -> Unit,
+    onEnterOrganisationAddress: () -> Unit,
     onCancel: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -89,7 +111,7 @@ fun CameraQrPairingScreen(
     }
 
     val defaultMacName = stringResource(R.string.pairing_mac_default)
-    var macDisplayName by remember(defaultMacName) { mutableStateOf(defaultMacName) }
+    var macDisplayName by remember { mutableStateOf("") }
     var deviceName by remember {
         mutableStateOf(
             listOfNotNull(Build.MANUFACTURER?.takeIf { it.isNotBlank() }, Build.MODEL?.takeIf { it.isNotBlank() })
@@ -98,9 +120,9 @@ fun CameraQrPairingScreen(
         )
     }
     var manualUri by remember(initialPairingUri) { mutableStateOf("") }
-    var scanError by remember { mutableStateOf<String?>(null) }
+    var scanError by remember { mutableStateOf<Int?>(null) }
     var confirmation by remember { mutableStateOf<QrScanOutcome.ValidOffer?>(null) }
-    var organisationDiscoveryServerUrl by remember { mutableStateOf<String?>(null) }
+    var organisation by remember { mutableStateOf<QrScanOutcome.Organisation?>(null) }
     var attemptedOfferUri by remember { mutableStateOf<String?>(null) }
     val scanGate = remember { PairingScanGate() }
     val organisationDiscoveryConfirmationGate = remember { OrganisationDiscoveryConfirmationGate() }
@@ -114,36 +136,41 @@ fun CameraQrPairingScreen(
         if (startWithCamera) login?.begin()
         if (startWithCamera && !hasCameraPermission) permissionLauncher.launch(Manifest.permission.CAMERA)
     }
-    fun scanErrorMessage(code: String): String {
+    fun scanErrorMessage(code: String): Int {
         val expired = code == "expired_pairing_offer"
         login?.finish(if (expired) End.TIMEOUT else End.INVALID)
-        return context.getString(if (expired) R.string.pairing_expired else R.string.pairing_invalid)
+        return scanProblem(code, R.string.pairing_invalid)
+    }
+
+    fun handleScan(outcome: QrScanOutcome, fromCamera: Boolean) {
+        if (confirmation != null || organisation != null) return
+        when (outcome) {
+            is QrScanOutcome.ValidOffer -> {
+                if (!scanGate.accept(outcome.rawUri, fromCamera)) return
+                confirmation = outcome
+            }
+            is QrScanOutcome.Organisation -> {
+                if (!scanGate.accept(outcome.serverUrl, fromCamera)) return
+                organisationDiscoveryConfirmationGate.offer(outcome.serverUrl)
+                organisation = outcome
+            }
+            else -> {
+                if (fromCamera && outcome !is QrScanOutcome.RejectedOffer) return
+                if (!fromCamera || scanError == null) login?.begin()
+                val code = (outcome as? QrScanOutcome.RejectedOffer)?.code.orEmpty()
+                if (code.startsWith("invalid_organisation_")) manualUri = ""
+                scanError = scanErrorMessage(code)
+                return
+            }
+        }
+        login?.begin()
+        scanError = null
+        manualUri = ""
     }
 
     LaunchedEffect(initialPairingUri) {
-        val uri = initialPairingUri?.trim().orEmpty()
-        if (uri.isNotEmpty() && scanGate.accept(uri, fromCamera = false)) {
-            login?.begin()
-            when (val outcome = PairingQrDecoder.evaluateDecodedText(uri)) {
-                is QrScanOutcome.ValidOffer -> {
-                    scanError = null
-                    confirmation = outcome
-                }
-                is QrScanOutcome.OrganisationOffer -> onOrganisationOffer(outcome.serverUrl)
-                is QrScanOutcome.OrganisationDiscoveryOffer -> {
-                    organisationDiscoveryConfirmationGate.offer(outcome.serverUrl)
-                    organisationDiscoveryServerUrl = outcome.serverUrl
-                    scanError = null
-                }
-                is QrScanOutcome.RejectedOffer -> {
-                    scanGate.release()
-                    scanError = scanErrorMessage(outcome.code)
-                }
-                else -> {
-                    scanGate.release()
-                    scanError = scanErrorMessage("")
-                }
-            }
+        initialPairingUri?.takeIf { it.isNotBlank() }?.let {
+            handleScan(PairingQrDecoder.evaluateDecodedText(it), fromCamera = false)
         }
     }
 
@@ -156,7 +183,27 @@ fun CameraQrPairingScreen(
             onDismissRequest = onCancel,
             title = { Text(stringResource(R.string.pairing_confirm)) },
             text = {
-                Text(stringResource(R.string.pairing_fingerprint, macDisplayName.ifBlank { defaultMacName }, fingerprint))
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text(stringResource(R.string.pairing_fingerprint, fingerprint))
+                    OutlinedTextField(
+                        value = macDisplayName,
+                        onValueChange = { macDisplayName = it },
+                        label = { Text(stringResource(R.string.pairing_mac_name)) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+
+                    OutlinedTextField(
+                        value = deviceName,
+                        onValueChange = { deviceName = it },
+                        label = { Text(stringResource(R.string.pairing_phone_name)) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
             },
             confirmButton = {
                 Button(onClick = {
@@ -188,34 +235,20 @@ fun CameraQrPairingScreen(
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = {
                 scanGate.release()
+                scanError = null
                 login?.begin()
                 scanMode = true
                 if (!hasCameraPermission) permissionLauncher.launch(Manifest.permission.CAMERA)
             }, enabled = !isBusy) { Text(stringResource(R.string.pairing_scan)) }
-            OutlinedButton(onClick = { scanMode = false }, enabled = !isBusy) {
+            OutlinedButton(onClick = {
+                scanMode = false
+                scanError = null
+            }, enabled = !isBusy) {
                 Text(stringResource(R.string.pairing_paste))
             }
         }
 
-        OutlinedTextField(
-            value = macDisplayName,
-            onValueChange = { macDisplayName = it },
-            label = { Text(stringResource(R.string.pairing_mac_name)) },
-            singleLine = true,
-            enabled = !isBusy,
-            modifier = Modifier.fillMaxWidth(),
-        )
-
-        OutlinedTextField(
-            value = deviceName,
-            onValueChange = { deviceName = it },
-            label = { Text(stringResource(R.string.pairing_phone_name)) },
-            singleLine = true,
-            enabled = !isBusy,
-            modifier = Modifier.fillMaxWidth(),
-        )
-
-        val activeError = externalError ?: scanError
+        val activeError = scanError?.let { stringResource(it) } ?: externalError
         if (!activeError.isNullOrBlank()) {
             Card(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
@@ -230,6 +263,8 @@ fun CameraQrPairingScreen(
             }
         }
 
+        OrganisationAddressAction(scanError, onEnterOrganisationAddress)
+
         if (isBusy) {
             Card(modifier = Modifier.fillMaxWidth()) {
                 Row(
@@ -241,32 +276,10 @@ fun CameraQrPairingScreen(
                     Text(stringResource(R.string.pairing_connecting))
                 }
             }
-        } else if (scanMode && hasCameraPermission && confirmation == null && organisationDiscoveryServerUrl == null) {
+        } else if (scanMode && hasCameraPermission && confirmation == null && organisation == null) {
             CameraPreviewBox(
                 lifecycleOwner = lifecycleOwner,
-                onQrOutcome = { outcome ->
-                    if (outcome !is QrScanOutcome.RejectedOffer || scanError == null) login?.begin()
-                    when (outcome) {
-                        is QrScanOutcome.ValidOffer -> {
-                            if (scanGate.accept(outcome.rawUri, fromCamera = true)) {
-                                scanError = null
-                                confirmation = outcome
-                            }
-                        }
-                        is QrScanOutcome.RejectedOffer -> {
-                            scanError = scanErrorMessage(outcome.code)
-                        }
-                        is QrScanOutcome.OrganisationOffer -> onOrganisationOffer(outcome.serverUrl)
-                        is QrScanOutcome.OrganisationDiscoveryOffer -> {
-                            if (scanGate.accept(outcome.serverUrl, fromCamera = true)) {
-                                organisationDiscoveryConfirmationGate.offer(outcome.serverUrl)
-                                organisationDiscoveryServerUrl = outcome.serverUrl
-                                scanError = null
-                            }
-                        }
-                        is QrScanOutcome.IgnoredNonLumenBox, QrScanOutcome.NoQrFound -> Unit
-                    }
-                },
+                onQrOutcome = { handleScan(it, fromCamera = true) },
             )
         } else if (scanMode && !hasCameraPermission) {
             Card(modifier = Modifier.fillMaxWidth()) {
@@ -294,31 +307,7 @@ fun CameraQrPairingScreen(
             )
             Button(
                 onClick = {
-                    login?.begin()
-                    when (val outcome = PairingQrDecoder.evaluateDecodedText(manualUri)) {
-                        is QrScanOutcome.ValidOffer -> {
-                            if (scanGate.accept(outcome.rawUri, fromCamera = false)) {
-                                scanError = null
-                                manualUri = ""
-                                confirmation = outcome
-                            }
-                        }
-                        is QrScanOutcome.RejectedOffer -> {
-                            scanError = scanErrorMessage(outcome.code)
-                        }
-                        is QrScanOutcome.OrganisationOffer -> onOrganisationOffer(outcome.serverUrl)
-                        is QrScanOutcome.OrganisationDiscoveryOffer -> {
-                            if (scanGate.accept(outcome.serverUrl, fromCamera = false)) {
-                                manualUri = ""
-                                organisationDiscoveryConfirmationGate.offer(outcome.serverUrl)
-                                organisationDiscoveryServerUrl = outcome.serverUrl
-                                scanError = null
-                            }
-                        }
-                        else -> {
-                            scanError = scanErrorMessage("")
-                        }
-                    }
+                    handleScan(PairingQrDecoder.evaluateDecodedText(manualUri), fromCamera = false)
                 },
                 enabled = manualUri.isNotBlank(),
                 modifier = Modifier.fillMaxWidth(),
@@ -327,18 +316,20 @@ fun CameraQrPairingScreen(
             }
         }
     }
-    organisationDiscoveryServerUrl?.let { serverUrl ->
+    organisation?.let { offer ->
+        val serverUrl = offer.serverUrl
         OrganisationDiscoveryConfirmationDialog(
             serverUrl = serverUrl,
+            messageResourceId = offer.confirmationMessage,
             onCancel = {
                 login?.finish(End.CANCELLED)
                 organisationDiscoveryConfirmationGate.cancel(serverUrl)
-                organisationDiscoveryServerUrl = null
+                organisation = null
                 scanGate.release(serverUrl)
             },
             onContinue = { confirmedServerUrl ->
                 organisationDiscoveryConfirmationGate.continueToSignIn(confirmedServerUrl)?.let { confirmed ->
-                    organisationDiscoveryServerUrl = null
+                    organisation = null
                     scanGate.release()
                     onOrganisationConfirmed(confirmed)
                 }
@@ -381,7 +372,7 @@ private fun CameraPreviewBox(
                                     height = imageProxy.height,
                                     rowStride = plane.rowStride,
                                 )
-                                if (outcome is QrScanOutcome.ValidOffer || outcome is QrScanOutcome.RejectedOffer || outcome is QrScanOutcome.OrganisationOffer || outcome is QrScanOutcome.OrganisationDiscoveryOffer) {
+                                if (outcome is QrScanOutcome.ValidOffer || outcome is QrScanOutcome.RejectedOffer || outcome is QrScanOutcome.Organisation) {
                                     mainExecutor.execute { onQrOutcome(outcome) }
                                 }
                             }
@@ -425,10 +416,7 @@ private fun CameraPreviewBox(
 }
 
 @Composable
-fun OrganisationDiscoveryQrScannerDialog(
-    onCancel: () -> Unit,
-    onContinue: (String) -> Unit,
-) {
+private fun OrganisationCamera(onOutcome: (QrScanOutcome) -> Unit) {
     val context = LocalContext.current
     val login = loginJourney()
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -441,12 +429,29 @@ fun OrganisationDiscoveryQrScannerDialog(
         if (!granted) login?.finish(End.UNAVAILABLE)
         hasCameraPermission = granted
     }
-    var serverUrl by remember { mutableStateOf<String?>(null) }
-    var scanError by remember { mutableStateOf<String?>(null) }
+    if (hasCameraPermission) {
+        CameraPreviewBox(lifecycleOwner, onOutcome)
+    } else {
+        Text(stringResource(R.string.organisation_discovery_camera_needed))
+        Button(onClick = { permissionLauncher.launch(Manifest.permission.CAMERA) }) {
+            Text(stringResource(R.string.organisation_discovery_camera_allow))
+        }
+    }
+}
+
+@Composable
+fun OrganisationDiscoveryQrScannerDialog(
+    onCancel: () -> Unit,
+    onContinue: (String) -> Unit,
+    camera: @Composable ((QrScanOutcome) -> Unit) -> Unit = { OrganisationCamera(it) },
+) {
+    val login = loginJourney()
+    var pending by remember { mutableStateOf<QrScanOutcome.Organisation?>(null) }
+    var scanError by remember { mutableStateOf<Int?>(null) }
     val scanGate = remember { PairingScanGate() }
     val confirmationGate = remember { OrganisationDiscoveryConfirmationGate() }
     fun cancelScan() {
-        serverUrl?.let(confirmationGate::cancel)
+        pending?.serverUrl?.let(confirmationGate::cancel)
         onCancel()
     }
 
@@ -459,45 +464,44 @@ fun OrganisationDiscoveryQrScannerDialog(
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                if (serverUrl == null) {
+                val offer = pending
+                if (offer == null) {
                     Text(stringResource(R.string.organisation_discovery_scan_title), style = MaterialTheme.typography.titleMedium)
                     Text(stringResource(R.string.organisation_discovery_scan_instructions), style = MaterialTheme.typography.bodyMedium)
-                    if (hasCameraPermission) {
-                        CameraPreviewBox(lifecycleOwner) { outcome ->
-                            when (outcome) {
-                                is QrScanOutcome.OrganisationDiscoveryOffer -> {
-                                    if (scanGate.accept(outcome.serverUrl, fromCamera = true)) {
-                                        login?.begin()
-                                        confirmationGate.offer(outcome.serverUrl)
-                                        serverUrl = outcome.serverUrl
-                                        scanError = null
-                                    }
-                                }
-                                is QrScanOutcome.RejectedOffer,
-                                is QrScanOutcome.ValidOffer,
-                                is QrScanOutcome.OrganisationOffer -> {
-                                    login?.finish(End.INVALID)
-                                    scanError = context.getString(R.string.organisation_discovery_invalid_qr)
-                                }
-                                is QrScanOutcome.IgnoredNonLumenBox, QrScanOutcome.NoQrFound -> Unit
-                            }
-                        }
-                    } else {
-                        Text(stringResource(R.string.organisation_discovery_camera_needed))
-                        Button(onClick = { permissionLauncher.launch(Manifest.permission.CAMERA) }) {
-                            Text(stringResource(R.string.organisation_discovery_camera_allow))
-                        }
-                    }
                     scanError?.let { message ->
-                        Text(message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
+                        Text(stringResource(message), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
+                        OrganisationAddressAction(message, ::cancelScan)
+                    }
+                    camera { outcome ->
+                        if (pending != null) return@camera
+                        when (outcome) {
+                            is QrScanOutcome.Organisation -> {
+                                if (scanGate.accept(outcome.serverUrl, fromCamera = true)) {
+                                    login?.begin()
+                                    confirmationGate.offer(outcome.serverUrl)
+                                    pending = outcome
+                                    scanError = null
+                                }
+                            }
+                            is QrScanOutcome.RejectedOffer,
+                            is QrScanOutcome.ValidOffer -> {
+                                login?.finish(End.INVALID)
+                                scanError = when (outcome) {
+                                    is QrScanOutcome.RejectedOffer -> scanProblem(outcome.code, R.string.organisation_discovery_invalid_qr)
+                                    else -> R.string.organisation_scan_personal
+                                }
+                            }
+                            is QrScanOutcome.IgnoredNonLumenBox, QrScanOutcome.NoQrFound -> Unit
+                        }
                     }
                     OutlinedButton(onClick = ::cancelScan, modifier = Modifier.fillMaxWidth()) {
                         Text(stringResource(R.string.pairing_cancel))
                     }
                 } else {
-                    val pendingServerUrl = serverUrl.orEmpty()
+                    val pendingServerUrl = offer.serverUrl
                     OrganisationDiscoveryConfirmationContent(
                         serverUrl = pendingServerUrl,
+                        messageResourceId = offer.confirmationMessage,
                         onContinue = {
                             confirmationGate.continueToSignIn(pendingServerUrl)?.let(onContinue)
                         },
@@ -505,7 +509,7 @@ fun OrganisationDiscoveryQrScannerDialog(
                         onScanAgain = {
                             confirmationGate.cancel(pendingServerUrl)
                             scanGate.release()
-                            serverUrl = null
+                            pending = null
                             scanError = null
                         },
                     )
