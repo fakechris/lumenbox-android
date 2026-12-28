@@ -1,6 +1,7 @@
 package com.lumenopen.lumenbox.app
 
 import androidx.activity.compose.setContent
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -11,6 +12,8 @@ import com.lumenopen.lumenbox.app.ui.ConversationsSection
 import com.lumenopen.lumenbox.conversation.ConversationAndBoardCoordinator
 import com.lumenopen.lumenbox.conversation.LiveSseConnector
 import com.lumenopen.lumenbox.conversation.SseFrame
+import com.lumenopen.lumenbox.relay.TransportPathMode
+import com.lumenopen.lumenbox.session.PersonalMacSessionState
 import com.lumenopen.lumenbox.storage.InMemoryKeyStoreVault
 import com.lumenopen.lumenbox.storage.InstallationConnection
 import com.lumenopen.lumenbox.storage.InstallationStore
@@ -31,6 +34,15 @@ class ConversationCompletionOnDeviceTest {
 
     @Test
     fun stopAndCompletionOverrideStaleSummaryWithoutStoppingTheNextTurn() {
+        exerciseConversation(upgrade = false)
+    }
+
+    @Test
+    fun relayUpgradeCatchesUpAndStreamsNextTurnWithoutReopening() {
+        exerciseConversation(upgrade = true)
+    }
+
+    private fun exerciseConversation(upgrade: Boolean) {
         val directory = File(compose.activity.cacheDir, UUID.randomUUID().toString())
         val installationId = "completion-test"
         val store = InstallationStore(InMemoryKeyStoreVault(), directory)
@@ -41,7 +53,14 @@ class ConversationCompletionOnDeviceTest {
             displayName = "Test",
             serverOriginOrRelayUrl = "https://relay.example.test",
         ))
-        val frames = Channel<SseFrame>(Channel.UNLIMITED)
+        val relay = Channel<SseFrame>(Channel.UNLIMITED)
+        val direct = Channel<SseFrame>(Channel.UNLIMITED)
+        var frames = relay
+        val session = mutableStateOf(PersonalMacSessionState.Online(
+            installationId, "Test", "device", TransportPathMode.RELAY,
+            "wss://relay.example.test", emptyList(), "2026-01-01T00:00:00Z",
+        ))
+        val subscriptions = mutableListOf<TransportPathMode>()
         var replies = "[]"
         var stopRequests = 0
         val transport = ApiTransport { request ->
@@ -62,7 +81,10 @@ class ConversationCompletionOnDeviceTest {
             connectionId = installationId,
             store = store,
             transportProvider = { transport },
-            sseConnectorProvider = { LiveSseConnector { _, _, _ -> frames.receiveAsFlow() } },
+            sseConnectorProvider = { LiveSseConnector { _, _, _ ->
+                subscriptions += session.value.mode
+                frames.receiveAsFlow()
+            } },
         )
         val drafts = ConversationComposerAttachmentDrafts(installationId)
         fun send(data: String) = check(frames.trySend(SseFrame(data = data)).isSuccess)
@@ -79,6 +101,7 @@ class ConversationCompletionOnDeviceTest {
                     ConversationsSection(
                         connectionId = installationId,
                         isOnline = true,
+                        personalSession = session.value,
                         coordinator = coordinator,
                         selectedConversationId = "c1",
                         onSelectConversationId = { _, _ -> },
@@ -96,7 +119,22 @@ class ConversationCompletionOnDeviceTest {
             stop.assertIsDisplayed()
             compose.runOnIdle {
                 replies = "[${reply(1, firstReply)}]"
-                turn("ended", "first")
+                if (upgrade) {
+                    // The reply committed between transports, without a live message frame.
+                    frames = direct
+                    session.value = session.value.copy(mode = TransportPathMode.DIRECT, selectedUrl = "wss://direct.example.test")
+                } else {
+                    turn("ended", "first")
+                }
+            }
+            if (upgrade) {
+                compose.onNodeWithText(firstReply).assertIsDisplayed()
+                compose.runOnIdle {
+                    check(subscriptions == listOf(TransportPathMode.RELAY, TransportPathMode.DIRECT))
+                    relay.close()
+                    send("""{"kind":"turn_snapshot","turnSnapshot":{"activeTurnId":null}}""")
+                }
+                compose.onNodeWithText(compose.activity.getString(R.string.conversation_stream_disconnected)).assertDoesNotExist()
             }
             compose.onNodeWithText(firstReply).assertIsDisplayed()
             stop.assertDoesNotExist()
@@ -133,7 +171,8 @@ class ConversationCompletionOnDeviceTest {
             stop.assertIsDisplayed()
         } finally {
             compose.runOnUiThread { compose.activity.setContent {} }
-            frames.close()
+            relay.close()
+            direct.close()
             directory.deleteRecursively()
         }
     }

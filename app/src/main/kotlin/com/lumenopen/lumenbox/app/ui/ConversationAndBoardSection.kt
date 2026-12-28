@@ -212,6 +212,7 @@ import com.lumenopen.lumenbox.conversation.WorkStateKind
 import com.lumenopen.lumenbox.inbox.NeedDock
 import com.lumenopen.lumenbox.inbox.NeedDockLayout
 import com.lumenopen.lumenbox.inbox.NeedsYouInboxCoordinator
+import com.lumenopen.lumenbox.session.PersonalMacSessionState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -290,6 +291,7 @@ internal fun ConversationsSection(
     modifier: Modifier = Modifier,
     isOrganisation: Boolean = false,
     enableOrganisationStreamRecovery: Boolean = false,
+    personalSession: PersonalMacSessionState.Online? = null,
     directoryRefreshRevision: Int? = null,
     // INV-2760: the roster opens the same new-conversation flow with an agent already chosen.
     newConversationForAgentId: String? = null,
@@ -342,7 +344,7 @@ internal fun ConversationsSection(
     var directoryLoad by remember(connectionId, isOnline) {
         mutableStateOf(if (isOnline) ConversationLoad.Loading else ConversationLoad.Offline)
     }
-    var timelineLoad by remember(connectionId, selectedConversationId, isOnline) {
+    var timelineLoad by remember(connectionId, selectedConversationId, isOnline, personalSession) {
         mutableStateOf(if (isOnline) ConversationLoad.Loading else ConversationLoad.Offline)
     }
     var directoryAttempt by remember(connectionId) { mutableIntStateOf(0) }
@@ -438,7 +440,9 @@ internal fun ConversationsSection(
         undeliveredConversations = lightManagementCoordinator?.undeliveredConversations().orEmpty()
     }
 
-    LaunchedEffect(connectionId, selectedConversationId, isOnline, timelineAttempt, enableOrganisationStreamRecovery) {
+    // A relay upgrade stays online, but the stream belongs to the old mux. Refresh and
+    // resubscribe without restarting the directory effect that flushes the outbox.
+    LaunchedEffect(connectionId, selectedConversationId, isOnline, personalSession, timelineAttempt, enableOrganisationStreamRecovery) {
         val convId = selectedConversationId ?: return@LaunchedEffect
         messages = coordinator.readCachedMessages(convId)
         if (coordinator.isLegacyConversationPending(convId)) {
