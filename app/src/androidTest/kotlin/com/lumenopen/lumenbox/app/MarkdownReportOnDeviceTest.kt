@@ -2,6 +2,13 @@ package com.lumenopen.lumenbox.app
 
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Surface
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import com.lumenopen.lumenbox.app.ui.MarkdownRichContent
+import com.lumenopen.lumenbox.app.ui.MeTheme
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.semantics.SemanticsActions
@@ -112,5 +119,42 @@ class MarkdownReportOnDeviceTest {
         compose.onNodeWithText("报告结束").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText(compose.activity.getString(R.string.board_close)).assertIsDisplayed().performClick()
         compose.onNodeWithText("报告结束").assertDoesNotExist()
+    }
+
+    @Test
+    fun displayAndInlineMathWithInvalidFallback() {
+        val display = """
+            \[
+            p=\arg\min_{k\in\{0,\ldots,9\}}
+            \left(\sum_{j=1}^{54}W_{k,j}\phi_j(X)\right)
+            \]
+        """.trimIndent()
+        val sample = """
+            用公式表示：
+            $display
+            其中：
+            - \(X\)：输入图片；
+            - \(\phi(X)\)：从图片计算出来的 54 个特征；
+            - \(W\)：由字符串生成的 10×54 权重矩阵；
+            - \(p\)：最终预测的数字。
+        """.trimIndent()
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                MeTheme(null) {
+                    Column {
+                        Surface {
+                            Column(Modifier.padding(16.dp)) { MarkdownRichContent(sample) }
+                        }
+                        MarkdownRichContent("\\(\\unknown{x}\\)")
+                    }
+                }
+            }
+        }
+        compose.onNodeWithContentDescription(display).assertIsDisplayed()
+        compose.onNodeWithText("\\(\\unknown{x}\\)").assertIsDisplayed()
+        val layouts = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithText("54 个特征", substring = true, useUnmergedTree = true)
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        check(layouts.single().placeholderRects.single() != null)
     }
 }

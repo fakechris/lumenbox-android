@@ -155,6 +155,8 @@ android {
 
 dependencies {
     implementation(project(":core"))
+    // The AAR is self-contained; its POM also lists test runners and JitPack examples.
+    implementation("com.github.gregcockroft:AndroidMath:v1.1.0") { isTransitive = false }
     implementation("org.commonmark:commonmark:0.24.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation(platform(libs.androidx.compose.bom))

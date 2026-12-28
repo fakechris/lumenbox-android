@@ -28,7 +28,8 @@ import org.commonmark.parser.Parser
 import java.net.URI
 
 // The streaming block splitter already owns headings, lists, tables and fences.
-private val inlineParser = Parser.builder().enabledBlockTypes(emptySet()).build()
+private val inlineParser = Parser.builder().enabledBlockTypes(emptySet())
+    .customInlineContentParserFactory(MathParser).build()
 
 private val outbox = Regex("/home/box/work/chats/(?:[^/]+/)+outbox/([^/]+)")
 
@@ -63,6 +64,15 @@ internal fun renderInline(
         val current = node
         starts.addLast(length)
         when (current) {
+            is MathNode -> {
+                val start = length
+                append(current.source)
+                if (mark != null && current.source.contains(mark.needle, ignoreCase = true)) {
+                    mark.highlight(this, current.source)
+                } else {
+                    addStringAnnotation(MATH_TAG, current.delimiter, start, length)
+                }
+            }
             is Text -> appendProse(current.literal, mark)
             is HtmlInline -> appendProse(current.literal, mark)
             is Code -> {
