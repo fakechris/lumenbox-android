@@ -3,7 +3,9 @@ package com.lumenopen.lumenbox.app
 import android.content.Context
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
+import com.lumenopen.lumenbox.relay.DirectCandidateValidator
 import com.lumenopen.lumenbox.relay.DiscoveredLanEndpoint
+import com.lumenopen.lumenbox.relay.LanDirectPath
 import com.lumenopen.lumenbox.relay.LanDiscoveryProvider
 import kotlinx.coroutines.delay
 import java.nio.charset.StandardCharsets
@@ -45,12 +47,17 @@ class NsdLanDiscoveryProvider(
                             if (port <= 0) return
                             val txtRoute = resolved.attributes["route"]?.toString(StandardCharsets.UTF_8)
                             if (routeId != null && txtRoute != null && txtRoute != routeId) return
+                            val txtPath = LanDirectPath.fromTxtRecord(
+                                resolved.attributes["path"]?.toString(StandardCharsets.UTF_8)
+                            )
                             val formattedHost = if (hostAddr.contains(':')) "[$hostAddr]" else hostAddr
+                            val wsUrl = "ws://$formattedHost:$port$txtPath"
+                            if (!DirectCandidateValidator.isAllowedDirectCandidate(wsUrl)) return
                             found.add(
                                 DiscoveredLanEndpoint(
                                     serviceName = resolved.serviceName,
                                     routeId = txtRoute,
-                                    wsUrl = "ws://$formattedHost:$port/ws",
+                                    wsUrl = wsUrl,
                                 )
                             )
                         }

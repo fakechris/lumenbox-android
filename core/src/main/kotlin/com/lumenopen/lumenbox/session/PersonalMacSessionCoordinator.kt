@@ -10,6 +10,8 @@ import com.lumenopen.lumenbox.conversation.LiveSseConnector
 import com.lumenopen.lumenbox.conversation.RelayAccessToken
 import com.lumenopen.lumenbox.inbox.InboxCache
 import com.lumenopen.lumenbox.relay.ConnectedPhoneSession
+import com.lumenopen.lumenbox.relay.DirectCandidateValidator
+import com.lumenopen.lumenbox.relay.DirectCandidatesInfo
 import com.lumenopen.lumenbox.relay.HostSleepingInfo
 import com.lumenopen.lumenbox.relay.NoiseRelayException
 import com.lumenopen.lumenbox.relay.ParsedPairingOffer
@@ -33,8 +35,15 @@ import com.lumenopen.lumenbox.transport.EncryptedRelayTransport
 import com.lumenopen.lumenbox.transport.TransportRequest
 import com.lumenopen.lumenbox.transport.TransportResponse
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.catch
@@ -153,6 +162,8 @@ class PersonalMacSessionCoordinator(
     private val stepUpSigner: StepUpSigner? = null,
     private val clock: () -> Instant = { Instant.now() },
     clockMillis: () -> Long = { System.currentTimeMillis() },
+    private val allowLoopbackCandidates: Boolean = false,
+    private val upgradeDrainMillis: Long = 5_000L,
 ) {
     companion object {
         const val PERSONAL_INSTALLATION_ID = "personal-mac"
@@ -184,6 +195,9 @@ class PersonalMacSessionCoordinator(
     @Volatile
     private var activeSession: ConnectedPhoneSession? = null
     private var activeSessionConnId: String? = null
+    private val upgradeScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var upgradeJob: Job? = null
+    private var lastCandidatesRevision: Int? = null
 
     private val _state = MutableStateFlow<PersonalMacSessionState>(PersonalMacSessionState.Unpaired)
     val state: StateFlow<PersonalMacSessionState> = _state.asStateFlow()
@@ -411,6 +425,9 @@ class PersonalMacSessionCoordinator(
                 onHostSleeping = { info ->
                     if (publishPresence && store.findById(personal.id)?.connId == personal.connId) onHostSleepingReceived(personal.id, info)
                 },
+                onDirectCandidates = { notice ->
+                    if (publishPresence) onDirectCandidatesReceived(personal.id, personal.connId, generation, notice)
+                },
             )
             if (generation != pairingGeneration() || store.findPersonalInstallation()?.connId != personal.connId) {
                 session.close()
@@ -423,6 +440,9 @@ class PersonalMacSessionCoordinator(
                 }
                 activeSession = session
                 activeSessionConnId = personal.connId
+                lastCandidatesRevision = null
+                upgradeJob?.cancel()
+                upgradeJob = null
             }
             val nowIso = clock().toString()
             offline?.putJson(
@@ -783,14 +803,154 @@ class PersonalMacSessionCoordinator(
             if (retired) return
             retired = true
             pairingGeneration++
+            upgradeJob?.cancel()
+            upgradeJob = null
             activeSession
         }
+        upgradeScope.cancel()
         // Let the normal close listener clear presence while it still knows this session.
         previous?.close()
     }
 
+    /** Re-probes NSD and cached direct candidates when connected via relay (e.g., returning to Wi-Fi). */
+    fun triggerDirectUpgrade() {
+        val (connId, generation) = synchronized(sessionLock) {
+            if (retired) return
+            val session = activeSession ?: return
+            if (session.mode != TransportPathMode.RELAY || session.mux.isClosed) return
+            (activeSessionConnId ?: return) to pairingGeneration
+        }
+        scheduleDirectUpgrade(PERSONAL_INSTALLATION_ID, connId, generation, emptyList())
+    }
+
+    private fun onDirectCandidatesReceived(
+        installationId: String,
+        connId: String,
+        generation: Int,
+        notice: DirectCandidatesInfo,
+    ) {
+        val shouldUpgrade = synchronized(sessionLock) {
+            if (retired || generation != pairingGeneration) return
+            if (activeSessionConnId != null && activeSessionConnId != connId) return
+            val prev = lastCandidatesRevision
+            if (prev != null && notice.revision <= prev) return
+            lastCandidatesRevision = notice.revision
+            activeSession?.mode == TransportPathMode.RELAY
+        }
+        val validUrls = notice.urls
+            .filter { DirectCandidateValidator.isAllowedDirectCandidate(it, allowLoopback = allowLoopbackCandidates) }
+            .distinct()
+        if (validUrls.isNotEmpty()) {
+            store.updatePersonalDirectUrls(installationId, connId, validUrls)
+        }
+        if (shouldUpgrade && validUrls.isNotEmpty()) {
+            scheduleDirectUpgrade(installationId, connId, generation, validUrls)
+        }
+    }
+
+    private fun scheduleDirectUpgrade(
+        installationId: String,
+        connId: String,
+        generation: Int,
+        extraUrls: List<String>,
+    ) {
+        synchronized(sessionLock) {
+            if (retired || generation != pairingGeneration) return
+            upgradeJob?.cancel()
+            upgradeJob = upgradeScope.launch {
+                attemptDirectUpgrade(installationId, connId, generation, extraUrls)
+            }
+        }
+    }
+
+    private suspend fun attemptDirectUpgrade(
+        installationId: String,
+        connId: String,
+        generation: Int,
+        extraUrls: List<String>,
+    ) {
+        val standing = synchronized(sessionLock) {
+            if (retired || generation != pairingGeneration) return
+            val s = activeSession ?: return
+            if (activeSessionConnId != connId || s.mode != TransportPathMode.RELAY || s.mux.isClosed) return
+            s
+        }
+        val personal = store.findPersonalInstallation()?.takeIf { it.id == installationId && it.connId == connId } ?: return
+        val metadata = personal.personalMetadata ?: return
+        val deviceKeypair = store.readPersonalDeviceKeypair(personal.id) ?: return
+        val hostPub = b64Decoder.decode(metadata.hostPublicKeyBase64Url)
+
+        val directSession = runCatching {
+            connector.connectDirectOnly(
+                hostPublicKey = hostPub,
+                deviceKeypair = deviceKeypair,
+                routeId = metadata.routeId,
+                directUrls = metadata.directUrls,
+                extraDirectUrls = extraUrls,
+                onHostSleeping = { info ->
+                    if (store.findById(personal.id)?.connId == personal.connId) onHostSleepingReceived(personal.id, info)
+                },
+                onDirectCandidates = { notice ->
+                    onDirectCandidatesReceived(personal.id, personal.connId, generation, notice)
+                },
+            )
+        }.getOrNull() ?: return
+
+        val swapped = synchronized(sessionLock) {
+            if (retired || generation != pairingGeneration || activeSession !== standing || activeSessionConnId != connId) {
+                false
+            } else if (store.findPersonalInstallation()?.connId != connId) {
+                false
+            } else {
+                activeSession = directSession
+                lastCandidatesRevision = null
+                true
+            }
+        }
+        if (!swapped) {
+            directSession.close()
+            return
+        }
+
+        val nowIso = clock().toString()
+        store.updatePresence(personal.id, InstallationPresence.OnlineDirect)
+        _state.value = PersonalMacSessionState.Online(
+            installationId = personal.id,
+            displayName = personal.displayName,
+            deviceId = directSession.deviceId,
+            mode = TransportPathMode.DIRECT,
+            selectedUrl = directSession.selectedUrl,
+            scopes = directSession.scopes,
+            connectedAt = nowIso,
+        )
+        directSession.mux.onClosed {
+            synchronized(sessionLock) {
+                if (activeSession === directSession) {
+                    activeSession = null
+                    activeSessionConnId = null
+                    if (_state.value is PersonalMacSessionState.Online && store.findById(personal.id)?.connId == personal.connId) {
+                        store.updatePresence(personal.id, InstallationPresence.Disconnected(nowIso))
+                        _state.value = PersonalMacSessionState.Disconnected(
+                            installationId = personal.id,
+                            displayName = personal.displayName,
+                            errorCode = "relay_closed",
+                            problem = MacSessionProblem.MAC_DISCONNECTED,
+                            lastSeenAt = nowIso,
+                        )
+                    }
+                }
+            }
+            directSession.close()
+        }
+
+        if (upgradeDrainMillis > 0L) delay(upgradeDrainMillis)
+        standing.close()
+    }
+
     fun closeActiveSession() {
         val prev = synchronized(sessionLock) {
+            upgradeJob?.cancel()
+            upgradeJob = null
             val s = activeSession
             activeSession = null
             activeSessionConnId = null

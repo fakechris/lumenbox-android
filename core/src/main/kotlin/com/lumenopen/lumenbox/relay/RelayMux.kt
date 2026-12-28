@@ -11,9 +11,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
@@ -96,6 +98,13 @@ interface HostMuxHandlers {
 @Serializable
 data class HostSleepingInfo(val at: String, val reason: String)
 
+@Serializable
+data class DirectCandidatesInfo(
+    val version: Int = 1,
+    val revision: Int,
+    val urls: List<String>,
+)
+
 /**
  * Coroutine-safe, credit-based stream multiplexer over a `Noise_IK` session (`docs/110 §3.2`, `INV-2251`).
  *
@@ -118,6 +127,7 @@ class RelayMux(
     private val maxRecordBytes: Int = RecordFramer.DEFAULT_MAX_RECORD_BYTES,
     private val autoReplenishStreamWindow: Boolean = true,
     private val onHostSleeping: ((HostSleepingInfo) -> Unit)? = null,
+    private val onDirectCandidates: ((DirectCandidatesInfo) -> Unit)? = null,
     private val stallMillis: Long = 60_000,
     private val onProtocolError: ((Throwable) -> Unit)? = null,
 ) {
@@ -306,6 +316,17 @@ class RelayMux(
                 put("type", "host_sleeping")
                 put("at", at)
                 put("reason", reason)
+            }
+        )
+    }
+
+    fun notifyDirectCandidates(urls: List<String>, revision: Int) {
+        sendControlJsonBestEffort(
+            buildJsonObject {
+                put("type", "direct_candidates")
+                put("version", 1)
+                put("revision", revision)
+                put("urls", buildJsonArray { urls.forEach { add(JsonPrimitive(it)) } })
             }
         )
     }
@@ -633,6 +654,15 @@ class RelayMux(
                 val at = obj["at"]?.jsonPrimitive?.contentOrNull ?: ""
                 val reason = obj["reason"]?.jsonPrimitive?.contentOrNull ?: "suspend"
                 onHostSleeping?.invoke(HostSleepingInfo(at = at, reason = reason))
+            }
+
+            "direct_candidates" -> {
+                val version = obj["version"]?.jsonPrimitive?.intOrNull ?: return
+                val revision = obj["revision"]?.jsonPrimitive?.intOrNull ?: return
+                val rawUrls = obj["urls"] as? JsonArray ?: return
+                if (version != 1 || revision < 0) return
+                val urls = rawUrls.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+                onDirectCandidates?.invoke(DirectCandidatesInfo(version = version, revision = revision, urls = urls))
             }
 
             "http_request" -> {
