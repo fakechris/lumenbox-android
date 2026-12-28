@@ -7,7 +7,8 @@
     <!-- Conversation directory: the title line, its sync status, and the list. -->
     <string name="conversation_directory_title">All conversations (%1$d)</string>
     <string name="conversation_ledger_position">Synced to #%1$d</string>
-    <string name="conversation_offline_read_only">Offline: you can read, sends wait in a queue</string>
+    <string name="conversation_directory_cached">Only messages saved on this device are available.</string>
+    <string name="conversation_directory_not_saved">No conversations are saved on this device.</string>
     <plurals name="conversation_pending_sync_count">
         <item quantity="one">%1$d to sync</item>
         <item quantity="other">%1$d to sync</item>

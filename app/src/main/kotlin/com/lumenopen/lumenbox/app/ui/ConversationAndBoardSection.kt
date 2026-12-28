@@ -934,10 +934,12 @@ internal fun ConversationDirectoryScreen(
             Column(modifier = Modifier.weight(1f)) {
                 Text(stringResource(R.string.conversation_directory_title, conversations.size), style = MaterialTheme.typography.titleLarge)
                 Text(
-                    // What is not true right now (reachable, nothing to sync) leaves no trace.
                     statusLine(
-                        stringResource(R.string.conversation_ledger_position, durableSeq),
-                        if (!isHostReachable) stringResource(R.string.conversation_offline_read_only) else null,
+                        when {
+                            isHostReachable -> stringResource(R.string.conversation_ledger_position, durableSeq)
+                            conversations.isEmpty() -> stringResource(R.string.conversation_directory_not_saved)
+                            else -> stringResource(R.string.conversation_directory_cached)
+                        },
                         if (pendingPromptCount > 0) {
                             pluralStringResource(R.plurals.conversation_pending_sync_count, pendingPromptCount, pendingPromptCount)
                         } else {
@@ -948,7 +950,7 @@ internal fun ConversationDirectoryScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            if (isHostReachable) {
+            if (isHostReachable && load != ConversationLoad.Failed) {
                 OutlinedButton(onClick = onRefresh) {
                     Text(stringResource(R.string.conversation_sync))
                 }
@@ -962,7 +964,9 @@ internal fun ConversationDirectoryScreen(
         // else is said, and the asking may be made again.
         if (outboxNotCarried) OutboxNotCarriedNotice(onCarryOutbox)
 
-        ConversationLoadStatus(load, onRefresh)
+        if (load != ConversationLoad.Offline) {
+            ConversationLoadStatus(load, onRefresh)
+        }
         if (load.showsEmpty(conversations.size + undeliveredConversations.size)) {
             Box(
                 modifier = Modifier
@@ -1037,15 +1041,18 @@ internal fun ConversationDirectoryScreen(
                                 "other" -> stringResource(R.string.conversation_kind_other)
                                 else -> null
                             }
-                            Text(
-                                listOfNotNull(
-                                    conv.agentName ?: conv.agentId,
-                                    kindTag,
-                                    LocalFormats.conversationMoment(context, conv.updatedAt),
-                                ).joinToString(" · "),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            val subtitle = statusLine(
+                                (conv.agentName ?: conv.agentId).takeUnless { it.isBlank() || it.trim() == conv.title.trim() },
+                                kindTag,
+                                LocalFormats.conversationMoment(context, conv.updatedAt),
                             )
+                            if (subtitle.isNotBlank()) {
+                                Text(
+                                    subtitle,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                             if (conv.agentId in ownBoxAgentIds) {
                                 Text(
                                     stringResource(R.string.management_agent_in_your_box),
