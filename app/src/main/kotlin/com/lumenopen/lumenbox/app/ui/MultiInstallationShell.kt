@@ -2121,6 +2121,7 @@ fun InstallationPane(
                                     lightManagementCoordinator = lightManagementCoordinator,
                                     isOrganisation = installation is InstallationContext.Organisation,
                                     enableOrganisationStreamRecovery = !isPersonalMac,
+                                    personalSession = (installation as? InstallationContext.PersonalMac)?.state as? PersonalMacSessionState.Online,
                                     directoryRefreshRevision = if (installation is InstallationContext.PersonalMac) null else conversationDirectoryRevision,
                                     selectedConversationId = selectedConversationId,
                                     sidechatParent = sidechatParent.takeIf { selectedConversationId == sidechatId },
