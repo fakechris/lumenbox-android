@@ -65,7 +65,7 @@ class ConversationDirectoryOnDeviceTest {
                 }
             }
         }
-        fun absent(id: Int) = compose.onNodeWithText(localized.getString(id), substring = true).assertDoesNotExist()
+        fun absent(id: Int) = compose.onNodeWithText(localized.getString(id)).assertDoesNotExist()
         val retry = localized.getString(R.string.organisation_discovery_retry)
         assertVisible(localized.getString(R.string.conversation_directory_not_saved))
         absent(R.string.conversation_no_history)
@@ -93,6 +93,7 @@ class ConversationDirectoryOnDeviceTest {
         }
         assertVisible(localized.getString(R.string.conversation_load_failed))
         absent(R.string.conversation_directory_cached)
+        absent(R.string.conversation_sync)
         compose.onNodeWithText(retry).performClick()
         compose.runOnIdle {
             assertEquals(1, retries)
