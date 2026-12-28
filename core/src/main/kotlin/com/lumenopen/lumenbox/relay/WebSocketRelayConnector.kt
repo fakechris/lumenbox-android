@@ -757,6 +757,7 @@ class WebSocketRelayConnector(
         initialWindowBytes: Int,
         autoReplenishStreamWindow: Boolean,
         onHostSleeping: ((HostSleepingInfo) -> Unit)?,
+        onDirectCandidates: ((DirectCandidatesInfo) -> Unit)?,
     ): ConnectedPhoneSession {
         val (msg1, state) = NoiseHandshakes.startIkInitiator(
             initiatorStaticKeypair = deviceKeypair,
@@ -792,6 +793,7 @@ class WebSocketRelayConnector(
                             initialWindowBytes = initialWindowBytes,
                             autoReplenishStreamWindow = autoReplenishStreamWindow,
                             onHostSleeping = onHostSleeping,
+                            onDirectCandidates = onDirectCandidates,
                             onProtocolError = { ws.close(4003, "Encrypted record verification failed") },
                         )
                         ws.onBinary { bytes -> mux.receiveWire(bytes) }
@@ -854,24 +856,18 @@ class WebSocketRelayConnector(
         initialWindowBytes: Int = RelayMux.DEFAULT_INITIAL_WINDOW_BYTES,
         autoReplenishStreamWindow: Boolean = true,
         onHostSleeping: ((HostSleepingInfo) -> Unit)? = null,
+        onDirectCandidates: ((DirectCandidatesInfo) -> Unit)? = null,
     ): ConnectedPhoneSession {
-        for (candidate in collectDirectCandidates(directUrls, routeId)) {
-            val directSession = runCatching {
-                val ws = socketFactory.connect(candidate, directProbeTimeoutMillis)
-                handshakeIkOverSocket(
-                    ws = ws,
-                    mode = TransportPathMode.DIRECT,
-                    selectedUrl = candidate,
-                    timeoutMillis = directProbeTimeoutMillis,
-                    hostPublicKey = hostPublicKey,
-                    deviceKeypair = deviceKeypair,
-                    initialWindowBytes = initialWindowBytes,
-                    autoReplenishStreamWindow = autoReplenishStreamWindow,
-                    onHostSleeping = onHostSleeping,
-                )
-            }.getOrNull()
-            if (directSession != null) return directSession
-        }
+        connectDirectOnly(
+            hostPublicKey = hostPublicKey,
+            deviceKeypair = deviceKeypair,
+            routeId = routeId,
+            directUrls = directUrls,
+            initialWindowBytes = initialWindowBytes,
+            autoReplenishStreamWindow = autoReplenishStreamWindow,
+            onHostSleeping = onHostSleeping,
+            onDirectCandidates = onDirectCandidates,
+        )?.let { return it }
 
         val relayWs = openRelaySocket(relayUrl, routeId)
         return handshakeIkOverSocket(
@@ -884,7 +880,48 @@ class WebSocketRelayConnector(
             initialWindowBytes = initialWindowBytes,
             autoReplenishStreamWindow = autoReplenishStreamWindow,
             onHostSleeping = onHostSleeping,
+            onDirectCandidates = onDirectCandidates,
         )
+    }
+
+    /**
+     * Probes only direct candidates (NSD discovery + [extraDirectUrls] + [directUrls]) without
+     * falling back to the relay. Used for background make-before-break relay-to-direct upgrades.
+     */
+    suspend fun connectDirectOnly(
+        hostPublicKey: ByteArray,
+        deviceKeypair: X25519Keypair,
+        routeId: String,
+        directUrls: List<String> = emptyList(),
+        extraDirectUrls: List<String> = emptyList(),
+        initialWindowBytes: Int = RelayMux.DEFAULT_INITIAL_WINDOW_BYTES,
+        autoReplenishStreamWindow: Boolean = true,
+        onHostSleeping: ((HostSleepingInfo) -> Unit)? = null,
+        onDirectCandidates: ((DirectCandidatesInfo) -> Unit)? = null,
+    ): ConnectedPhoneSession? {
+        val mergedExplicit = LinkedHashSet<String>().apply {
+            addAll(extraDirectUrls)
+            addAll(directUrls)
+        }.toList()
+        for (candidate in collectDirectCandidates(mergedExplicit, routeId)) {
+            val directSession = runCatching {
+                val ws = socketFactory.connect(candidate, directProbeTimeoutMillis)
+                handshakeIkOverSocket(
+                    ws = ws,
+                    mode = TransportPathMode.DIRECT,
+                    selectedUrl = candidate,
+                    timeoutMillis = directProbeTimeoutMillis,
+                    hostPublicKey = hostPublicKey,
+                    deviceKeypair = deviceKeypair,
+                    initialWindowBytes = initialWindowBytes,
+                    autoReplenishStreamWindow = autoReplenishStreamWindow,
+                    onHostSleeping = onHostSleeping,
+                    onDirectCandidates = onDirectCandidates,
+                )
+            }.getOrNull()
+            if (directSession != null) return directSession
+        }
+        return null
     }
 
     private fun parseJsonObjectOrNull(text: String): JsonObject? =

@@ -218,6 +218,18 @@ class InstallationStore(
         }
     }
 
+    fun updatePersonalDirectUrls(connectionId: String, connId: String, directUrls: List<String>) {
+        synchronized(lock) {
+            val existing = connections[connectionId] ?: return
+            if (existing.kind != InstallationConnection.Kind.PERSONAL_MAC || existing.connId != connId) return
+            val meta = existing.personalMetadata ?: return
+            if (meta.directUrls == directUrls) return
+            connections[connectionId] = existing.copy(personalMetadata = meta.copy(directUrls = directUrls))
+            persistRegistryLocked()
+            refreshFlowsLocked()
+        }
+    }
+
     fun savePersonalDeviceKeypair(connectionId: String, keypair: X25519Keypair) {
         vault.write("conn.$connectionId", DEVICE_SEED_KEY, keypair.privateKey)
     }

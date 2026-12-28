@@ -1,6 +1,8 @@
 package com.lumenopen.lumenbox.app
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
 import com.lumenopen.lumenbox.app.security.AndroidKeyStoreVault
 import com.lumenopen.lumenbox.app.security.AndroidKeystoreStepUpSigner
 import com.lumenopen.lumenbox.app.security.DeviceAuthCapabilityProbe
@@ -30,6 +32,17 @@ internal class SessionRuntime private constructor(app: Context) {
         lockDirectory = locks,
         stepUpSigner = signer,
     )
+    private val connectivityManager =
+        app.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+    private val networkCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) {
+            personal.triggerDirectUpgrade()
+        }
+    }
+
+    init {
+        runCatching { connectivityManager?.registerDefaultNetworkCallback(networkCallback) }
+    }
     val organisation = OrganisationSessionCoordinator(
         store = store,
         vault = vault,
@@ -68,6 +81,7 @@ internal class SessionRuntime private constructor(app: Context) {
                 released = true
                 if (--owners == 0) {
                     current = null
+                    runCatching { runtime.connectivityManager?.unregisterNetworkCallback(runtime.networkCallback) }
                     runtime.personal.shutdown()
                 }
             }
