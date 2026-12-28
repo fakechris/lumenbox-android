@@ -2962,7 +2962,7 @@ internal fun MarkdownRichContent(
                         2 -> 19.sp
                         else -> 16.sp
                     }
-                    Text(
+                    MathText(
                         text = inline(block.text),
                         modifier = measure,
                         style = MaterialTheme.typography.titleMedium.copy(
@@ -2975,7 +2975,7 @@ internal fun MarkdownRichContent(
                 }
 
                 is MarkdownBlock.Paragraph -> {
-                    Text(
+                    MathText(
                         text = inline(block.text),
                         modifier = measure,
                         style = body,
@@ -2987,7 +2987,7 @@ internal fun MarkdownRichContent(
                         for (bulletItem in block.items) {
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text("•", style = body, modifier = Modifier.alignByBaseline())
-                                Text(
+                                MathText(
                                     text = inline(bulletItem),
                                     style = body.copy(lineBreak = LineBreak.Heading),
                                     modifier = Modifier.alignByBaseline(),
@@ -3130,10 +3130,10 @@ private fun InlineMarkdownTableView(
                     if (!header) HorizontalDivider()
                     Row(Modifier.fillMaxWidth()) {
                         table.headers.indices.forEach { index ->
-                            Text(
+                            MathText(
                                 text = inline(row.getOrNull(index).orEmpty()),
-                                style = if (header) MaterialTheme.typography.labelLarge else MaterialTheme.typography.bodySmall,
-                                fontWeight = if (header) FontWeight.SemiBold else null,
+                                style = if (header) MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
+                                    else MaterialTheme.typography.bodySmall,
                                 modifier = Modifier.weight(1f).padding(8.dp),
                             )
                         }

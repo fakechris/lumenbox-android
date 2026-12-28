@@ -50,3 +50,6 @@
 
 # Keep application frames identifiable after shrinking, without preserving class names.
 -keeppackagenames com.lumenopen.lumenbox.**
+
+# AndroidMath JNI accesses FreeType records by name.
+-keep class com.pvporbit.freetype.** { *; }

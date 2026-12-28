@@ -49,4 +49,30 @@ class MarkdownInlineTest {
         assertEquals(MarkdownBlock.CodeFence(null, "---"), blocks.last())
         assertEquals("**未完", renderInline("**未完", null) { null }.text)
     }
+
+    @Test
+    fun mathBeforeMarkdownEscapingRetainsSourceAndOffsets() {
+        val display = """
+            \[
+            p=\arg\min_{k\in\{0,\ldots,9\}}
+            \left(\sum_{j=1}^{54}W_{k,j}\phi_j(X)\right)
+            \]
+        """.trimIndent()
+        val source = "**公式**\n$display\n其中 \\(\\phi(X)\\) 和 \$x_i\$，\$\$y^2\$\$"
+        val result = renderInline(source, null) { null }
+        val formulas = result.getStringAnnotations(MATH_TAG, 0, result.length)
+        assertEquals(listOf(display, "\\(\\phi(X)\\)", "\$x_i\$", "\$\$y^2\$\$"),
+            formulas.map { result.text.substring(it.start, it.end) })
+    }
+
+    @Test
+    fun mathLeavesCodePricesEscapesAndSearchAlone() {
+        for (source in listOf("`\\(x\\)`", "\$5 and \$10", "\\\$x\\\$", "\\[x", "\$\$x", "[a](https://example.org/\$x\$)")) {
+            val result = renderInline(source, null) { null }
+            assertTrue(result.getStringAnnotations(MATH_TAG, 0, result.length).isEmpty(), source)
+        }
+        val searched = renderInline("\\(x\\)", SearchMark("x", SpanStyle())) { null }
+        assertEquals("\\(x\\)", searched.text)
+        assertTrue(searched.getStringAnnotations(MATH_TAG, 0, searched.length).isEmpty())
+    }
 }
