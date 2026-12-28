@@ -7,7 +7,8 @@
     <!-- 对话目录：标题行、同步状态与列表。 -->
     <string name="conversation_directory_title">全部对话（%1$d）</string>
     <string name="conversation_ledger_position">已同步到 #%1$d</string>
-    <string name="conversation_offline_read_only">离线中：可以看，发送会排队</string>
+    <string name="conversation_directory_cached">仅可查看已保存在此设备上的消息。</string>
+    <string name="conversation_directory_not_saved">此设备上还没有保存的对话。</string>
     <plurals name="conversation_pending_sync_count">
         <item quantity="other">待同步 %1$d 条</item>
     </plurals>
