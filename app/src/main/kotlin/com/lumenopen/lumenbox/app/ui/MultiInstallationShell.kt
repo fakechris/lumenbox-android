@@ -825,6 +825,7 @@ fun MultiInstallationShell(
                             }
 
                             InstallationPane(
+                                personalState = personalState,
                                 installationId = selectedProjection.installationId,
                                 installationName = selectedProjection.displayName,
                                 store = store,
@@ -1209,6 +1210,7 @@ fun InstallationPane(
     onConsumeRoutedOpenTarget: () -> Unit,
     onImmersiveConversationChanged: (Boolean) -> Unit,
     onOpenNeedsYouEntry: (NeedsYouEntry) -> Unit,
+    personalState: PersonalMacSessionState? = (installation as? InstallationContext.PersonalMac)?.state,
     // A row of the needs-you box opened at the shell, for the installation whose pane this is (INV-2760).
     boxRowOpen: BoxRowOpen? = null,
     onConsumeBoxRowOpen: () -> Unit = {},
@@ -2339,7 +2341,7 @@ fun InstallationPane(
                         projections = projections,
                         installation = installation,
                         pushSyncCoordinator = pushSyncCoordinator,
-                        personalState = (installation as? InstallationContext.PersonalMac)?.state,
+                        personalState = personalState,
                         appearance = appearanceState,
                         appLock = appLock,
                         connectionFailure = orgConnectionFailure,

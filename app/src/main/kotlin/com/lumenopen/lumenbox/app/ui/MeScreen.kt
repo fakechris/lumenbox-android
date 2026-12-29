@@ -153,11 +153,8 @@ internal fun MeScreen(
         emptyMap()
     }
     fun statusOf(projection: NeedsYouProjection): ConnectionStatus =
-        if (projection.kind == InstallationConnection.Kind.PERSONAL_MAC &&
-            projection.installationId == installationId &&
-            personalState != null
-        ) {
-            ConnectionStatuses.of(personalState)
+        if (projection.kind == InstallationConnection.Kind.PERSONAL_MAC) {
+            liveMacStatus(projection.installationId, personalState)
         } else {
             ConnectionStatuses.of(projection.presence, lastFailures[projection.installationId])
         }
@@ -238,10 +235,10 @@ internal fun MeScreen(
             for (projection in projections) {
                 val status = statusOf(projection)
                 val own = projection.installationId == installationId
-                val transportLine = if (projection.kind == InstallationConnection.Kind.ORGANISATION) {
-                    stringResource(R.string.me_transport_https)
-                } else {
-                    null
+                val transportLine = when {
+                    projection.kind == InstallationConnection.Kind.ORGANISATION -> stringResource(R.string.me_transport_https)
+                    status == ConnectionStatus.Direct || status == ConnectionStatus.Relay -> null
+                    else -> stringResource(R.string.me_transport_offline)
                 }
                 MeInstallationRow(
                     projection = projection,
@@ -593,6 +590,19 @@ private fun MeSectionCard(
             }
         }
     }
+}
+
+// Stored presence can outlive a socket, including while an organisation is selected.
+internal fun liveMacStatus(id: String, state: PersonalMacSessionState?): ConnectionStatus {
+    val sessionId = when (state) {
+        is PersonalMacSessionState.Online -> state.installationId
+        is PersonalMacSessionState.Connecting -> state.installationId
+        is PersonalMacSessionState.HostSleeping -> state.installationId
+        is PersonalMacSessionState.Disconnected -> state.installationId
+        else -> null
+    }
+    if (state == null || (sessionId != null && sessionId != id)) return ConnectionStatus.Away(null)
+    return ConnectionStatuses.of(state)
 }
 
 /** One installation of the 安装 section: its name, how it connects, its sentence, its buttons. */

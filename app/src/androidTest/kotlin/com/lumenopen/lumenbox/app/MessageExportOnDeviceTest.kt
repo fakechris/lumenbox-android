@@ -52,11 +52,15 @@ class MessageExportOnDeviceTest {
         fun button(id: Int) = compose.onNodeWithText(activity.getString(id))
         compose.runOnUiThread {
             activity.setContent {
-                MessageExportDialog("c", listOf(row, row.copy(id = "m_b", pendingSend = true, text = "pending")),
+                MessageExportDialog("c", listOf(row, row.copy(id = "m_b", pendingSend = true, text = "pending")) +
+                    List(60) { row.copy(id = "m_more$it", text = "long message ".repeat(30)) },
                     coordinator::previewMessageExport) {}
             }
         }
-        button(R.string.message_export_review).assertIsNotEnabled()
+        val action = button(R.string.message_export_review).assertIsDisplayed().assertIsNotEnabled()
+        button(R.string.conversation_question_cancel).assertIsDisplayed()
+        assertTrue(action.fetchSemanticsNode().boundsInRoot.bottom <=
+            compose.onNodeWithText(row.text).fetchSemanticsNode().boundsInRoot.top)
         compose.onNodeWithText("pending").assertDoesNotExist()
         compose.onNodeWithText(row.text).performClick()
         button(R.string.message_export_review).performClick()

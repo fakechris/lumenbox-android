@@ -29,6 +29,20 @@ class WorkspaceActionsTest {
     )
 
     @Test
+    fun `latest fork update wins regardless of creation order or UTC offset`() = runTest {
+        fun fork(id: String, updated: String) = """
+            {"id":"$id","conversationId":"child","parentConversationId":"c","agentId":"ada",
+             "title":"task","brief":"test","status":"done","startedAt":"$at","updatedAt":"$updated"}
+        """
+        val api = api {
+            val older = fork("old", "2026-12-10T10:00:00+08:00")
+            val newer = fork("new", "2026-12-10T03:00:00Z")
+            """{"items":[$older,$newer],"total":2,"done":2,"active":0}"""
+        }
+        assertEquals(listOf("new", "old"), api.forks("c").items.map { it.id })
+    }
+
+    @Test
     fun `batch binds each approval to its displayed fingerprint and keeps refusals`() = runTest {
         val api = api {
             assertEquals("/api/v1/inbox/allow", it.path)
@@ -74,7 +88,7 @@ class WorkspaceActionsTest {
     fun `run history, event cursor, sandbox warning, receipts and push read live wire shapes`() = runTest {
         val api = api {
             when (it.path) {
-                "/api/v1/routines/check%40box/runs" ->
+                "/api/v1/routines/check%40box/runs", "/api/v1/routines/check%40box/runs?limit=100" ->
                     """{"routineId":"check@box","doneMeans":"ended","items":[{"startedAt":"$at","outcome":"failed","conversationId":"chat"}],"failures":1}"""
                 "/api/v1/event-ledger?cursor=a%2Bb" -> """{"items":[],"nextCursor":"more"}"""
                 "/api/v1/boxes" ->
@@ -93,6 +107,8 @@ class WorkspaceActionsTest {
             }
         }
         assertEquals("chat", api.runs("check@box").items.single().conversationId)
+        api.runs("check@box", extended = true)
+        assertTrue(calls.last().path.endsWith("?limit=100"))
         assertEquals("more", api.events("a+b").nextCursor)
         assertEquals("uncleared", api.boxes().items.single().handedFrom?.signIns)
         assertTrue(api.receipts(12).reset)

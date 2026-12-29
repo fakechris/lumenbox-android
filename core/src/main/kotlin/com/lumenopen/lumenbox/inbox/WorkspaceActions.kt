@@ -42,7 +42,9 @@ class WorkspaceActions internal constructor(
 
     suspend fun me(): Me = request("me")
     suspend fun boxes(): BoxList = request("boxes")
-    suspend fun runs(id: String): RoutineRunPage = request("routines/${segment(id)}/runs")
+    suspend fun routines(): RoutinePage = request("routines")
+    suspend fun runs(id: String, extended: Boolean = false): RoutineRunPage =
+        request("routines/${segment(id)}/runs" + if (extended) "?limit=100" else "")
     suspend fun runMessages(id: String, cursor: String? = null): MessagePage {
         val query = cursor?.let { "?cursor=${segment(it)}" }.orEmpty()
         val page = request<MessagePage>("conversations/${segment(id)}/messages$query")
@@ -63,7 +65,10 @@ class WorkspaceActions internal constructor(
         }
     }
 
-    suspend fun forks(conversationId: String): ForkList = request("conversations/${segment(conversationId)}/forks")
+    suspend fun forks(conversationId: String): ForkList {
+        val list = request<ForkList>("conversations/${segment(conversationId)}/forks")
+        return list.copy(items = list.items.sortedByDescending { it.updatedAt.toInstant() })
+    }
     suspend fun fork(id: String): Fork = request("forks/${segment(id)}")
     suspend fun stopFork(id: String): ForkCancelled = request("forks/${segment(id)}/cancel", "{}")
 

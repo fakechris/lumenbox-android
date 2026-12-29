@@ -11,6 +11,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.lumenopen.lumenbox.app.R
 import com.lumenopen.lumenbox.contract.ApiEnvelopeException
+import com.lumenopen.lumenbox.generated.models.Routine
 import com.lumenopen.lumenbox.inbox.WorkspaceActions
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -142,13 +143,18 @@ internal fun ConversationControls(
                 list.items.forEach { row ->
                     key(row.id) {
                         TextButton(onClick = { selected = if (selected == row.id) null else row.id }) {
-                            Text(row.title + " · " + workspaceLabel(row.status))
+                            Column(Modifier.fillMaxWidth()) {
+                                Text(row.title)
+                                Text(
+                                    workspaceLabel(row.status) + " · " + workspaceMoment(row.updatedAt.toString()),
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            }
                         }
                         if (selected == row.id) LiveRead(row.id, onAccessRemoved, { api.fork(row.id) }) { fork ->
-                            Text(fork.brief)
-                            Text(workspaceLabel(fork.status) + " · " + workspaceMoment(fork.updatedAt.toString()))
+                            if (fork.brief != row.title) Text(fork.brief)
                             listOfNotNull(fork.reason, fork.waitingFor, fork.activity, fork.handover?.doneWhen).forEach { Text(it) }
-                            fork.steps.orEmpty().forEach {
+                            fork.steps.orEmpty().sortedByDescending { it.at.toInstant() }.forEach {
                                 Text(listOfNotNull(workspaceMoment(it.at.toString()), workspaceLabel(it.event), it.detail).joinToString(" · "))
                             }
                             if (fork.parentConversationId == conversationId && fork.id == row.id &&
@@ -175,6 +181,50 @@ internal fun ConversationControls(
 }
 
 @Composable
+internal fun ConversationRoutines(
+    api: WorkspaceActions,
+    agentId: String?,
+    onAccessRemoved: (() -> Unit)?,
+    close: () -> Unit,
+) {
+    var history by remember(api, agentId) { mutableStateOf<String?>(null) }
+    WorkspaceDialog(stringResource(R.string.conversation_routines), close) {
+        LiveRead(api, onAccessRemoved, { api.routines() }) { page ->
+            if (page.items.isEmpty()) Text(stringResource(R.string.management_automations_empty))
+            val ordered = page.items.sortedWith(
+                compareByDescending<Routine> { agentId != null && it.agentId == agentId }
+                    .thenByDescending { it.lastRunAt?.toInstant() },
+            )
+            ordered.forEach { routine ->
+                TextButton(onClick = { history = routine.id }) {
+                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(routine.name, style = MaterialTheme.typography.titleSmall)
+                        Text(listOfNotNull(routine.agentName, routine.described, routine.timezone).joinToString(" · "))
+                        val hold = routine.hold
+                        when {
+                            routine.running -> Text(stringResource(R.string.parity_status_running))
+                            hold != null -> Text(stringResource(R.string.parity_held, hold.reason))
+                            !routine.enabled -> Text(stringResource(R.string.routine_paused))
+                            else -> routine.nextRunAt?.let {
+                                Text(stringResource(R.string.management_next_run, workspaceMoment(it.toString())))
+                            }
+                        }
+                        routine.lastRunAt?.let {
+                            Text(stringResource(R.string.parity_last_run, workspaceMoment(it.toString())))
+                        }
+                        Text(stringResource(R.string.parity_history))
+                    }
+                }
+                HorizontalDivider()
+            }
+        }
+    }
+    history?.let { id ->
+        AutomationHistory(api, id, onAccessRemoved, openChat = {}) { history = null }
+    }
+}
+
+@Composable
 internal fun AutomationHistory(
     api: WorkspaceActions,
     routineId: String?,
@@ -186,17 +236,32 @@ internal fun AutomationHistory(
     val title = stringResource(if (routineId == null) R.string.parity_events else R.string.parity_history)
     WorkspaceDialog(title, close) {
         if (routineId != null) {
-            LiveRead(routineId, onAccessRemoved, { api.runs(routineId) }) { page ->
+            var extended by remember(routineId) { mutableStateOf(false) }
+            var revision by remember(routineId) { mutableIntStateOf(0) }
+            LiveRead(Triple(routineId, extended, revision), onAccessRemoved, { api.runs(routineId, extended) }) { page ->
+                TextButton(onClick = { revision++ }) { Text(stringResource(R.string.management_refresh)) }
                 page.routineName?.let { Text(it, style = MaterialTheme.typography.titleMedium) }
                 page.hold?.let { Text(stringResource(R.string.parity_held, it.reason)) }
                 page.stall?.let { Text(it.reason); Text(it.wayOut) }
                 if (page.items.isEmpty()) Text(stringResource(R.string.parity_empty))
                 if (page.items.any { it.outcome == "done" }) Text(stringResource(R.string.parity_done_info))
-                page.items.forEach { run ->
+                page.items.sortedByDescending { it.startedAt.toInstant() }.forEach { run ->
                     HorizontalDivider()
-                    Text(workspaceLabel(run.outcome) + " · " + workspaceMoment(run.startedAt.toString()))
-                    listOfNotNull(run.reason, run.checkSaid, run.output).forEach { Text(it) }
+                    Text(
+                        listOfNotNull(
+                            workspaceLabel(run.outcome),
+                            workspaceMoment(run.startedAt.toString()),
+                            if (run.manual == true) stringResource(R.string.routine_manual) else null,
+                            run.retry?.let { stringResource(R.string.routine_retry, it) },
+                        ).joinToString(" · "),
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                    run.endedAt?.let { Text(stringResource(R.string.routine_ended, workspaceMoment(it.toString()))) }
+                    listOfNotNull(run.reason, run.checkSaid, run.output).distinct().forEach { Text(it) }
                     run.conversationId?.let { id -> ChatLink(id) { transcript = it } }
+                }
+                if (!extended && page.items.size >= 20) {
+                    TextButton(onClick = { extended = true }) { Text(stringResource(R.string.parity_more)) }
                 }
             }
         } else {
