@@ -562,6 +562,7 @@ class MattersOnDeviceTest {
         openMattersSegment()
 
         // 欠我的 is the default: what waits on the person, not what an agent is merely doing.
+        composeRule.onNodeWithTag("matters-segment-tasks").performClick()
         composeRule.onNodeWithTag("task-filter-owes-me").assertIsDisplayed()
         composeRule.onNodeWithTag("task-row-w-1").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("task-row-w-all").assertDoesNotExist()
@@ -628,6 +629,7 @@ class MattersOnDeviceTest {
         )
         openMattersSegment()
 
+        composeRule.onNodeWithTag("matters-segment-tasks").performClick()
         composeRule.onNodeWithTag("task-row-w-1").performScrollTo().performClick()
         composeRule.waitUntil(timeoutMillis = 10_000) {
             composeRule.onAllNodesWithTag("task-detail").fetchSemanticsNodes().isNotEmpty()
