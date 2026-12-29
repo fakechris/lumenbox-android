@@ -50,27 +50,31 @@ internal suspend fun fetchAttachmentImage(
     val ticket = LumenBoxJson.default.decodeFromString(Attachment.serializer(), metadata.body.toString(Charsets.UTF_8))
     if (ticket.id != id || ticket.conversationId != conversationId ||
         !ticket.mimeType.startsWith("image/", ignoreCase = true) || ticket.sizeBytes !in 1..MAX_ATTACHMENT_BYTES ||
-        !sha256Hex.matches(ticket.sha256)
+        !ticket.hasValidContentLink(path)
     ) return@withContext AttachmentImage.Unavailable
 
-    val contentPath = "$path/content"
-    if (ticket.url.substringBefore('?') != contentPath || !linkQuery.matches(ticket.url.substringAfter('?', ""))) {
-        return@withContext AttachmentImage.Unavailable
-    }
     if (ticket.sha256 == cachedSha256) return@withContext AttachmentImage.Revalidated
     val content = transport.sendForImage(TransportRequest("GET", ticket.url, mapOf("Accept" to "image/*")))
     if (content == null) return@withContext AttachmentImage.Retryable
     if (content.statusCode != 200) return@withContext content.imageFailure()
     if (content.body.size.toLong() != ticket.sizeBytes) return@withContext AttachmentImage.Unavailable
 
-    val digest = MessageDigest.getInstance("SHA-256").digest(content.body)
-    val actual = buildString(64) {
+    val actual = attachmentDigest(content.body)
+    if (actual == ticket.sha256) AttachmentImage.Available(content.body, actual) else AttachmentImage.Unavailable
+}
+
+internal fun Attachment.hasValidContentLink(path: String): Boolean =
+    url.substringBefore('?') == "$path/content" && linkQuery.matches(url.substringAfter('?', "")) &&
+        sha256Hex.matches(sha256)
+
+internal fun attachmentDigest(bytes: ByteArray): String {
+    val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
+    return buildString(64) {
         for (byte in digest) {
             append(HEX_DIGITS[(byte.toInt() ushr 4) and 15])
             append(HEX_DIGITS[byte.toInt() and 15])
         }
     }
-    if (actual == ticket.sha256) AttachmentImage.Available(content.body, actual) else AttachmentImage.Unavailable
 }
 
 private suspend fun ApiTransport.sendForImage(request: TransportRequest): TransportResponse? =

@@ -302,6 +302,7 @@ data class DeliverablePreviewTicket(
     /** Hex; the link's answer carries the same in `X-Content-SHA256`. */
     val sha256: String? = null,
     val note: String? = null,
+    val sourceAttachment: AttachmentSummary? = null,
 )
 
 /**

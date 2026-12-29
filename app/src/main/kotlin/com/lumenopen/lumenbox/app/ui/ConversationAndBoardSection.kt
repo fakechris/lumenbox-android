@@ -1268,6 +1268,26 @@ internal fun ImmersiveStreamingConversationScreen(
         }
     }
 
+    fun openReport(file: AttachmentSummary) {
+        val deliverableId = file.deliverableId
+        if (!deliverableId.isNullOrBlank()) return openDeliverablePreview(deliverableId)
+        previewError = null
+        scope.launch {
+            try {
+                activePreview = checkNotNull(conversationCoordinator).resolveAttachmentPreview(conversationId, file)
+            } catch (err: CancellationException) {
+                throw err
+            } catch (err: Exception) {
+                if (err is ApiEnvelopeException) {
+                    if (err.envelope.isAccessRemoved) onAccessRemoved?.invoke()
+                    else if (err.statusCode == 401) onAttachmentSignIn?.invoke()
+                }
+                previewError = if (err is ConversationBoardException) err.reason.text(context)
+                    else context.getString(R.string.work_detail_preview_unavailable)
+            }
+        }
+    }
+
     fun openWorkDetail(workId: String) {
         detailWorkId = workId
     }
@@ -1980,6 +2000,7 @@ internal fun ImmersiveStreamingConversationScreen(
                                     },
                                     cardHost = cardHost,
                                     onOpenDeliverableId = { delivId -> openDeliverablePreview(delivId) },
+                                    onOpenReport = ::openReport,
                                     pendingQuestions = pendingQuestions,
                                     onOpenQuestionInbox = onOpenQuestionInbox,
                                     onUndeliveredAction = item.message.clientMessageId?.let { id ->
@@ -2322,7 +2343,9 @@ internal fun ImmersiveStreamingConversationScreen(
         activePreview?.let { ticket ->
             DeliverablePreviewDialog(
                 ticket = ticket,
-                onRefreshTicket = { openDeliverablePreview(ticket.id, forceRefresh = true) },
+                onRefreshTicket = {
+                    ticket.sourceAttachment?.let(::openReport) ?: openDeliverablePreview(ticket.id, forceRefresh = true)
+                },
                 coordinator = conversationCoordinator,
                 onOpenExternalUrl = { openOutsideApp(conversationCoordinator, ticket, context) { previewError = it } },
                 onDismiss = { activePreview = null },
@@ -2541,6 +2564,7 @@ private fun CommittedMessageBubble(
     onCopyCode: (String) -> Unit,
     cardHost: CardHost,
     onOpenDeliverableId: (String) -> Unit,
+    onOpenReport: (AttachmentSummary) -> Unit,
     pendingQuestions: List<InboxDecisionItem.Question>,
     onOpenQuestionInbox: (String?) -> Unit,
     onUndeliveredAction: ((Boolean) -> Unit)?,
@@ -2656,7 +2680,7 @@ private fun CommittedMessageBubble(
                         markdown = displayText,
                         modifier = bodyModifier,
                         attachments = if (isAssistant) message.attachments + earlierReports else emptyList(),
-                        onReport = onOpenDeliverableId,
+                        onReport = onOpenReport,
                         mark = mark,
                         onCopyCode = onCopyCode,
                     )
@@ -2686,9 +2710,10 @@ private fun CommittedMessageBubble(
                             val ratio = item.fixedAspectSkeletonRatios["att:${att.id}"]
                                 ?: ConversationNoiseReducer.defaultAspectRatioForAttachment(kind)
                             val id = att.deliverableId?.takeIf { isAssistant && it.isNotBlank() }
-                            if (kind == AttachmentMediaKind.FILE && id != null) {
-                                if (fileCards.add(id)) {
-                                    InlineDeliverableCard(id, onOpenDeliverableId, att.name, att.sizeBytes)
+                            val report = att.reportKey()?.takeIf { id != null || message.kind == "agent" }
+                            if (kind == AttachmentMediaKind.FILE && report != null) {
+                                if (fileCards.add(id ?: report)) {
+                                    InlineDeliverableCard(att.id, { onOpenReport(att) }, att.name, att.sizeBytes)
                                 }
                                 continue
                             }
@@ -2993,7 +3018,7 @@ internal fun MarkdownRichContent(
     modifier: Modifier = Modifier,
     stream: StreamingMarkdown? = null,
     attachments: List<AttachmentSummary> = emptyList(),
-    onReport: (String) -> Unit = {},
+    onReport: (AttachmentSummary) -> Unit = {},
     mark: SearchMark? = null,
     onCopyCode: ((String) -> Unit)? = null,
 ) {
@@ -3017,7 +3042,7 @@ internal fun MarkdownRichContent(
 private fun MarkdownBlockView(
     block: MarkdownBlock,
     attachments: List<AttachmentSummary>,
-    onReport: (String) -> Unit,
+    onReport: (AttachmentSummary) -> Unit,
     mark: SearchMark?,
     onCopyCode: ((String) -> Unit)?,
 ) {

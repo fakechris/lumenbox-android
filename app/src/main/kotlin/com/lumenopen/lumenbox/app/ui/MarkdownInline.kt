@@ -41,6 +41,12 @@ private val inlineParser = Parser.builder().enabledBlockTypes(emptySet())
 
 private val outbox = Regex("/home/box/work/chats/(?:[^/]+/)+outbox/([^/]+)")
 
+internal fun AttachmentSummary.reportKey(): String? {
+    deliverableId?.takeIf { it.isNotBlank() }?.let { return "deliverable:$it" }
+    if (unavailable || name.substringAfterLast('.', "").lowercase() !in setOf("md", "markdown")) return null
+    return attachmentId?.takeIf { it.isNotBlank() }?.let { "attachment:$it" }
+}
+
 // A delivery can precede its prose, with tool steps between them. Never look ahead
 // or carry files across a turn boundary. Local names shadow earlier deliveries.
 internal fun earlierReports(messages: List<CommittedMessage>): Map<String, List<AttachmentSummary>> = buildMap {
@@ -62,8 +68,8 @@ internal fun earlierReports(messages: List<CommittedMessage>): Map<String, List<
                     put(message.id, if (local.isEmpty()) snapshot else snapshot.filterNot { it.name in local })
                 }
                 for (file in message.attachments) {
-                    val id = file.deliverableId
-                    if (!id.isNullOrBlank() && files.put(id, file) != file) snapshot = emptyList()
+                    val id = file.reportKey()
+                    if (id != null && files.put(id, file) != file) snapshot = emptyList()
                 }
                 if (files.isNotEmpty() && snapshot.isEmpty()) snapshot = files.values.toList()
             }
@@ -73,13 +79,13 @@ internal fun earlierReports(messages: List<CommittedMessage>): Map<String, List<
     }
 }
 
-internal fun reportId(path: String, attachments: List<AttachmentSummary>): String? {
+internal fun reportFile(path: String, attachments: List<AttachmentSummary>): AttachmentSummary? {
     if (!outbox.matches(path) || '?' in path || '#' in path) return null
     val decoded = runCatching { URLDecoder.decode(path.replace("+", "%2B"), "UTF-8") }.getOrNull() ?: return null
     if (path.count { it == '/' } != decoded.count { it == '/' }) return null
     val name = outbox.matchEntire(decoded)?.groupValues?.get(1) ?: return null
     if (decoded.split('/').any { it == "." || it == ".." }) return null
-    return attachments.singleOrNull { it.name == name }?.deliverableId?.takeIf { it.isNotBlank() }
+    return attachments.singleOrNull { it.name == name }?.takeIf { it.reportKey() != null }
 }
 
 internal fun isWebLink(destination: String): Boolean {
@@ -191,7 +197,7 @@ internal fun markdownInline(
     source: String,
     mark: SearchMark?,
     attachments: List<AttachmentSummary>,
-    onReport: (String) -> Unit,
+    onReport: (AttachmentSummary) -> Unit,
 ): AnnotatedString {
     val context = LocalContext.current
     val handler = LocalUriHandler.current
@@ -207,8 +213,8 @@ internal fun markdownInline(
                     }
                 }
             } else {
-                reportId(destination, attachments)?.let { id ->
-                    LinkAnnotation.Clickable(id, styles) { callback.value(id) }
+                reportFile(destination, attachments)?.let { file ->
+                    LinkAnnotation.Clickable(file.id, styles) { callback.value(file) }
                 }
             }
         }

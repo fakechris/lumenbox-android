@@ -15,6 +15,7 @@ import com.lumenopen.lumenbox.generated.models.ChangeRecord
 import com.lumenopen.lumenbox.generated.models.Changes
 import com.lumenopen.lumenbox.generated.models.ConversationEvent
 import com.lumenopen.lumenbox.generated.models.ConversationPage
+import com.lumenopen.lumenbox.generated.models.Attachment
 import com.lumenopen.lumenbox.generated.models.Deliverable
 import com.lumenopen.lumenbox.generated.models.InboxPage
 import com.lumenopen.lumenbox.auth.OrganisationAuthException
@@ -1903,13 +1904,33 @@ class ConversationAndBoardCoordinator(
         return ticket
     }
 
+    /** Tell can send a file without any board work. Open the retained copy, never the box path. */
+    suspend fun resolveAttachmentPreview(conversationId: String, file: AttachmentSummary): DeliverablePreviewTicket {
+        val id = file.attachmentId?.takeIf { it.isNotBlank() && !file.unavailable }
+            ?: throw ConversationBoardException(ConversationBoardProblem.DELIVERABLE_MISSING)
+        val transport = transportProvider()
+            ?: throw ConversationBoardException(ConversationBoardProblem.PREVIEW_LINK_OFFLINE)
+        val path = "/api/v1/attachments/${urlEncodePath(id)}"
+        val wire = fetch(transport, path, Attachment.serializer())
+            ?: throw ConversationBoardException(ConversationBoardProblem.DELIVERABLE_MISSING)
+        if (wire.id != id || wire.conversationId != conversationId || wire.name != file.name ||
+            !wire.hasValidContentLink(path) || wire.sizeBytes < 0 ||
+            (file.sizeBytes != null && wire.sizeBytes != file.sizeBytes)
+        ) throw ConversationBoardException(ConversationBoardProblem.DELIVERABLE_MISSING)
+        return DeliverablePreviewTicket(
+            id, wire.name, wire.mimeType, wire.sizeBytes, wire.url, wire.urlExpiresAt.isoInstant(),
+            sha256 = wire.sha256, sourceAttachment = file,
+        )
+    }
+
     /** Only automatically fetch this installation's own content route, never a third-party URL. */
     suspend fun readMarkdownPreview(ticket: DeliverablePreviewTicket): String? {
         val limit = 256 * 1024
         if (ticket.sizeBytes != null && ticket.sizeBytes !in 0L..limit.toLong()) return null
         val origin = serverOriginProvider()?.trimEnd('/').orEmpty()
         val path = ticket.url.removePrefix(origin)
-        if (path.substringBefore('?') != "/api/v1/deliverables/${urlEncodePath(ticket.id)}/content") return null
+        val route = if (ticket.sourceAttachment != null) "attachments" else "deliverables"
+        if (path.substringBefore('?') != "/api/v1/$route/${urlEncodePath(ticket.id)}/content") return null
         val bytes = downloadDeliverable(ticket.copy(url = path))
         return bytes.takeIf { it.size <= limit }?.decodeToString(throwOnInvalidSequence = true)
     }
@@ -1925,6 +1946,9 @@ class ConversationAndBoardCoordinator(
             410 -> throw ConversationBoardException(ConversationBoardProblem.DELIVERABLE_LINK_EXPIRED)
         }
         throwIfError(res.statusCode, res.body)
+        if (ticket.sourceAttachment != null &&
+            (res.body.size.toLong() != ticket.sizeBytes || attachmentDigest(res.body) != ticket.sha256)
+        ) throw ConversationBoardException(ConversationBoardProblem.DELIVERABLE_MISSING)
         return res.body
     }
 

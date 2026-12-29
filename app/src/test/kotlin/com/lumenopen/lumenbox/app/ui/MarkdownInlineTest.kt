@@ -13,6 +13,26 @@ import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 
 class MarkdownInlineTest {
+    private fun reportId(path: String, attachments: List<AttachmentSummary>) =
+        reportFile(path, attachments)?.deliverableId
+
+    @Test
+    fun retainedChatCopyWorksWithoutABoardDeliverable() {
+        val file = AttachmentSummary("at_file", "对比研究.md", "text/plain; charset=utf-8", attachmentId = "at_file")
+        val first = CommittedMessage("first", "c", role = messageRoleFor("agent"), kind = "agent",
+            createdAt = "", text = "报告文件已交付。", attachments = listOf(file))
+        val path = "/home/box/work/chats/main/outbox/对比研究.md"
+        val last = first.copy(id = "last", text = "[下载《Noop 与 Noob 对比研究》]($path)", attachments = emptyList())
+        fun resolve(vararg messages: CommittedMessage) =
+            reportFile(path, earlierReports(messages.toList() + last)[last.id].orEmpty())
+        assertEquals(file, resolve(first))
+        assertNull(resolve(first.copy(attachments = listOf(file.copy(unavailable = true)))))
+        assertNull(resolve(first.copy(attachments = listOf(file.copy(attachmentId = null)))))
+        assertNull(resolve(first, first.copy(id = "other", attachments = listOf(file.copy(attachmentId = "other")))))
+        assertNull(resolve(first, first.copy(id = "next", kind = "person")))
+        assertNull(resolve(first.copy(conversationId = "other")))
+    }
+
     @Test
     fun chinesePunctuationClosesStrongBeforeProse() {
         val text = renderInline("**核查范围：**源码。结论不变：**Noob 是 Noop 的 fork，强调团队。**本次仅静态核查。", null) { null }
