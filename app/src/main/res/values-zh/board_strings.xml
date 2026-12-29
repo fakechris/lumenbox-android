@@ -28,4 +28,7 @@
     <string name="board_signed_link_unavailable">无法获取交付物短时签名链接</string>
     <string name="board_open_preview_link_failed">打开预览链接失败：%1$s</string>
     <string name="markdown_link_unavailable">没有应用可以打开此链接。</string>
+    <string name="board_save_file">保存文件</string>
+    <string name="board_file_saved">文件已保存</string>
+    <string name="board_save_failed">文件保存失败，请换个文件夹重试。</string>
 </resources>

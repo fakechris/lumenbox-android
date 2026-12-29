@@ -15,6 +15,7 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.style.TextDecoration
 import com.lumenopen.lumenbox.app.R
 import com.lumenopen.lumenbox.conversation.AttachmentSummary
+import com.lumenopen.lumenbox.conversation.CommittedMessage
 import org.commonmark.node.Code
 import org.commonmark.node.Emphasis
 import org.commonmark.node.HardLineBreak
@@ -25,17 +26,59 @@ import org.commonmark.node.SoftLineBreak
 import org.commonmark.node.StrongEmphasis
 import org.commonmark.node.Text
 import org.commonmark.parser.Parser
+import org.commonmark.parser.beta.InlineContentParser
+import org.commonmark.parser.beta.InlineContentParserFactory
+import org.commonmark.parser.beta.InlineParserState
+import org.commonmark.parser.beta.ParsedInline
 import java.net.URI
+import java.net.URLDecoder
 
 // The streaming block splitter already owns headings, lists, tables and fences.
 private val inlineParser = Parser.builder().enabledBlockTypes(emptySet())
-    .customInlineContentParserFactory(MathParser).build()
+    .customInlineContentParserFactory(MathParser)
+    .customInlineContentParserFactory(CjkStrongParser)
+    .build()
 
 private val outbox = Regex("/home/box/work/chats/(?:[^/]+/)+outbox/([^/]+)")
 
+// A delivery can precede its prose, with tool steps between them. Never look ahead
+// or carry files across a turn boundary. Local names shadow earlier deliveries.
+internal fun earlierReports(messages: List<CommittedMessage>): Map<String, List<AttachmentSummary>> = buildMap {
+    val files = mutableMapOf<String, AttachmentSummary>()
+    var conversation: String? = null
+    var snapshot = emptyList<AttachmentSummary>()
+    fun reset() {
+        files.clear()
+        snapshot = emptyList()
+    }
+    for (message in messages) {
+        if (message.pendingSend || message.conversationId != conversation) reset()
+        conversation = message.conversationId
+        if (message.pendingSend) continue
+        when (message.kind) {
+            "agent" -> {
+                if (snapshot.isNotEmpty() && message.text.isNotBlank()) {
+                    val local = message.attachments.mapTo(mutableSetOf()) { it.name }
+                    put(message.id, if (local.isEmpty()) snapshot else snapshot.filterNot { it.name in local })
+                }
+                for (file in message.attachments) {
+                    val id = file.deliverableId
+                    if (!id.isNullOrBlank() && files.put(id, file) != file) snapshot = emptyList()
+                }
+                if (files.isNotEmpty() && snapshot.isEmpty()) snapshot = files.values.toList()
+            }
+            "steps", "card", "question" -> Unit
+            else -> reset()
+        }
+    }
+}
+
 internal fun reportId(path: String, attachments: List<AttachmentSummary>): String? {
-    val name = outbox.matchEntire(path)?.groupValues?.get(1) ?: return null
-    if (path.split('/').any { it == "." || it == ".." }) return null
+    if (!outbox.matches(path) || '?' in path || '#' in path) return null
+    val decoded = runCatching { URLDecoder.decode(path.replace("+", "%2B"), "UTF-8") }.getOrNull() ?: return null
+    if (path.count { it == '/' } != decoded.count { it == '/' }) return null
+    val name = outbox.matchEntire(decoded)?.groupValues?.get(1) ?: return null
+    if (decoded.split('/').any { it == "." || it == ".." }) return null
     return attachments.singleOrNull { it.name == name }?.deliverableId?.takeIf { it.isNotBlank() }
 }
 
@@ -44,13 +87,47 @@ internal fun isWebLink(destination: String): Boolean {
     return uri.scheme?.lowercase() in setOf("https", "http") && uri.host != null && uri.rawUserInfo == null
 }
 
+// Extend only a complete, plain strong span with a CJK punctuation ending.
+private object CjkStrongParser : InlineContentParserFactory, InlineContentParser {
+    private const val closingPunctuation = "，。；：！？、）》」』”】"
+
+    override fun getTriggerCharacters() = setOf('*')
+    override fun create() = this
+
+    override fun tryParse(state: InlineParserState): ParsedInline? {
+        val scanner = state.scanner()
+        val before = scanner.peekPreviousCodePoint()
+        if (before == '*'.code || !scanner.next("**") || scanner.peek().isWhitespace()) return null
+        if (Character.isLetterOrDigit(before) && !Character.isLetterOrDigit(scanner.peekCodePoint())) return null
+        val start = scanner.position()
+        var trailing = '\u0000'
+        // Leave nested markup and incomplete streaming fragments to CommonMark.
+        repeat(1024) {
+            if (!scanner.hasNext()) return null
+            val end = scanner.position()
+            if (scanner.peek() == '*') {
+                if (trailing !in closingPunctuation || !scanner.next("**") ||
+                    !Character.isLetterOrDigit(scanner.peekCodePoint())
+                ) return null
+                return ParsedInline.of(StrongEmphasis("**").apply {
+                    appendChild(Text(scanner.getSource(start, end).content))
+                }, scanner.position())
+            }
+            trailing = scanner.peek()
+            if (trailing in "\n\r\\`[]<>&_$") return null
+            scanner.next()
+        }
+        return null
+    }
+}
+
 internal fun renderInline(
     source: String,
     mark: SearchMark?,
     link: (String) -> LinkAnnotation?,
 ): AnnotatedString = buildAnnotatedString {
-    // Keep the existing literal search, escape and double-backtick semantics.
-    if (source.contains("\\*") || source.contains("``") ||
+    // Keep literal search and double-backtick semantics.
+    if (source.contains("``") ||
         (mark != null && source.contains(mark.needle, ignoreCase = true) && mark.needle.any { it in "*`[]()" })
     ) {
         append(readingText(source, mark))

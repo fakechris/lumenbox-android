@@ -20,6 +20,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -149,6 +150,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.core.content.ContextCompat
+import com.lumenopen.lumenbox.app.MainActivity
 import com.lumenopen.lumenbox.app.R
 import com.lumenopen.lumenbox.app.sync.OutboundSyncWorker
 import com.lumenopen.lumenbox.app.words.displayPrompt
@@ -1344,6 +1346,7 @@ internal fun ImmersiveStreamingConversationScreen(
     val history = remember(messages) {
         ConversationNoiseReducer.projectTimeline(messages, liveTurn = null, isHostReachable = false)
     }
+    val reports = remember(messages) { earlierReports(messages) }
     val turns = remember(messages) { processTurns(messages, history) }
     var processChoices by rememberSaveable(conversationId) { mutableStateOf(hashMapOf<String, Boolean>()) }
     val visibleHistory = remember(history, turns, processChoices) {
@@ -1960,6 +1963,7 @@ internal fun ImmersiveStreamingConversationScreen(
                                         }
                                     } else null,
                                     turns = turns,
+                                    earlierReports = reports[item.message.id].orEmpty(),
                                     processChoices = processChoices,
                                     onProcessChange = {
                                         followLatest = false
@@ -2525,6 +2529,7 @@ private fun ExpandableProcessDisclosurePillView(
 private fun CommittedMessageBubble(
     bodyModifier: Modifier,
     turns: Map<String, TurnProcesses>,
+    earlierReports: List<AttachmentSummary>,
     processChoices: HashMap<String, Boolean>,
     onProcessChange: (HashMap<String, Boolean>) -> Unit,
     item: VirtualizedChatTimelineItem.CommittedTurnItem,
@@ -2650,7 +2655,7 @@ private fun CommittedMessageBubble(
                     MarkdownRichContent(
                         markdown = displayText,
                         modifier = bodyModifier,
-                        attachments = if (isAssistant) message.attachments else emptyList(),
+                        attachments = if (isAssistant) message.attachments + earlierReports else emptyList(),
                         onReport = onOpenDeliverableId,
                         mark = mark,
                         onCopyCode = onCopyCode,
@@ -3750,6 +3755,10 @@ internal fun DeliverablePreviewDialog(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
                 ) {
+                    // Only a successfully decoded, complete UTF-8 download is a saveable original.
+                    if (ticket.isMarkdown() && ticket.inlinePreviewText == null) {
+                        preview?.let { SaveMarkdownButton(ticket, it) }
+                    }
                     OutlinedButton(onClick = onRefreshTicket) { Text(stringResource(R.string.board_renew_link)) }
                     Button(onClick = { onOpenExternalUrl(ticket.url) }) {
                         Text(stringResource(R.string.board_open_securely))
@@ -3758,6 +3767,15 @@ internal fun DeliverablePreviewDialog(
             }
         }
     }
+}
+
+@Composable
+private fun SaveMarkdownButton(ticket: DeliverablePreviewTicket, source: String) {
+    val activity = LocalActivity.current as? MainActivity ?: return
+    OutlinedButton(
+        enabled = !activity.markdownSave.busy,
+        onClick = { activity.saveMarkdown(deliverableDisplayName(ticket), source) },
+    ) { Text(stringResource(R.string.board_save_file)) }
 }
 
 private suspend fun readUriIntoAttachment(

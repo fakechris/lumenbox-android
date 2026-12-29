@@ -7,6 +7,8 @@ import android.os.Bundle
 import com.lumenopen.lumenbox.app.health.showRecovery
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.lifecycle.ViewModelProvider
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
@@ -43,6 +45,14 @@ private const val PAIR_OFFER_HANDLED = "pair_offer_handled"
 
 class MainActivity : ComponentActivity() {
     private var pairOfferHandled = false
+
+    internal val markdownSave by lazy { ViewModelProvider(this)[MarkdownDocumentSave::class.java] }
+    private val createMarkdown = registerForActivityResult(ActivityResultContracts.CreateDocument("text/markdown")) {
+        markdownSave.onDocument(it)
+    }
+
+    internal fun saveMarkdown(name: String, source: String) =
+        markdownSave.start(name, source, createMarkdown::launch)
 
     /** The app lock's asking of the lock credential (INV-2763), on this activity's behalf. */
     private val lockCredential = LockCredentialAsker(this)

@@ -28,4 +28,7 @@
     <string name="board_signed_link_unavailable">Could not get a short-lived signed link for the deliverable</string>
     <string name="board_open_preview_link_failed">Could not open the preview link: %1$s</string>
     <string name="markdown_link_unavailable">No app could open this link.</string>
+    <string name="board_save_file">Save file</string>
+    <string name="board_file_saved">File saved</string>
+    <string name="board_save_failed">Could not save the file. Try another folder.</string>
 </resources>
