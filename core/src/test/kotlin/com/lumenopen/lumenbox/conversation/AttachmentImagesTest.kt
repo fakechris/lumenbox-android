@@ -4,6 +4,8 @@ import com.lumenopen.lumenbox.auth.AuthProblem
 import com.lumenopen.lumenbox.auth.OrganisationAuthException
 import com.lumenopen.lumenbox.contract.LumenBoxJson
 import com.lumenopen.lumenbox.generated.models.Message
+import com.lumenopen.lumenbox.storage.InMemoryKeyStoreVault
+import com.lumenopen.lumenbox.storage.InstallationStore
 import com.lumenopen.lumenbox.transport.ApiTransport
 import com.lumenopen.lumenbox.transport.TransportResponse
 import kotlinx.coroutines.test.runTest
@@ -142,6 +144,46 @@ class AttachmentImagesTest {
             assertEquals(expected, fetchAttachmentImage({ transport }, "conv", image("one"), digest))
             assertEquals(1, requests)
         }
+    }
+
+    @Test
+    fun `Tell Markdown from history uses a conversation attachment and checks the retained copy`(
+        @org.junit.jupiter.api.io.TempDir directory: java.io.File,
+    ) = runTest {
+        val file = message(""","attachments":[{"id":"at_file","name":"对比研究.md","mimeType":"text/plain; charset=utf-8"}]""")
+            .attachments.single()
+        val source = "# 对比研究\r\n"
+        val original = source.encodeToByteArray()
+        var bytes = original
+        var url = content("at_file")
+        var downloads = 0
+        val transport = ApiTransport { request ->
+            if (request.path == base("at_file")) {
+                val metadata = ticket("at_file", original, url).body.decodeToString()
+                    .replace("same.png", file.name).replace("image/png", file.mimeType)
+                TransportResponse(200, body = metadata.encodeToByteArray())
+            } else {
+                assertEquals(content("at_file"), request.path)
+                downloads++
+                TransportResponse(200, body = bytes)
+            }
+        }
+        val coordinator = ConversationAndBoardCoordinator("conn", InstallationStore(InMemoryKeyStoreVault(), directory), { transport })
+        val preview = coordinator.resolveAttachmentPreview("conv", file)
+        assertEquals(source, coordinator.readMarkdownPreview(preview))
+        assertEquals(file, preview.sourceAttachment)
+        suspend fun rejected(read: suspend () -> Unit) {
+            assertTrue(runCatching { read() }.exceptionOrNull() is ConversationBoardException)
+        }
+        rejected { coordinator.resolveAttachmentPreview("other", file) }
+        rejected { coordinator.resolveAttachmentPreview("conv", file.copy(unavailable = true)) }
+        url = "https://example.org/" + content("at_file")
+        rejected { coordinator.resolveAttachmentPreview("conv", file) }
+        assertEquals(1, downloads)
+        bytes = ByteArray(original.size)
+        rejected { coordinator.readMarkdownPreview(preview) }
+        bytes = original.copyOf(1)
+        rejected { coordinator.downloadDeliverable(preview) }
     }
 
     private fun message(fields: String): CommittedMessage =
