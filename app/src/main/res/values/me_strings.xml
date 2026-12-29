@@ -15,8 +15,9 @@
     <string name="me_add_pair_paste">Paste link</string>
     <string name="me_add_organisation">Sign in to an organisation</string>
     <string name="me_transport_https">Over HTTPS</string>
-    <string name="me_status_direct">Connected · direct on the local network</string>
-    <string name="me_status_relay">Connected · through the relay</string>
+    <string name="me_transport_offline">Connection: Not connected</string>
+    <string name="me_status_direct">Connection: Direct</string>
+    <string name="me_status_relay">Connection: Relay</string>
     <string name="me_status_connected_org">Connected · HTTPS</string>
     <string name="me_status_reconnecting">Reconnecting…</string>
     <string name="me_status_mac_asleep">%1$s is asleep</string>

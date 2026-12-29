@@ -8,7 +8,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
@@ -33,6 +32,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun MessageExportDialog(
     conversationId: String,
@@ -127,7 +127,7 @@ internal fun MessageExportDialog(
     }
 
     Dialog(onDismissRequest = ::back, properties = DialogProperties(
-        usePlatformDefaultWidth = false, securePolicy = SecureFlagPolicy.SecureOn,
+        usePlatformDefaultWidth = false, decorFitsSystemWindows = false, securePolicy = SecureFlagPolicy.SecureOn,
     )) {
         Surface(Modifier.fillMaxSize()) {
             Column(Modifier.safeDrawingPadding().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -137,6 +137,21 @@ internal fun MessageExportDialog(
                     else -> stringResource(R.string.message_export_select, ids.size, MAX_EXPORT_MESSAGES)
                 }
                 Text(heading, style = MaterialTheme.typography.titleMedium)
+                FlowRow(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    TextButton(onClick = ::back) {
+                        Text(stringResource(if (busy || reviewed == null) R.string.conversation_question_cancel else R.string.conversation_back))
+                    }
+                    Button(onClick = ::advance, enabled = !busy && (reviewed != null || ids.isNotEmpty())) {
+                        Text(stringResource(when {
+                            bitmap != null -> R.string.message_export_share
+                            reviewed != null -> R.string.message_export_preview
+                            else -> R.string.message_export_review
+                        }))
+                    }
+                }
                 key(reviewed, bitmap) {
                     LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
                         when {
@@ -180,19 +195,6 @@ internal fun MessageExportDialog(
                 }
                 error?.let { Text(stringResource(it), color = MaterialTheme.colorScheme.error) }
                 if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = ::back) {
-                        Text(stringResource(if (busy || reviewed == null) R.string.conversation_question_cancel else R.string.conversation_back))
-                    }
-                    Spacer(Modifier.weight(1f))
-                    Button(onClick = ::advance, enabled = !busy && (reviewed != null || ids.isNotEmpty())) {
-                        Text(stringResource(when {
-                            bitmap != null -> R.string.message_export_share
-                            reviewed != null -> R.string.message_export_preview
-                            else -> R.string.message_export_review
-                        }))
-                    }
-                }
             }
         }
     }

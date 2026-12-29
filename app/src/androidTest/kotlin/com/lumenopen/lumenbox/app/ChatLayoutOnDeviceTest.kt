@@ -6,6 +6,8 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -23,6 +25,8 @@ import com.lumenopen.lumenbox.conversation.messageRoleFor
 import com.lumenopen.lumenbox.inbox.NeedsYouInboxCoordinator
 import com.lumenopen.lumenbox.storage.InMemoryKeyStoreVault
 import com.lumenopen.lumenbox.storage.InstallationStore
+import com.lumenopen.lumenbox.transport.ApiTransport
+import com.lumenopen.lumenbox.transport.TransportResponse
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -62,8 +66,18 @@ class ChatLayoutOnDeviceTest {
         var sent = ""
         var desktopOpened = false
         val drafts = ConversationComposerAttachmentDrafts("personal")
+        val transport = ApiTransport { request ->
+            val json = when (request.path) {
+                "/api/v1/routines" -> """{"items":[{"id":"daily","name":"Digest","agentId":"ada","kind":"schedule",
+                    "schedule":"0 8 * * *","described":"08:00","enabled":true,"mode":"auto","running":false,"failures":0}]}"""
+                "/api/v1/routines/daily/runs" -> """{"routineId":"daily","failures":0,"doneMeans":"ended",
+                    "items":[{"startedAt":"2026-12-26T08:00:00Z","outcome":"done","output":"Morning report"}]}"""
+                else -> return@ApiTransport TransportResponse(404)
+            }
+            TransportResponse(200, body = json.toByteArray())
+        }
         val inbox = NeedsYouInboxCoordinator(
-            "personal", InstallationStore(InMemoryKeyStoreVault(), files.newFolder()), transportProvider = { null },
+            "personal", InstallationStore(InMemoryKeyStoreVault(), files.newFolder()), transportProvider = { transport },
         )
         compose.runOnUiThread {
             compose.activity.setContent {
@@ -108,7 +122,13 @@ class ChatLayoutOnDeviceTest {
         compose.onNodeWithText("Ada").assertIsDisplayed()
         compose.onNodeWithText(label(R.string.desktop_watch_live)).performClick()
         compose.runOnIdle { check(desktopOpened) }
-        compose.onNodeWithText("Ada").performClick()
+        icon(R.string.conversation_actions).performClick()
+        compose.onNodeWithText(label(R.string.conversation_routines)).performClick()
+        compose.onNodeWithText("Digest").performClick()
+        compose.onNodeWithText("Morning report").assertIsDisplayed()
+        compose.onAllNodesWithText(label(R.string.shell_close)).onLast().performClick()
+        compose.onNodeWithText(label(R.string.shell_close)).performClick()
+        icon(R.string.conversation_actions).performClick()
         compose.onNodeWithText(label(R.string.parity_controls)).assertIsDisplayed().performClick()
         compose.onNodeWithText(label(R.string.shell_close)).assertIsDisplayed().performClick()
 

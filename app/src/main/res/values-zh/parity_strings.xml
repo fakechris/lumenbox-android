@@ -123,4 +123,10 @@
     <string name="parity_paused_at">暂停时间：%1$s</string>
     <string name="parity_routine_control">%1$s“%2$s”</string>
     <string name="parity_transcript">运行对话（只读）</string>
+    <string name="conversation_actions">更多对话操作</string>
+    <string name="conversation_routines">定时任务</string>
+    <string name="routine_paused">已暂停</string>
+    <string name="routine_ended">结束时间：%1$s</string>
+    <string name="routine_manual">手动触发</string>
+    <string name="routine_retry">第 %1$d 次重试</string>
 </resources>

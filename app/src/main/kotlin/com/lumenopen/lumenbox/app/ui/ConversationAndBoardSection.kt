@@ -40,6 +40,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
@@ -1610,6 +1611,13 @@ internal fun ImmersiveStreamingConversationScreen(
             )
         }
 
+        var actionsOpen by remember(conversationId) { mutableStateOf(false) }
+        var routinesOpen by remember(conversationId, inboxCoordinator) { mutableStateOf(false) }
+        if (routinesOpen && inboxCoordinator != null) {
+            ConversationRoutines(inboxCoordinator.workspace, summary?.agentId, onAccessRemoved) {
+                routinesOpen = false
+            }
+        }
         var controlsOpen by remember(conversationId, inboxCoordinator) { mutableStateOf(false) }
         if (controlsOpen && inboxCoordinator != null) {
             ConversationControls(inboxCoordinator.workspace, conversationId, summary?.agentId, onAccessRemoved) {
@@ -1748,17 +1756,6 @@ internal fun ImmersiveStreamingConversationScreen(
                         }) {
                             Icon(Icons.AutoMirrored.Filled.List, stringResource(R.string.conversation_questions))
                         }
-                        IconButton(
-                            onClick = {
-                                isSearchOpen = !isSearchOpen
-                                if (!isSearchOpen) searchQuery = ""
-                            },
-                        ) {
-                            Icon(
-                                if (isSearchOpen) Icons.Default.Close else Icons.Default.Search,
-                                stringResource(if (isSearchOpen) R.string.conversation_hide_search else R.string.conversation_search),
-                            )
-                        }
                         if (workingState.isBreathingWorking) {
                             TextButton(
                                 contentPadding = PaddingValues(horizontal = 4.dp),
@@ -1768,6 +1765,34 @@ internal fun ImmersiveStreamingConversationScreen(
                                 }
                             ) {
                                 Text(stringResource(R.string.conversation_stop), maxLines = 1)
+                            }
+                        }
+                        Box {
+                            IconButton(onClick = { actionsOpen = true }) {
+                                Icon(Icons.Default.MoreVert, stringResource(R.string.conversation_actions))
+                            }
+                            DropdownMenu(expanded = actionsOpen, onDismissRequest = { actionsOpen = false }) {
+                                if (inboxCoordinator != null) {
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.conversation_routines)) },
+                                        onClick = { actionsOpen = false; routinesOpen = true },
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.parity_controls)) },
+                                        onClick = { actionsOpen = false; controlsOpen = true },
+                                    )
+                                }
+                                DropdownMenuItem(
+                                    leadingIcon = { Icon(Icons.Default.Search, null) },
+                                    text = { Text(stringResource(R.string.conversation_search)) },
+                                    onClick = { actionsOpen = false; isSearchOpen = true },
+                                )
+                                if (conversationCoordinator != null) {
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.message_export_title)) },
+                                        onClick = { actionsOpen = false; exportOpen = true },
+                                    )
+                                }
                             }
                         }
                     }
@@ -1799,6 +1824,11 @@ internal fun ImmersiveStreamingConversationScreen(
                             },
                             singleLine = true,
                             placeholder = { Text(stringResource(R.string.conversation_search_hint)) },
+                            trailingIcon = {
+                                IconButton(onClick = { isSearchOpen = false; searchQuery = "" }) {
+                                    Icon(Icons.Default.Close, stringResource(R.string.conversation_hide_search))
+                                }
+                            },
                             modifier = Modifier.fillMaxWidth(),
                         )
                         if (searchQuery.isNotBlank()) {

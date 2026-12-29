@@ -14,8 +14,9 @@
     <string name="me_add_pair_paste">粘贴链接</string>
     <string name="me_add_organisation">组织登录</string>
     <string name="me_transport_https">经 HTTPS 连接</string>
-    <string name="me_status_direct">已连接 · 局域网直连</string>
-    <string name="me_status_relay">已连接 · 经中继</string>
+    <string name="me_transport_offline">连接方式：未连接</string>
+    <string name="me_status_direct">连接方式：直连</string>
+    <string name="me_status_relay">连接方式：中继（Relay）</string>
     <string name="me_status_connected_org">已连接 · HTTPS</string>
     <string name="me_status_reconnecting">正在重新连接…</string>
     <string name="me_status_mac_asleep">「%1$s」睡着了</string>
