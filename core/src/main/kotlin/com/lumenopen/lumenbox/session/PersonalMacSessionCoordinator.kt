@@ -859,15 +859,18 @@ class PersonalMacSessionCoordinator(
         generation: Int,
         notice: com.lumenopen.lumenbox.relay.RelayConfigInfo,
     ) {
+        val normalized = when (val url = notice.relayUrl) {
+            null -> ""
+            else -> normalizedRelayUrl(url, allowLoopback = allowLoopbackCandidates) ?: return
+        }
         synchronized(sessionLock) {
             if (retired || generation != pairingGeneration) return
             if (activeSessionConnId != null && activeSessionConnId != connId) return
             val prev = lastRelayConfigRevision
             if (prev != null && notice.revision <= prev) return
+            store.updatePersonalRelayUrl(installationId, connId, normalized)
             lastRelayConfigRevision = notice.revision
         }
-        val normalized = notice.relayUrl?.let { normalizedRelayUrl(it, allowLoopback = allowLoopbackCandidates) } ?: return
-        store.updatePersonalRelayUrl(installationId, connId, normalized)
     }
 
     internal fun normalizedRelayUrl(raw: String, allowLoopback: Boolean): String? {

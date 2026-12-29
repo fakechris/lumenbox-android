@@ -873,6 +873,7 @@ class WebSocketRelayConnector(
             onRelayConfig = onRelayConfig,
         )?.let { return it }
 
+        if (relayUrl.isEmpty()) throw NoiseRelayException("host_offline", "No direct path to the Mac")
         val relayWs = openRelaySocket(relayUrl, routeId)
         return handshakeIkOverSocket(
             ws = relayWs,
