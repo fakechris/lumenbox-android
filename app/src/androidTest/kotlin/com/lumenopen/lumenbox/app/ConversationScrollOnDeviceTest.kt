@@ -454,4 +454,106 @@ class ConversationScrollOnDeviceTest {
         composeRule.runOnIdle { workBarShown.value = true }
         assertLongMessageEndIsInTimeline()
     }
+
+    @Test
+    fun longStreamFollowsTheBottomEdge() = replayStream(readHistory = false)
+
+    @Test
+    fun readingInsideLastBubbleSurvivesDeltasToolsAndCommit() = replayStream(readHistory = true)
+
+    @Test
+    fun readingInsideDraftSurvivesCommitAlone() = replayStream(readHistory = true, deltas = 0)
+
+    @Test
+    fun readingInsidePersistedPrefixStaysPut() = replayStream(true, split = true)
+
+    @Test
+    fun followingTrimmedSuffixDoesNotLeaveBlankSpace() = replayStream(false, split = true)
+
+    @Test
+    fun savingPrefixDuringDragKeepsReadingPositionAfterRelease() =
+        replayStream(true, split = true, hold = true)
+
+    private fun replayStream(readHistory: Boolean, deltas: Int = 4, split: Boolean = false, hold: Boolean = false) {
+        val tools = List(3) { ToolTimelineEntry("$it", "lookup", ToolRunStatus.fromWire("running")) }
+        val prefix = "Start\n\n" + (1..20).joinToString("\n\n") {
+            "## Section $it\n" + "Long answer ".repeat(24) +
+                "[reference](https://example.org/" + "path/".repeat(18) + ")"
+        } + "\n\n| Task | State |\n| --- | --- |\n| A | Running |\n\n"
+        val draft = LiveTurnDraft(conversationId, "turn", responseText = prefix + "Tail")
+        messages.value = emptyList()
+        live.value = draft
+        scrollToLatest.value = readHistory
+        showConversation()
+        val timeline = composeRule.onNodeWithTag("conversation-timeline")
+        val viewport = timeline.getUnclippedBoundsInRoot()
+        fun position() = composeRule.onNodeWithText("Start", useUnmergedTree = true).getUnclippedBoundsInRoot().top
+        fun assertVisible(label: String) {
+            val bounds = composeRule.onNodeWithText(label, useUnmergedTree = true).getUnclippedBoundsInRoot()
+            check(bounds.top >= viewport.top && bounds.bottom <= viewport.bottom) { "$label $bounds outside $viewport" }
+        }
+        assertVisible("Tail")
+        if (hold) {
+            timeline.performTouchInput {
+                down(center)
+                moveTo(center.copy(y = height * 0.9f), 200)
+            }
+        } else if (readHistory) timeline.performTouchInput { swipeDown() }
+        val anchor = position()
+        if (readHistory) check(anchor < viewport.top)
+        var body = draft.responseText
+        if (deltas > 0) {
+            composeRule.runOnIdle { live.value = draft.copy(toolCalls = tools) }
+            if (readHistory) assertEquals(anchor, position()) else assertVisible("Tail")
+        }
+        repeat(deltas) {
+            body += "\n\nMore $it"
+            composeRule.runOnIdle { live.value = draft.copy(responseText = body, toolCalls = tools) }
+            if (readHistory) check(position() == anchor) { "Reading moved from $anchor to ${position()}" }
+            else assertVisible("More $it")
+        }
+        composeRule.runOnIdle {
+            messages.value = listOf(CommittedMessage(
+                id = "saved", conversationId = conversationId, role = messageRoleFor("agent"),
+                text = if (split) prefix else body, createdAt = "2026-12-08T12:00:00Z", toolCalls = tools,
+            ))
+            live.value = if (split) draft.copy(responseText = body.removePrefix(prefix)) else null
+        }
+        if (readHistory) {
+            check(position() == anchor) { "Commit moved from $anchor to ${position()}" }
+            if (hold) {
+                timeline.performTouchInput {
+                    advanceEventTime(300)
+                    up()
+                }
+                assertEquals(anchor, position())
+            }
+            val jump = composeRule.activity.getString(R.string.conversation_jump_to_bottom)
+            composeRule.onNodeWithText(jump, substring = true).performClick()
+        }
+        assertVisible(if (deltas == 0) "Tail" else "More ${deltas - 1}")
+    }
+
+    @Test
+    fun closingLinksAndRecognizingTablesNeverScrollBackwards() {
+        val prefix = "Start\n\n" + "Long answer ".repeat(100) + "\n\n"
+        val draft = LiveTurnDraft(conversationId, "turn", responseText = prefix)
+        messages.value = emptyList()
+        live.value = draft
+        scrollToLatest.value = true
+        showConversation()
+        fun position() = composeRule.onNodeWithText("Start", useUnmergedTree = true).getUnclippedBoundsInRoot().top
+        var last = position()
+        var body = prefix
+        for (delta in listOf(
+            "See [reference](https://example.org/", "path/".repeat(60), ")",
+            "\n\n| " + "Header ".repeat(16) + "| State |\n| ---", " | --- |", "\n| A | Running |",
+        )) {
+            body += delta
+            composeRule.runOnIdle { live.value = draft.copy(responseText = body) }
+            val top = position()
+            check(top <= last) { "Scrolled back from $last to $top" }
+            last = top
+        }
+    }
 }

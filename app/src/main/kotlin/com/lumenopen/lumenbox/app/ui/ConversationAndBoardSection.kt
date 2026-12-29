@@ -102,10 +102,10 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -128,6 +128,8 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -1339,22 +1341,27 @@ internal fun ImmersiveStreamingConversationScreen(
     )
 
     // Virtualized timeline projection
-    val allItems = remember(messages, liveTurn, isHostReachable) {
-        ConversationNoiseReducer.projectTimeline(
-            messages = messages,
-            liveTurn = liveTurn,
-            isHostReachable = isHostReachable,
-        )
+    val history = remember(messages) {
+        ConversationNoiseReducer.projectTimeline(messages, liveTurn = null, isHostReachable = false)
     }
-
-    val turns = remember(messages) { processTurns(messages, allItems) }
+    val turns = remember(messages) { processTurns(messages, history) }
     var processChoices by rememberSaveable(conversationId) { mutableStateOf(hashMapOf<String, Boolean>()) }
-
-    val timelineItems = remember(allItems, turns, processChoices) {
-        visibleTurnItems(allItems, turns, processChoices)
+    val visibleHistory = remember(history, turns, processChoices) {
+        visibleTurnItems(history, turns, processChoices)
     }
-    val searchMatches = remember(timelineItems, searchQuery) {
-        ConversationKeywordSearch.search(timelineItems, searchQuery)
+    val itemCount = history.size + if (liveTurn == null) 0 else 1
+    val projectedItems = remember(visibleHistory, liveTurn, isHostReachable) {
+        if (liveTurn == null) visibleHistory
+        else visibleHistory + ConversationNoiseReducer.projectTimeline(emptyList(), liveTurn, isHostReachable)
+    }
+    // Don't move the live key to a different row underneath an active drag or fling.
+    val settledItems = remember(conversationId) { mutableStateOf(projectedItems) }
+    val holdingDraft = listState.isScrollInProgress &&
+        settledItems.value.lastOrNull() is VirtualizedChatTimelineItem.LiveStreamingTurnItem
+    val timelineItems = if (holdingDraft) settledItems.value else projectedItems
+    if (!holdingDraft) SideEffect { settledItems.value = projectedItems }
+    val searchMatches = remember(visibleHistory, searchQuery) {
+        ConversationKeywordSearch.search(visibleHistory, searchQuery)
     }
     val matchCursor = ConversationKeywordSearch.clampCursor(activeMatchCursor, searchMatches.size)
     LaunchedEffect(searchMatches.size, matchCursor) {
@@ -1413,98 +1420,82 @@ internal fun ImmersiveStreamingConversationScreen(
     // Smart auto-follow scroll anchor state machine
     var returningFromSidechat by rememberSaveable(conversationId) { mutableStateOf(false) }
     var scrollAnchor by remember(conversationId) {
-        mutableStateOf(ChatScrollAnchorState(isPinnedToBottom = !returningFromSidechat, lastObservedMessageCount = allItems.size))
+        mutableStateOf(ChatScrollAnchorState(isPinnedToBottom = !returningFromSidechat, lastObservedMessageCount = itemCount))
     }
-    var followLatestAfterOpen by remember(conversationId) { mutableStateOf(false) }
+    var followLatest by remember(conversationId) { mutableStateOf(false) }
     var questionsOpen by remember(conversationId) { mutableStateOf(false) }
     var readingQuestion by rememberSaveable(conversationId) { mutableStateOf(false) }
     val browsingQuestions = questionsOpen || readingQuestion
-    val timelineUserScroll = remember(conversationId) {
+    val readingAnchor = if (!scrollAnchor.isPinnedToBottom && !isSearchOpen && !browsingQuestions) {
+        remember(conversationId) { StreamingReadingAnchor() }
+    } else null
+    val savedIndex = visibleHistory.lastIndex
+    val saved = visibleHistory.lastOrNull() as? VirtualizedChatTimelineItem.CommittedTurnItem
+    if (!holdingDraft && readingAnchor != null && saved != null) {
+        SideEffect { readingAnchor.prepare(listState, savedIndex, saved.message.text, liveTurn?.responseText) }
+    }
+    val timelineUserScroll = remember(conversationId, listState) {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                if (source == NestedScrollSource.UserInput && available.y != 0f) followLatestAfterOpen = false
+                if (source == NestedScrollSource.UserInput && available.y != 0f &&
+                    (listState.canScrollForward || (available.y > 0f && listState.canScrollBackward))
+                ) {
+                    scrollAnchor = ChatScrollAnchorMachine.onViewportPositionChanged(scrollAnchor, false)
+                    followLatest = false
+                }
                 return Offset.Zero
             }
         }
     }
 
-    val isViewportAtBottom by remember {
-        derivedStateOf {
-            val layout = listState.layoutInfo
-            val total = layout.totalItemsCount
-            if (total == 0) {
-                true
-            } else {
-                val lastVisible = layout.visibleItemsInfo.lastOrNull()
-                lastVisible != null && lastVisible.index >= total - 1
-            }
-        }
-    }
-
-    LaunchedEffect(isViewportAtBottom, listState.isScrollInProgress, browsingQuestions) {
-        if (browsingQuestions) return@LaunchedEffect
-        if (listState.isScrollInProgress || isViewportAtBottom) {
-            returningFromSidechat = false
-            scrollAnchor = ChatScrollAnchorMachine.onViewportPositionChanged(
-                previous = scrollAnchor,
-                isAtBottom = isViewportAtBottom,
-            )
-        }
-    }
-
-    LaunchedEffect(scrollToLatestOnOpen, allItems.size) {
+    LaunchedEffect(conversationId, scrollToLatestOnOpen, itemCount, liveTurn?.turnId) {
         if (scrollToLatestOnOpen && timelineItems.isNotEmpty()) {
             readingQuestion = false
-            scrollAnchor = ChatScrollAnchorMachine.onUserJumpToBottom(scrollAnchor, allItems.size)
-            followLatestAfterOpen = true
+            scrollAnchor = ChatScrollAnchorMachine.onUserJumpToBottom(scrollAnchor, itemCount)
+            followLatest = true
             listState.requestScrollToItem(timelineItems.lastIndex)
             onConsumedScrollToLatest()
             return@LaunchedEffect
         }
         if (browsingQuestions) {
             // A prepended page isn't unread traffic. LazyColumn keeps the visible key and offset.
-            scrollAnchor = scrollAnchor.copy(lastObservedMessageCount = allItems.size)
+            scrollAnchor = scrollAnchor.copy(lastObservedMessageCount = itemCount)
             return@LaunchedEffect
         }
         val (nextAnchor, shouldScroll) = ChatScrollAnchorMachine.onMessageCountUpdated(
             previous = scrollAnchor,
-            newMessageCount = allItems.size,
+            newMessageCount = itemCount,
         )
         scrollAnchor = nextAnchor
-        if (shouldScroll && timelineItems.isNotEmpty() && !isSearchOpen) {
-            listState.animateScrollToItem(timelineItems.lastIndex)
+        if (!isSearchOpen && (shouldScroll || (liveTurn != null && nextAnchor.isPinnedToBottom))) {
+            followLatest = true
         }
     }
 
-    LaunchedEffect(followLatestAfterOpen, isSearchOpen) {
-        if (isSearchOpen) followLatestAfterOpen = false
-        if (!followLatestAfterOpen) return@LaunchedEffect
-        // The keyboard and work bar can resize the viewport after the initial jump.
+    // Seeing the last item is not enough: one answer can be many screens tall.
+    // Follow measured geometry, never a token count or a tool event.
+    LaunchedEffect(conversationId, listState, isSearchOpen, browsingQuestions, followLatest) {
+        if (isSearchOpen) {
+            followLatest = false
+            scrollAnchor = ChatScrollAnchorMachine.onViewportPositionChanged(scrollAnchor, false)
+            return@LaunchedEffect
+        }
+        if (browsingQuestions) return@LaunchedEffect
         snapshotFlow {
-            val layout = listState.layoutInfo
-            val tail = layout.visibleItemsInfo.lastOrNull()
-            if (tail != null && listState.canScrollForward) {
-                val lastIndex = layout.totalItemsCount - 1
-                val offset = if (tail.index == lastIndex) {
+            if (listState.isScrollInProgress) null else listState.layoutInfo
+        }.collect { layout ->
+            val tail = layout?.visibleItemsInfo?.lastOrNull() ?: return@collect
+            if (!listState.canScrollForward) {
+                returningFromSidechat = false
+                scrollAnchor = ChatScrollAnchorMachine.onViewportPositionChanged(scrollAnchor, true)
+                followLatest = true
+            } else if (followLatest) {
+                val last = layout.totalItemsCount - 1
+                val offset = if (tail.index == last) {
                     (tail.size + layout.afterContentPadding - layout.viewportEndOffset).coerceAtLeast(0)
                 } else 0
-                Triple(lastIndex, offset, layout.viewportSize.height)
-            } else null
-        }.collect { pending ->
-            if (followLatestAfterOpen && pending != null) {
-                val (index, offset) = pending
-                listState.requestScrollToItem(index, offset)
+                listState.requestScrollToItem(last, offset)
             }
-        }
-    }
-
-    LaunchedEffect(liveTurn?.responseText?.length, liveTurn?.toolCalls?.size) {
-        if (liveTurn != null &&
-            ChatScrollAnchorMachine.onStreamingDeltaArrived(scrollAnchor) &&
-            timelineItems.isNotEmpty() &&
-            !isSearchOpen && !browsingQuestions
-        ) {
-            listState.scrollToItem(timelineItems.lastIndex)
         }
     }
 
@@ -1758,7 +1749,7 @@ internal fun ImmersiveStreamingConversationScreen(
                             modifier = Modifier.widthIn(max = (LocalConfiguration.current.screenWidthDp * 0.32f).dp),
                         )
                         IconButton(onClick = {
-                            followLatestAfterOpen = false
+                            followLatest = false
                             questionsOpen = true
                         }) {
                             Icon(Icons.AutoMirrored.Filled.List, stringResource(R.string.conversation_questions))
@@ -1954,6 +1945,13 @@ internal fun ImmersiveStreamingConversationScreen(
                                 ChatTimeSeparator(previous?.message?.createdAt, item.message.createdAt)
                                 CommittedMessageBubble(
                                     item = item,
+                                    bodyModifier = if (readingAnchor != null && index == savedIndex) {
+                                        Modifier.onGloballyPositioned {
+                                            readingAnchor.restore(listState, index, it.positionInRoot().y) { delta ->
+                                                scope.launch { readingAnchor.compensateAfterGesture(listState, index, delta) }
+                                            }
+                                        }
+                                    } else Modifier,
                                     onSidechat = if (item.message.sidePoint != null &&
                                         (canStart || item.message.sidechats.isNotEmpty())) {
                                         {
@@ -1964,7 +1962,8 @@ internal fun ImmersiveStreamingConversationScreen(
                                     turns = turns,
                                     processChoices = processChoices,
                                     onProcessChange = {
-                                        followLatestAfterOpen = false
+                                        followLatest = false
+                                        scrollAnchor = ChatScrollAnchorMachine.onViewportPositionChanged(scrollAnchor, false)
                                         processChoices = it
                                     },
                                     conversationMessages = messages,
@@ -1997,6 +1996,9 @@ internal fun ImmersiveStreamingConversationScreen(
                             is VirtualizedChatTimelineItem.LiveStreamingTurnItem -> {
                                 LiveTurnStreamingBubble(
                                     item = item,
+                                    bodyModifier = if (readingAnchor != null) Modifier.onGloballyPositioned {
+                                        readingAnchor.record(listState, index, item.draft.responseText, it.positionInRoot().y)
+                                    } else Modifier,
                                     onCopyCode = { code ->
                                         copyTextToClipboard(context, code)
                                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -2014,11 +2016,11 @@ internal fun ImmersiveStreamingConversationScreen(
                     onClick = {
                         scrollAnchor = ChatScrollAnchorMachine.onUserJumpToBottom(
                             previous = scrollAnchor,
-                            currentMessageCount = allItems.size,
+                            currentMessageCount = itemCount,
                         )
                         readingQuestion = false
-                        followLatestAfterOpen = true
-                        listState.requestScrollToItem(timelineItems.lastIndex)
+                        isSearchOpen = false
+                        followLatest = true
                     },
                     modifier = Modifier
                         .align(Alignment.CenterHorizontally)
@@ -2190,7 +2192,7 @@ internal fun ImmersiveStreamingConversationScreen(
                         maxLines = if (dockLayout.composerOneLine) 1 else 5,
                         modifier = Modifier.weight(1f).heightIn(min = 48.dp).onFocusChanged {
                             if (it.isFocused && !listState.canScrollForward && !isSearchOpen && !browsingQuestions) {
-                                followLatestAfterOpen = true
+                                followLatest = true
                             }
                         },
                         decorationBox = { field ->
@@ -2269,9 +2271,10 @@ internal fun ImmersiveStreamingConversationScreen(
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             scrollAnchor = ChatScrollAnchorMachine.onUserJumpToBottom(
                                 previous = scrollAnchor,
-                                currentMessageCount = allItems.size + 1,
+                                currentMessageCount = itemCount + 1,
                             )
                             readingQuestion = false
+                            followLatest = true
                             onSendPrompt(prompt, files)
                         },
                         enabled = canSendDraft(),
@@ -2520,6 +2523,7 @@ private fun ExpandableProcessDisclosurePillView(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CommittedMessageBubble(
+    bodyModifier: Modifier,
     turns: Map<String, TurnProcesses>,
     processChoices: HashMap<String, Boolean>,
     onProcessChange: (HashMap<String, Boolean>) -> Unit,
@@ -2645,6 +2649,7 @@ private fun CommittedMessageBubble(
                 if (message.text.isNotBlank()) {
                     MarkdownRichContent(
                         markdown = displayText,
+                        modifier = bodyModifier,
                         attachments = if (isAssistant) message.attachments else emptyList(),
                         onReport = onOpenDeliverableId,
                         mark = mark,
@@ -2897,6 +2902,7 @@ internal fun InlineDeliverableCard(
 
 @Composable
 private fun LiveTurnStreamingBubble(
+    bodyModifier: Modifier,
     item: VirtualizedChatTimelineItem.LiveStreamingTurnItem,
     onCopyCode: (String) -> Unit,
     cardHost: CardHost,
@@ -2929,16 +2935,18 @@ private fun LiveTurnStreamingBubble(
                 }
             }
 
-            item.processPill?.let { pill ->
-                var expanded by rememberSaveable(pill.id) { mutableStateOf(pill.defaultExpanded) }
-                ExpandableProcessDisclosurePillView(pill, expanded, { expanded = it })
-            }
-
             if (draft.responseText.isNotBlank()) {
                 MarkdownRichContent(
                     markdown = draft.responseText,
+                    stream = if (draft.isRunning) remember(draft.turnId) { StreamingMarkdown() } else null,
+                    modifier = if (draft.isRunning) bodyModifier.then(streamingHeightFloor(draft.turnId, draft.responseText)) else bodyModifier,
                     onCopyCode = onCopyCode,
                 )
+            }
+
+            item.processPill?.let { pill ->
+                var expanded by rememberSaveable(pill.id) { mutableStateOf(pill.defaultExpanded) }
+                ExpandableProcessDisclosurePillView(pill, expanded, { expanded = it })
             }
 
             for (card in draft.cards) {
@@ -2977,23 +2985,15 @@ private fun toolRunStatusBadgeRes(value: ToolRunStatus): Int = when (value) {
 @Composable
 internal fun MarkdownRichContent(
     markdown: String,
+    modifier: Modifier = Modifier,
+    stream: StreamingMarkdown? = null,
     attachments: List<AttachmentSummary> = emptyList(),
     onReport: (String) -> Unit = {},
     mark: SearchMark? = null,
     onCopyCode: ((String) -> Unit)? = null,
 ) {
-    val context = LocalContext.current
-    val inline: @Composable (String) -> AnnotatedString = { source ->
-        markdownInline(source, mark, attachments, onReport)
-    }
-    val blocks = remember(markdown) { MarkdownBlockParser.parse(markdown) }
-    val body = MaterialTheme.typography.bodyLarge.copy(
-        letterSpacing = 0.sp,
-        lineHeight = 1.625.em,
-        lineBreak = LineBreak.Paragraph,
-    )
-    val measure = Modifier.widthIn(max = 640.dp)
-    Column {
+    val blocks = remember(stream, markdown) { stream?.parse(markdown) ?: MarkdownBlockParser.parse(markdown) }
+    Column(modifier) {
         for ((index, block) in blocks.withIndex()) {
             if (index > 0) {
                 val gap = when {
@@ -3003,68 +3003,89 @@ internal fun MarkdownRichContent(
                 }
                 Spacer(Modifier.height(gap))
             }
-            when (block) {
-                MarkdownBlock.Divider -> HorizontalDivider()
-                is MarkdownBlock.Heading -> {
-                    val size = when (block.level) {
-                        1 -> 22.sp
-                        2 -> 19.sp
-                        else -> 16.sp
+            MarkdownBlockView(block, attachments, onReport, mark, onCopyCode)
+        }
+    }
+}
+
+@Composable
+private fun MarkdownBlockView(
+    block: MarkdownBlock,
+    attachments: List<AttachmentSummary>,
+    onReport: (String) -> Unit,
+    mark: SearchMark?,
+    onCopyCode: ((String) -> Unit)?,
+) {
+    val context = LocalContext.current
+    val inline: @Composable (String) -> AnnotatedString = { source ->
+        markdownInline(source, mark, attachments, onReport)
+    }
+    val body = MaterialTheme.typography.bodyLarge.copy(
+        letterSpacing = 0.sp,
+        lineHeight = 1.625.em,
+        lineBreak = LineBreak.Paragraph,
+    )
+    val measure = Modifier.widthIn(max = 640.dp)
+    when (block) {
+        MarkdownBlock.Divider -> HorizontalDivider()
+        is MarkdownBlock.Heading -> {
+            val size = when (block.level) {
+                1 -> 22.sp
+                2 -> 19.sp
+                else -> 16.sp
+            }
+            MathText(
+                text = inline(block.text),
+                modifier = measure,
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontSize = size,
+                    fontWeight = FontWeight.SemiBold,
+                    lineHeight = 1.35.em,
+                    lineBreak = LineBreak.Heading,
+                ),
+            )
+        }
+
+        is MarkdownBlock.Paragraph -> {
+            MathText(
+                text = inline(block.text),
+                modifier = measure,
+                style = body,
+            )
+        }
+
+        is MarkdownBlock.BulletList -> {
+            Column(modifier = measure, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                for (bulletItem in block.items) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("•", style = body, modifier = Modifier.alignByBaseline())
+                        MathText(
+                            text = inline(bulletItem),
+                            style = body.copy(lineBreak = LineBreak.Heading),
+                            modifier = Modifier.alignByBaseline(),
+                        )
                     }
-                    MathText(
-                        text = inline(block.text),
-                        modifier = measure,
-                        style = MaterialTheme.typography.titleMedium.copy(
-                            fontSize = size,
-                            fontWeight = FontWeight.SemiBold,
-                            lineHeight = 1.35.em,
-                            lineBreak = LineBreak.Heading,
-                        ),
-                    )
-                }
-
-                is MarkdownBlock.Paragraph -> {
-                    MathText(
-                        text = inline(block.text),
-                        modifier = measure,
-                        style = body,
-                    )
-                }
-
-                is MarkdownBlock.BulletList -> {
-                    Column(modifier = measure, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        for (bulletItem in block.items) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text("•", style = body, modifier = Modifier.alignByBaseline())
-                                MathText(
-                                    text = inline(bulletItem),
-                                    style = body.copy(lineBreak = LineBreak.Heading),
-                                    modifier = Modifier.alignByBaseline(),
-                                )
-                            }
-                        }
-                    }
-                }
-
-                is MarkdownBlock.Table -> {
-                    InlineMarkdownTableView(block, inline)
-                }
-
-                is MarkdownBlock.CodeFence -> {
-                    SyntaxHighlightedCodeBlockView(
-                        language = block.language,
-                        code = block.code,
-                        mark = mark,
-                        onCopy = {
-                            if (onCopyCode != null) {
-                                onCopyCode(block.code)
-                            } else {
-                                copyTextToClipboard(context, block.code)
-                            }
-                        },
-                    )
                 }
             }
+        }
+
+        is MarkdownBlock.Table -> {
+            InlineMarkdownTableView(block, inline)
+        }
+
+        is MarkdownBlock.CodeFence -> {
+            SyntaxHighlightedCodeBlockView(
+                language = block.language,
+                code = block.code,
+                mark = mark,
+                onCopy = {
+                    if (onCopyCode != null) {
+                        onCopyCode(block.code)
+                    } else {
+                        copyTextToClipboard(context, block.code)
+                    }
+                },
+            )
         }
     }
 }
