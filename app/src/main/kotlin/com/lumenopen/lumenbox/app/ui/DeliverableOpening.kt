@@ -11,10 +11,53 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.lifecycleScope
 import com.lumenopen.lumenbox.app.R
 import com.lumenopen.lumenbox.app.words.failureText
+import com.lumenopen.lumenbox.auth.AuthProblem
+import com.lumenopen.lumenbox.auth.OrganisationAuthException
+import com.lumenopen.lumenbox.contract.ApiEnvelopeException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+
+internal class PreviewRequests(private val scope: CoroutineScope) {
+    private var pending: Job? = null
+
+    fun cancel() {
+        pending?.cancel()
+        pending = null
+    }
+
+    fun <T> open(resolve: suspend () -> T, onResult: (Result<T>) -> Unit) {
+        cancel()
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            val result = try {
+                Result.success(resolve())
+            } catch (err: CancellationException) {
+                throw err
+            } catch (err: Exception) {
+                Result.failure(err)
+            }
+            // A transport can finish even after the user closes or replaces this preview.
+            ensureActive()
+            pending = null
+            onResult(result)
+        }
+        pending = job
+        job.start()
+    }
+}
+
+internal fun Throwable.previewNeedsSignIn(): Boolean = when (this) {
+    is OrganisationAuthException ->
+        problem == AuthProblem.MISSING_REFRESH_TOKEN || problem == AuthProblem.REFRESH_DENIED_HTTP
+    is ApiEnvelopeException -> statusCode == 401 && !envelope.isAccessRemoved
+    else -> false
+}
 
 /** How a deliverable is opened outside the app (`INV-2762`). */
 internal enum class DeliverableOpening {

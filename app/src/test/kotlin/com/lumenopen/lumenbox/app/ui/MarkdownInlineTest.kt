@@ -29,6 +29,13 @@ class MarkdownInlineTest {
         assertNull(resolve(first.copy(attachments = listOf(file.copy(unavailable = true)))))
         assertNull(resolve(first.copy(attachments = listOf(file.copy(attachmentId = null)))))
         assertNull(resolve(first, first.copy(id = "other", attachments = listOf(file.copy(attachmentId = "other")))))
+        val missing = file.copy(id = "other", attachmentId = "other", unavailable = true)
+        val newer = first.copy(id = "newer", attachments = listOf(missing))
+        assertNull(resolve(first, newer))
+        assertNull(resolve(newer, first))
+        assertNull(resolve(first, newer.copy(attachments = listOf(missing.copy(attachmentId = null)))))
+        assertNull(resolve(first, newer.copy(attachments = listOf(file.copy(unavailable = true)))))
+        assertEquals(file, resolve(first, newer.copy(attachments = listOf(missing.copy(name = "other.md")))))
         assertNull(resolve(first, first.copy(id = "next", kind = "person")))
         assertNull(resolve(first.copy(conversationId = "other")))
     }

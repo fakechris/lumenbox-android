@@ -41,11 +41,14 @@ private val inlineParser = Parser.builder().enabledBlockTypes(emptySet())
 
 private val outbox = Regex("/home/box/work/chats/(?:[^/]+/)+outbox/([^/]+)")
 
-internal fun AttachmentSummary.reportKey(): String? {
+private fun AttachmentSummary.reportIdentity(): String? {
     deliverableId?.takeIf { it.isNotBlank() }?.let { return "deliverable:$it" }
-    if (unavailable || name.substringAfterLast('.', "").lowercase() !in setOf("md", "markdown")) return null
+    if (name.substringAfterLast('.', "").lowercase() !in setOf("md", "markdown")) return null
     return attachmentId?.takeIf { it.isNotBlank() }?.let { "attachment:$it" }
 }
+
+internal fun AttachmentSummary.reportKey(): String? =
+    reportIdentity()?.takeUnless { unavailable && deliverableId.isNullOrBlank() }
 
 // A delivery can precede its prose, with tool steps between them. Never look ahead
 // or carry files across a turn boundary. Local names shadow earlier deliveries.
@@ -68,8 +71,9 @@ internal fun earlierReports(messages: List<CommittedMessage>): Map<String, List<
                     put(message.id, if (local.isEmpty()) snapshot else snapshot.filterNot { it.name in local })
                 }
                 for (file in message.attachments) {
-                    val id = file.reportKey()
-                    if (id != null && files.put(id, file) != file) snapshot = emptyList()
+                    // An unavailable copy still makes a same-name link ambiguous.
+                    val id = file.reportIdentity() ?: "unresolved:${file.name}"
+                    if (files.put(id, file) != file) snapshot = emptyList()
                 }
                 if (files.isNotEmpty() && snapshot.isEmpty()) snapshot = files.values.toList()
             }

@@ -1193,9 +1193,10 @@ internal fun ImmersiveStreamingConversationScreen(
     // INV-2762: the task whose detail stands over the conversation — the detail reads, decides and
     // reloads by itself over the coordinators, so only the id is kept here.
     var detailWorkId by remember { mutableStateOf<String?>(null) }
-    var activePreview by remember { mutableStateOf<DeliverablePreviewTicket?>(null) }
-    var busyDeliverableId by remember { mutableStateOf<String?>(null) }
-    var previewError by remember { mutableStateOf<String?>(null) }
+    val previewRequests = remember(conversationId, conversationCoordinator) { PreviewRequests(scope) }
+    DisposableEffect(previewRequests) { onDispose { previewRequests.cancel() } }
+    var activePreview by remember(previewRequests) { mutableStateOf<DeliverablePreviewTicket?>(null) }
+    var previewError by remember(previewRequests) { mutableStateOf<String?>(null) }
 
     // The answer being typed in the dock's own field, kept here so that putting the card away (the
     // keyboard coming up for the composer, say) does not throw it away with the card.
@@ -1248,22 +1249,35 @@ internal fun ImmersiveStreamingConversationScreen(
         if (agentId == null) emptyList() else needItems.filter { it.agentId == agentId }
     }
 
-    fun openDeliverablePreview(deliverableId: String, forceRefresh: Boolean = false) {
-        busyDeliverableId = deliverableId
+    fun closePreview() {
+        previewRequests.cancel()
+        activePreview = null
         previewError = null
-        scope.launch {
-            try {
-                val ticket = runCatching { resolveDeliverablePreview(deliverableId, forceRefresh) }.getOrNull()
-                if (ticket == null) {
-                    // Nothing to preview from here (offline, or no reader): the board still opens it.
+    }
+
+    fun recoverAttachmentAccess(err: Throwable) {
+        if (err is ApiEnvelopeException && err.envelope.isAccessRemoved) {
+            closePreview()
+            onAccessRemoved?.invoke()
+        } else if (err.previewNeedsSignIn() && onAttachmentSignIn != null) {
+            closePreview()
+            onAttachmentSignIn()
+        }
+    }
+
+    fun openDeliverablePreview(deliverableId: String, forceRefresh: Boolean = false) {
+        previewError = null
+        previewRequests.open({ resolveDeliverablePreview(deliverableId, forceRefresh) }) { result ->
+            val ticket = result.getOrNull()
+            if (ticket != null) {
+                activePreview = ticket
+            } else {
+                // Nothing to preview from here (offline, or no reader): the board still opens it.
+                try {
                     onOpenDeliverableId(deliverableId)
-                } else {
-                    activePreview = ticket
+                } catch (err: Exception) {
+                    previewError = err.failureText(context)
                 }
-            } catch (err: Throwable) {
-                previewError = err.failureText(context)
-            } finally {
-                busyDeliverableId = null
             }
         }
     }
@@ -1272,18 +1286,13 @@ internal fun ImmersiveStreamingConversationScreen(
         val deliverableId = file.deliverableId
         if (!deliverableId.isNullOrBlank()) return openDeliverablePreview(deliverableId)
         previewError = null
-        scope.launch {
-            try {
-                activePreview = checkNotNull(conversationCoordinator).resolveAttachmentPreview(conversationId, file)
-            } catch (err: CancellationException) {
-                throw err
-            } catch (err: Exception) {
-                if (err is ApiEnvelopeException) {
-                    if (err.envelope.isAccessRemoved) onAccessRemoved?.invoke()
-                    else if (err.statusCode == 401) onAttachmentSignIn?.invoke()
-                }
+        previewRequests.open({
+            checkNotNull(conversationCoordinator).resolveAttachmentPreview(conversationId, file)
+        }) { result ->
+            result.onSuccess { activePreview = it }.onFailure { err ->
                 previewError = if (err is ConversationBoardException) err.reason.text(context)
                     else context.getString(R.string.work_detail_preview_unavailable)
+                recoverAttachmentAccess(err)
             }
         }
     }
@@ -2348,7 +2357,8 @@ internal fun ImmersiveStreamingConversationScreen(
                 },
                 coordinator = conversationCoordinator,
                 onOpenExternalUrl = { openOutsideApp(conversationCoordinator, ticket, context) { previewError = it } },
-                onDismiss = { activePreview = null },
+                onDismiss = ::closePreview,
+                onAttachmentFailure = ::recoverAttachmentAccess,
                 error = previewError,
             )
         }
@@ -3721,6 +3731,7 @@ internal fun DeliverablePreviewDialog(
     // What went wrong with this preview — a link that could not be renewed, a file that could not be
     // opened — said here, where the person is looking (`INV-2762`).
     error: String? = null,
+    onAttachmentFailure: (Throwable) -> Unit = {},
 ) {
     val context = LocalContext.current
     var preview by remember(ticket) { mutableStateOf(ticket.inlinePreviewText) }
@@ -3733,8 +3744,9 @@ internal fun DeliverablePreviewDialog(
             if (preview.isNullOrBlank()) failure = context.getString(R.string.work_detail_preview_unavailable)
         } catch (err: CancellationException) {
             throw err
-        } catch (_: Exception) {
+        } catch (err: Exception) {
             failure = context.getString(R.string.work_detail_preview_unavailable)
+            if (ticket.sourceAttachment != null) onAttachmentFailure(err)
         } finally {
             loading = false
         }
