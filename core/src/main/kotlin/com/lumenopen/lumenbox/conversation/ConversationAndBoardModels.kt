@@ -257,6 +257,10 @@ data class WorkItemSummary(
     val due: String? = null,
     val createdAt: String? = null,
     val updatedAt: String,
+    val displayState: String? = null,
+    val activity: String? = null,
+    val stage: String? = null,
+    val needsPerson: Boolean? = null,
 )
 
 @Serializable

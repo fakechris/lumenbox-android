@@ -1515,6 +1515,7 @@ fun InstallationPane(
             inboxCoordinator = inboxCoordinator.takeUnless { taskDetailReadOnly },
             isOnline = isOnline,
             initialWork = notificationWork?.takeIf { it.id == detailWorkId },
+            inboxItems = inboxItems,
             resolveDeliverablePreview = { deliverableId, forceRefresh ->
                 conversationCoordinator.resolveDeliverablePreview(deliverableId, forceRefresh = forceRefresh)
             },

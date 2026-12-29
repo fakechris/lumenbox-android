@@ -209,7 +209,8 @@ import com.lumenopen.lumenbox.desktop.AgentDesktopSummary
 import com.lumenopen.lumenbox.conversation.ToolTimelineEntry
 import com.lumenopen.lumenbox.conversation.VirtualizedChatTimelineItem
 import com.lumenopen.lumenbox.conversation.WorkItemSummary
-import com.lumenopen.lumenbox.conversation.WorkStateKind
+import com.lumenopen.lumenbox.conversation.WorkListRead
+import com.lumenopen.lumenbox.generated.models.WorkPageCounts
 import com.lumenopen.lumenbox.inbox.NeedDock
 import com.lumenopen.lumenbox.inbox.NeedDockLayout
 import com.lumenopen.lumenbox.inbox.NeedsYouInboxCoordinator
@@ -362,28 +363,28 @@ internal fun ConversationsSection(
         mutableStateOf(lightManagementCoordinator?.undeliveredConversations().orEmpty())
     }
 
-    // INV-2761: what the selected conversation's agent has not finished — the bar at the top of the
-    // page and the tasks its words name. Only this agent's work:
-    // what is kept is every agent's.
-    var agentWork by remember(connectionId, selectedConversationId) {
-        mutableStateOf(emptyList<WorkItemSummary>())
+    val workAgentId = conversations.firstOrNull { it.id == selectedConversationId }?.agentId
+    var agentRead by remember(connectionId, workAgentId) {
+        mutableStateOf(WorkListRead(emptyList(), complete = false))
     }
     val workRevision by coordinator.workRevision.collectAsState()
-    // A durable change of work alone moves no conversation, so the copy this page shows is read
-    // again whenever what is kept of the work moves — without asking the server again.
-    LaunchedEffect(connectionId, selectedConversationId, workRevision) {
-        val convId = selectedConversationId ?: return@LaunchedEffect
-        val agentId = conversations.firstOrNull { it.id == convId }?.agentId ?: return@LaunchedEffect
-        agentWork = coordinator.readCachedWorkItems().filter { it.agentId == agentId }
-    }
-    LaunchedEffect(connectionId, selectedConversationId, isOnline, conversations) {
-        val convId = selectedConversationId ?: return@LaunchedEffect
-        val agentId = conversations.firstOrNull { it.id == convId }?.agentId ?: return@LaunchedEffect
-        agentWork = coordinator.readCachedWorkItems().filter { it.agentId == agentId }
+    var decisionRevision by remember { mutableIntStateOf(0) }
+    LaunchedEffect(connectionId, workAgentId, workRevision, decisionRevision, isOnline) {
+        val agentId = workAgentId?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
+        // Never combine an old aggregate with changed or offline rows.
+        val cached = coordinator.readCachedWorkItems().filter { it.agentId == agentId }
+        agentRead = WorkListRead(cached, complete = false)
         if (!isOnline) return@LaunchedEffect
-        runCatching {
-            // A read that finds no transport answers with all it keeps, of every agent.
-            agentWork = coordinator.refreshWorkItems(agentId = agentId).filter { it.agentId == agentId }
+        val read = try {
+            coordinator.readAllWorkItems(agentId = agentId, includeCounts = true)
+        } catch (err: CancellationException) {
+            throw err
+        } catch (err: Exception) {
+            if (err is ApiEnvelopeException && err.envelope.isAccessRemoved) onAccessRemoved?.invoke()
+            return@LaunchedEffect
+        }
+        if (read.complete || read.items.isNotEmpty()) {
+            agentRead = read.copy(items = read.items.filter { it.agentId == agentId })
         }
     }
 
@@ -854,7 +855,10 @@ internal fun ConversationsSection(
             dockCardUpInboxId = dockCardUpInboxId,
             inboxCoordinator = inboxCoordinator,
             onInboxItemsChanged = onInboxItemsChanged,
-            agentWork = agentWork,
+            agentWork = agentRead.items,
+            workCounts = agentRead.counts,
+            workComplete = agentRead.complete,
+            onAgentWorkChanged = { decisionRevision++ },
             otherConversations = otherConversations,
             onSelectConversation = { convId -> onSelectConversationId(convId, false) },
             resolveDeliverablePreview = { delivId, forceRefresh ->
@@ -1126,6 +1130,9 @@ internal fun ImmersiveStreamingConversationScreen(
     inboxCoordinator: NeedsYouInboxCoordinator? = null,
     onInboxItemsChanged: (List<InboxDecisionItem>) -> Unit = {},
     agentWork: List<WorkItemSummary> = emptyList(),
+    workCounts: WorkPageCounts? = null,
+    workComplete: Boolean = true,
+    onAgentWorkChanged: () -> Unit = {},
     otherConversations: List<ConversationSummary> = emptyList(),
     onSelectConversation: (String) -> Unit = {},
     resolveDeliverablePreview: suspend (String, Boolean) -> DeliverablePreviewTicket? = { _, _ -> null },
@@ -1227,7 +1234,6 @@ internal fun ImmersiveStreamingConversationScreen(
         typingInDock = typingInDock,
     )
     val unfinishedWork = remember(agentWork) { AgentWork.unfinished(agentWork) }
-    val pinSummary = remember(agentWork) { AgentWork.summary(agentWork) }
     val loadAttachmentImage = remember(conversationCoordinator) {
         conversationCoordinator?.let { it::loadAttachmentImage }
     }
@@ -1741,7 +1747,8 @@ internal fun ImmersiveStreamingConversationScreen(
 
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         AgentWorkPinBar(
-                            summary = pinSummary,
+                            counts = workCounts,
+                            complete = workComplete,
                             expanded = pinBarExpanded,
                             unfinishedWork = unfinishedWork,
                             inboxItems = agentInboxItems,
@@ -2294,13 +2301,14 @@ internal fun ImmersiveStreamingConversationScreen(
                 // What the bar already holds of this task stands first; the read replaces it, and
                 // when the read fails it is still there to be read.
                 initialWork = agentWork.firstOrNull { it.id == openDetailWorkId },
+                inboxItems = needItems,
                 onOpenConversation = { convId ->
                     closeWorkDetail()
                     onSelectConversation(convId)
                 },
                 onOpenWork = { workIdToOpen -> openWorkDetail(workIdToOpen) },
                 onInboxItemsChanged = onInboxItemsChanged,
-                onWorkChanged = {},
+                onWorkChanged = onAgentWorkChanged,
                 onDismiss = { closeWorkDetail() },
             )
         }
@@ -3425,7 +3433,10 @@ fun WorkBoardAndDeliverablesSection(
                     for (col in board.columns) {
                         val visibleCards = if (waitsOnMeOnly) col.cards.filter { it.waitsOnMe } else col.cards
                         HorizontalDivider()
-                        Text("${col.title} (${visibleCards.size})", style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            if (waitsOnMeOnly) col.title else "${col.title} (${col.total})",
+                            style = MaterialTheme.typography.titleSmall,
+                        )
                         for (card in visibleCards) {
                             WorkCardRow(
                                 item = card,
@@ -3520,11 +3531,7 @@ internal fun WorkCardRow(
     onPreviewDeliverable: (String) -> Unit,
     onOpenTaskDetail: (String) -> Unit = {},
 ) {
-    val stateLabel = when (val st = item.state) {
-        // The board's states (`Work.state`); `waitsOnMe` says whether the person is what it waits on.
-        is OpenEnum.Known -> stringResource(workStateLabelRes(st.value, item.waitsOnMe))
-        is OpenEnum.Other -> st.rawValue
-    }
+    val stateLabel = workStateLabel(item)
     Surface(
         color = MaterialTheme.colorScheme.surfaceVariant,
         shape = MaterialTheme.shapes.small,
@@ -3563,16 +3570,6 @@ internal fun WorkCardRow(
     }
 }
 
-@StringRes
-private fun workStateLabelRes(state: WorkStateKind, waitsOnMe: Boolean): Int = when (state) {
-    WorkStateKind.OPEN -> R.string.board_state_open
-    WorkStateKind.DOING -> R.string.board_state_in_progress
-    WorkStateKind.BLOCKED -> if (waitsOnMe) R.string.board_state_waiting_on_you else R.string.board_state_blocked
-    WorkStateKind.REVIEW -> R.string.board_state_in_review
-    WorkStateKind.DONE -> R.string.board_state_done
-    WorkStateKind.DROPPED -> R.string.board_state_dropped
-}
-
 /**
  * One row of the task list (INV-2762): its title and state — a visible mark when it waits on the
  * person —, the agent it is with, when it is due, and what is owed on it. Tapping opens the
@@ -3599,7 +3596,7 @@ private fun TaskListRow(item: WorkItemSummary, onOpenTaskDetail: (String) -> Uni
                 modifier = Modifier.weight(1f, fill = false),
             )
             StatePill(
-                text = workStateLabel(state = item.state, waitsOnMe = item.waitsOnMe),
+                text = workStateLabel(item),
                 emphasized = item.waitsOnMe,
             )
         }

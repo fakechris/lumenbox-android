@@ -26,6 +26,7 @@ import com.lumenopen.lumenbox.generated.models.Work
 import com.lumenopen.lumenbox.generated.models.WorkChange
 import com.lumenopen.lumenbox.generated.models.WorkChangePage
 import com.lumenopen.lumenbox.generated.models.WorkPage
+import com.lumenopen.lumenbox.generated.models.WorkPageCounts
 import com.lumenopen.lumenbox.inbox.InboxCache
 import com.lumenopen.lumenbox.relay.StreamTarget
 import com.lumenopen.lumenbox.storage.ConnectionOfflineStore
@@ -189,6 +190,7 @@ data class MainConversations(
 data class WorkListRead(
     val items: List<WorkItemSummary>,
     val complete: Boolean,
+    val counts: WorkPageCounts? = null,
 )
 
 /** What was made for one top-level piece of work, and whether the whole of it was read (`INV-2762`). */
@@ -1720,11 +1722,13 @@ class ConversationAndBoardCoordinator(
         waitsOnMe: Boolean? = null,
         limit: Int = 50,
         maxPages: Int = 10,
+        includeCounts: Boolean = false,
     ): WorkListRead {
         val transport = transportProvider()
             ?: return WorkListRead(cachedWorkItems(stateFilter, agentId, waitsOnMe, null), complete = false)
         val items = ArrayList<WorkItemSummary>()
         var cursor: String? = null
+        var counts: WorkPageCounts? = null
         var pages = 0
         while (true) {
             pages += 1
@@ -1735,18 +1739,29 @@ class ConversationAndBoardCoordinator(
                 if (waitsOnMe != null) add("waitsOnMe=$waitsOnMe")
                 if (!cursor.isNullOrBlank()) add("cursor=${urlEncode(cursor)}")
             }.joinToString("&")
-            val page = fetch(transport, "/api/v1/work?$query", WorkPage.serializer()) ?: break
+            val path = "/api/v1/work?$query"
+            val page = if (includeCounts && pages == 1) {
+                try {
+                    fetch(transport, "$path&includeCounts=true", WorkPage.serializer())
+                } catch (err: ApiEnvelopeException) {
+                    if (err.envelope.code != "api-param-unknown") throw err
+                    fetch(transport, path, WorkPage.serializer())
+                }
+            } else {
+                fetch(transport, path, WorkPage.serializer())
+            } ?: break
+            if (pages == 1) counts = page.counts
             items += page.items.map { it.toDomain() }
             if (page.nextCursor.isNullOrBlank()) {
                 if (stateFilter == null && agentId == null && waitsOnMe == null) {
                     putWorkItems(store.openOfflineStore(connectionId), items)
                 }
-                return WorkListRead(items, complete = true)
+                return WorkListRead(items, complete = true, counts = counts)
             }
             cursor = page.nextCursor
             if (pages >= maxPages) break
         }
-        return WorkListRead(items, complete = false)
+        return WorkListRead(items, complete = false, counts = counts)
     }
 
     /**

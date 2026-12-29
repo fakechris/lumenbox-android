@@ -9,12 +9,6 @@ import com.lumenopen.lumenbox.contract.OpenEnum
  * waits on the person; a task named by its id in a message opens that task.
  */
 object AgentWork {
-    /** What is going on: how much work is unfinished, and how much of it waits on the person. */
-    data class Summary(val underway: Int, val waiting: Int) {
-        /** Nothing of this agent's work is left unfinished. */
-        val isQuiet: Boolean get() = underway == 0
-    }
-
     /** A task named in a message, and where its name stands in the text. */
     data class Mention(val work: WorkItemSummary, val start: Int, val endExclusive: Int)
 
@@ -31,16 +25,9 @@ object AgentWork {
 
     /** The work that is not over yet, in the order the server gave it. */
     fun unfinished(work: List<WorkItemSummary>): List<WorkItemSummary> =
-        work.filter { !isFinished(it.state) }
-
-    /** What is going on: how much is unfinished, and how much of it waits on the person. */
-    fun summary(work: List<WorkItemSummary>): Summary {
-        val open = unfinished(work)
-        return Summary(
-            underway = open.size,
-            waiting = open.count { it.waitsOnMe },
-        )
-    }
+        work.filter { item ->
+            item.activity?.let { it != "ended" } ?: !isFinished(item.state)
+        }
 
     /**
      * The tasks a message names by their id.

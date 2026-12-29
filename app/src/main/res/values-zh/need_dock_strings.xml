@@ -46,4 +46,31 @@
     <string name="work_detail_deliverables">交付物</string>
     <string name="work_detail_open_conversation">进入对话</string>
     <string name="work_detail_close">关闭</string>
+    <string name="work_display_proposal">提议</string>
+    <string name="work_display_stopped">已停止</string>
+    <string name="work_display_done_stopped">已完成 · 后续执行已停止</string>
+    <string name="work_display_paused">已暂停</string>
+    <string name="work_display_checking">核对中</string>
+    <string name="work_display_assigned">已分配</string>
+    <string name="work_display_unassigned">未分配</string>
+    <string name="work_display_answered">已回答 · 排队中</string>
+    <string name="work_display_queued">排队中</string>
+    <string name="work_display_handoff">交接受阻</string>
+    <string name="work_display_no_reply">没有回复</string>
+    <string name="work_display_stuck">卡住了</string>
+    <string name="work_display_answer">等待回答</string>
+    <string name="work_display_waiting">等待中</string>
+    <string name="work_partial">可能只显示了部分任务。</string>
+    <plurals name="need_dock_pin_queued">
+        <item quantity="other">%1$d 件排队中</item>
+    </plurals>
+    <plurals name="need_dock_pin_pending">
+        <item quantity="other">%1$d 件等待中</item>
+    </plurals>
+    <plurals name="need_dock_pin_blocked">
+        <item quantity="other">%1$d 件受阻</item>
+    </plurals>
+    <plurals name="need_dock_pin_unknown">
+        <item quantity="other">%1$d 件状态未知</item>
+    </plurals>
 </resources>

@@ -22,6 +22,7 @@ import com.lumenopen.lumenbox.conversation.ConversationSummary
 import com.lumenopen.lumenbox.conversation.WorkItemSummary
 import com.lumenopen.lumenbox.conversation.WorkStateKind
 import com.lumenopen.lumenbox.conversation.messageRoleFor
+import com.lumenopen.lumenbox.generated.models.WorkPageCounts
 import com.lumenopen.lumenbox.inbox.NeedsYouInboxCoordinator
 import com.lumenopen.lumenbox.storage.InMemoryKeyStoreVault
 import com.lumenopen.lumenbox.storage.InstallationStore
@@ -57,10 +58,10 @@ class ChatLayoutOnDeviceTest {
             message(3, "person", "如果周六下雨呢？"),
             message(4, "agent", "把西湖换成省博物馆，老街照旧。\n两处之间坐地铁，路上约半小时。\n要我把雨天方案也加进行程吗？"),
         )
-        val work = List(4) {
+        val work = List(2) {
             WorkItemSummary(
                 "w$it", "Task $it", OpenEnum.Known(WorkStateKind.DOING, "doing"),
-                agentId = "ada", updatedAt = history.last().createdAt,
+                agentId = "ada", updatedAt = history.last().createdAt, displayState = "stuck", activity = "blocked",
             )
         }
         var sent = ""
@@ -87,6 +88,9 @@ class ChatLayoutOnDeviceTest {
                     inboxCoordinator = inbox,
                     summary = ConversationSummary(conversationId, "Ada", "ada", "Ada"),
                     agentWork = work,
+                    workCounts = WorkPageCounts(
+                        blocked = 2, running = 0, queued = 0, waiting = 0, ended = 0, unknown = 0, waitsOnMe = 0,
+                    ),
                     scrollToLatestOnOpen = true,
                     canWatchDesktop = true,
                     messages = history,
@@ -114,7 +118,11 @@ class ChatLayoutOnDeviceTest {
         fun label(id: Int) = compose.activity.getString(id)
         fun icon(id: Int) = compose.onNodeWithContentDescription(label(id))
         compose.onNodeWithText("Task 0").assertDoesNotExist()
+        val resources = compose.activity.resources
+        compose.onNodeWithText(resources.getQuantityString(R.plurals.need_dock_pin_blocked, 2, 2)).assertIsDisplayed()
+        compose.onNodeWithText(resources.getQuantityString(R.plurals.need_dock_pin_underway, 2, 2)).assertDoesNotExist()
         icon(R.string.need_dock_pin_expand).performClick()
+        compose.onAllNodesWithText(label(R.string.work_display_stuck)).onLast().assertIsDisplayed()
         compose.onNodeWithText("Task 0").assertIsDisplayed().performClick()
         compose.onNodeWithText("Task 0").assertDoesNotExist()
 

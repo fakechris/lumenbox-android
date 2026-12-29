@@ -2208,7 +2208,7 @@ class ConversationStreamingSyncAndUploadTest {
             val collector = async { runCatching { coordinator.collectOrganisationGlobalEventsStreamWithRecovery() } }
 
             runCurrent()
-            assertEquals(2, AgentWork.summary(coordinator.readCachedWorkItems()).underway)
+            assertEquals(2, AgentWork.unfinished(coordinator.readCachedWorkItems()).size)
             advanceTimeBy(1_000)
             runCurrent()
             assertEquals(1, catchUps)

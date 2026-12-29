@@ -81,6 +81,7 @@ internal fun WorkDetailDialog(
     // What the caller already holds of this task (INV-2762): shown at once, in place of the wait,
     // and replaced by what is read. When the read fails, what was held stays readable.
     initialWork: WorkItemSummary? = null,
+    inboxItems: List<InboxDecisionItem>,
     onOpenConversation: (String) -> Unit,
     onOpenWork: (String) -> Unit,
     onInboxItemsChanged: (List<InboxDecisionItem>) -> Unit,
@@ -178,7 +179,16 @@ internal fun WorkDetailDialog(
 
     // The four decisions (INV-2762), made here: sent, then everything the dialog shows is read
     // again, the inbox with it. A refusal is the server's own sentence, shown as it stands.
+    val offered = if (work?.waitsOnMe == true && inboxCoordinator != null) {
+        WorkResolutionKind.entries.filter { resolution ->
+            inboxItems.any { it.workId == workId && it.isDecision && it.may(resolution.wireName) }
+        }
+    } else {
+        emptyList()
+    }
+
     fun decide(kind: WorkResolutionKind, until: String? = null) {
+        if (kind !in offered) return
         val inbox = inboxCoordinator ?: return
         busyDecision = true
         refusedReason = null
@@ -262,7 +272,7 @@ internal fun WorkDetailDialog(
                         val read = work ?: return@Column
                         Text(read.title, style = MaterialTheme.typography.titleMedium)
                         Text(
-                            text = workStateLabel(state = read.state, waitsOnMe = read.waitsOnMe),
+                            text = workStateLabel(read),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -306,11 +316,11 @@ internal fun WorkDetailDialog(
                             Text(progress, style = MaterialTheme.typography.bodyMedium)
                         }
 
-                        // What it waits on the person for, and the four decisions made here
-                        // (INV-2762) rather than by jumping back to the conversation.
-                        if (read.waitsOnMe && inboxCoordinator != null) {
+                        // What the inbox offers for this work; a wait alone does not grant a decision.
+                        if (offered.isNotEmpty() || queuedOffline || decisionError != null) {
                             HorizontalDivider()
                             DecisionArea(
+                                offered = offered,
                                 busy = busyDecision,
                                 queuedOffline = queuedOffline,
                                 decisionError = decisionError,
@@ -450,7 +460,7 @@ internal fun WorkDetailDialog(
         }
     }
 
-    if (putOffOpen) {
+    if (putOffOpen && WorkResolutionKind.PUT_OFF in offered) {
         PutOffDialog(
             onPick = { until ->
                 putOffOpen = false
@@ -459,7 +469,7 @@ internal fun WorkDetailDialog(
             onDismiss = { putOffOpen = false },
         )
     }
-    if (stopOpen) {
+    if (stopOpen && WorkResolutionKind.STOP in offered) {
         StopConfirmDialog(
             onConfirm = {
                 stopOpen = false
@@ -491,6 +501,7 @@ internal fun WorkDetailDialog(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun DecisionArea(
+    offered: List<WorkResolutionKind>,
     busy: Boolean,
     queuedOffline: Boolean,
     decisionError: String?,
@@ -504,17 +515,25 @@ private fun DecisionArea(
             verticalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier.testTag("task-decisions"),
         ) {
-            Button(onClick = { onDecide(WorkResolutionKind.COUNT_AS_DONE, null) }, enabled = !busy, modifier = Modifier.testTag("task-decide-done")) {
-                Text(WorkResolutionKind.COUNT_AS_DONE.decideText())
+            if (WorkResolutionKind.COUNT_AS_DONE in offered) {
+                Button(onClick = { onDecide(WorkResolutionKind.COUNT_AS_DONE, null) }, enabled = !busy, modifier = Modifier.testTag("task-decide-done")) {
+                    Text(WorkResolutionKind.COUNT_AS_DONE.decideText())
+                }
             }
-            OutlinedButton(onClick = { onDecide(WorkResolutionKind.KEEP_OPEN, null) }, enabled = !busy, modifier = Modifier.testTag("task-decide-keep-open")) {
-                Text(WorkResolutionKind.KEEP_OPEN.decideText())
+            if (WorkResolutionKind.KEEP_OPEN in offered) {
+                OutlinedButton(onClick = { onDecide(WorkResolutionKind.KEEP_OPEN, null) }, enabled = !busy, modifier = Modifier.testTag("task-decide-keep-open")) {
+                    Text(WorkResolutionKind.KEEP_OPEN.decideText())
+                }
             }
-            OutlinedButton(onClick = onAskPutOff, enabled = !busy, modifier = Modifier.testTag("task-decide-put-off")) {
-                Text(WorkResolutionKind.PUT_OFF.decideText())
+            if (WorkResolutionKind.PUT_OFF in offered) {
+                OutlinedButton(onClick = onAskPutOff, enabled = !busy, modifier = Modifier.testTag("task-decide-put-off")) {
+                    Text(WorkResolutionKind.PUT_OFF.decideText())
+                }
             }
-            OutlinedButton(onClick = onAskStop, enabled = !busy, modifier = Modifier.testTag("task-decide-stop-ask")) {
-                Text(WorkResolutionKind.STOP.decideText())
+            if (WorkResolutionKind.STOP in offered) {
+                OutlinedButton(onClick = onAskStop, enabled = !busy, modifier = Modifier.testTag("task-decide-stop-ask")) {
+                    Text(WorkResolutionKind.STOP.decideText())
+                }
             }
         }
         // Offline: the decision waits in the queue with the answers that went before it.
@@ -549,7 +568,7 @@ private fun WorkNodeRow(node: WorkNode, depth: Int, onOpenWork: (String) -> Unit
             modifier = Modifier.weight(1f, fill = false),
         )
         Text(
-            text = workStateLabel(state = node.work.state, waitsOnMe = node.work.waitsOnMe),
+            text = workStateLabel(node.work),
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

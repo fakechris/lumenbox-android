@@ -48,4 +48,35 @@
     <string name="work_detail_deliverables">Deliverables</string>
     <string name="work_detail_open_conversation">Open the conversation</string>
     <string name="work_detail_close">Close</string>
+    <string name="work_display_proposal">Proposed</string>
+    <string name="work_display_stopped">Stopped</string>
+    <string name="work_display_done_stopped">Done · the rest was stopped</string>
+    <string name="work_display_paused">Paused</string>
+    <string name="work_display_checking">Being checked</string>
+    <string name="work_display_assigned">Assigned</string>
+    <string name="work_display_unassigned">Unassigned</string>
+    <string name="work_display_answered">Answered · queued</string>
+    <string name="work_display_queued">Queued</string>
+    <string name="work_display_handoff">Handoff blocked</string>
+    <string name="work_display_no_reply">No reply</string>
+    <string name="work_display_stuck">Stuck</string>
+    <string name="work_display_answer">Awaiting an answer</string>
+    <string name="work_display_waiting">Waiting</string>
+    <string name="work_partial">Only some tasks may be shown.</string>
+    <plurals name="need_dock_pin_queued">
+        <item quantity="one">%1$d queued</item>
+        <item quantity="other">%1$d queued</item>
+    </plurals>
+    <plurals name="need_dock_pin_pending">
+        <item quantity="one">%1$d waiting</item>
+        <item quantity="other">%1$d waiting</item>
+    </plurals>
+    <plurals name="need_dock_pin_blocked">
+        <item quantity="one">%1$d blocked</item>
+        <item quantity="other">%1$d blocked</item>
+    </plurals>
+    <plurals name="need_dock_pin_unknown">
+        <item quantity="one">%1$d with unknown status</item>
+        <item quantity="other">%1$d with unknown status</item>
+    </plurals>
 </resources>

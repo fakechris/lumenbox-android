@@ -41,26 +41,10 @@ class AgentWorkTest {
     }
 
     @Test
-    fun `the bar counts what is unfinished and what of that waits on the person`() {
-        val work = listOf(
-            workItem(id = "wrk_1", state = state(WorkStateKind.DOING)),
-            workItem(id = "wrk_2", state = state(WorkStateKind.BLOCKED), waitsOnMe = true),
-            workItem(id = "wrk_3", state = state(WorkStateKind.REVIEW), waitsOnMe = true),
-            workItem(id = "wrk_4", state = state(WorkStateKind.DONE), waitsOnMe = true),
-        )
-
-        val summary = AgentWork.summary(work)
-        assertEquals(3, summary.underway)
-        assertEquals(2, summary.waiting)
-        assertFalse(summary.isQuiet)
-    }
-
-    @Test
-    fun `nothing unfinished is a quiet bar`() {
-        val summary = AgentWork.summary(listOf(workItem(id = "wrk_1", state = state(WorkStateKind.DONE))))
-
-        assertEquals(0, summary.underway)
-        assertTrue(summary.isQuiet)
+    fun `host activity takes precedence over legacy board state`() {
+        val ended = workItem(id = "w1").copy(activity = "ended")
+        val queued = workItem(id = "w2", state = state(WorkStateKind.DONE)).copy(activity = "queued")
+        assertEquals(listOf(queued), AgentWork.unfinished(listOf(ended, queued)))
     }
 
     @Test
