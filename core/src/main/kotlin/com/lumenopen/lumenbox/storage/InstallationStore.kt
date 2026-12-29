@@ -81,6 +81,7 @@ data class InstallationConnection(
     val connId: String,
     val kind: Kind,
     val displayName: String,
+    /** Empty for a personal Mac with direct access only (no relay fallback). */
     val serverOriginOrRelayUrl: String,
     val needsYouCount: Int = 0,
     val redactLockScreenNotifications: Boolean = false,

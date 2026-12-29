@@ -689,9 +689,9 @@ class RelayMux(
                 val version = obj["version"]?.jsonPrimitive?.intOrNull ?: return
                 val revision = obj["revision"]?.jsonPrimitive?.intOrNull ?: return
                 if (version != 1 || revision < 0) return
-                val raw = obj["relayUrl"]
+                val raw = obj["relayUrl"] ?: return
                 val relayUrl = when (raw) {
-                    null, is JsonNull -> null
+                    is JsonNull -> null
                     is JsonPrimitive -> if (raw.isString) raw.content else return
                     else -> return
                 }

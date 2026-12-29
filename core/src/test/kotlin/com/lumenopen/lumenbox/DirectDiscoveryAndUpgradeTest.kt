@@ -6,6 +6,7 @@ import com.lumenopen.lumenbox.relay.DirectCandidatesInfo
 import com.lumenopen.lumenbox.relay.HostMuxHandlers
 import com.lumenopen.lumenbox.relay.LanDirectPath
 import com.lumenopen.lumenbox.relay.NoiseHandshakes
+import com.lumenopen.lumenbox.relay.NoiseRelayException
 import com.lumenopen.lumenbox.relay.NoiseSymmetricState
 import com.lumenopen.lumenbox.relay.NoiseTransportSession
 import com.lumenopen.lumenbox.relay.RelayMux
@@ -262,6 +263,20 @@ class DirectDiscoveryAndUpgradeTest {
     }
 
     @Test
+    fun `direct-only Mac stays offline without dialing a fallback when discovery finds nothing`() = runBlocking {
+        val connector = WebSocketRelayConnector(socketFactory = { _, _ -> error("Unexpected socket attempt") })
+        val failure = runCatching {
+            connector.connectPhoneIk(
+                hostPublicKey = X25519Keypair.generate().publicKey,
+                deviceKeypair = X25519Keypair.generate(),
+                relayUrl = "",
+                routeId = "rt_direct_only",
+            )
+        }.exceptionOrNull()
+        assertEquals("host_offline", (failure as? NoiseRelayException)?.code)
+    }
+
+    @Test
     fun `PersonalMacSessionCoordinator upgrades relay session to direct on direct_candidates and persists filtered URLs`() = runBlocking {
         val b64Enc = Base64.getUrlEncoder().withoutPadding()
         val b64Dec = Base64.getUrlDecoder()
@@ -340,8 +355,15 @@ class DirectDiscoveryAndUpgradeTest {
                         assertEquals(TransportPathMode.RELAY, initial.mode)
                         assertTrue(coordinator.state.value is PersonalMacSessionState.Online)
 
-                        // Host pushes an unsafe public IP plus the real direct URL over the active relay mux.
                         val hostMux = latestRelayHostMux.get()!!
+                        hostMux.notifyRelayConfig("wss://relay.example.com", revision = 1)
+                        withTimeout(5_000) {
+                            while (store.findPersonalInstallation()?.serverOriginOrRelayUrl != "wss://relay.example.com") delay(25)
+                        }
+                        hostMux.notifyRelayConfig(null, revision = 2)
+                        hostMux.notifyRelayConfig("wss://relay.example.com", revision = 1)
+
+                        // Host pushes an unsafe public IP plus the real direct URL over the active relay mux.
                         hostMux.notifyDirectCandidates(
                             urls = listOf("ws://203.0.113.10:7799/direct", directServer.url),
                             revision = 1,
@@ -364,7 +386,13 @@ class DirectDiscoveryAndUpgradeTest {
                         val persisted = store.findPersonalInstallation()?.personalMetadata?.directUrls
                         assertEquals(listOf(directServer.url), persisted)
 
-                        // API calls work cleanly over the upgraded direct session.
+                        val restored = InstallationStore(vault, File(tmpDir, "inst")).findPersonalInstallation()!!
+                        assertEquals("", restored.serverOriginOrRelayUrl)
+                        assertEquals(listOf(directServer.url), restored.personalMetadata?.directUrls)
+                        coordinator.closeActiveSession()
+                        assertEquals(TransportPathMode.DIRECT, coordinator.reconnect().mode)
+
+                        // API calls work after reconnecting directly without a relay.
                         val transport = coordinator.activeApiTransport()!!
                         val res = transport.send(TransportRequest(method = "GET", path = "/api/v1/me"))
                         assertEquals(200, res.statusCode)
