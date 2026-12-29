@@ -13,6 +13,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonArray
@@ -105,6 +106,13 @@ data class DirectCandidatesInfo(
     val urls: List<String>,
 )
 
+@Serializable
+data class RelayConfigInfo(
+    val version: Int = 1,
+    val revision: Int,
+    val relayUrl: String? = null,
+)
+
 /**
  * Coroutine-safe, credit-based stream multiplexer over a `Noise_IK` session (`docs/110 §3.2`, `INV-2251`).
  *
@@ -128,6 +136,7 @@ class RelayMux(
     private val autoReplenishStreamWindow: Boolean = true,
     private val onHostSleeping: ((HostSleepingInfo) -> Unit)? = null,
     private val onDirectCandidates: ((DirectCandidatesInfo) -> Unit)? = null,
+    private val onRelayConfig: ((RelayConfigInfo) -> Unit)? = null,
     private val stallMillis: Long = 60_000,
     private val onProtocolError: ((Throwable) -> Unit)? = null,
 ) {
@@ -327,6 +336,17 @@ class RelayMux(
                 put("version", 1)
                 put("revision", revision)
                 put("urls", buildJsonArray { urls.forEach { add(JsonPrimitive(it)) } })
+            }
+        )
+    }
+
+    fun notifyRelayConfig(relayUrl: String?, revision: Int) {
+        sendControlJsonBestEffort(
+            buildJsonObject {
+                put("type", "relay_config")
+                put("version", 1)
+                put("revision", revision)
+                put("relayUrl", if (relayUrl != null) JsonPrimitive(relayUrl) else JsonNull)
             }
         )
     }
@@ -663,6 +683,19 @@ class RelayMux(
                 if (version != 1 || revision < 0) return
                 val urls = rawUrls.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
                 onDirectCandidates?.invoke(DirectCandidatesInfo(version = version, revision = revision, urls = urls))
+            }
+
+            "relay_config" -> {
+                val version = obj["version"]?.jsonPrimitive?.intOrNull ?: return
+                val revision = obj["revision"]?.jsonPrimitive?.intOrNull ?: return
+                if (version != 1 || revision < 0) return
+                val raw = obj["relayUrl"]
+                val relayUrl = when (raw) {
+                    null, is JsonNull -> null
+                    is JsonPrimitive -> if (raw.isString) raw.content else return
+                    else -> return
+                }
+                onRelayConfig?.invoke(RelayConfigInfo(version = version, revision = revision, relayUrl = relayUrl))
             }
 
             "http_request" -> {
