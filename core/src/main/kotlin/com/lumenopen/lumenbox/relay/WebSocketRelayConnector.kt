@@ -758,6 +758,7 @@ class WebSocketRelayConnector(
         autoReplenishStreamWindow: Boolean,
         onHostSleeping: ((HostSleepingInfo) -> Unit)?,
         onDirectCandidates: ((DirectCandidatesInfo) -> Unit)?,
+        onRelayConfig: ((RelayConfigInfo) -> Unit)? = null,
     ): ConnectedPhoneSession {
         val (msg1, state) = NoiseHandshakes.startIkInitiator(
             initiatorStaticKeypair = deviceKeypair,
@@ -794,6 +795,7 @@ class WebSocketRelayConnector(
                             autoReplenishStreamWindow = autoReplenishStreamWindow,
                             onHostSleeping = onHostSleeping,
                             onDirectCandidates = onDirectCandidates,
+                            onRelayConfig = onRelayConfig,
                             onProtocolError = { ws.close(4003, "Encrypted record verification failed") },
                         )
                         ws.onBinary { bytes -> mux.receiveWire(bytes) }
@@ -857,6 +859,7 @@ class WebSocketRelayConnector(
         autoReplenishStreamWindow: Boolean = true,
         onHostSleeping: ((HostSleepingInfo) -> Unit)? = null,
         onDirectCandidates: ((DirectCandidatesInfo) -> Unit)? = null,
+        onRelayConfig: ((RelayConfigInfo) -> Unit)? = null,
     ): ConnectedPhoneSession {
         connectDirectOnly(
             hostPublicKey = hostPublicKey,
@@ -867,6 +870,7 @@ class WebSocketRelayConnector(
             autoReplenishStreamWindow = autoReplenishStreamWindow,
             onHostSleeping = onHostSleeping,
             onDirectCandidates = onDirectCandidates,
+            onRelayConfig = onRelayConfig,
         )?.let { return it }
 
         val relayWs = openRelaySocket(relayUrl, routeId)
@@ -881,6 +885,7 @@ class WebSocketRelayConnector(
             autoReplenishStreamWindow = autoReplenishStreamWindow,
             onHostSleeping = onHostSleeping,
             onDirectCandidates = onDirectCandidates,
+            onRelayConfig = onRelayConfig,
         )
     }
 
@@ -898,6 +903,7 @@ class WebSocketRelayConnector(
         autoReplenishStreamWindow: Boolean = true,
         onHostSleeping: ((HostSleepingInfo) -> Unit)? = null,
         onDirectCandidates: ((DirectCandidatesInfo) -> Unit)? = null,
+        onRelayConfig: ((RelayConfigInfo) -> Unit)? = null,
     ): ConnectedPhoneSession? {
         val mergedExplicit = LinkedHashSet<String>().apply {
             addAll(extraDirectUrls)
@@ -917,6 +923,7 @@ class WebSocketRelayConnector(
                     autoReplenishStreamWindow = autoReplenishStreamWindow,
                     onHostSleeping = onHostSleeping,
                     onDirectCandidates = onDirectCandidates,
+                    onRelayConfig = onRelayConfig,
                 )
             }.getOrNull()
             if (directSession != null) return directSession

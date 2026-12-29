@@ -230,6 +230,17 @@ class InstallationStore(
         }
     }
 
+    fun updatePersonalRelayUrl(connectionId: String, connId: String, relayUrl: String) {
+        synchronized(lock) {
+            val existing = connections[connectionId] ?: return
+            if (existing.kind != InstallationConnection.Kind.PERSONAL_MAC || existing.connId != connId) return
+            if (existing.serverOriginOrRelayUrl == relayUrl) return
+            connections[connectionId] = existing.copy(serverOriginOrRelayUrl = relayUrl)
+            persistRegistryLocked()
+            refreshFlowsLocked()
+        }
+    }
+
     fun savePersonalDeviceKeypair(connectionId: String, keypair: X25519Keypair) {
         vault.write("conn.$connectionId", DEVICE_SEED_KEY, keypair.privateKey)
     }

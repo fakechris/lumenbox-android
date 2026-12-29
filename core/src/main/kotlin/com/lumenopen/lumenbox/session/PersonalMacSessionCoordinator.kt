@@ -198,6 +198,7 @@ class PersonalMacSessionCoordinator(
     private val upgradeScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var upgradeJob: Job? = null
     private var lastCandidatesRevision: Int? = null
+    private var lastRelayConfigRevision: Int? = null
 
     private val _state = MutableStateFlow<PersonalMacSessionState>(PersonalMacSessionState.Unpaired)
     val state: StateFlow<PersonalMacSessionState> = _state.asStateFlow()
@@ -428,6 +429,9 @@ class PersonalMacSessionCoordinator(
                 onDirectCandidates = { notice ->
                     if (publishPresence) onDirectCandidatesReceived(personal.id, personal.connId, generation, notice)
                 },
+                onRelayConfig = { notice ->
+                    if (publishPresence) onRelayConfigReceived(personal.id, personal.connId, generation, notice)
+                },
             )
             if (generation != pairingGeneration() || store.findPersonalInstallation()?.connId != personal.connId) {
                 session.close()
@@ -441,6 +445,7 @@ class PersonalMacSessionCoordinator(
                 activeSession = session
                 activeSessionConnId = personal.connId
                 lastCandidatesRevision = null
+                lastRelayConfigRevision = null
                 upgradeJob?.cancel()
                 upgradeJob = null
             }
@@ -848,6 +853,35 @@ class PersonalMacSessionCoordinator(
         }
     }
 
+    private fun onRelayConfigReceived(
+        installationId: String,
+        connId: String,
+        generation: Int,
+        notice: com.lumenopen.lumenbox.relay.RelayConfigInfo,
+    ) {
+        synchronized(sessionLock) {
+            if (retired || generation != pairingGeneration) return
+            if (activeSessionConnId != null && activeSessionConnId != connId) return
+            val prev = lastRelayConfigRevision
+            if (prev != null && notice.revision <= prev) return
+            lastRelayConfigRevision = notice.revision
+        }
+        val normalized = notice.relayUrl?.let { normalizedRelayUrl(it, allowLoopback = allowLoopbackCandidates) } ?: return
+        store.updatePersonalRelayUrl(installationId, connId, normalized)
+    }
+
+    internal fun normalizedRelayUrl(raw: String, allowLoopback: Boolean): String? {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty() || '?' in trimmed || '#' in trimmed) return null
+        val uri = runCatching { java.net.URI(trimmed) }.getOrNull() ?: return null
+        val scheme = uri.scheme?.lowercase() ?: return null
+        val host = uri.host?.lowercase()?.trim('[', ']') ?: return null
+        if (uri.userInfo != null) return null
+        val isLoopback = host == "127.0.0.1" || host == "localhost" || host == "::1"
+        if (scheme != "wss" && !(allowLoopback && scheme == "ws" && isLoopback)) return null
+        return trimmed.trimEnd('/')
+    }
+
     private fun scheduleDirectUpgrade(
         installationId: String,
         connId: String,
@@ -893,6 +927,9 @@ class PersonalMacSessionCoordinator(
                 onDirectCandidates = { notice ->
                     onDirectCandidatesReceived(personal.id, personal.connId, generation, notice)
                 },
+                onRelayConfig = { notice ->
+                    onRelayConfigReceived(personal.id, personal.connId, generation, notice)
+                },
             )
         }.getOrNull() ?: return
 
@@ -904,6 +941,7 @@ class PersonalMacSessionCoordinator(
             } else {
                 activeSession = directSession
                 lastCandidatesRevision = null
+                lastRelayConfigRevision = null
                 true
             }
         }
