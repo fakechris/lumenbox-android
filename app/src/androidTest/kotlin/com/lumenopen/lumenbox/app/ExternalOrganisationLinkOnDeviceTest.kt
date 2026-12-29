@@ -214,14 +214,18 @@ class ExternalOrganisationLinkOnDeviceTest {
                         scenario.onActivity {
                             it.startActivity(viewIntent(uri).putExtra("redelivery", true))
                         }
-                        InstrumentationRegistry.getInstrumentation().waitForIdleSync()
-                        scenario.onActivity { assertTrue(it.intent.getBooleanExtra("redelivery", false)) }
+                        // An idle main queue does not mean Android has delivered onNewIntent yet.
+                        composeRule.waitUntil(timeoutMillis = 5_000L) {
+                            var delivered = false
+                            scenario.onActivity { delivered = it.intent.getBooleanExtra("redelivery", false) }
+                            delivered
+                        }
                     }
                     scenario.onActivity { activity ->
                         val content = activity.findViewById<ViewGroup>(android.R.id.content)
                         val retry = content.descendants.filterIsInstance<Button>()
                             .single { it.text == activity.getString(R.string.health_retry) }
-                        assertTrue(retry.performClick())
+                        assertTrue("Recovery retry button did not handle the click", retry.performClick())
                     }
                     InstrumentationRegistry.getInstrumentation().waitForIdleSync()
                 } finally {
