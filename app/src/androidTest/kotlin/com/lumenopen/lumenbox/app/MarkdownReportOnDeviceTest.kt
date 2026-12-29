@@ -1,14 +1,7 @@
 package com.lumenopen.lumenbox.app
 
-import android.app.Activity
-import android.content.Intent
 import android.net.Uri
-import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.activity.compose.setContent
-import androidx.activity.result.ActivityResultRegistry
-import androidx.activity.result.ActivityResultRegistryOwner
-import androidx.activity.result.contract.ActivityResultContract
-import androidx.core.app.ActivityOptionsCompat
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
@@ -118,12 +111,11 @@ class MarkdownReportOnDeviceTest {
         handler: UriHandler,
         coordinator: ConversationAndBoardCoordinator,
         ticket: DeliverablePreviewTicket,
-        registry: ActivityResultRegistryOwner = compose.activity,
     ) {
         val drafts = ConversationComposerAttachmentDrafts("demo")
         compose.runOnUiThread {
             compose.activity.setContent {
-                CompositionLocalProvider(LocalUriHandler provides handler, LocalActivityResultRegistryOwner provides registry) {
+                CompositionLocalProvider(LocalUriHandler provides handler) {
                     ImmersiveStreamingConversationScreen(
                         conversationId = "demo", composerAttachmentDrafts = drafts, summary = null,
                         messages = messages, pendingQuestions = emptyList(), liveTurn = null,
@@ -140,7 +132,7 @@ class MarkdownReportOnDeviceTest {
     }
 
     @Test
-    fun earlierDeliveryOpensFromProseAndSavesOriginalMarkdown() {
+    fun earlierDeliveryOpensFromProseWithSaveAvailable() {
         val label = "下载《Noop 与 Noob 对比研究》"
         val ticket = DeliverablePreviewTicket(
             "report", "对比研究.md", "text/markdown", sizeBytes = 17 * 1024L,
@@ -166,32 +158,37 @@ class MarkdownReportOnDeviceTest {
 
             结论不变：**Noob 是 Noop 的 fork。**本次仅静态核查。
         """.trimIndent())
-        val saved = folder.newFile(ticket.title)
-        val picker = object : ActivityResultRegistryOwner {
-            override val activityResultRegistry = object : ActivityResultRegistry() {
-                override fun <I, O> onLaunch(requestCode: Int, contract: ActivityResultContract<I, O>,
-                    input: I, options: ActivityOptionsCompat?) {
-                    val intent = contract.createIntent(compose.activity, input)
-                    assertEquals(Intent.ACTION_CREATE_DOCUMENT, intent.action)
-                    assertEquals(ticket.title, intent.getStringExtra(Intent.EXTRA_TITLE))
-                    dispatchResult(requestCode, Activity.RESULT_OK, Intent().setData(Uri.fromFile(saved)))
-                }
-            }
-        }
         val handler = object : UriHandler {
             override fun openUri(uri: String) = error("A report must not open in a browser")
         }
-        showReport(listOf(first, reply), handler, coordinator, ticket, picker)
+        showReport(listOf(first, reply), handler, coordinator, ticket)
         compose.onNodeWithText("核查范围：源码与文档。").assertExists()
         compose.onNodeWithText("结论不变：Noob 是 Noop 的 fork。本次仅静态核查。").assertExists()
         tapLink(label, "下载")
         val save = compose.activity.getString(R.string.board_save_file)
         compose.waitUntil(10_000) { compose.onAllNodesWithText(save).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("对比研究").assertIsDisplayed()
-        compose.onNodeWithText(save).performClick()
-        compose.waitUntil(10_000) { saved.length() == ticket.sizeBytes }
-        compose.onNodeWithText(compose.activity.getString(R.string.board_close)).performClick()
-        org.junit.Assert.assertArrayEquals(bytes, saved.readBytes())
+        compose.onNodeWithText(save).assertIsEnabled()
+    }
+
+    @Test
+    fun delayedPickerResultSavesOriginalAfterActivityRecreation() {
+        val name = "对比研究.md"
+        val source = "# 对比研究\r\n\r\n**核查范围：**源码与文档。\r\n"
+        val saved = folder.newFile(name)
+        val launchedWith = java.util.concurrent.atomic.AtomicReference<String>()
+        compose.activityRule.scenario.onActivity {
+            it.markdownSave.start(name, source) { launchedWith.set(it) }
+        }
+        compose.waitUntil(10_000) { launchedWith.get() != null }
+        assertEquals(name, launchedWith.get())
+        compose.activityRule.scenario.recreate()
+        compose.activityRule.scenario.onActivity {
+            check(it.markdownSave.busy)
+            it.markdownSave.onDocument(Uri.fromFile(saved))
+        }
+        compose.waitUntil(10_000) { saved.length() == source.encodeToByteArray().size.toLong() }
+        org.junit.Assert.assertArrayEquals(source.encodeToByteArray(), saved.readBytes())
     }
 
     @Test

@@ -20,6 +20,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -149,6 +150,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.core.content.ContextCompat
+import com.lumenopen.lumenbox.app.MainActivity
 import com.lumenopen.lumenbox.app.R
 import com.lumenopen.lumenbox.app.sync.OutboundSyncWorker
 import com.lumenopen.lumenbox.app.words.displayPrompt
@@ -3769,37 +3771,11 @@ internal fun DeliverablePreviewDialog(
 
 @Composable
 private fun SaveMarkdownButton(ticket: DeliverablePreviewTicket, source: String) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var saving by remember(ticket) { mutableStateOf(false) }
-    fun notify(message: Int) = Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
-    val create = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/markdown")) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        saving = true
-        scope.launch(Dispatchers.Main.immediate) {
-            try {
-                withContext(Dispatchers.IO) {
-                    checkNotNull(context.contentResolver.openOutputStream(uri, "wt")).use {
-                        it.write(source.encodeToByteArray())
-                    }
-                }
-                notify(R.string.board_file_saved)
-            } catch (err: CancellationException) {
-                throw err
-            } catch (_: Exception) {
-                notify(R.string.board_save_failed)
-            } finally {
-                saving = false
-            }
-        }
-    }
-    OutlinedButton(enabled = !saving, onClick = {
-        try {
-            create.launch(deliverableDisplayName(ticket))
-        } catch (_: android.content.ActivityNotFoundException) {
-            notify(R.string.board_save_failed)
-        }
-    }) { Text(stringResource(R.string.board_save_file)) }
+    val activity = LocalActivity.current as? MainActivity ?: return
+    OutlinedButton(
+        enabled = !activity.markdownSave.busy,
+        onClick = { activity.saveMarkdown(deliverableDisplayName(ticket), source) },
+    ) { Text(stringResource(R.string.board_save_file)) }
 }
 
 private suspend fun readUriIntoAttachment(

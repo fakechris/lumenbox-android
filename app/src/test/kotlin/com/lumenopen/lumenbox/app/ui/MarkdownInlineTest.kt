@@ -47,6 +47,30 @@ class MarkdownInlineTest {
     }
 
     @Test
+    fun escapedProseAndEntitiesStayLiteralNextToCjkStrong() {
+        val text = renderInline("""\`literal\` &#42;&#42;原文：&#42;&#42;照录。查看**核查范围：**源码""", null) { null }
+        assertEquals("`literal` **原文：**照录。查看核查范围：源码", text.text)
+        assertEquals(listOf(strong), text.spanStyles.map { it.item })
+    }
+
+    @Test
+    fun escapedOutboxAndBracketFilenameResolveEarlierDelivery() {
+        val file = AttachmentSummary("a", "a[1]+b.md", "text/markdown", deliverableId = "d")
+        val delivery = CommittedMessage("first", "c", role = messageRoleFor("agent"), kind = "agent",
+            createdAt = "", text = "", attachments = listOf(file))
+        val reply = delivery.copy(id = "last", text = """[下载](/home/box/work/chats/f/demo\/outbox\/a[1]+b.md)""",
+            attachments = emptyList())
+        val files = earlierReports(listOf(delivery, reply))[reply.id].orEmpty()
+        val rendered = renderInline(reply.text, null) { path -> reportId(path, files)?.let { LinkAnnotation.Clickable(it, linkInteractionListener = {}) } }
+        assertEquals("下载", rendered.text)
+        assertEquals("d", (rendered.getLinkAnnotations(0, rendered.length).single().item as LinkAnnotation.Clickable).tag)
+        val outbox = "/home/box/work/chats/f/demo/outbox/"
+        assertEquals("d", reportId(outbox + "a[1]+b.md", listOf(file)))
+        assertEquals("d", reportId(outbox + "a%5B1%5D+b.md", listOf(file)))
+        assertNull(reportId(outbox + "nested%2Fa[1]+b.md", listOf(file)))
+    }
+
+    @Test
     fun mixedTextKeepsStylesLinksAndSearchOnVisibleOffsets() {
         val url = "https://example.org/details/a_(b)"
         val highlight = SpanStyle(fontWeight = FontWeight.Black)
