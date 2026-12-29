@@ -61,7 +61,7 @@ import com.lumenopen.lumenbox.app.security.DeviceAuthCapabilityProbe
 import com.lumenopen.lumenbox.contract.ApiEnvelopeException
 import com.lumenopen.lumenbox.contract.InboxDecisionItem
 import com.lumenopen.lumenbox.contract.OpenEnum
-import com.lumenopen.lumenbox.conversation.AgentWork
+import com.lumenopen.lumenbox.generated.models.WorkPageCounts
 import com.lumenopen.lumenbox.conversation.WorkItemSummary
 import com.lumenopen.lumenbox.conversation.WorkStateKind
 import com.lumenopen.lumenbox.inbox.InboxDecisionQueuedException
@@ -490,14 +490,15 @@ internal fun ConversationNeedDock(
 /**
  * The bar at the top of a conversation (INV-2761): what this agent has not finished, and of that
  * what waits on the person. Opened, it lists them; a task opens its detail, an inbox item opens
- * where it stands in `Needs you`. The counts are `:core`'s (`AgentWork.summary`).
+ * where it stands in `Needs you`. Counts cover all matching pages, not just the visible rows.
  *
  * It is a pill standing on the page, not a band of it: one line of counts, a chevron that says
  * whether there is more, and rows that carry a mark, a title and a state.
  */
 @Composable
 internal fun AgentWorkPinBar(
-    summary: AgentWork.Summary,
+    counts: WorkPageCounts?,
+    complete: Boolean,
     expanded: Boolean,
     unfinishedWork: List<WorkItemSummary>,
     inboxItems: List<InboxDecisionItem>,
@@ -506,22 +507,21 @@ internal fun AgentWorkPinBar(
     onOpenInboxItem: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    if (summary.isQuiet && inboxItems.isEmpty()) return
-
-    val underway = if (summary.underway > 0) {
-        pluralStringResource(R.plurals.need_dock_pin_underway, summary.underway, summary.underway)
-    } else {
-        null
+    // waitsOnMe overlaps the activity buckets. Inbox decisions are not a work count.
+    val labels = listOf(
+        R.plurals.need_dock_pin_waiting to counts?.waitsOnMe,
+        R.plurals.need_dock_pin_underway to counts?.running,
+        R.plurals.need_dock_pin_blocked to counts?.blocked,
+        R.plurals.need_dock_pin_queued to counts?.queued,
+        R.plurals.need_dock_pin_pending to counts?.waiting,
+        R.plurals.need_dock_pin_unknown to counts?.unknown,
+    ).mapNotNull { (label, count) ->
+        if (count != null && count > 0) pluralStringResource(label, count, count) else null
     }
-    // An inbox item that concerns a task already counted as waiting is that task, not a second
-    // thing: it is counted once, with the task.
-    val waitingWorkIds = unfinishedWork.filter { it.waitsOnMe }.map { it.id }.toSet()
-    val waitingTotal = summary.waiting + inboxItems.count { it.workId.isNullOrBlank() || it.workId !in waitingWorkIds }
-    val waiting = if (waitingTotal > 0) {
-        pluralStringResource(R.plurals.need_dock_pin_waiting, waitingTotal, waitingTotal)
-    } else {
-        null
-    }
+    if (labels.isEmpty() && unfinishedWork.isEmpty() && inboxItems.isEmpty()) return
+    val headline = labels.firstOrNull() ?: stringResource(
+        if (inboxItems.isNotEmpty()) R.string.need_dock_pin_needs_you else R.string.need_dock_pin_task,
+    )
 
     Box(modifier) {
         Surface(
@@ -536,7 +536,7 @@ internal fun AgentWorkPinBar(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = listOfNotNull(waiting, underway).joinToString(" · "),
+                    text = headline,
                     style = MaterialTheme.typography.labelLarge,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -556,6 +556,12 @@ internal fun AgentWorkPinBar(
             onDismissRequest = onToggleExpanded,
             modifier = Modifier.width(300.dp).heightIn(max = 280.dp),
         ) {
+            if (labels.size > 1) {
+                Text(labels.joinToString(" · "), modifier = Modifier.padding(12.dp))
+            }
+            if (!complete && (unfinishedWork.isNotEmpty() || labels.isNotEmpty())) {
+                Text(stringResource(R.string.work_partial), modifier = Modifier.padding(12.dp))
+            }
             for (work in unfinishedWork) {
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 Row(
@@ -583,7 +589,7 @@ internal fun AgentWorkPinBar(
                         modifier = Modifier.weight(1f),
                     )
                     StatePill(
-                        text = workStateLabel(state = work.state, waitsOnMe = work.waitsOnMe),
+                        text = workStateLabel(work),
                         emphasized = work.waitsOnMe,
                     )
                 }
@@ -667,6 +673,29 @@ internal fun StatePill(text: String, emphasized: Boolean) {
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
         )
     }
+}
+
+@Composable
+internal fun workStateLabel(work: WorkItemSummary): String = when (val label = work.displayState) {
+    "proposal" -> stringResource(R.string.work_display_proposal)
+    "stopped" -> stringResource(R.string.work_display_stopped)
+    "doneStopped" -> stringResource(R.string.work_display_done_stopped)
+    "paused" -> stringResource(R.string.work_display_paused)
+    "checking" -> stringResource(R.string.work_display_checking)
+    "assigned" -> stringResource(R.string.work_display_assigned)
+    "unassigned" -> stringResource(R.string.work_display_unassigned)
+    "answered" -> stringResource(R.string.work_display_answered)
+    "queued" -> stringResource(R.string.work_display_queued)
+    "handoff" -> stringResource(R.string.work_display_handoff)
+    "noReply" -> stringResource(R.string.work_display_no_reply)
+    "stuck" -> stringResource(R.string.work_display_stuck)
+    "answer" -> stringResource(R.string.work_display_answer)
+    "waiting" -> stringResource(R.string.work_display_waiting)
+    "done" -> stringResource(R.string.work_detail_state_done)
+    "review" -> stringResource(R.string.work_detail_state_review)
+    "running" -> stringResource(R.string.work_detail_state_doing)
+    null, "" -> workStateLabel(work.state, work.waitsOnMe)
+    else -> label
 }
 
 /** The board's six states as this app says them; a state it was not built with is shown as sent. */

@@ -276,7 +276,11 @@ class ContractPackageTest {
         assertEquals("Bearer", signedIn.tokens?.tokenType)
         assertTrue(signedIn.tokens!!.deviceId.isNotEmpty())
         val meta = json.decodeFromString(Meta.serializer(), read("examples/responses/getMeta.json"))
-        assertEquals(VendoredContract.API, meta.api)
+        // The package can retain a captured response from an earlier server in the same API major.
+        val (fixtureMajor, fixtureMinor) = meta.api.split(".").map(String::toInt)
+        val (contractMajor, contractMinor) = VendoredContract.API.split(".").map(String::toInt)
+        assertEquals(contractMajor, fixtureMajor)
+        assertTrue(fixtureMinor in 0..contractMinor)
         val agents = json.decodeFromString(AgentPage.serializer(), read("examples/responses/listAgents.json"))
         assertTrue(agents.items.all { it.title != it.name }, "an agent's title is not its name, and not a role")
     }

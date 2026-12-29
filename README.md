@@ -38,6 +38,11 @@ to pin. Operations the server has promised and not built yet (INV-2264) are kept
 `conversation/PlannedOperations.kt`, apart from the package, and every call of them takes a `404`
 cleanly until the package names them.
 
+Work labels come from `Work.displayState` and activity from `Work.activity`. The conversation
+uses the host's `includeCounts=true` aggregate for its agent, not the number of tasks shown.
+`waitsOnMe` can overlap any activity. Older hosts and offline rows still show work without
+inventing counts. Work details only offer decisions the host lists in a matching inbox item.
+
 ## The pairing link
 
 `core/src/test/resources/pairing-offer-vectors.json` holds pairing links (`lumenbox://pair#…`) minted

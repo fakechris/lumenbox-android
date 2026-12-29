@@ -548,7 +548,12 @@ class MattersOnDeviceTest {
             ),
         )
         seededPane(
-            inbox = emptyList(),
+            inbox = listOf(
+                InboxItem(
+                    id = "review:w-1", kind = "review", title = w1.title, detail = "",
+                    decision = true, actions = listOf("done"), stepUpRequired = false, workId = w1.id,
+                ),
+            ),
             work = listOf(w1, w2, wAll),
             workById = { id -> when (id) { "w-1" -> w1; else -> null } },
             history = history,
@@ -557,6 +562,7 @@ class MattersOnDeviceTest {
         openMattersSegment()
 
         // 欠我的 is the default: what waits on the person, not what an agent is merely doing.
+        composeRule.onNodeWithTag("matters-segment-tasks").performClick()
         composeRule.onNodeWithTag("task-filter-owes-me").assertIsDisplayed()
         composeRule.onNodeWithTag("task-row-w-1").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("task-row-w-all").assertDoesNotExist()
@@ -580,6 +586,8 @@ class MattersOnDeviceTest {
         composeRule.onNodeWithTag("task-breakdown").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("task-child-w-2", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("task-history").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("task-decide-keep-open").assertDoesNotExist()
+        composeRule.onNodeWithTag("task-decide-stop-ask").assertDoesNotExist()
         composeRule.onNodeWithTag("task-decide-done").performScrollTo().performClick()
         composeRule.waitUntil(timeoutMillis = 10_000) {
             posts.any { it.first == "/api/v1/work/w-1/decisions" && it.second.contains("\"decision\":\"done\"") }
@@ -605,7 +613,12 @@ class MattersOnDeviceTest {
         val refusalBody =
             "{\"code\":\"decision-refused\",\"error\":\"Another person already decided this task.\"}"
         seededPane(
-            inbox = emptyList(),
+            inbox = listOf(
+                InboxItem(
+                    id = "review:w-1", kind = "review", title = w1.title, detail = "",
+                    decision = true, actions = listOf("done"), stepUpRequired = false, workId = w1.id,
+                ),
+            ),
             work = listOf(w1),
             workById = { id -> if (id == "w-1") w1 else null },
             history = emptyList(),
@@ -616,6 +629,7 @@ class MattersOnDeviceTest {
         )
         openMattersSegment()
 
+        composeRule.onNodeWithTag("matters-segment-tasks").performClick()
         composeRule.onNodeWithTag("task-row-w-1").performScrollTo().performClick()
         composeRule.waitUntil(timeoutMillis = 10_000) {
             composeRule.onAllNodesWithTag("task-detail").fetchSemanticsNodes().isNotEmpty()
@@ -625,6 +639,8 @@ class MattersOnDeviceTest {
         composeRule.waitUntil(timeoutMillis = 10_000) {
             composeRule.onAllNodesWithTag("task-decide-done").fetchSemanticsNodes().isNotEmpty()
         }
+        composeRule.onNodeWithTag("task-decide-keep-open").assertDoesNotExist()
+        composeRule.onNodeWithTag("task-decide-stop-ask").assertDoesNotExist()
         composeRule.onNodeWithTag("task-decide-done").performScrollTo().performClick()
 
         // The server's own sentence, word for word, beside the buttons (and nothing else moved).

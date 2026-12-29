@@ -262,7 +262,7 @@ internal fun CardLink(label: String, target: String, host: CardHost) {
             TextButton({ host.openWork(target) }) {
                 Text(label.ifBlank { task?.title ?: target })
             }
-            if (task != null) Text(workStateLabel(task.state, task.waitsOnMe))
+            if (task != null) Text(workStateLabel(task))
         }
         else -> {
             Text(listOf(label, target).filter(String::isNotBlank).joinToString(" · "))

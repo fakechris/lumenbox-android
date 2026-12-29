@@ -13,6 +13,7 @@ import com.lumenopen.lumenbox.transport.TransportResponse
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.io.File
@@ -82,6 +83,61 @@ class WorkListReadsTest {
             assertTrue(read.complete)
             assertEquals(listOf("limit=50", "limit=50&cursor=p2"), asked)
             assertEquals(listOf("w1", "w2", "w3"), coordinator.readCachedWorkItems().map { it.id })
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `filtered counts come from the first page and are not inferred or added across pages`() = runTest {
+        val dir = Files.createTempDirectory("lumenbox-work-counts").toFile()
+        try {
+            val asked = mutableListOf<String>()
+            val fixture = File(System.getProperty("lumenbox.contract.dir"), "examples/responses/listWork.json")
+            val captured = LumenBoxJson.default.decodeFromString(WorkPage.serializer(), fixture.readText())
+            val blocked = captured.items.first { it.activity == "blocked" }
+            val query = "/api/v1/work?limit=50&agentId=${blocked.agentId}"
+            val first = """
+                {"items":[${LumenBoxJson.default.encodeToString(Work.serializer(), blocked)}],
+                 "nextCursor":"p2",
+                 "counts":{"running":0,"queued":3,"waiting":1,"blocked":2,"ended":4,"unknown":0,"waitsOnMe":1}}
+            """.trimIndent()
+            var transport: ApiTransport? = ApiTransport { request ->
+                asked += request.path
+                if (request.path.endsWith("includeCounts=true")) ok(first.toByteArray())
+                else workPage(emptyList())
+            }
+            val coordinator = ConversationAndBoardCoordinator("c1", store(dir), { transport })
+            val read = coordinator.readAllWorkItems(agentId = blocked.agentId, includeCounts = true)
+            assertEquals(listOf("$query&includeCounts=true", "$query&cursor=p2"), asked)
+            assertEquals(blocked.displayState, read.items.single().displayState)
+            assertEquals(blocked.stage, read.items.single().stage)
+            assertEquals(blocked.needsPerson, read.items.single().needsPerson)
+            assertTrue(read.items.single().waitsOnMe)
+            assertEquals(0, read.counts?.running)
+            assertEquals(2, read.counts?.blocked)
+            assertEquals(1, read.counts?.waitsOnMe)
+            assertTrue(read.complete)
+
+            val partial = coordinator.readAllWorkItems(agentId = blocked.agentId, includeCounts = true, maxPages = 1)
+            assertEquals(read.counts, partial.counts)
+            assertFalse(partial.complete)
+
+            asked.clear()
+            transport = ApiTransport { request ->
+                asked += request.path
+                if (request.path.endsWith("includeCounts=true")) {
+                    TransportResponse(400, body = """{"code":"api-param-unknown","error":"Unknown parameter: includeCounts"}""".toByteArray())
+                } else {
+                    workPage(listOf("legacy"))
+                }
+            }
+            val legacy = coordinator.readAllWorkItems(agentId = blocked.agentId, includeCounts = true)
+            assertEquals(listOf("$query&includeCounts=true", query), asked)
+            assertNull(legacy.counts)
+            assertNull(legacy.items.single().displayState)
+            transport = null
+            assertNull(coordinator.readAllWorkItems(agentId = blocked.agentId, includeCounts = true).counts)
         } finally {
             dir.deleteRecursively()
         }
