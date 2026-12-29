@@ -20,7 +20,7 @@ internal class StreamingMarkdown {
             inFence = false
         }
         var boundary = tailStart
-        var newline = source.indexOf('\n', previous.length)
+        var newline = source.indexOfAny(lineBreaks, previous.length)
         while (newline >= 0) {
             val line = source.substring(lineStart, newline).trimStart()
             if (line.startsWith("```")) {
@@ -30,7 +30,7 @@ internal class StreamingMarkdown {
                 boundary = newline + 1
             }
             lineStart = newline + 1
-            newline = source.indexOf('\n', lineStart)
+            newline = source.indexOfAny(lineBreaks, lineStart)
         }
         previous = source
         if (boundary > tailStart) {
@@ -47,8 +47,13 @@ internal class StreamingMarkdown {
         if (end < 0) return tail
         val start = tail.lastIndexOf('[', end)
         if (start < 0 || tail.getOrNull(start - 1) in listOf('!', '\\')) return tail
-        val lineStart = tail.lastIndexOf('\n', start) + 1
-        if (tail.substring(lineStart, start).count { it == '`' } % 2 != 0) return tail
+        val lineStart = tail.lastIndexOfAny(lineBreaks, start) + 1
+        var delimiter = 0
+        for (run in ticks.findAll(tail.substring(lineStart, start))) {
+            val length = run.value.length
+            if (delimiter == 0) delimiter = length else if (length == delimiter) delimiter = 0
+        }
+        if (delimiter != 0) return tail
         val destination = tail.substring(end + 2)
         val web = destination.isNotEmpty() && webSchemes.any { destination.startsWith(it, true) || it.startsWith(destination, true) }
         if (!web) return tail
@@ -65,6 +70,8 @@ internal class StreamingMarkdown {
     }
 
     private companion object {
+        val lineBreaks = charArrayOf('\n', '\r')
+        val ticks = Regex("`+")
         val webSchemes = listOf("http://", "https://")
         val heading = Regex("#{1,6} .*")
     }

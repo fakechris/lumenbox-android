@@ -102,6 +102,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.collectAsState
@@ -1422,6 +1423,11 @@ internal fun ImmersiveStreamingConversationScreen(
     val readingAnchor = if (!scrollAnchor.isPinnedToBottom && !isSearchOpen && !browsingQuestions) {
         remember(conversationId) { StreamingReadingAnchor() }
     } else null
+    val savedIndex = visibleHistory.lastIndex
+    val saved = visibleHistory.lastOrNull() as? VirtualizedChatTimelineItem.CommittedTurnItem
+    if (readingAnchor != null && saved != null) {
+        SideEffect { readingAnchor.prepare(listState, savedIndex, saved.message.text, liveTurn?.responseText) }
+    }
     val timelineUserScroll = remember(conversationId, listState) {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
@@ -1933,9 +1939,11 @@ internal fun ImmersiveStreamingConversationScreen(
                                 ChatTimeSeparator(previous?.message?.createdAt, item.message.createdAt)
                                 CommittedMessageBubble(
                                     item = item,
-                                    bodyModifier = if (readingAnchor != null && index == timelineItems.lastIndex) {
+                                    bodyModifier = if (readingAnchor != null && index == savedIndex) {
                                         Modifier.onGloballyPositioned {
-                                            readingAnchor.restore(listState, index, item.message.text, it.positionInRoot().y)
+                                            readingAnchor.restore(listState, index, it.positionInRoot().y) { delta ->
+                                                scope.launch { readingAnchor.compensateAfterGesture(listState, index, delta) }
+                                            }
                                         }
                                     } else Modifier,
                                     onSidechat = if (item.message.sidePoint != null &&
@@ -2925,7 +2933,7 @@ private fun LiveTurnStreamingBubble(
                 MarkdownRichContent(
                     markdown = draft.responseText,
                     stream = if (draft.isRunning) remember(draft.turnId) { StreamingMarkdown() } else null,
-                    modifier = if (draft.isRunning) bodyModifier.then(streamingHeightFloor(draft.turnId)) else bodyModifier,
+                    modifier = if (draft.isRunning) bodyModifier.then(streamingHeightFloor(draft.turnId, draft.responseText)) else bodyModifier,
                     onCopyCode = onCopyCode,
                 )
             }

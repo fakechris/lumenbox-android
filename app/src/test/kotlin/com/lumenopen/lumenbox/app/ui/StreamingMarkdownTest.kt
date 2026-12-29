@@ -31,7 +31,17 @@ class StreamingMarkdownTest {
         }
         val link = "$prefix$url)"
         assertEquals(MarkdownBlockParser.parse(link), stream.parse(link))
-        for (input in listOf("literal $prefix$url next", "`$prefix$url", "```\n$prefix$url", "\\[reference]($url")) {
+        for (input in listOf("literal $prefix$url next", "``$prefix$url``", "`$prefix$url", "```\n$prefix$url", "\\[reference]($url")) {
+            assertEquals(MarkdownBlockParser.parse(input), stream.parse(input))
+        }
+    }
+
+    @Test
+    fun mixedLineBreaksKeepFencesInSync() {
+        val stream = StreamingMarkdown()
+        val source = "```\rold\r```\n\n```\nnew\r\n\nmore"
+        for (n in 0..source.length) {
+            val input = source.take(n)
             assertEquals(MarkdownBlockParser.parse(input), stream.parse(input))
         }
     }

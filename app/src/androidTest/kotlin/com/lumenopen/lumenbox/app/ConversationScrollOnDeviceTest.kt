@@ -464,7 +464,13 @@ class ConversationScrollOnDeviceTest {
     @Test
     fun readingInsideDraftSurvivesCommitAlone() = replayStream(readHistory = true, deltas = 0)
 
-    private fun replayStream(readHistory: Boolean, deltas: Int = 4) {
+    @Test
+    fun readingInsidePersistedPrefixStaysPut() = replayStream(true, split = true)
+
+    @Test
+    fun followingTrimmedSuffixDoesNotLeaveBlankSpace() = replayStream(false, split = true)
+
+    private fun replayStream(readHistory: Boolean, deltas: Int = 4, split: Boolean = false) {
         val tools = List(3) { ToolTimelineEntry("$it", "lookup", ToolRunStatus.fromWire("running")) }
         val prefix = "Start\n\n" + (1..20).joinToString("\n\n") {
             "## Section $it\n" + "Long answer ".repeat(24) +
@@ -500,13 +506,14 @@ class ConversationScrollOnDeviceTest {
         composeRule.runOnIdle {
             messages.value = listOf(CommittedMessage(
                 id = "saved", conversationId = conversationId, role = messageRoleFor("agent"),
-                text = body, createdAt = "2026-12-08T12:00:00Z", toolCalls = tools,
+                text = if (split) prefix else body, createdAt = "2026-12-08T12:00:00Z", toolCalls = tools,
             ))
-            live.value = null
+            live.value = if (split) draft.copy(responseText = body.removePrefix(prefix)) else null
         }
         if (readHistory) {
             check(position() == anchor) { "Commit moved from $anchor to ${position()}" }
-            composeRule.onNodeWithText(composeRule.activity.getString(R.string.conversation_jump_to_bottom)).performClick()
+            val jump = composeRule.activity.getString(R.string.conversation_jump_to_bottom)
+            composeRule.onNodeWithText(jump, substring = true).performClick()
         }
         assertVisible(if (deltas == 0) "Tail" else "More ${deltas - 1}")
     }
