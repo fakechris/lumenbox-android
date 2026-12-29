@@ -470,7 +470,11 @@ class ConversationScrollOnDeviceTest {
     @Test
     fun followingTrimmedSuffixDoesNotLeaveBlankSpace() = replayStream(false, split = true)
 
-    private fun replayStream(readHistory: Boolean, deltas: Int = 4, split: Boolean = false) {
+    @Test
+    fun savingPrefixDuringDragKeepsReadingPositionAfterRelease() =
+        replayStream(true, split = true, hold = true)
+
+    private fun replayStream(readHistory: Boolean, deltas: Int = 4, split: Boolean = false, hold: Boolean = false) {
         val tools = List(3) { ToolTimelineEntry("$it", "lookup", ToolRunStatus.fromWire("running")) }
         val prefix = "Start\n\n" + (1..20).joinToString("\n\n") {
             "## Section $it\n" + "Long answer ".repeat(24) +
@@ -489,7 +493,12 @@ class ConversationScrollOnDeviceTest {
             check(bounds.top >= viewport.top && bounds.bottom <= viewport.bottom) { "$label $bounds outside $viewport" }
         }
         assertVisible("Tail")
-        if (readHistory) timeline.performTouchInput { swipeDown() }
+        if (hold) {
+            timeline.performTouchInput {
+                down(center)
+                moveTo(center.copy(y = height * 0.9f), 200)
+            }
+        } else if (readHistory) timeline.performTouchInput { swipeDown() }
         val anchor = position()
         if (readHistory) check(anchor < viewport.top)
         var body = draft.responseText
@@ -512,6 +521,13 @@ class ConversationScrollOnDeviceTest {
         }
         if (readHistory) {
             check(position() == anchor) { "Commit moved from $anchor to ${position()}" }
+            if (hold) {
+                timeline.performTouchInput {
+                    advanceEventTime(300)
+                    up()
+                }
+                assertEquals(anchor, position())
+            }
             val jump = composeRule.activity.getString(R.string.conversation_jump_to_bottom)
             composeRule.onNodeWithText(jump, substring = true).performClick()
         }

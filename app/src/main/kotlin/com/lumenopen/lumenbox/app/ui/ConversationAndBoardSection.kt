@@ -1350,10 +1350,16 @@ internal fun ImmersiveStreamingConversationScreen(
         visibleTurnItems(history, turns, processChoices)
     }
     val itemCount = history.size + if (liveTurn == null) 0 else 1
-    val timelineItems = remember(visibleHistory, liveTurn, isHostReachable) {
+    val projectedItems = remember(visibleHistory, liveTurn, isHostReachable) {
         if (liveTurn == null) visibleHistory
         else visibleHistory + ConversationNoiseReducer.projectTimeline(emptyList(), liveTurn, isHostReachable)
     }
+    // Don't move the live key to a different row underneath an active drag or fling.
+    val settledItems = remember(conversationId) { mutableStateOf(projectedItems) }
+    val holdingDraft = listState.isScrollInProgress &&
+        settledItems.value.lastOrNull() is VirtualizedChatTimelineItem.LiveStreamingTurnItem
+    val timelineItems = if (holdingDraft) settledItems.value else projectedItems
+    if (!holdingDraft) SideEffect { settledItems.value = projectedItems }
     val searchMatches = remember(visibleHistory, searchQuery) {
         ConversationKeywordSearch.search(visibleHistory, searchQuery)
     }
@@ -1425,7 +1431,7 @@ internal fun ImmersiveStreamingConversationScreen(
     } else null
     val savedIndex = visibleHistory.lastIndex
     val saved = visibleHistory.lastOrNull() as? VirtualizedChatTimelineItem.CommittedTurnItem
-    if (readingAnchor != null && saved != null) {
+    if (!holdingDraft && readingAnchor != null && saved != null) {
         SideEffect { readingAnchor.prepare(listState, savedIndex, saved.message.text, liveTurn?.responseText) }
     }
     val timelineUserScroll = remember(conversationId, listState) {
