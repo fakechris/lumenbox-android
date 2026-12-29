@@ -126,8 +126,8 @@ internal fun renderInline(
     mark: SearchMark?,
     link: (String) -> LinkAnnotation?,
 ): AnnotatedString = buildAnnotatedString {
-    // Keep the existing literal search, escape and double-backtick semantics.
-    if (source.contains("\\*") || source.contains("``") ||
+    // Keep literal search and double-backtick semantics.
+    if (source.contains("``") ||
         (mark != null && source.contains(mark.needle, ignoreCase = true) && mark.needle.any { it in "*`[]()" })
     ) {
         append(readingText(source, mark))

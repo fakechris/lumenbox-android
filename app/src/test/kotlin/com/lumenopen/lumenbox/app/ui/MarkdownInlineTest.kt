@@ -48,8 +48,9 @@ class MarkdownInlineTest {
 
     @Test
     fun escapedProseAndEntitiesStayLiteralNextToCjkStrong() {
-        val text = renderInline("""\`literal\` &#42;&#42;原文：&#42;&#42;照录。查看**核查范围：**源码""", null) { null }
-        assertEquals("`literal` **原文：**照录。查看核查范围：源码", text.text)
+        val source = """\`literal\` \*\*原文：\*\* &#42;&#42;照录：&#42;&#42;。查看**核查范围：**源码"""
+        val text = renderInline(source, null) { null }
+        assertEquals("`literal` **原文：** **照录：**。查看核查范围：源码", text.text)
         assertEquals(listOf(strong), text.spanStyles.map { it.item })
     }
 
