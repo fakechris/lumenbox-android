@@ -5,12 +5,47 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import com.lumenopen.lumenbox.conversation.AttachmentSummary
+import com.lumenopen.lumenbox.conversation.CommittedMessage
+import com.lumenopen.lumenbox.conversation.messageRoleFor
 import com.lumenopen.lumenbox.conversation.MarkdownBlock
 import com.lumenopen.lumenbox.conversation.MarkdownBlockParser
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 
 class MarkdownInlineTest {
+    @Test
+    fun chinesePunctuationClosesStrongBeforeProse() {
+        val text = renderInline("**核查范围：**源码。结论不变：**Noob 是 Noop 的 fork，强调团队。**本次仅静态核查。", null) { null }
+        assertEquals("核查范围：源码。结论不变：Noob 是 Noop 的 fork，强调团队。本次仅静态核查。", text.text)
+        assertEquals(listOf("核查范围：", "Noob 是 Noop 的 fork，强调团队。"), text.spanStyles
+            .filter { it.item == strong }.map { text.text.substring(it.start, it.end) })
+        assertEquals("**原文。**本次", renderInline("`**原文。**本次`", null) { null }.text)
+    }
+
+    @Test
+    fun onlyUnambiguousEarlierAgentDeliveriesInThisTurnCanResolve() {
+        val path = "/home/box/work/chats/fork/demo/outbox/对比研究.md"
+        val file = AttachmentSummary("a", "对比研究.md", "text/markdown", deliverableId = "d", unavailable = true)
+        val delivery = CommittedMessage("first", "c", role = messageRoleFor("agent"), kind = "agent",
+            createdAt = "", text = "", attachments = listOf(file))
+        val reply = delivery.copy(id = "last", text = "[下载《Noop 与 Noob 对比研究》]($path)", attachments = emptyList())
+        fun resolve(vararg history: CommittedMessage, last: CommittedMessage = reply): String? {
+            val previous = earlierReports(history.toList() + last)[last.id].orEmpty()
+            return reportId(path, last.attachments + previous)
+        }
+        assertEquals("d", resolve(delivery, delivery.copy(id = "steps", kind = "steps")))
+        for (kind in listOf("person", "notice", "teammate", "other")) {
+            assertNull(resolve(delivery, delivery.copy(id = "boundary", kind = kind)))
+        }
+        assertNull(resolve(delivery, last = reply.copy(conversationId = "other")))
+        val second = delivery.copy(id = "second", attachments = listOf(file.copy(deliverableId = "other")))
+        assertNull(resolve(delivery, second))
+        assertEquals("other", resolve(delivery, last = reply.copy(attachments = second.attachments)))
+        assertNull(earlierReports(listOf(reply, delivery))[reply.id])
+        assertNull(reportId(path.replace("demo", "%2e%2e"), listOf(file)))
+        assertEquals("d", reportId(path.replace("对", "%E5%AF%B9"), listOf(file)))
+    }
+
     @Test
     fun mixedTextKeepsStylesLinksAndSearchOnVisibleOffsets() {
         val url = "https://example.org/details/a_(b)"
@@ -36,6 +71,7 @@ class MarkdownInlineTest {
         assertNull(reportId(path, listOf(attachment, attachment.copy(id = "b"))))
         assertNull(reportId(path, emptyList()))
         assertNull(reportId(path.replace("demo", ".."), listOf(attachment)))
+        assertNull(reportId("file:$path", listOf(attachment)))
         assertNull(reportId("/tmp/示例报告.md", listOf(attachment)))
         listOf("javascript:alert(1)", "https://", "file:///etc", "intent://a", "https://a@b", path)
             .forEach { assertFalse(isWebLink(it)) }

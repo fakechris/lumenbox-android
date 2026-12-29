@@ -1344,6 +1344,7 @@ internal fun ImmersiveStreamingConversationScreen(
     val history = remember(messages) {
         ConversationNoiseReducer.projectTimeline(messages, liveTurn = null, isHostReachable = false)
     }
+    val reports = remember(messages) { earlierReports(messages) }
     val turns = remember(messages) { processTurns(messages, history) }
     var processChoices by rememberSaveable(conversationId) { mutableStateOf(hashMapOf<String, Boolean>()) }
     val visibleHistory = remember(history, turns, processChoices) {
@@ -1960,6 +1961,7 @@ internal fun ImmersiveStreamingConversationScreen(
                                         }
                                     } else null,
                                     turns = turns,
+                                    earlierReports = reports[item.message.id].orEmpty(),
                                     processChoices = processChoices,
                                     onProcessChange = {
                                         followLatest = false
@@ -2525,6 +2527,7 @@ private fun ExpandableProcessDisclosurePillView(
 private fun CommittedMessageBubble(
     bodyModifier: Modifier,
     turns: Map<String, TurnProcesses>,
+    earlierReports: List<AttachmentSummary>,
     processChoices: HashMap<String, Boolean>,
     onProcessChange: (HashMap<String, Boolean>) -> Unit,
     item: VirtualizedChatTimelineItem.CommittedTurnItem,
@@ -2650,7 +2653,7 @@ private fun CommittedMessageBubble(
                     MarkdownRichContent(
                         markdown = displayText,
                         modifier = bodyModifier,
-                        attachments = if (isAssistant) message.attachments else emptyList(),
+                        attachments = if (isAssistant) message.attachments + earlierReports else emptyList(),
                         onReport = onOpenDeliverableId,
                         mark = mark,
                         onCopyCode = onCopyCode,
@@ -3750,6 +3753,10 @@ internal fun DeliverablePreviewDialog(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
                 ) {
+                    // Only a successfully decoded, complete UTF-8 download is a saveable original.
+                    if (ticket.isMarkdown() && ticket.inlinePreviewText == null) {
+                        preview?.let { SaveMarkdownButton(ticket, it) }
+                    }
                     OutlinedButton(onClick = onRefreshTicket) { Text(stringResource(R.string.board_renew_link)) }
                     Button(onClick = { onOpenExternalUrl(ticket.url) }) {
                         Text(stringResource(R.string.board_open_securely))
@@ -3758,6 +3765,41 @@ internal fun DeliverablePreviewDialog(
             }
         }
     }
+}
+
+@Composable
+private fun SaveMarkdownButton(ticket: DeliverablePreviewTicket, source: String) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var saving by remember(ticket) { mutableStateOf(false) }
+    fun notify(message: Int) = Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+    val create = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/markdown")) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        saving = true
+        scope.launch(Dispatchers.Main.immediate) {
+            try {
+                withContext(Dispatchers.IO) {
+                    checkNotNull(context.contentResolver.openOutputStream(uri, "wt")).use {
+                        it.write(source.encodeToByteArray())
+                    }
+                }
+                notify(R.string.board_file_saved)
+            } catch (err: CancellationException) {
+                throw err
+            } catch (_: Exception) {
+                notify(R.string.board_save_failed)
+            } finally {
+                saving = false
+            }
+        }
+    }
+    OutlinedButton(enabled = !saving, onClick = {
+        try {
+            create.launch(deliverableDisplayName(ticket))
+        } catch (_: android.content.ActivityNotFoundException) {
+            notify(R.string.board_save_failed)
+        }
+    }) { Text(stringResource(R.string.board_save_file)) }
 }
 
 private suspend fun readUriIntoAttachment(

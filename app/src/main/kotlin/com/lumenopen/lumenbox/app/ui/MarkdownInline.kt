@@ -15,6 +15,7 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.style.TextDecoration
 import com.lumenopen.lumenbox.app.R
 import com.lumenopen.lumenbox.conversation.AttachmentSummary
+import com.lumenopen.lumenbox.conversation.CommittedMessage
 import org.commonmark.node.Code
 import org.commonmark.node.Emphasis
 import org.commonmark.node.HardLineBreak
@@ -33,9 +34,38 @@ private val inlineParser = Parser.builder().enabledBlockTypes(emptySet())
 
 private val outbox = Regex("/home/box/work/chats/(?:[^/]+/)+outbox/([^/]+)")
 
+// A delivery can precede its prose, with tool steps between them. Never look ahead
+// or carry files across a turn boundary. Local names shadow earlier deliveries.
+internal fun earlierReports(messages: List<CommittedMessage>): Map<String, List<AttachmentSummary>> = buildMap {
+    val files = mutableMapOf<String, AttachmentSummary>()
+    var conversation: String? = null
+    for (message in messages) {
+        if (message.pendingSend || message.conversationId != conversation) files.clear()
+        conversation = message.conversationId
+        if (message.pendingSend) continue
+        when (message.kind) {
+            "agent" -> {
+                if (files.isNotEmpty() && "/outbox/" in message.text) {
+                    val local = message.attachments.mapTo(mutableSetOf()) { it.name }
+                    put(message.id, files.values.filterNot { it.name in local })
+                }
+                for (file in message.attachments) {
+                    val id = file.deliverableId
+                    if (!id.isNullOrBlank()) files[id] = file
+                }
+            }
+            "steps", "card", "question" -> Unit
+            else -> files.clear()
+        }
+    }
+}
+
 internal fun reportId(path: String, attachments: List<AttachmentSummary>): String? {
-    val name = outbox.matchEntire(path)?.groupValues?.get(1) ?: return null
-    if (path.split('/').any { it == "." || it == ".." }) return null
+    if (!outbox.matches(path) || '?' in path || '#' in path) return null
+    val decoded = runCatching { URI(path.replace(" ", "%20")).path }.getOrNull() ?: return null
+    if (path.count { it == '/' } != decoded.count { it == '/' }) return null
+    val name = outbox.matchEntire(decoded)?.groupValues?.get(1) ?: return null
+    if (decoded.split('/').any { it == "." || it == ".." }) return null
     return attachments.singleOrNull { it.name == name }?.deliverableId?.takeIf { it.isNotBlank() }
 }
 
@@ -43,6 +73,10 @@ internal fun isWebLink(destination: String): Boolean {
     val uri = runCatching { URI(destination) }.getOrNull() ?: return false
     return uri.scheme?.lowercase() in setOf("https", "http") && uri.host != null && uri.rawUserInfo == null
 }
+
+// CommonMark leaves **范围：**正文 literal because punctuation precedes
+// the closing run and a letter follows it. Repair only plain text nodes.
+private val cjkStrongEnd = Regex("""[，。；：！？、）》」』”】]\*\*[\p{L}\p{N}]""")
 
 internal fun renderInline(
     source: String,
@@ -73,7 +107,11 @@ internal fun renderInline(
                     addStringAnnotation(MATH_TAG, current.delimiter, start, length)
                 }
             }
-            is Text -> appendProse(current.literal, mark)
+            is Text -> if (cjkStrongEnd.containsMatchIn(current.literal)) {
+                append(readingText(current.literal, mark))
+            } else {
+                appendProse(current.literal, mark)
+            }
             is HtmlInline -> appendProse(current.literal, mark)
             is Code -> {
                 append(current.literal)

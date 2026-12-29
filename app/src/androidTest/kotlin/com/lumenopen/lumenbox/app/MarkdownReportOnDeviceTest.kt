@@ -1,6 +1,14 @@
 package com.lumenopen.lumenbox.app
 
+import android.app.Activity
+import android.content.Intent
+import android.net.Uri
+import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.activity.compose.setContent
+import androidx.activity.result.ActivityResultRegistry
+import androidx.activity.result.ActivityResultRegistryOwner
+import androidx.activity.result.contract.ActivityResultContract
+import androidx.core.app.ActivityOptionsCompat
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
@@ -87,23 +95,7 @@ class MarkdownReportOnDeviceTest {
             attachments = listOf(AttachmentSummary("a", ticket.title, ticket.mimeType, sizeBytes = 776L, deliverableId = ticket.id)),
             deliverableIds = listOf(ticket.id),
         )
-        val drafts = ConversationComposerAttachmentDrafts("demo")
-        compose.runOnUiThread {
-            compose.activity.setContent {
-                CompositionLocalProvider(LocalUriHandler provides handler) {
-                    ImmersiveStreamingConversationScreen(
-                        conversationId = "demo", composerAttachmentDrafts = drafts, summary = null,
-                        messages = listOf(message), pendingQuestions = emptyList(), liveTurn = null,
-                        agents = emptyList(), templates = emptyList(), skills = emptyList(), skillStatus = null,
-                        isHostReachable = true, feedback = null, load = ConversationLoad.Loaded,
-                        onRetry = {}, onUndeliveredAction = { _, _ -> }, onBackToList = {}, onStopTurn = {},
-                        onCardAction = { _, _ -> }, onSendPrompt = { _, _ -> }, onOpenDeliverableId = {},
-                        onOpenQuestionInbox = {}, conversationCoordinator = coordinator,
-                        resolveDeliverablePreview = { id, _ -> ticket.takeIf { it.id == id } },
-                    )
-                }
-            }
-        }
+        showReport(listOf(message), handler, coordinator, ticket)
         fun left(text: String) = compose.onNodeWithText(text, useUnmergedTree = true).fetchSemanticsNode().positionInRoot.x
         assertEquals(left("名称"), left("示例 Cloudberry Exchange"), 1f)
         assertEquals(left("说明"), left("支持中文和 English 混排"), 1f)
@@ -119,6 +111,87 @@ class MarkdownReportOnDeviceTest {
         compose.onNodeWithText("报告结束").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText(compose.activity.getString(R.string.board_close)).assertIsDisplayed().performClick()
         compose.onNodeWithText("报告结束").assertDoesNotExist()
+    }
+
+    private fun showReport(
+        messages: List<CommittedMessage>,
+        handler: UriHandler,
+        coordinator: ConversationAndBoardCoordinator,
+        ticket: DeliverablePreviewTicket,
+        registry: ActivityResultRegistryOwner = compose.activity,
+    ) {
+        val drafts = ConversationComposerAttachmentDrafts("demo")
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                CompositionLocalProvider(LocalUriHandler provides handler, LocalActivityResultRegistryOwner provides registry) {
+                    ImmersiveStreamingConversationScreen(
+                        conversationId = "demo", composerAttachmentDrafts = drafts, summary = null,
+                        messages = messages, pendingQuestions = emptyList(), liveTurn = null,
+                        agents = emptyList(), templates = emptyList(), skills = emptyList(), skillStatus = null,
+                        isHostReachable = true, feedback = null, load = ConversationLoad.Loaded,
+                        onRetry = {}, onUndeliveredAction = { _, _ -> }, onBackToList = {}, onStopTurn = {},
+                        onCardAction = { _, _ -> }, onSendPrompt = { _, _ -> }, onOpenDeliverableId = {},
+                        onOpenQuestionInbox = {}, conversationCoordinator = coordinator,
+                        resolveDeliverablePreview = { id, _ -> ticket.takeIf { it.id == id } },
+                    )
+                }
+            }
+        }
+    }
+
+    @Test
+    fun earlierDeliveryOpensFromProseAndSavesOriginalMarkdown() {
+        val label = "下载《Noop 与 Noob 对比研究》"
+        val ticket = DeliverablePreviewTicket(
+            "report", "对比研究.md", "text/markdown", sizeBytes = 17 * 1024L,
+            url = "/api/v1/deliverables/report/content?link=sample", expiresAt = "2030-01-01T12:00:00Z",
+        )
+        val heading = "# 对比研究\r\n\r\n**核查范围：**源码与文档。\r\n"
+        val bytes = (heading + " ".repeat(17 * 1024 - heading.encodeToByteArray().size)).encodeToByteArray()
+        val transport = ApiTransport {
+            check(it.path == ticket.url)
+            TransportResponse(200, body = bytes)
+        }
+        val coordinator = ConversationAndBoardCoordinator("demo", InstallationStore(InMemoryKeyStoreVault(), folder.newFolder()), { transport })
+        val first = CommittedMessage(
+            id = "file", conversationId = "demo", role = messageRoleFor("agent"), kind = "agent",
+            text = "", createdAt = "2026-01-01T12:00:00Z",
+            attachments = listOf(AttachmentSummary("a", ticket.title, ticket.mimeType, sizeBytes = ticket.sizeBytes,
+                deliverableId = ticket.id, unavailable = true)),
+        )
+        val reply = first.copy(id = "reply", attachments = emptyList(), text = """
+            **核查范围：**源码与文档。
+
+            [$label](/home/box/work/chats/fork/demo/outbox/对比研究.md)
+
+            结论不变：**Noob 是 Noop 的 fork。**本次仅静态核查。
+        """.trimIndent())
+        val saved = folder.newFile(ticket.title)
+        val picker = object : ActivityResultRegistryOwner {
+            override val activityResultRegistry = object : ActivityResultRegistry() {
+                override fun <I, O> onLaunch(requestCode: Int, contract: ActivityResultContract<I, O>,
+                    input: I, options: ActivityOptionsCompat?) {
+                    val intent = contract.createIntent(compose.activity, input)
+                    assertEquals(Intent.ACTION_CREATE_DOCUMENT, intent.action)
+                    assertEquals(ticket.title, intent.getStringExtra(Intent.EXTRA_TITLE))
+                    dispatchResult(requestCode, Activity.RESULT_OK, Intent().setData(Uri.fromFile(saved)))
+                }
+            }
+        }
+        val handler = object : UriHandler {
+            override fun openUri(uri: String) = error("A report must not open in a browser")
+        }
+        showReport(listOf(first, reply), handler, coordinator, ticket, picker)
+        compose.onNodeWithText("核查范围：源码与文档。").assertExists()
+        compose.onNodeWithText("结论不变：Noob 是 Noop 的 fork。本次仅静态核查。").assertExists()
+        tapLink(label, "下载")
+        val save = compose.activity.getString(R.string.board_save_file)
+        compose.waitUntil(10_000) { compose.onAllNodesWithText(save).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("对比研究").assertIsDisplayed()
+        compose.onNodeWithText(save).performClick()
+        compose.waitUntil(10_000) { saved.length() == ticket.sizeBytes }
+        compose.onNodeWithText(compose.activity.getString(R.string.board_close)).performClick()
+        org.junit.Assert.assertArrayEquals(bytes, saved.readBytes())
     }
 
     @Test
