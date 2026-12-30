@@ -4,7 +4,7 @@ set -uo pipefail
 SPEAK="$1"; SCRIPT="$2"; shift 2
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"; cd "$ROOT"
 WORK="$RUNNER_TEMP/accept-work"; OUT="$ROOT/accept-out"; mkdir -p "$WORK" "$OUT"
-accept/servers.sh "$ROOT/server" "$WORK" "$SPEAK" || exit 1
+accept/servers.sh "$ROOT/server" "$WORK" en || exit 1
 if [ "$SPEAK" = zh ]; then adb root; adb wait-for-device; adb shell "setprop persist.sys.locale zh-CN; setprop ctl.restart zygote"; for _ in $(seq 1 90); do adb shell pm path android >/dev/null 2>&1 && break; sleep 2; done; sleep 15; fi
 export PYTHONPATH="$ROOT/accept"
 timeout 2400 python3 -u "accept/$SCRIPT" "$OUT" "$WORK" "$SPEAK" "$@"; code=$?

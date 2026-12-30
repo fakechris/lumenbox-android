@@ -1,5 +1,5 @@
 """Acceptance only, never merged. The two servers and how the app gets into them."""
-import glob, json, os, re, subprocess, time, urllib.request
+import glob, json, os, re, subprocess, time, urllib.error, urllib.request
 from phone import APP, run
 
 
@@ -67,3 +67,39 @@ class World:
         p.open_link(back)
         time.sleep(6)
         return p.texts()
+
+
+class Server:
+    """One of the two servers, asked from beside the phone: what makes things wait, and what it holds for certain."""
+
+    def __init__(self, world, name):
+        self.w, self.name, self.said = world, name, world.said[name]
+        made = world.ask(self.said["base"] + "/api/client-tokens", {"name": "driver", "scopes": ["agents:read", "work:read", "work:decide", "chat:read", "chat:write", "devices:manage"]})
+        self.token = made.get("token") or made.get("secret")
+        assert self.token, made
+        self.count = 0
+
+    def v1(self, method, path, body=None):
+        self.count += 1
+        headers = {"authorization": f"Bearer {self.token}", "content-type": "application/json", "idempotency-key": f"driver-{self.count}-{time.time_ns()}"}
+        request = urllib.request.Request(self.said["base"] + "/api/v1" + path, None if body is None else json.dumps(body).encode(), headers, method=method)
+        try:
+            return json.loads(self.w.web.open(request, timeout=30).read() or b"{}")
+        except urllib.error.HTTPError as error:
+            return {"status": error.code, **json.loads(error.read() or b"{}")}
+
+    def prompt(self, text, conversation="main"):
+        return self.w.ask(self.said["base"] + "/api/prompt", {"agent": self.said["agent"], "text": text, "conversation": conversation})
+
+    def inbox(self):
+        """What waits for an answer, as this server lists it."""
+        return [item for item in self.v1("GET", "/inbox").get("items", []) if item.get("decision")]
+
+    def devices(self):
+        return [(d["id"], d["name"]) for d in self.w.ask(self.said["base"] + "/api/devices").get("devices", [])]
+
+    def heard(self, conversation=None):
+        """Every message a person sent to Ada, in order, from the server's own log of messages taken in."""
+        path = f"{self.w.work}/{self.name}/home/messages.jsonl"
+        rows = [json.loads(line) for line in open(path, encoding="utf-8")] if os.path.exists(path) else []
+        return [row["text"] for row in rows if row.get("channel") == "client-api" and row.get("via", "").startswith("device:")]

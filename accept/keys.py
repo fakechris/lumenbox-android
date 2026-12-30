@@ -35,7 +35,11 @@ class Keys:
 
     def type(self, words, pause=0.0):
         self.lines_now = self.lines()
-        taps = [self.key(c) for c in words]
+        taps = []
+        for c in words:
+            if c.isupper():
+                taps.append((84, self.lines_now[1][2]))  # shift
+            taps.append(self.key(c.lower()))
         self.p.sh("; ".join(f"input tap {x} {y}" + (f"; sleep {pause}" if pause else "") for x, y in taps), timeout=120)
         self.p.log(typed=words)
         time.sleep(0.7)
@@ -71,7 +75,7 @@ class Keys:
         p.press(re.compile("^(Languages|语言)$")); time.sleep(1)
         p.press(re.compile("^(ADD KEYBOARD|Add keyboard|添加键盘)$", re.I)); time.sleep(2)
         p.press(re.compile("^(Search for a language|Search language|Search|搜索.*)$")); time.sleep(1)
-        p.sh("input text Chinese" if p.lang == "en" else "input text zhongwen"); time.sleep(2)
+        p.sh("input text Chinese"); time.sleep(2)
         p.press(re.compile(r"^(Chinese \(Simplified.*|中文（简体.*|简体中文.*)$")); time.sleep(4)
         p.shot("chinese keyboard choices")
         p.press(re.compile("^(done|完成)$", re.I)); time.sleep(10)

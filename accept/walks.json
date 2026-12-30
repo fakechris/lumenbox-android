@@ -1,16 +1,48 @@
 [
   {
-    "name": "keyboards-35",
+    "name": "send-33",
+    "api": 33,
+    "target": "google_apis",
+    "lang": "en",
+    "script": "sending.py",
+    "args": ""
+  },
+  {
+    "name": "send-35-zh",
     "api": 35,
     "target": "google_apis",
+    "lang": "zh",
+    "script": "sending.py",
+    "args": ""
+  },
+  {
+    "name": "send-28",
+    "api": 28,
+    "target": "google_apis",
+    "lang": "en",
+    "script": "sending.py",
+    "args": ""
+  },
+  {
+    "name": "send-36",
+    "api": 36,
+    "target": "google_apis",
+    "lang": "en",
+    "script": "sending.py",
+    "args": ""
+  },
+  {
+    "name": "aosp-33",
+    "api": 33,
+    "target": "default",
     "lang": "en",
     "script": "keyboards.py",
     "args": ""
   },
   {
-    "name": "keyboards-36",
-    "api": 36,
-    "target": "google_apis",
+    "name": "aosp-28",
+    "api": 28,
+    "target": "default",
     "lang": "en",
     "script": "keyboards.py",
     "args": ""
