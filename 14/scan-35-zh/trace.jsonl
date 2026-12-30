@@ -1,0 +1,26 @@
+{"at": "18:26:13", "tap": "继续登录"}
+{"at": "18:26:19", "screen": ["连接组织服务器", "返回", "输入组织的 LumenBox HTTPS 地址，然后使用组织配置的钉钉或飞书账号登录。", "已填入组织服务器地址。请继续使用现有登录流程。", "https://<address>:8443", "组织服务器地址", "扫描组织服务器二维码", "查找企业登录渠道", "LumenBox"]}
+{"at": "18:26:29", "tap": "查找企业登录渠道"}
+{"at": "18:26:31", "tap": "使用 Stand-in sign-in 登录"}
+{"at": "18:26:45", "part": "the pairing scanner"}
+{"at": "18:26:47", "tap": "我"}
+{"at": "18:26:51", "tap": "扫码配对"}
+{"at": "18:27:04", "on_screen": ["连接个人 Mac", "返回", "在 Mac 上打开 LumenBox → 设置 → 我的 → 手机 → 连接手机，然后扫描二维码或复制配对链接。", "扫描二维码", "粘贴链接", "LumenBox"]}
+{"at": "18:27:04", "back": true}
+{"at": "18:27:08", "after_back": 1, "screen": ["需要你 · 0", "没有事等你", "全部对话", "○", "Ada", "空闲", "有可观看的桌面", "🖥", "○", "Grok"], "app": "com.lumenopen.lumenbox"}
+{"at": "18:27:08", "check": "the pairing scanner, Back 1: still in the app", "ok": true, "seen": ["需要你 · 0", "没有事等你", "全部对话", "○", "Ada", "空闲", "有可观看的桌面", "🖥", "○", "Grok"]}
+{"at": "18:27:12", "check": "the pairing scanner: Back leads to the tabs", "ok": true, "seen": ["需要你 · 0", "没有事等你", "全部对话", "○", "Ada", "空闲", "有可观看的桌面", "🖥", "○", "Grok"]}
+{"at": "18:27:12", "part": "the organisation scanner"}
+{"at": "18:27:14", "tap": "我"}
+{"at": "18:27:18", "tap": "组织登录"}
+{"at": "18:27:23", "tap": "扫描组织服务器二维码"}
+{"at": "18:27:34", "on_screen": ["扫描组织服务器二维码", "扫描管理员分发的二维码，或「手机与设备」中的二维码。登录前请核对 HTTPS 地址。", "取消"]}
+{"at": "18:27:34", "back": true}
+{"at": "18:27:38", "after_back": 1, "screen": ["连接组织服务器", "返回", "输入组织的 LumenBox HTTPS 地址，然后使用组织配置的钉钉或飞书账号登录。", "组织服务器地址", "扫描组织服务器二维码", "查找企业登录渠道", "LumenBox"], "app": "com.lumenopen.lumenbox"}
+{"at": "18:27:38", "check": "the organisation scanner, Back 1: still in the app", "ok": true, "seen": ["连接组织服务器", "返回", "输入组织的 LumenBox HTTPS 地址，然后使用组织配置的钉钉或飞书账号登录。", "组织服务器地址", "扫描组织服务器二维码", "查找企业登录渠道", "LumenBox"]}
+{"at": "18:27:38", "back": true}
+{"at": "18:27:42", "after_back": 2, "screen": ["需要你 · 0", "没有事等你", "全部对话", "○", "Ada", "空闲", "有可观看的桌面", "🖥", "○", "Grok"], "app": "com.lumenopen.lumenbox"}
+{"at": "18:27:42", "check": "the organisation scanner, Back 2: still in the app", "ok": true, "seen": ["需要你 · 0", "没有事等你", "全部对话", "○", "Ada", "空闲", "有可观看的桌面", "🖥", "○", "Grok"]}
+{"at": "18:27:46", "check": "the organisation scanner: Back leads to the tabs", "ok": true, "seen": ["需要你 · 0", "没有事等你", "全部对话", "○", "Ada", "空闲", "有可观看的桌面", "🖥", "○", "Grok"]}
+{"at": "18:27:46", "check": "no crash of the app", "ok": true, "seen": null}
+{"at": "18:27:46", "done": true, "checks": 6, "faults": [], "gaps": []}

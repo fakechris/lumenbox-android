@@ -1,0 +1,84 @@
+[
+ {
+  "check": "the pairing scanner, Back 1: still in the app",
+  "ok": true,
+  "seen": [
+   "需要你 · 0",
+   "没有事等你",
+   "全部对话",
+   "○",
+   "Ada",
+   "空闲",
+   "有可观看的桌面",
+   "🖥",
+   "○",
+   "Grok"
+  ]
+ },
+ {
+  "check": "the pairing scanner: Back leads to the tabs",
+  "ok": true,
+  "seen": [
+   "需要你 · 0",
+   "没有事等你",
+   "全部对话",
+   "○",
+   "Ada",
+   "空闲",
+   "有可观看的桌面",
+   "🖥",
+   "○",
+   "Grok"
+  ]
+ },
+ {
+  "check": "the organisation scanner, Back 1: still in the app",
+  "ok": true,
+  "seen": [
+   "连接组织服务器",
+   "返回",
+   "输入组织的 LumenBox HTTPS 地址，然后使用组织配置的钉钉或飞书账号登录。",
+   "组织服务器地址",
+   "扫描组织服务器二维码",
+   "查找企业登录渠道",
+   "LumenBox"
+  ]
+ },
+ {
+  "check": "the organisation scanner, Back 2: still in the app",
+  "ok": true,
+  "seen": [
+   "需要你 · 0",
+   "没有事等你",
+   "全部对话",
+   "○",
+   "Ada",
+   "空闲",
+   "有可观看的桌面",
+   "🖥",
+   "○",
+   "Grok"
+  ]
+ },
+ {
+  "check": "the organisation scanner: Back leads to the tabs",
+  "ok": true,
+  "seen": [
+   "需要你 · 0",
+   "没有事等你",
+   "全部对话",
+   "○",
+   "Ada",
+   "空闲",
+   "有可观看的桌面",
+   "🖥",
+   "○",
+   "Grok"
+  ]
+ },
+ {
+  "check": "no crash of the app",
+  "ok": true,
+  "seen": null
+ }
+]
