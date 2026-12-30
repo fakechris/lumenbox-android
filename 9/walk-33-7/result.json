@@ -1,0 +1,185 @@
+[
+ {
+  "check": "Back from an inner screen stays in the app",
+  "ok": false,
+  "seen": {
+   "step": 71,
+   "was": [
+    "●",
+    "10.1.0.69",
+    "Organisation",
+    "▾",
+    "Needs you · 1 (partial)",
+    "Waiting for your reply · Which region: Europe or the US? · Ada · 10.1.0.69",
+    "1 connection unavailable and not counted:",
+    "Personal Mac",
+    "Conversations",
+    "Matters",
+    "Me",
+    "LumenBox",
+    "+ Organisation"
+   ],
+   "went to": "com.google.android.apps.nexuslauncher"
+  }
+ },
+ {
+  "check": "Back from an inner screen stays in the app",
+  "ok": false,
+  "seen": {
+   "step": 80,
+   "was": [
+    "●",
+    "10.1.0.69",
+    "Organisation",
+    "▾",
+    "Needs you · 5",
+    "Waiting for your reply · Which region: Europe or the US? · Ada · Personal Mac",
+    "Waiting for your reply · Which region: Europe or the US? · Ada · 10.1.0.69",
+    "Waiting for your reply · Which region: Europe or the US? · Ada · Personal Mac",
+    "And 2 more ›",
+    "Conversations",
+    "Matters",
+    "Me",
+    "LumenBox",
+    "+ Organisation"
+   ],
+   "went to": "com.google.android.apps.nexuslauncher"
+  }
+ },
+ {
+  "check": "Back from an inner screen stays in the app",
+  "ok": false,
+  "seen": {
+   "step": 91,
+   "was": [
+    "●",
+    "10.1.0.69",
+    "Organisation",
+    "▾",
+    "Needs you · 5",
+    "Waiting for your reply · Which region: Europe or the US? · Ada · Personal Mac",
+    "Waiting for your reply · Which region: Europe or the US? · Ada · 10.1.0.69",
+    "Waiting for your reply · Which region: Europe or the US? · Ada · Personal Mac",
+    "And 2 more ›",
+    "Conversations",
+    "Matters",
+    "Me",
+    "LumenBox",
+    "+ Organisation"
+   ],
+   "went to": "com.google.android.apps.nexuslauncher"
+  }
+ },
+ {
+  "check": "Back from an inner screen stays in the app",
+  "ok": false,
+  "seen": {
+   "step": 119,
+   "was": [
+    "●",
+    "Personal Mac",
+    "Mac",
+    "▾",
+    "Needs you · 4",
+    "Waiting for your reply · Which region: Europe or the US? · Ada · 10.1.0.69",
+    "Waiting for your reply · Which region: Europe or the US? · Ada · Personal Mac",
+    "Waiting for your reply · Which region: Europe or the US? · Ada · Personal Mac",
+    "And 1 more ›",
+    "Conversations",
+    "Matters",
+    "Me",
+    "LumenBox",
+    "+ Organisation"
+   ],
+   "went to": "com.google.android.apps.nexuslauncher"
+  }
+ },
+ {
+  "check": "Back from an inner screen stays in the app",
+  "ok": false,
+  "seen": {
+   "step": 125,
+   "was": [
+    "○",
+    "Personal Mac",
+    "Mac",
+    "▾",
+    "Reconnecting to Personal Mac (Noise_IK)…",
+    "Needs you · 3 (partial)",
+    "Waiting for your reply · Which region: Europe or the US? · Ada · 10.1.0.69",
+    "Waiting for your reply · Which region: Europe or the US? · Ada · 10.1.0.69",
+    "Waiting for your reply · Which region: Europe or the US? · Ada · 10.1.0.69",
+    "Conversations",
+    "Matters",
+    "Me",
+    "LumenBox",
+    "+ Organisation"
+   ],
+   "went to": "com.google.android.apps.nexuslauncher"
+  }
+ },
+ {
+  "check": "Everything sent on the phone was heard once, as it stood in the box",
+  "ok": true,
+  "seen": {
+   "said": [
+    "walk 100",
+    "walk 74"
+   ],
+   "heard": [
+    "walk 100",
+    "walk 74"
+   ]
+  }
+ },
+ {
+  "check": "the number on the first screen is what the servers hold (200 steps)",
+  "ok": true,
+  "seen": {
+   "tap": 65,
+   "back": 39,
+   "tab": 12,
+   "type": 8,
+   "scroll": 10,
+   "turn": 49,
+   "arrive": 8,
+   "leave and return": 7,
+   "send": 2
+  }
+ },
+ {
+  "check": "the app does not crash (200 steps)",
+  "ok": true,
+  "seen": {
+   "tap": 65,
+   "back": 39,
+   "tab": 12,
+   "type": 8,
+   "scroll": 10,
+   "turn": 49,
+   "arrive": 8,
+   "leave and return": 7,
+   "send": 2
+  }
+ },
+ {
+  "check": "the first screen can be reached (200 steps)",
+  "ok": true,
+  "seen": {
+   "tap": 65,
+   "back": 39,
+   "tab": 12,
+   "type": 8,
+   "scroll": 10,
+   "turn": 49,
+   "arrive": 8,
+   "leave and return": 7,
+   "send": 2
+  }
+ },
+ {
+  "check": "no crash of the app",
+  "ok": true,
+  "seen": null
+ }
+]
