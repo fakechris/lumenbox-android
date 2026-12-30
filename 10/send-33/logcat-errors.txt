@@ -1,0 +1,3 @@
+--------- beginning of main
+12-30 16:47:22.201  6560  6743 E MDD     : FileGroupManager: Trying to add expired group enpromo-state-config.
+12-30 16:47:22.279  6560  9115 E Pay     : [Migration operation] Active tapandpay account not found! [CONTEXT service_id=198 ]
