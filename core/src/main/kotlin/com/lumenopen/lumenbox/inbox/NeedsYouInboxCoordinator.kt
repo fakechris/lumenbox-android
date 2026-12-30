@@ -351,22 +351,15 @@ class NeedsYouInboxCoordinator(
             etag = res.headers["etag"]
 
             val first = decode(InboxPage.serializer(), res.body)
-            val items = first.items.toMutableList()
-            var cursor = first.nextCursor
             // A validator for page one cannot validate the rest of the list.
-            if (cursor != null) etag = null
-            val seen = mutableSetOf<String>()
-            while (cursor != null) {
-                if (!seen.add(cursor) || cursor.isBlank()) throw IOException()
+            if (first.nextCursor != null) etag = null
+            InboxCache.allPages(first) { cursor ->
                 val next = transport.send(
                     TransportRequest(method = "GET", path = "/api/v1/inbox?limit=$INBOX_PAGE&cursor=${urlEncode(cursor)}", headers = mapOf("Accept" to "application/json"))
                 )
                 throwIfError(next.statusCode, next.body)
-                val page = decode(InboxPage.serializer(), next.body)
-                items += page.items
-                cursor = page.nextCursor
+                decode(InboxPage.serializer(), next.body)
             }
-            items.distinctBy { it.id }
         }
         // `304`: what is cached is what the server has.
         if (answered == null) {

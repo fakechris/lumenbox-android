@@ -634,7 +634,11 @@ class ConversationAndBoardCoordinator(
     private suspend fun refreshInboxSnapshot(offline: ConnectionOfflineStore, transport: ApiTransport): List<InboxDecisionItem> {
         // Through `reading`: a card taken out of the cache while this was out is not put back (`INV-2584`).
         val items = InboxCache.reading(offline) {
-            fetch(transport, "/api/v1/inbox?limit=$INBOX_PAGE", InboxPage.serializer())?.items
+            val path = "/api/v1/inbox?limit=$INBOX_PAGE"
+            val first = fetch(transport, path, InboxPage.serializer()) ?: return@reading null
+            InboxCache.allPages(first) { cursor ->
+                fetch(transport, "$path&cursor=${urlEncode(cursor)}", InboxPage.serializer()) ?: throw java.io.IOException()
+            }
         } ?: return readCachedInboxItems()
         store.updateNeedsYouCount(connectionId, items.size)
         return items.map { InboxDecisionItem.from(it) }

@@ -166,6 +166,7 @@ internal fun WorkDetailDialog(
         }
     }
 
+    var refreshPending by remember(workId) { mutableStateOf(false) }
     val remoteRevision by coordinator.remoteWorkRevision.collectAsState()
     val waitingItems = inboxItems.filter { it.workId == workId }.map { it.id }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -188,18 +189,24 @@ internal fun WorkDetailDialog(
         }
         if (!isOnline) return@LaunchedEffect
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            while (work?.waitsOnMe == true) {
+            while (work?.waitsOnMe == true || refreshPending) {
                 delay(8_000)
-                if (request != currentRequest) break
                 if (busyDecision) continue
-                val latest = readPart { coordinator.getWork(workId) }
-                if (latest.isFailure || request != currentRequest || busyDecision) continue
-                if (latest.getOrNull() != work) {
-                    work = latest.getOrNull()
-                    onWorkChanged()
-                    latest.getOrNull()?.let { readAll(currentRequest, it) }
-                    inboxCoordinator?.let { inbox ->
-                        OthersInboxRead.read { inbox.refreshInbox() }.onSuccess(onInboxItemsChanged)
+                if (work?.waitsOnMe == true) {
+                    val pollRequest = request
+                    val latest = readPart { coordinator.getWork(workId) }
+                    if (request != pollRequest || busyDecision) continue
+                    if (latest.isSuccess && latest.getOrNull() != work) {
+                        work = latest.getOrNull()
+                        refreshPending = inboxCoordinator != null
+                        onWorkChanged()
+                        latest.getOrNull()?.let { readAll(pollRequest, it) }
+                    }
+                }
+                if (refreshPending && inboxCoordinator != null) {
+                    OthersInboxRead.read { inboxCoordinator.refreshInbox() }.onSuccess {
+                        refreshPending = false
+                        onInboxItemsChanged(it)
                     }
                 }
             }

@@ -670,8 +670,10 @@ class ConversationStreamingSyncAndUploadTest {
             var waiting = true
             val transport = ApiTransport { req ->
                 when {
+                    "cursor=more" in req.path -> ok(InboxPage.serializer(), InboxPage(items = listOf(questionItem(id = "other"))))
                     req.path.startsWith("/api/v1/inbox") -> ok(InboxPage.serializer(), InboxPage(
                         items = if (waiting) listOf(questionItem().copy(workId = "w")) else emptyList(),
+                        nextCursor = "more",
                     ))
                     req.path == "/api/v1/work/w" -> ok(Work.serializer(),
                         work("w", "Review", if (waiting) "blocked" else "done", waitsOnMe = waiting))
@@ -682,12 +684,12 @@ class ConversationStreamingSyncAndUploadTest {
             }
             val sync = ConversationAndBoardCoordinator("org-main", store, { transport })
             assertTrue(sync.getWork("w")!!.waitsOnMe)
-            assertEquals(1, sync.refreshInboxSnapshot().size)
+            assertEquals(2, sync.refreshInboxSnapshot().size)
             assertEquals(0, sync.remoteWorkRevision.value)
             waiting = false
             sync.syncDurableChanges()
             assertEquals(1, sync.remoteWorkRevision.value)
-            assertTrue(sync.readCachedInboxItems().isEmpty())
+            assertEquals("other", sync.readCachedInboxItems().single().id)
             assertFalse(sync.readCachedWorkItems().single().waitsOnMe)
         } finally {
             root.deleteRecursively()
