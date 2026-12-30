@@ -1,0 +1,2 @@
+--------- beginning of main
+12-30 16:00:01.199  6616  8226 E Pay     : [Migration operation] Active tapandpay account not found! [CONTEXT service_id=198 ]
