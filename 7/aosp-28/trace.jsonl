@@ -1,0 +1,24 @@
+{"at": "15:41:09", "step": "install", "result": "Performing Streamed Install\nSuccess\n"}
+{"at": "15:41:14", "tap": "Continue to sign-in"}
+{"at": "15:41:18", "screen": ["Connect to your organisation server", "Back", "Enter your organisation HTTPS address, then sign in with its DingTalk or Feishu account.", "The organisation server address is filled in. Continue with the existing sign-in flow.", "https://<address>:8443", "Organisation server address", "Scan organisation server QR", "Find organisation sign-in options", "LumenBox"]}
+{"at": "15:41:26", "tap": "Find organisation sign-in options"}
+{"at": "15:41:28", "tap": "Sign in with Stand-in sign-in"}
+{"at": "15:41:42", "step": "organisation", "result": ["Needs you · 0", "Nothing waits on you", "All conversations", "○", "Ada", "Idle", "Has a desktop to watch", "🖥", "○", "Grok", "Idle", "Conversations", "Matters", "Me", "LumenBox", "Add installation", "⋮"]}
+{"at": "15:41:43", "tap": "Ada"}
+{"at": "15:41:49", "step": "ada", "result": "Ada"}
+{"at": "15:41:50", "step": "versions", "result": "9\n"}
+{"at": "15:41:51", "typed": "hello"}
+{"at": "15:41:54", "step": "english only, word being typed", "result": {"box": "hello", "send offered": true, "ime": "com.android.inputmethod.latin/.LatinIME", "subtype": "-921088104", "seen by the app": ["now=en-US/en_US/keyboard/TrySuppressingImeSwitcher,AsciiCapable,SupportTouchPositionCorrection,EmojiCapable enabled=latin[en-US/en_US/keyboard] locales=[en_US]"]}}
+{"at": "15:41:54", "typed": " "}
+{"at": "15:41:56", "step": "english only, after a space", "result": {"box": "hello ", "send offered": true, "ime": "com.android.inputmethod.latin/.LatinIME", "subtype": "-921088104", "seen by the app": ["now=en-US/en_US/keyboard/TrySuppressingImeSwitcher,AsciiCapable,SupportTouchPositionCorrection,EmojiCapable enabled=latin[en-US/en_US/keyboard] locales=[en_US]"]}}
+{"at": "15:42:01", "step": "clear", "result": null}
+{"at": "15:42:13", "step": "pinyin keyboard", "result": ["Back to conversations", "Ada", "● Online", "1 blocked", "Show what this agent has not finished", "Question history", "More conversation actions", "Start from a common task template", "Tap a card below to fill the input with its structured prompt. Type / for the skill catalog or @ to mention an agent.", "Daily brief", "Productivity", "Round up recent progress, blockers and what to do next", "Diagnose a failure", "Engineering", "Find the root cause and give the smallest fix, with commands to verify it", "Digest a long document", "Summary", "Condense meeting notes, documents or outside material into structured takeaways", "Other members with access to this agent may see your messages.", "Message tools", "Message Ada", "+ Voice", "Send"]}
+{"at": "15:42:19", "step": "pinyin compose", "result": [{"box": "", "send offered": false, "ime": "com.android.inputmethod.latin/.LatinIME", "subtype": "-921088104", "seen by the app": ["now=en-US/en_US/keyboard/TrySuppressingImeSwitcher,AsciiCapable,SupportTouchPositionCorrection,EmojiCapable enabled=latin[en-US/en_US/keyboard] locales=[en_US]"]}, [0, 1499, 1080, 2374]]}
+{"at": "15:42:21", "typed": "nihao"}
+{"at": "15:42:23", "step": "pinyin being typed", "result": {"box": "nihao", "send offered": true, "ime": "com.android.inputmethod.latin/.LatinIME", "subtype": "-921088104", "seen by the app": ["now=en-US/en_US/keyboard/TrySuppressingImeSwitcher,AsciiCapable,SupportTouchPositionCorrection,EmojiCapable enabled=latin[en-US/en_US/keyboard] locales=[en_US]"]}}
+{"at": "15:42:26", "step": "pinyin chosen", "result": {"box": "jihad", "send offered": true, "ime": "com.android.inputmethod.latin/.LatinIME", "subtype": "-921088104", "seen by the app": ["now=en-US/en_US/keyboard/TrySuppressingImeSwitcher,AsciiCapable,SupportTouchPositionCorrection,EmojiCapable enabled=latin[en-US/en_US/keyboard] locales=[en_US]"]}}
+{"at": "15:42:30", "step": "clear 3", "result": null}
+{"at": "15:42:34", "typed": "hello"}
+{"at": "15:42:36", "step": "english mode", "result": {"box": " hello", "send offered": true, "ime": "com.android.inputmethod.latin/.LatinIME", "subtype": "-921088104", "seen by the app": ["now=en-US/en_US/keyboard/TrySuppressingImeSwitcher,AsciiCapable,SupportTouchPositionCorrection,EmojiCapable enabled=latin[en-US/en_US/keyboard] locales=[en_US]"]}}
+{"at": "15:42:43", "typed": "hello"}
+{"at": "15:42:45", "step": "back to gboard", "result": {"box": " hellohello", "send offered": true, "ime": "com.android.inputmethod.latin/.LatinIME", "subtype": "-921088104", "seen by the app": ["now=en-US/en_US/keyboard/TrySuppressingImeSwitcher,AsciiCapable,SupportTouchPositionCorrection,EmojiCapable enabled=latin[en-US/en_US/keyboard] locales=[en_US]"]}}

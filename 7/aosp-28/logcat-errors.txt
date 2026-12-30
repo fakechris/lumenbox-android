@@ -1,0 +1,12 @@
+--------- beginning of main
+12-30 15:42:12.026  1848  1871 E memtrack: Couldn't load memtrack module
+--------- beginning of system
+12-30 15:42:13.630  1705  2189 E SurfaceFlinger: ro.sf.lcd_density must be defined as a build property
+12-30 15:42:19.817  1705  2272 E SurfaceFlinger: ro.sf.lcd_density must be defined as a build property
+12-30 15:42:23.864  1705  2272 E SurfaceFlinger: ro.sf.lcd_density must be defined as a build property
+12-30 15:42:26.586  1705  1928 E SurfaceFlinger: ro.sf.lcd_density must be defined as a build property
+12-30 15:42:30.978  1705  1787 E SurfaceFlinger: ro.sf.lcd_density must be defined as a build property
+12-30 15:42:36.318  1705  1792 E SurfaceFlinger: ro.sf.lcd_density must be defined as a build property
+12-30 15:42:42.807  1719  1785 E storaged: getDiskStats failed with result NOT_SUPPORTED and size 0
+12-30 15:42:45.378  1705  1792 E SurfaceFlinger: ro.sf.lcd_density must be defined as a build property
+12-30 15:42:45.400  1848  1866 E memtrack: Couldn't load memtrack module
