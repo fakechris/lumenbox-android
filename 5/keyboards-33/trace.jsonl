@@ -1,0 +1,35 @@
+{"at": "15:21:51", "step": "install", "result": "Performing Streamed Install\nSuccess\n"}
+{"at": "15:21:59", "tap": "Continue to sign-in"}
+{"at": "15:22:05", "screen": ["Connect to your organisation server", "Back", "Enter your organisation HTTPS address, then sign in with its DingTalk or Feishu account.", "The organisation server address is filled in. Continue with the existing sign-in flow.", "https://<address>:8443", "Organisation server address", "Scan organisation server QR", "Find organisation sign-in options", "LumenBox"]}
+{"at": "15:22:15", "tap": "Find organisation sign-in options"}
+{"at": "15:22:19", "tap": "Sign in with Stand-in sign-in"}
+{"at": "15:22:35", "step": "organisation", "result": ["Needs you · 0", "Nothing waits on you", "All conversations", "○", "Ada", "Idle", "Has a desktop to watch", "🖥", "○", "Grok", "Idle", "Conversations", "Matters", "Me", "LumenBox", "Add installation", "⋮"]}
+{"at": "15:22:38", "tap": "Ada"}
+{"at": "15:22:45", "step": "ada", "result": "Ada"}
+{"at": "15:22:47", "step": "versions", "result": "    versionName=12.4.05.482060964-preload-x86_64\n13\n"}
+{"at": "15:22:49", "typed": "hello"}
+{"at": "15:22:52", "step": "english only, word being typed", "result": {"box": "hello", "send offered": false, "ime": "com.google.android.inputmethod.latin/com.android.inputmethod.latin.LatinIME", "subtype": "1891618174", "seen by the app": ["now=//keyboard/AsciiCapable,TrySuppressingImeSwitcher enabled=latin[//keyboard], tts[//voice] locales=[en_US]"]}}
+{"at": "15:22:53", "typed": " "}
+{"at": "15:22:57", "step": "english only, after a space", "result": {"box": "hello ", "send offered": true, "ime": "com.google.android.inputmethod.latin/com.android.inputmethod.latin.LatinIME", "subtype": "1891618174", "seen by the app": ["now=//keyboard/AsciiCapable,TrySuppressingImeSwitcher enabled=latin[//keyboard], tts[//voice] locales=[en_US]"]}}
+{"at": "15:23:06", "step": "clear", "result": null}
+{"at": "15:23:14", "tap": "Languages"}
+{"at": "15:23:18", "tap": "ADD KEYBOARD"}
+{"at": "15:23:23", "tap": "Search for a language"}
+{"at": "15:23:31", "tap": "Chinese (Simplified)"}
+{"at": "15:23:38", "tap": "Done"}
+{"at": "15:23:51", "step": "add chinese", "result": ["Languages", "Navigate up", "Edit", "Your keyboard languages and layouts", "English (US), QWERTY", "English (US)", "QWERTY", "Chinese (Simplified), Pinyin", "Chinese (Simplified)", "Pinyin", "ADD KEYBOARD"]}
+{"at": "15:23:59", "step": "back in ada", "result": [0, 1517, 1080, 2400]}
+{"at": "15:24:01", "typed": "hello"}
+{"at": "15:24:05", "step": "two languages, english word being typed", "result": {"box": "hello", "send offered": false, "ime": "com.google.android.inputmethod.latin/com.android.inputmethod.latin.LatinIME", "subtype": "1891618174", "seen by the app": ["now=//keyboard/AsciiCapable,TrySuppressingImeSwitcher enabled=latin[//keyboard], tts[//voice] locales=[en_US]"]}}
+{"at": "15:24:11", "step": "clear 2", "result": null}
+{"at": "15:24:16", "step": "globe", "result": {"box": "", "send offered": false, "ime": "com.google.android.inputmethod.latin/com.android.inputmethod.latin.LatinIME", "subtype": "1891618174", "seen by the app": ["now=//keyboard/AsciiCapable,TrySuppressingImeSwitcher enabled=latin[//keyboard], tts[//voice] locales=[en_US]"]}}
+{"at": "15:24:18", "typed": "nihao"}
+{"at": "15:24:21", "step": "pinyin being typed", "result": {"box": "ni hao", "send offered": false, "ime": "com.google.android.inputmethod.latin/com.android.inputmethod.latin.LatinIME", "subtype": "1891618174", "seen by the app": ["now=//keyboard/AsciiCapable,TrySuppressingImeSwitcher enabled=latin[//keyboard], tts[//voice] locales=[en_US]"]}}
+{"at": "15:24:25", "step": "pinyin chosen", "result": {"box": "你好", "send offered": true, "ime": "com.google.android.inputmethod.latin/com.android.inputmethod.latin.LatinIME", "subtype": "1891618174", "seen by the app": ["now=//keyboard/AsciiCapable,TrySuppressingImeSwitcher enabled=latin[//keyboard], tts[//voice] locales=[en_US]"]}}
+{"at": "15:24:32", "step": "clear 3", "result": null}
+{"at": "15:24:36", "typed": "hi "}
+{"at": "15:24:38", "quick": "nihao"}
+{"at": "15:24:43", "step": "race: globe, then pinyin at once", "result": {"box": "hi i hao", "send offered": false, "ime": "com.google.android.inputmethod.latin/com.android.inputmethod.latin.LatinIME", "subtype": "1891618174", "seen by the app": ["now=//keyboard/AsciiCapable,TrySuppressingImeSwitcher enabled=latin[//keyboard], tts[//voice] locales=[en_US]"]}}
+{"at": "15:24:51", "step": "clear 4", "result": null}
+{"at": "15:24:54", "typed": "hello"}
+{"at": "15:24:57", "step": "globe back", "result": {"box": "hello", "send offered": false, "ime": "com.google.android.inputmethod.latin/com.android.inputmethod.latin.LatinIME", "subtype": "1891618174", "seen by the app": ["now=//keyboard/AsciiCapable,TrySuppressingImeSwitcher enabled=latin[//keyboard], tts[//voice] locales=[en_US]"]}}
