@@ -1,13 +1,5 @@
 [
   {
-    "name": "places-33",
-    "api": 33,
-    "target": "google_apis",
-    "lang": "en",
-    "script": "places.py",
-    "args": ""
-  },
-  {
     "name": "walk-28-1301",
     "api": 28,
     "target": "google_apis",
@@ -16,27 +8,19 @@
     "args": "1301 200"
   },
   {
-    "name": "send-36",
-    "api": 36,
+    "name": "walk-28-1301-again",
+    "api": 28,
     "target": "google_apis",
     "lang": "en",
-    "script": "sending.py",
-    "args": ""
+    "script": "wander.py",
+    "args": "1301 200"
   },
   {
-    "name": "send-36-again",
-    "api": 36,
-    "target": "google_apis",
-    "lang": "en",
-    "script": "sending.py",
-    "args": ""
-  },
-  {
-    "name": "send-36-zh",
-    "api": 36,
+    "name": "walk-28-zh-5",
+    "api": 28,
     "target": "google_apis",
     "lang": "zh",
-    "script": "sending.py",
-    "args": ""
+    "script": "wander.py",
+    "args": "5 200"
   }
 ]

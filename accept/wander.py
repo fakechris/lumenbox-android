@@ -78,6 +78,8 @@ heard0 = {id(personal): len(personal.heard()), id(org): len(org.heard())}
 asked = 0
 time.sleep(5)
 for step in range(1, int(steps) + 1):
+    if p.adb("get-state").strip() != "device":
+        fault("the emulator is still there", {"step": step}); break
     screen = p.look()
     here = "first" if at_roster(screen) else "inner"
     dice = rnd(100)
@@ -121,6 +123,8 @@ for step in range(1, int(steps) + 1):
             seen.add(t.box); can.append((n.label, t))
         if can:
             label, target = can[rnd(len(can))]
+            inside = [n.label for n in screen if n.label and n.box[0] >= target.box[0] and n.box[1] >= target.box[1] and n.box[2] <= target.box[2] and n.box[3] <= target.box[3]]
+            label = label or " / ".join(inside)
             p.log(step=step, tap=label[:60]); p.tap(*target.centre); time.sleep(1.2)
             if p.focus() != APP:
                 p.log(outside=p.focus(), after=label[:60])
