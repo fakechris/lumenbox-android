@@ -1,0 +1,15 @@
+{"at": "15:11:43", "step": "install", "result": "Performing Streamed Install\nSuccess\n"}
+{"at": "15:12:14", "step": "organisation", "failed": "nothing to tap: ^Continue\\ to\\ sign\\-in$; on screen: [\"Pixel Launcher isn't responding\", 'Close app', 'Wait']"}
+{"at": "15:12:36", "step": "ada", "failed": "nothing to tap: Ada; on screen: [\"Pixel Launcher isn't responding\", 'Close app', 'Wait']"}
+{"at": "15:12:38", "step": "english only, word being typed", "failed": "the keyboard is away"}
+{"at": "15:12:39", "step": "english only, after a space", "failed": "the keyboard is away"}
+{"at": "15:12:41", "step": "clear", "result": null}
+{"at": "15:13:08", "step": "add chinese", "failed": "nothing to tap: ^(Languages|语言)$; on screen: [\"Pixel Launcher isn't responding\", 'Close app', 'Wait']"}
+{"at": "15:13:14", "step": "back in ada", "failed": "'NoneType' object has no attribute 'centre'"}
+{"at": "15:13:14", "step": "two languages, english word being typed", "failed": "the keyboard is away"}
+{"at": "15:13:16", "step": "clear 2", "result": null}
+{"at": "15:13:17", "step": "globe", "failed": "the keyboard is away"}
+{"at": "15:13:17", "step": "pinyin being typed", "failed": "the keyboard is away"}
+{"at": "15:13:17", "step": "pinyin chosen", "failed": "the keyboard is away"}
+{"at": "15:13:20", "step": "clear 3", "result": null}
+{"at": "15:13:20", "step": "globe back", "failed": "the keyboard is away"}
