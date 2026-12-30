@@ -4,8 +4,14 @@ import android.content.Context
 import android.view.inputmethod.InputMethodManager
 import androidx.compose.runtime.staticCompositionLocalOf
 
-/** Languages whose keyboards compose one thing (pinyin, kana) and put another in its place. */
-private val CONVERTED_LANGUAGES = setOf("zh", "yue", "cmn", "wuu", "nan", "hak", "ja")
+/**
+ * Languages whose keyboards compose one thing (pinyin, kana) and put another in its place. Those of
+ * South Asia are often typed in Latin letters under the same tag as the script those letters become.
+ */
+private val CONVERTED_LANGUAGES = setOf(
+    "zh", "yue", "cmn", "wuu", "nan", "hak", "ja",
+    "hi", "bn", "mr", "gu", "pa", "ta", "te", "kn", "ml", "or", "as", "ne", "si", "sa", "ur", "sd", "ks", "kok", "mai", "doi", "brx", "mni", "sat",
+)
 
 /** A keyboard's way of naming no language: undetermined, no linguistic content, "alphabet". */
 private val NO_LANGUAGE = setOf("und", "zxx", "zz")

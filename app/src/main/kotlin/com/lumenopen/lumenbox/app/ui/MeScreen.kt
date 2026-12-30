@@ -518,7 +518,7 @@ internal fun MeScreen(
                 )
             },
             text = {
-                Text(stringResource(if (thisPhone) R.string.me_org_sign_out_confirm_message else R.string.me_device_remove_confirm_message))
+                Text(stringResource(if (thisPhone) R.string.me_device_sign_out_this_phone_message else R.string.me_device_remove_confirm_message))
             },
             confirmButton = {
                 Button(

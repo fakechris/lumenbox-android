@@ -102,5 +102,6 @@
     <string name="me_org_member_unavailable">Couldn’t load the account name.</string>
     <!-- Section 6 · devices: asked before a device\'s sign-in is ended. -->
     <string name="me_device_remove_confirm_title">Remove %1$s?</string>
-    <string name="me_device_remove_confirm_message">It has to sign in or pair again before it can see anything.</string>
+    <string name="me_device_remove_confirm_message">It has to sign in or pair again before it can get anything new.</string>
+    <string name="me_device_sign_out_this_phone_message">The server takes this phone off its device list, and the tokens and the encrypted local cache on this phone are erased.</string>
 </resources>

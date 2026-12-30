@@ -18,6 +18,11 @@ class KeyboardLanguageTest {
     }
 
     @Test
+    fun `a keyboard that may turn Latin letters into another script is held until it has`() {
+        for (tag in listOf("hi", "hi-Latn", "bn_IN", "ta-IN", "ur")) assertFalse(composedTextIsAsMeant(primaryLanguage(tag)), tag)
+    }
+
+    @Test
     fun `a keyboard that does not say its language is held too`() {
         for (tag in listOf(null, "", "und", "zz")) assertFalse(composedTextIsAsMeant(primaryLanguage(tag)), tag.toString())
         assertEquals("zh", primaryLanguage("zh_CN_#Hans"))
