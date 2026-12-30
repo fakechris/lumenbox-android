@@ -1,0 +1,7 @@
+--------- beginning of main
+--------- beginning of system
+12-30 16:51:36.573  1749  1840 E storaged: getDiskStats failed with result NOT_SUPPORTED and size 0
+12-30 16:51:41.799  3875  3889 E memtrack: Couldn't load memtrack module
+12-30 16:51:46.096  1735  2341 E SurfaceFlinger: ro.sf.lcd_density must be defined as a build property
+12-30 16:51:46.117 14151 14151 E eglCodecCommon: GoldfishAddressSpaceHostMemoryAllocator: ioctl_ping failed for device_type=5, ret=-1
+12-30 16:51:46.153  3875  3977 E TaskPersister: File error accessing recents directory (directory doesn't exist?).
