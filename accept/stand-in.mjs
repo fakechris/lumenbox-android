@@ -5,7 +5,7 @@ import { appendFileSync, readFileSync } from "node:fs";
 import http from "node:http";
 import https from "node:https";
 
-const [, , upstream, port, keyFile, certFile, logFile] = process.argv;
+const [, , upstream, port, keyFile, certFile, logFile, host] = process.argv;
 const target = new URL(upstream);
 const admin = { authorization: "Bearer walk", "x-agentbox-user": "web:chris", "content-type": "application/json" };
 const starts = new Map();
@@ -18,7 +18,7 @@ const json = (res, status, body) => { res.writeHead(status, { "content-type": "a
 
 async function handle(req, res) {
   if (down) { req.socket.destroy(); return; }
-  const url = new URL(req.url, "https://10.0.2.2");
+  const url = new URL(req.url, `https://${host}`);
   if (url.pathname === "/api/v1/auth/providers") return json(res, 200, { items: [{ id: "dingtalk", type: "dingtalk", displayName: "Stand-in sign-in" }] });
   if (url.pathname === "/api/v1/auth/oauth/start") {
     const body = JSON.parse(await read(req));
@@ -26,7 +26,7 @@ async function handle(req, res) {
     starts.set(code, body);
     last = { code, state: body.state, redirectUri: body.redirectUri };
     log({ start: body.provider });
-    return json(res, 200, { authorizationUrl: `https://10.0.2.2:${port}/stand-in`, state: body.state, expiresAt: new Date(Date.now() + 600_000).toISOString() });
+    return json(res, 200, { authorizationUrl: `https://${host}:${port}/stand-in`, state: body.state, expiresAt: new Date(Date.now() + 600_000).toISOString() });
   }
   if (url.pathname === "/stand-in") { res.writeHead(200, { "content-type": "text/html" }); return res.end("<h1>Stand-in sign-in</h1>"); }
   if (url.pathname === "/api/v1/auth/oauth/exchange") {

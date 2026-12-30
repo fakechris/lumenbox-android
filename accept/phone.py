@@ -61,8 +61,9 @@ class Phone:
 
     def log(self, **line):
         line = {"at": time.strftime("%H:%M:%S"), **line}
-        print(json.dumps(line, ensure_ascii=False), flush=True)
-        self.trace.write(json.dumps(line, ensure_ascii=False) + "\n")
+        said = re.sub(r"\b\d{1,3}(?:(?:\.|%2E)\d{1,3}){3}\b", "<address>", json.dumps(line, ensure_ascii=False))
+        print(said, flush=True)
+        self.trace.write(said + "\n")
         self.trace.flush()
 
     def shot(self, name):
@@ -179,3 +180,12 @@ class Phone:
         window = self.sh("dumpsys window InputMethod")
         region = re.search(r"touchable region=SkRegion\(\((\d+),(\d+),(\d+),(\d+)\)", window)
         return tuple(int(n) for n in region.groups()) if region else (0, 0, 0, 0)
+
+    def field(self, screen=None):
+        """The box a message is written in: the lowest one on the screen."""
+        boxes = [n for n in (screen if screen is not None else self.look()) if "EditText" in n.cls]
+        return boxes[-1] if boxes else None
+
+    def compose(self):
+        self.tap(*self.field().centre)
+        time.sleep(1)

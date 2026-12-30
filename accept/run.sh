@@ -11,4 +11,5 @@ timeout 2400 python3 -u "accept/$SCRIPT" "$OUT" "$WORK" "$SPEAK" "$@"; code=$?
 cp "$WORK/org/requests.jsonl" "$OUT/" 2>/dev/null; tail -60 "$WORK/personal/server.log" > "$OUT/personal-server.log"; tail -60 "$WORK/org/server.log" > "$OUT/org-server.log"
 adb logcat -d -t 400 '*:E' > "$OUT/logcat-errors.txt" 2>/dev/null
 kill $(cat "$WORK"/*/pid "$WORK/org/stand-in.pid") 2>/dev/null
+sed -i -E 's/\b[0-9]{1,3}(\.[0-9]{1,3}){3}\b/<address>/g' "$OUT"/*.log "$OUT"/*.jsonl "$OUT"/*.txt 2>/dev/null
 exit $code

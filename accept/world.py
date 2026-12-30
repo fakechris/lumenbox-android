@@ -7,6 +7,7 @@ class World:
     def __init__(self, phone, work):
         self.p, self.work = phone, work
         self.web = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        self.host = open(f"{work}/host").read().strip()
         self.said = {name: json.loads(open(f"{work}/{name}/out.json").readline()) for name in ("personal", "org")}
 
     def ask(self, url, body=None):
@@ -40,9 +41,15 @@ class World:
         time.sleep(6)
         return self.p.texts()
 
+    def confirm_personal(self):
+        p = self.p
+        p.press("Connect" if p.lang == "en" else p.word("pairing_connect"))
+        time.sleep(8)
+        return p.texts()
+
     def sign_in_organisation(self):
         p = self.p
-        p.open_link("lumenbox://org#server=https%3A%2F%2F10.0.2.2%3A8443")
+        p.open_link(f"lumenbox://org#server=https%3A%2F%2F{self.host}%3A8443")
         time.sleep(3)
         p.shot("organisation confirm")
         p.press(p.word("organisation_discovery_continue"))

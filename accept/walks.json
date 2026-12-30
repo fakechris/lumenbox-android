@@ -1,1 +1,18 @@
-[{"name":"discover-33","api":33,"target":"google_apis","lang":"en","script":"discover.py","args":""},{"name":"discover-28","api":28,"target":"google_apis","lang":"en","script":"discover.py","args":""}]
+[
+  {
+    "name": "keys-33",
+    "api": 33,
+    "target": "google_apis",
+    "lang": "en",
+    "script": "discover2.py",
+    "args": ""
+  },
+  {
+    "name": "keys-28",
+    "api": 28,
+    "target": "google_apis",
+    "lang": "en",
+    "script": "discover2.py",
+    "args": ""
+  }
+]
