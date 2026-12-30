@@ -1,0 +1,8 @@
+--------- beginning of system
+--------- beginning of main
+12-30 18:38:12.015  3913  3927 E memtrack: Couldn't load memtrack module
+12-30 18:38:12.022  3913  3927 E memtrack: Couldn't load memtrack module
+12-30 18:38:16.597  3913  3927 E memtrack: Couldn't load memtrack module
+12-30 18:38:18.150  3913  4834 E memtrack: Couldn't load memtrack module
+12-30 18:38:19.196  1739  2354 E SurfaceFlinger: ro.sf.lcd_density must be defined as a build property
+12-30 18:38:19.214 15940 15940 E eglCodecCommon: GoldfishAddressSpaceHostMemoryAllocator: ioctl_ping failed for device_type=5, ret=-1

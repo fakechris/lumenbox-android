@@ -1,0 +1,42 @@
+(node:3225) ExperimentalWarning: Transform Types is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:3225) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+vault: 0 personal secret(s) granted to box:box_cc05e53e-d1bf-4c35-ae68-7fa2ab5c6a7c now granted to every agent here (personal-box-grants, recorded in /home/runner/work/_temp/accept-work/personal/home/vault-migrations.jsonl)
+this computer's relay: egress relay on <address>:0, allowing nothing.invalid
+[box] 这台沙盒没有说明它带着哪些引擎
+[box] box box_cc05e53e-d1bf-4c35-ae68-7fa2ab5c6a7c: generation 1 (connected)
+[box] lab: health failed: fetch failed
+box: box ready (no display) via walk box
+rescued t1: Host work: walk-held-work
+rescued t1 but cannot reach walk-held: no chat recorded
+channel: nothing can send to feishu:oc_walk; message dropped
+scheduled skills are armed; set AGENTBOX_SCHEDULER=0 to leave them idle
+[events] event ev-77c8e1b3-947: its work was lost and the asker could not be told (nothing can send to feishu:oc_walk; message dropped); kept for the next start
+host egress: egress proxy on <address>:0 via <address>:46759
+agentbox-box: seeded 6 starter skill(s) into /home/box/work/skills: ops-duty, research-brief, data-brief, check-before-delivering, skill-authoring, forget
+agentbox-box: seeded 1 skill package(s): acting-for-them
+console message to seed0 stays on the web: no chat recorded for it
+[context] Ada: history: no transcript for seed0, though this chat has 1 other conversation(s) — if this is not a new subject, the conversation key may be wrong
+console message to seedr0 stays on the web: no chat recorded for it
+[context] Ada: history: no transcript for seedr0, though this chat has 2 other conversation(s) — if this is not a new subject, the conversation key may be wrong
+[prompt] Ada: system+tools ≈ 27873 tokens, whole request ≈ 32477 (28 tools)
+[prompt] Ada: system+tools ≈ 27873 tokens, whole request ≈ 32482 (28 tools)
+[compaction] {"turnId":"f91f0d7a-e3df-4b9d-8ad9-6323949d90e2","phase":"window","model":"walk","provider":"Scripted","source":"snapshot","window":1000000,"trigger":650000}
+[conduct] Ada: opened tool-first (1 tool calls, no text)
+[compaction] {"turnId":"b0f68d9e-935e-4332-b4ba-bfe23b738556","phase":"window","model":"walk","provider":"Scripted","source":"snapshot","window":1000000,"trigger":650000}
+[conduct] Ada: opened tool-first (1 tool calls, no text)
+console message to w43 stays on the web: no chat recorded for it
+[context] Ada: history: no transcript for w43, though this chat has 3 other conversation(s) — if this is not a new subject, the conversation key may be wrong
+[prompt] Ada: system+tools ≈ 6969 tokens, whole request ≈ 8119 (28 tools)
+[compaction] {"turnId":"ef1ad144-6691-433a-9c04-5c55cee48d5e","phase":"window","model":"walk","provider":"Scripted","source":"snapshot","window":1000000,"trigger":650000}
+[conduct] Ada: opened tool-first (1 tool calls, no text)
+console message to w167 stays on the web: no chat recorded for it
+[context] Ada: history: no transcript for w167, though this chat has 4 other conversation(s) — if this is not a new subject, the conversation key may be wrong
+[prompt] Ada: system+tools ≈ 6969 tokens, whole request ≈ 8119 (28 tools)
+[compaction] {"turnId":"3ea3a646-514a-4bee-8387-9fd409e7e877","phase":"window","model":"walk","provider":"Scripted","source":"snapshot","window":1000000,"trigger":650000}
+[conduct] Ada: opened tool-first (1 tool calls, no text)
+console message to w168 stays on the web: no chat recorded for it
+[context] Ada: history: no transcript for w168, though this chat has 5 other conversation(s) — if this is not a new subject, the conversation key may be wrong
+[prompt] Ada: system+tools ≈ 6969 tokens, whole request ≈ 8119 (28 tools)
+[compaction] {"turnId":"26ae0957-2cf5-41fe-b4d1-63dffb24f32b","phase":"window","model":"walk","provider":"Scripted","source":"snapshot","window":1000000,"trigger":650000}
+[conduct] Ada: opened tool-first (1 tool calls, no text)
