@@ -16,6 +16,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
@@ -24,6 +25,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -527,15 +529,14 @@ class MattersOnDeviceTest {
             .assertCountEquals(0)
 
         // A question with nowhere else to go is answered in the row itself, at
-        // `POST /api/v1/inbox/{id}/answer`. The words go into the field as a real input; the
-        // submit button is then pressed through its own `OnClick` action rather than by an
-        // injected touch, because the keyboard that the focused field keeps bringing back sits
-        // over the page and can swallow an injected tap mid-layout. The handler is the button's
-        // own either way.
+        // `POST /api/v1/inbox/{id}/answer`. Tap rather than invoking semantics so the
+        // keyboard cannot silently cover the submit button.
         composeRule.onNodeWithTag("inbox-row-answer-question:q_1", useUnmergedTree = true)
-            .performScrollTo().performTextInput("staging")
+            .performScrollTo().performTouchInput { click() }
+        composeRule.onNodeWithTag("inbox-row-answer-question:q_1", useUnmergedTree = true)
+            .performTextInput("staging")
         composeRule.onNodeWithTag("inbox-row-answer-submit-question:q_1", useUnmergedTree = true)
-            .performScrollTo().fetchSemanticsNode().config[SemanticsActions.OnClick]?.action?.invoke()
+            .performScrollTo().assertIsDisplayed().performTouchInput { click() }
         // The id is URL-encoded in the path (`question%3Aq_1`), so the shape is matched, not the id.
         composeRule.waitUntil(timeoutMillis = 10_000) {
             posts.any {
