@@ -1,0 +1,11 @@
+{"at":"2026-12-30T15:42:04.673Z","start":"dingtalk"}
+{"at":"2026-12-30T15:42:11.084Z","exchange":200}
+{"at":"2026-12-30T15:42:38.244Z","method":"POST","path":"/api/v1/conversations/c_YzFjZjNmMGUtOGIwMy00NTI4LThmNDEtNDIwMjliMmU4ZjM3Cm1haW4/messages","body":"{\"clientMessageId\":\"cmsg_0f067d60-163f-4a5e-9bcd-c5d3f14afb76\",\"text\":\"please check他和\"}"}
+{"at":"2026-12-30T15:42:55.888Z","method":"POST","path":"/api/v1/conversations/c_YzFjZjNmMGUtOGIwMy00NTI4LThmNDEtNDIwMjliMmU4ZjM3Cm1haW4/messages","body":"{\"clientMessageId\":\"cmsg_98cac3e0-1925-48cc-922e-706cb574cb26\",\"text\":\"thanks\"}"}
+{"at":"2026-12-30T15:43:06.608Z","method":"POST","path":"/api/v1/conversations/c_YzFjZjNmMGUtOGIwMy00NTI4LThmNDEtNDIwMjliMmU4ZjM3Cm1haW4/messages","body":"{\"clientMessageId\":\"cmsg_c21c9507-01c9-45b7-bd96-171391f70e19\",\"text\":\"only once\"}"}
+{"at":"2026-12-30T15:43:19.014Z","method":"POST","path":"/api/v1/conversations/c_YzFjZjNmMGUtOGIwMy00NTI4LThmNDEtNDIwMjliMmU4ZjM3Cm1haW4/messages","body":"{\"clientMessageId\":\"cmsg_10146193-df8d-4672-8bd5-c25d37c70afb\",\"text\":\"Write啊very龙summary\"}"}
+{"at":"2026-12-30T15:43:51.028Z","method":"POST","path":"/api/v1/conversations/c_YzFjZjNmMGUtOGIwMy00NTI4LThmNDEtNDIwMjliMmU4ZjM3Cm1haW4/messages","body":"{\"clientMessageId\":\"cmsg_75fb834b-59a8-4849-8597-756e7e3b0c59\",\"text\":\"also\"}"}
+{"at":"2026-12-30T15:45:31.903Z","method":"POST","path":"/api/v1/conversations/c_YzFjZjNmMGUtOGIwMy00NTI4LThmNDEtNDIwMjliMmU4ZjM3Cm1haW4/messages","body":"{\"clientMessageId\":\"cmsg_1d003e5b-305d-452f-bfe6-bfde33c11f10\",\"text\":\"nihao\"}"}
+{"at":"2026-12-30T15:45:59.327Z","method":"POST","path":"/api/v1/conversations/c_YzFjZjNmMGUtOGIwMy00NTI4LThmNDEtNDIwMjliMmU4ZjM3Cm1haW4/messages","body":"{\"clientMessageId\":\"cmsg_1a56ac29-f082-4544-b35a-47c00b76202f\",\"text\":\"nihao zaijian\"}"}
+{"at":"2026-12-30T15:46:22.227Z","method":"POST","path":"/api/v1/conversations/c_YzFjZjNmMGUtOGIwMy00NTI4LThmNDEtNDIwMjliMmU4ZjM3Cm1haW4/messages","body":"{\"clientMessageId\":\"cmsg_d1df18cf-92ed-4a7b-830d-0f12ebb4c886\",\"text\":\"就\"}"}
+{"at":"2026-12-30T15:47:05.144Z","method":"POST","path":"/api/v1/conversations/c_YzFjZjNmMGUtOGIwMy00NTI4LThmNDEtNDIwMjliMmU4ZjM3Cm1haW4/messages","body":"{\"clientMessageId\":\"cmsg_547fd48a-cbcb-466f-aae5-868b7dea4e25\",\"text\":\"back again\"}"}

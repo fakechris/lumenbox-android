@@ -1,0 +1,219 @@
+[
+ {
+  "check": "English: the box holds what was typed",
+  "ok": false,
+  "seen": "please check他和"
+ },
+ {
+  "check": "English: Send is offered without a space after the last word",
+  "ok": true,
+  "seen": {
+   "ime": "com.google.android.inputmethod.latin/com.android.inputmethod.latin.LatinIME",
+   "subtype": "617035939",
+   "seen by the app": []
+  }
+ },
+ {
+  "check": "English: the server heard it once, as typed",
+  "ok": false,
+  "seen": [
+   "please check他和"
+  ]
+ },
+ {
+  "check": "English: the box is empty afterwards",
+  "ok": true,
+  "seen": ""
+ },
+ {
+  "check": "English: nothing of the last message comes back with the next",
+  "ok": false,
+  "seen": ""
+ },
+ {
+  "check": "English, the next message: the server heard it once, as typed",
+  "ok": true,
+  "seen": [
+   "thanks"
+  ]
+ },
+ {
+  "check": "English, the next message: the box is empty afterwards",
+  "ok": true,
+  "seen": ""
+ },
+ {
+  "check": "Three quick taps on Send: the server heard it once, as typed",
+  "ok": true,
+  "seen": [
+   "only once"
+  ]
+ },
+ {
+  "check": "Three quick taps on Send: the box is empty afterwards",
+  "ok": true,
+  "seen": ""
+ },
+ {
+  "check": "While an agent works: Stop is there",
+  "ok": false,
+  "seen": [
+   "only once",
+   "智能体",
+   "OK.",
+   "用户",
+   "Write啊very龙summary",
+   "智能体",
+   "OK.",
+   "组织内其他有权访问此智能体的人可能看到你的消息。",
+   "消息工具",
+   "给 Ada 发消息",
+   "+ 语音",
+   "发送"
+  ]
+ },
+ {
+  "check": "While an agent works: the box takes words",
+  "ok": false,
+  "seen": "also"
+ },
+ {
+  "check": "While an agent works: Send is offered",
+  "ok": true,
+  "seen": null
+ },
+ {
+  "check": "While an agent works: the server heard it once, as typed",
+  "ok": false,
+  "seen": [
+   "also"
+  ]
+ },
+ {
+  "check": "While an agent works: the box is empty afterwards",
+  "ok": true,
+  "seen": ""
+ },
+ {
+  "check": "While an agent works: sending did not stop the agent",
+  "ok": true,
+  "seen": null
+ },
+ {
+  "check": "Back with the keyboard open only puts the keyboard away",
+  "ok": true,
+  "seen": [
+   "返回对话列表",
+   "Ada",
+   "● 在线就绪",
+   "1 件受阻",
+   "展开这个智能体没做完的事",
+   "提问目录"
+  ]
+ },
+ {
+  "check": "Back again goes to the list",
+  "ok": true,
+  "seen": [
+   "需要你 · 0",
+   "没有事等你",
+   "全部对话",
+   "○",
+   "Ada",
+   "空闲",
+   "0分钟前",
+   "有可观看的桌面"
+  ]
+ },
+ {
+  "check": "The draft is still in the box",
+  "ok": true,
+  "seen": "keep this"
+ },
+ {
+  "check": "Pinyin being typed: Send is not offered",
+  "ok": false,
+  "seen": {
+   "box": "nihao",
+   "ime": "com.google.android.inputmethod.latin/com.android.inputmethod.latin.LatinIME",
+   "subtype": "-1097284911",
+   "seen by the app": []
+  }
+ },
+ {
+  "check": "Pinyin being typed: tapping Send sends nothing",
+  "ok": false,
+  "seen": [
+   "nihao"
+  ]
+ },
+ {
+  "check": "Pinyin chosen: the characters are in the box",
+  "ok": false,
+  "seen": ""
+ },
+ {
+  "check": "Pinyin chosen: Send is offered",
+  "ok": false,
+  "seen": null
+ },
+ {
+  "check": "Chinese: the server heard it once, as typed",
+  "ok": false,
+  "seen": [
+   "nihao"
+  ]
+ },
+ {
+  "check": "Chinese: the box is empty afterwards",
+  "ok": true,
+  "seen": ""
+ },
+ {
+  "check": "Chosen characters, then unfinished pinyin: no pinyin reaches the server",
+  "ok": false,
+  "seen": {
+   "box before": "nihao zaijian",
+   "heard": [
+    "nihao zaijian"
+   ],
+   "box after": ""
+  }
+ },
+ {
+  "check": "Switched mid-word: no pinyin reaches the server",
+  "ok": true,
+  "seen": {
+   "box": "就",
+   "heard": [
+    "就"
+   ]
+  }
+ },
+ {
+  "check": "Chinese keyboard, English letters kept with Enter: they are in the box once",
+  "ok": false,
+  "gap": true,
+  "seen": {
+   "before": "",
+   "after": "\n"
+  }
+ },
+ {
+  "check": "English again after Chinese: the server heard it once, as typed",
+  "ok": true,
+  "seen": [
+   "back again"
+  ]
+ },
+ {
+  "check": "English again after Chinese: the box is empty afterwards",
+  "ok": true,
+  "seen": ""
+ },
+ {
+  "check": "no crash of the app",
+  "ok": true,
+  "seen": null
+ }
+]
