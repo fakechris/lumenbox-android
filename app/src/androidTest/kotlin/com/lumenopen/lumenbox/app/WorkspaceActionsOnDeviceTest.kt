@@ -10,6 +10,8 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.lumenopen.lumenbox.app.ui.LocalFormats
+import com.lumenopen.lumenbox.app.ui.WorkDetailDialog
+import com.lumenopen.lumenbox.conversation.ConversationAndBoardCoordinator
 import com.lumenopen.lumenbox.app.ui.RoutineLightManagementSection
 import com.lumenopen.lumenbox.conversation.LightManagementCoordinator
 import com.lumenopen.lumenbox.inbox.NeedsYouInboxCoordinator
@@ -29,6 +31,47 @@ import java.util.concurrent.CopyOnWriteArrayList
 class WorkspaceActionsOnDeviceTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
     @get:Rule val files = TemporaryFolder()
+
+    @Test
+    fun remoteCompletionReplacesAnAlreadyOpenWaitingDetail() {
+        val store = InstallationStore(InMemoryKeyStoreVault(), files.newFolder())
+        store.addConnection(InstallationConnection(
+            id = "fixture", connId = "test-device", kind = InstallationConnection.Kind.ORGANISATION,
+            displayName = "Test", serverOriginOrRelayUrl = "https://test.example.invalid",
+        ))
+        val time = "2026-12-01T12:00:00Z"
+        val waiting = java.util.concurrent.atomic.AtomicBoolean(true)
+        val transport = ApiTransport { request ->
+            val state = if (waiting.get()) "blocked" else "done"
+            val body = when (request.path) {
+                "/api/v1/work/w" -> """
+                    {"id":"w","title":"Review","topLevelId":"w","state":"$state","summary":"stage: $state",
+                     "createdAt":"$time","updatedAt":"$time","waitsOnMe":${waiting.get()},"deliverableIds":[]}
+                """
+                "/api/v1/changes?since=0" -> """
+                    {"items":[{"seq":1,"at":"$time","type":"work","id":"w","op":"upsert"}],
+                     "durableSeq":1,"hasMore":false,"reset":false}
+                """
+                else -> """{"items":[]}"""
+            }
+            TransportResponse(200, body = body.encodeToByteArray())
+        }
+        val coordinator = ConversationAndBoardCoordinator("fixture", store, { transport })
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                WorkDetailDialog(
+                    workId = "w", coordinator = coordinator, inboxCoordinator = null, isOnline = true,
+                    resolveDeliverablePreview = { _, _ -> null }, inboxItems = emptyList(),
+                    onOpenConversation = {}, onOpenWork = {}, onInboxItemsChanged = {}, onWorkChanged = {}, onDismiss = {},
+                )
+            }
+        }
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("stage: blocked").fetchSemanticsNodes().isNotEmpty() }
+        waiting.set(false)
+        kotlinx.coroutines.runBlocking { coordinator.syncDurableChanges() }
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("stage: done").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("stage: blocked").assertDoesNotExist()
+    }
 
     @Test
     fun hostPauseShowsReasonAndLastWindowBeforeOpeningHistoryAndResuming() {

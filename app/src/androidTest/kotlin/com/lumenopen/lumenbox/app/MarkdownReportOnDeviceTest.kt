@@ -110,7 +110,7 @@ class MarkdownReportOnDeviceTest {
         messages: List<CommittedMessage>,
         handler: UriHandler,
         coordinator: ConversationAndBoardCoordinator,
-        ticket: DeliverablePreviewTicket,
+        ticket: DeliverablePreviewTicket? = null,
     ) {
         val drafts = ConversationComposerAttachmentDrafts("demo")
         compose.runOnUiThread {
@@ -124,7 +124,7 @@ class MarkdownReportOnDeviceTest {
                         onRetry = {}, onUndeliveredAction = { _, _ -> }, onBackToList = {}, onStopTurn = {},
                         onCardAction = { _, _ -> }, onSendPrompt = { _, _ -> }, onOpenDeliverableId = {},
                         onOpenQuestionInbox = {}, conversationCoordinator = coordinator,
-                        resolveDeliverablePreview = { id, _ -> ticket.takeIf { it.id == id } },
+                        resolveDeliverablePreview = { id, _ -> ticket?.takeIf { it.id == id } },
                     )
                 }
             }
@@ -132,7 +132,12 @@ class MarkdownReportOnDeviceTest {
     }
 
     @Test
-    fun earlierDeliveryOpensFromProseWithSaveAvailable() {
+    fun earlierDeliveryOpensFromProseWithSaveAvailable() = openReport(false)
+
+    @Test
+    fun historicalReferenceWithoutAttachmentOpensWithSaveAvailable() = openReport(true)
+
+    private fun openReport(historical: Boolean) {
         val label = "下载《Noop 与 Noob 对比研究》"
         val ticket = DeliverablePreviewTicket(
             "report", "对比研究.md", "text/markdown", sizeBytes = 17 * 1024L,
@@ -161,7 +166,14 @@ class MarkdownReportOnDeviceTest {
         val handler = object : UriHandler {
             override fun openUri(uri: String) = error("A report must not open in a browser")
         }
-        showReport(listOf(first, reply), handler, coordinator, ticket)
+        val path = "/home/box/work/research/noop-noob/对比研究.md"
+        val messages = if (historical) listOf(reply.copy(
+            text = reply.text.replace("/home/box/work/chats/fork/demo/outbox/对比研究.md", path),
+            fileReferences = listOf(com.lumenopen.lumenbox.generated.models.MessageFileReference(
+                Uri.encode(path, "/"), ticket.title, ticket.id,
+            )),
+        )) else listOf(first, reply)
+        showReport(messages, handler, coordinator, ticket)
         compose.onNodeWithText("核查范围：源码与文档。").assertExists()
         compose.onNodeWithText("结论不变：Noob 是 Noop 的 fork。本次仅静态核查。").assertExists()
         tapLink(label, "下载")
@@ -189,6 +201,64 @@ class MarkdownReportOnDeviceTest {
         }
         compose.waitUntil(10_000) { saved.length() == source.encodeToByteArray().size.toLong() }
         org.junit.Assert.assertArrayEquals(source.encodeToByteArray(), saved.readBytes())
+    }
+
+    @Test
+    fun personImageOpensWithFreshAuthorization() {
+        val bitmap = android.graphics.Bitmap.createBitmap(8, 8, android.graphics.Bitmap.Config.ARGB_8888)
+        val bytes = java.io.ByteArrayOutputStream().apply {
+            bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, this)
+        }.toByteArray()
+        bitmap.recycle()
+        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+        val metadataReads = java.util.concurrent.atomic.AtomicInteger()
+        val path = "/api/v1/attachments/a"
+        val transport = ApiTransport {
+            when (it.path) {
+                path -> {
+                    metadataReads.incrementAndGet()
+                    TransportResponse(200, body = """
+                        {"id":"a","conversationId":"demo","name":"screen.png","mimeType":"image/png",
+                         "sizeBytes":${bytes.size},"sha256":"$digest","url":"$path/content?link=sample",
+                         "urlExpiresAt":"2030-01-01T12:00:00Z"}
+                    """.trimIndent().encodeToByteArray())
+                }
+                "$path/content?link=sample" -> TransportResponse(200, body = bytes)
+                else -> TransportResponse(404)
+            }
+        }
+        val coordinator = ConversationAndBoardCoordinator("demo", InstallationStore(InMemoryKeyStoreVault(), folder.newFolder()), { transport })
+        val upload = CommittedMessage(
+            id = "upload", conversationId = "demo", role = messageRoleFor("person"), kind = "person",
+            text = "", createdAt = "2026-01-01T12:00:00Z",
+            attachments = listOf(AttachmentSummary("a", "screen.png", "image/png", attachmentId = "a")),
+        )
+        showReport(listOf(upload), object : UriHandler {
+            override fun openUri(uri: String) = error("Not a browser link")
+        }, coordinator)
+        compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription("screen.png").fetchSemanticsNodes().size == 1 }
+        compose.onNodeWithContentDescription("screen.png").performClick()
+        compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription("screen.png").fetchSemanticsNodes().size == 2 }
+        check(metadataReads.get() >= 2)
+        compose.onNodeWithText(compose.activity.getString(R.string.board_close)).performClick()
+    }
+
+    @Test
+    fun plainBlockKeepsIndentationAndCopiesWithoutALanguageHeader() {
+        val body = "one\n    two"
+        var copied = ""
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                MarkdownRichContent("```text\n$body\n```", onCopyCode = { copied = it })
+            }
+        }
+        compose.onNodeWithText("text").assertDoesNotExist()
+        val content = compose.onNodeWithText(body, substring = true).fetchSemanticsNode().boundsInRoot
+        val copy = compose.onNodeWithText(compose.activity.getString(R.string.conversation_copy_plain))
+        val bounds = copy.fetchSemanticsNode().boundsInRoot
+        check(bounds.left >= content.right && bounds.top < content.bottom)
+        copy.performClick()
+        assertEquals(body, copied.trimEnd())
     }
 
     @Test

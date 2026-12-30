@@ -661,6 +661,55 @@ class ConversationStreamingSyncAndUploadTest {
     }
 
     @Test
+    fun `work completion alone invalidates open detail and refreshes the waiting question`() = runTest {
+        val root = Files.createTempDirectory("work-sync").toFile()
+        try {
+            val store = InstallationStore(InMemoryKeyStoreVault(), root)
+            store.addConnection(connection("org-main", InstallationConnection.Kind.ORGANISATION, "https://acme.lumenbox.example"))
+            store.openOfflineStore("org-main").advanceDurableSeq(100L)
+            var waiting = true
+            val transport = ApiTransport { req ->
+                when {
+                    req.path.startsWith("/api/v1/inbox") -> ok(InboxPage.serializer(), InboxPage(
+                        items = if (waiting) listOf(questionItem().copy(workId = "w")) else emptyList(),
+                    ))
+                    req.path == "/api/v1/work/w" -> ok(Work.serializer(),
+                        work("w", "Review", if (waiting) "blocked" else "done", waitsOnMe = waiting))
+                    req.path == "/api/v1/changes?since=100" -> ok(Changes.serializer(),
+                        Changes(items = listOf(change(101, "work", "w")), durableSeq = 101, hasMore = false, reset = false))
+                    else -> error(req.path)
+                }
+            }
+            val sync = ConversationAndBoardCoordinator("org-main", store, { transport })
+            assertTrue(sync.getWork("w")!!.waitsOnMe)
+            assertEquals(1, sync.refreshInboxSnapshot().size)
+            assertEquals(0, sync.remoteWorkRevision.value)
+            waiting = false
+            sync.syncDurableChanges()
+            assertEquals(1, sync.remoteWorkRevision.value)
+            assertTrue(sync.readCachedInboxItems().isEmpty())
+            assertFalse(sync.readCachedWorkItems().single().waitsOnMe)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `authorized reports and person images survive mapping without internal notice rows`() {
+        val ref = com.lumenopen.lumenbox.generated.models.MessageFileReference("/reports/a.md", "a.md", "d1")
+        val image = com.lumenopen.lumenbox.generated.models.MessageAttachment("a1", "screen.png", mimeType = "image/png")
+        val report = Message("m1", "c", "agent", text = "report", fileReferences = listOf(ref))
+        assertEquals(listOf(ref), report.toDomain().fileReferences)
+        val upload = report.copy(id = "m2", kind = "person", text = "", attachments = listOf(image)).toDomain()
+        assertTrue(upload.fileReferences.isEmpty())
+        assertEquals("a1", upload.attachments.single().attachmentId)
+        assertEquals("image", upload.attachments.single().kind)
+        val notice = Message("m3", "c", "notice")
+        val messages = listOf(upload, notice.toDomain(), notice.copy(id = "m4", text = "Public").toDomain())
+        assertEquals(2, ConversationNoiseReducer.projectTimeline(messages, null, true).size)
+    }
+
+    @Test
     fun `catch-up follows each change record to its content before the watermark moves`() = runTest {
         val tmpDir = Files.createTempDirectory("lumenbox-inv2257-changes").toFile()
         try {

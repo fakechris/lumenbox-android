@@ -24,6 +24,12 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -133,10 +139,10 @@ internal fun WorkDetailDialog(
      * from being read again after a decision. `topLevelId` is the work's own top; the tree of that
      * read, cut at the root, is the breakdown.
      */
-    suspend fun readAll(currentRequest: Int) {
+    suspend fun readAll(currentRequest: Int, refreshed: WorkItemSummary? = null) {
         // Offline, the task as the caller knows it stands in for the read the installation cannot
         // give; asked and answered "not found" is another matter — then there is nothing to show.
-        val read = coordinator.getWork(workId) ?: initialWork?.takeIf { !isOnline }
+        val read = refreshed ?: coordinator.getWork(workId) ?: initialWork?.takeIf { !isOnline }
         if (request != currentRequest) return
         work = read
         if (read == null) return
@@ -160,13 +166,18 @@ internal fun WorkDetailDialog(
         }
     }
 
-    LaunchedEffect(workId, isOnline) {
+    val remoteRevision by coordinator.remoteWorkRevision.collectAsState()
+    val waitingItems = inboxItems.filter { it.workId == workId }.map { it.id }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(workId, coordinator, isOnline, remoteRevision, waitingItems, lifecycle) {
         request += 1
         val currentRequest = request
         loading = true
         errorMessage = null
         try {
             readAll(currentRequest)
+        } catch (err: CancellationException) {
+            throw err
         } catch (err: ConversationBoardException) {
             errorMessage = err.reason.text(context)
         } catch (err: Throwable) {
@@ -174,6 +185,24 @@ internal fun WorkDetailDialog(
             errorMessage = err.failureText(context)
         } finally {
             if (request == currentRequest) loading = false
+        }
+        if (!isOnline) return@LaunchedEffect
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (work?.waitsOnMe == true) {
+                delay(8_000)
+                if (request != currentRequest) break
+                if (busyDecision) continue
+                val latest = readPart { coordinator.getWork(workId) }
+                if (latest.isFailure || request != currentRequest || busyDecision) continue
+                if (latest.getOrNull() != work) {
+                    work = latest.getOrNull()
+                    onWorkChanged()
+                    latest.getOrNull()?.let { readAll(currentRequest, it) }
+                    inboxCoordinator?.let { inbox ->
+                        OthersInboxRead.read { inbox.refreshInbox() }.onSuccess(onInboxItemsChanged)
+                    }
+                }
+            }
         }
     }
 

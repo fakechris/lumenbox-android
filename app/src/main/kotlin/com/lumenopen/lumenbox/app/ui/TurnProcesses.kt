@@ -6,6 +6,7 @@ import com.lumenopen.lumenbox.conversation.VirtualizedChatTimelineItem
 import com.lumenopen.lumenbox.conversation.ToolTimelineEntry
 import com.lumenopen.lumenbox.conversation.ToolRunStatus
 import com.lumenopen.lumenbox.contract.OpenEnum
+import com.lumenopen.lumenbox.generated.models.Fork
 
 internal fun ToolTimelineEntry.alwaysVisible(): Boolean {
     val value = (status as? OpenEnum.Known)?.value
@@ -78,4 +79,28 @@ internal fun visibleTurnItems(
         message.text.isBlank() && message.question.isNullOrBlank() &&
         message.cards.isEmpty() && message.attachments.isEmpty() && message.deliverableIds.isEmpty() &&
         pill.toolCalls.none { it.alwaysVisible() }
+}
+
+// Only associate a child whose launch lies inside the observed part of this turn.
+// In particular, don't attribute an older child by when it happened to finish.
+internal fun TurnProcesses.completedForks(
+    messages: List<CommittedMessage>,
+    forks: List<Fork>,
+): List<Fork> {
+    val index = messages.indexOfFirst { "turn:${it.id}" == key }
+    if (index < 0) return emptyList()
+    val owner = messages[index]
+    val start = LocalFormats.conversationInstant(owner.createdAt) ?: return emptyList()
+    var end = start
+    for (i in index + 1 until messages.size) {
+        val message = messages[i]
+        if (message.conversationId != owner.conversationId || message.pendingSend || message.kind !in processTurnKinds) break
+        val time = LocalFormats.conversationInstant(message.createdAt) ?: return emptyList()
+        if (time < end) return emptyList()
+        end = time
+    }
+    return forks.filter {
+        it.status == "done" && it.parentConversationId == owner.conversationId &&
+            it.conversationId != owner.conversationId && it.startedAt.toInstant() > start && it.startedAt.toInstant() < end
+    }
 }

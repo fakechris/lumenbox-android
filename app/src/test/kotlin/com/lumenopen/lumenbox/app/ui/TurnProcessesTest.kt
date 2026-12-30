@@ -22,6 +22,25 @@ class TurnProcessesTest {
     }
 
     @Test
+    fun expandedTurnOnlyShowsCompletedChildrenLaunchedWithinItsBounds() {
+        val start = java.time.OffsetDateTime.parse("2026-01-01T12:00:00Z")
+        val rows = listOf(
+            row("prompt", "person").copy(createdAt = start.toString()),
+            row("first").copy(createdAt = start.plusSeconds(1).toString()),
+            row("second").copy(createdAt = start.plusSeconds(5).toString()),
+            row("next", "person").copy(createdAt = start.plusSeconds(7).toString()),
+        )
+        val turn = turns(*rows.toTypedArray()).values.first()
+        val child = com.lumenopen.lumenbox.generated.models.Fork(
+            "id", "child", "c", "agent", "title", "brief", "done", start.plusSeconds(2), start.plusSeconds(6),
+        )
+        assertEquals(listOf(child), turn.completedForks(rows, listOf(
+            child, child.copy(parentConversationId = "other"), child.copy(status = "running"),
+            child.copy(startedAt = start.minusSeconds(1)), child.copy(startedAt = start.plusSeconds(8)),
+        )))
+    }
+
+    @Test
     fun foldingRemovesOnlyRedundantProcessRows() {
         val messages = listOf(
             row("prompt", "person"), row("header"), row("hidden"), row("reply").copy(text = "Ready"),
