@@ -1,0 +1,5 @@
+--------- beginning of system
+--------- beginning of main
+12-30 17:13:44.159  1737  2245 E SurfaceFlinger: ro.sf.lcd_density must be defined as a build property
+12-30 17:13:44.174 14057 14057 E eglCodecCommon: GoldfishAddressSpaceHostMemoryAllocator: ioctl_ping failed for device_type=5, ret=-1
+12-30 17:13:44.259  3853  3955 E TaskPersister: File error accessing recents directory (directory doesn't exist?).
