@@ -1,0 +1,2 @@
+--------- beginning of main
+12-30 16:07:42.373   335   335 E android.hardware.power.stats@1.0-service-mock: Failed to getEnergyData
