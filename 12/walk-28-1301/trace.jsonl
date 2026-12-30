@@ -1,0 +1,115 @@
+{"at": "17:33:59", "lan": {"enabled": true}, "link": "lumenbox://pair#hostPub=...&relay=ws%3A%2F%2F10.0.143.49%3A40125%2Fdirect&route=host_wLiKQpuyEhUHTpRV&pairSecret=...&direct=ws%3A%2F%2F10.0.143.49%3A40125%2Fdirect", "shown": null}
+{"at": "17:34:08", "tap": "Connect"}
+{"at": "17:34:22", "tap": "Continue to sign-in"}
+{"at": "17:34:25", "screen": ["Connect to your organisation server", "Back", "Enter your organisation HTTPS address, then sign in with its DingTalk or Feishu account.", "The organisation server address is filled in. Continue with the existing sign-in flow.", "https://<address>:8443", "Organisation server address", "Scan organisation server QR", "Find organisation sign-in options", "LumenBox"]}
+{"at": "17:34:33", "tap": "Find organisation sign-in options"}
+{"at": "17:34:35", "tap": "Sign in with Stand-in sign-in"}
+{"at": "17:34:56", "step": 1, "act": "turn", "here": "first"}
+{"at": "17:34:57", "step": 2, "tap": ""}
+{"at": "17:34:58", "step": 2, "act": "tap", "here": "first"}
+{"at": "17:34:59", "step": 3, "tap": ""}
+{"at": "17:35:01", "step": 3, "act": "tap", "here": "inner"}
+{"at": "17:35:02", "back": true}
+{"at": "17:35:03", "step": 4, "act": "back", "here": "inner"}
+{"at": "17:35:05", "back": true}
+{"at": "17:35:06", "step": 5, "act": "back", "here": "inner"}
+{"at": "17:35:07", "back": true}
+{"at": "17:35:11", "step": 6, "act": "back", "here": "first"}
+{"at": "17:35:12", "step": 7, "tap": ""}
+{"at": "17:35:13", "step": 7, "act": "tap", "here": "first"}
+{"at": "17:35:14", "step": 8, "tap": ""}
+{"at": "17:35:15", "step": 8, "act": "tap", "here": "inner"}
+{"at": "17:35:17", "back": true}
+{"at": "17:35:18", "step": 9, "act": "back", "here": "inner"}
+{"at": "17:35:19", "step": 10, "tap": ""}
+{"at": "17:35:21", "step": 10, "act": "tap", "here": "first"}
+{"at": "17:35:22", "step": 11, "tap": ""}
+{"at": "17:35:23", "step": 11, "act": "tap", "here": "inner"}
+{"at": "17:35:27", "step": 12, "act": "leave and return", "here": "inner"}
+{"at": "17:35:29", "back": true}
+{"at": "17:35:30", "step": 13, "act": "back", "here": "inner"}
+{"at": "17:35:33", "step": 14, "act": "turn", "here": "first"}
+{"at": "17:35:36", "step": 15, "act": "scroll", "here": "first"}
+{"at": "17:35:37", "back": true}
+{"at": "17:35:40", "step": 16, "act": "back", "here": "first"}
+{"at": "17:35:42", "step": 17, "tap": ""}
+{"at": "17:35:43", "step": 17, "act": "tap", "here": "first"}
+{"at": "17:35:44", "step": 18, "tap": ""}
+{"at": "17:35:46", "step": 18, "act": "tap", "here": "first"}
+{"at": "17:35:47", "step": 19, "tap": ""}
+{"at": "17:35:48", "step": 19, "act": "tap", "here": "inner"}
+{"at": "17:35:49", "back": true}
+{"at": "17:35:51", "step": 20, "act": "back", "here": "inner"}
+{"at": "17:35:52", "back": true}
+{"at": "17:35:54", "step": 21, "act": "back", "here": "inner"}
+{"at": "17:35:56", "step": 22, "act": "turn", "here": "first"}
+{"at": "17:35:58", "step": 23, "tap": ""}
+{"at": "17:36:00", "step": 23, "act": "tap", "here": "first"}
+{"at": "17:36:02", "step": 24, "act": "turn", "here": "inner"}
+{"at": "17:36:05", "back": true}
+{"at": "17:36:06", "step": 25, "act": "back", "here": "inner"}
+{"at": "17:36:09", "step": 26, "act": "turn", "here": "first"}
+{"at": "17:36:15", "step": 27, "act": "leave and return", "here": "first"}
+{"at": "17:36:18", "step": 28, "act": "turn", "here": "first"}
+{"at": "17:36:20", "step": 29, "tap": ""}
+{"at": "17:36:21", "step": 29, "act": "tap", "here": "first"}
+{"at": "17:36:22", "back": true}
+{"at": "17:36:24", "step": 30, "act": "back", "here": "inner"}
+{"at": "17:36:25", "step": 31, "tap": ""}
+{"at": "17:36:26", "outside": "mCurrentFocus=Window{61f1a9d u0 Pop-Up Window}", "after": ""}
+{"at": "17:36:26", "back": true}
+{"at": "17:36:27", "step": 31, "act": "tap", "here": "first"}
+{"at": "17:36:30", "step": 32, "act": "turn", "here": "first"}
+{"at": "17:36:32", "step": 33, "act": "turn", "here": "first"}
+{"at": "17:36:34", "back": true}
+{"at": "17:36:37", "step": 34, "act": "back", "here": "first"}
+{"at": "17:36:39", "step": 35, "act": "turn", "here": "first"}
+{"at": "17:36:44", "step": 36, "act": "leave and return", "here": "first"}
+{"at": "17:36:45", "back": true}
+{"at": "17:36:48", "step": 37, "act": "back", "here": "first"}
+{"at": "17:36:50", "step": 38, "act": "turn", "here": "first"}
+{"at": "17:36:52", "step": 39, "tap": ""}
+{"at": "17:36:53", "step": 39, "act": "tap", "here": "first"}
+{"at": "17:36:55", "step": 40, "act": "turn", "here": "inner"}
+{"at": "17:37:00", "count": 2, "servers": 2, "when": 40}
+{"at": "17:37:01", "back": true}
+{"at": "17:37:04", "step": 41, "act": "back", "here": "first"}
+{"at": "17:37:05", "step": 42, "tap": ""}
+{"at": "17:37:06", "step": 42, "act": "tap", "here": "first"}
+{"at": "17:37:08", "step": 43, "act": "arrive", "here": "inner"}
+{"at": "17:37:09", "back": true}
+{"at": "17:37:10", "step": 44, "act": "back", "here": "inner"}
+{"at": "17:37:11", "step": 45, "tap": ""}
+{"at": "17:37:13", "outside": "mCurrentFocus=Window{3c76183 u0 Pop-Up Window}", "after": ""}
+{"at": "17:37:13", "back": true}
+{"at": "17:37:14", "step": 45, "act": "tap", "here": "first"}
+{"at": "17:37:15", "step": 46, "tap": ""}
+{"at": "17:37:16", "step": 46, "act": "tap", "here": "first"}
+{"at": "17:37:17", "step": 47, "act": "arrive", "here": "inner"}
+{"at": "17:37:21", "step": 48, "act": "type", "here": "inner"}
+{"at": "17:37:22", "step": 49, "tap": ""}
+{"at": "17:37:23", "step": 49, "act": "tap", "here": "inner"}
+{"at": "17:37:26", "step": 50, "act": "turn", "here": "first"}
+{"at": "17:37:29", "step": 51, "act": "turn", "here": "first"}
+{"at": "17:37:31", "step": 52, "act": "scroll", "here": "first"}
+{"at": "17:37:32", "step": 53, "tap": ""}
+{"at": "17:37:33", "step": 53, "act": "tap", "here": "first"}
+{"at": "17:37:34", "back": true}
+{"at": "17:37:36", "step": 54, "act": "back", "here": "inner"}
+{"at": "17:37:37", "back": true}
+{"at": "17:37:40", "step": 55, "act": "back", "here": "first"}
+{"at": "17:37:41", "step": 56, "tap": ""}
+{"at": "17:37:43", "step": 56, "act": "tap", "here": "first"}
+{"at": "17:37:44", "step": 57, "tap": ""}
+{"at": "17:37:45", "step": 57, "act": "tap", "here": "inner"}
+{"at": "17:37:46", "step": 58, "tap": ""}
+{"at": "17:37:48", "step": 58, "act": "tap", "here": "inner"}
+{"at": "17:37:51", "step": 59, "tap": ""}
+{"at": "17:37:52", "step": 59, "act": "tap", "here": "inner"}
+{"at": "17:37:54", "step": 60, "act": "scroll", "here": "inner"}
+{"at": "17:37:56", "step": 61, "tap": ""}
+{"at": "17:38:18", "outside": "", "after": ""}
+{"at": "17:38:18", "back": true}
+{"at": "17:38:19", "back": true}
+{"at": "17:38:20", "back": true}
+{"at": "17:38:22", "step": 61, "act": "tap", "here": "inner"}
