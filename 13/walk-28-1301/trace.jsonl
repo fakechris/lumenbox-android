@@ -1,0 +1,115 @@
+{"at": "18:03:51", "lan": {"enabled": true}, "link": "lumenbox://pair#hostPub=...&relay=ws%3A%2F%2F10.1.0.206%3A36335%2Fdirect&route=host_9HgWPZDGc8XRXAxq&pairSecret=...&direct=ws%3A%2F%2F10.1.0.206%3A36335%2Fdirect", "shown": null}
+{"at": "18:04:00", "tap": "Connect"}
+{"at": "18:04:15", "tap": "Continue to sign-in"}
+{"at": "18:04:19", "screen": ["Connect to your organisation server", "Back", "Enter your organisation HTTPS address, then sign in with its DingTalk or Feishu account.", "The organisation server address is filled in. Continue with the existing sign-in flow.", "https://<address>:8443", "Organisation server address", "Scan organisation server QR", "Find organisation sign-in options", "LumenBox"]}
+{"at": "18:04:27", "tap": "Find organisation sign-in options"}
+{"at": "18:04:29", "tap": "Sign in with Stand-in sign-in"}
+{"at": "18:04:50", "step": 1, "act": "turn", "here": "first"}
+{"at": "18:04:51", "step": 2, "tap": "+ Organisation"}
+{"at": "18:04:53", "step": 2, "act": "tap", "here": "first"}
+{"at": "18:04:54", "step": 3, "tap": "Organisation server address"}
+{"at": "18:04:55", "step": 3, "act": "tap", "here": "inner"}
+{"at": "18:04:57", "back": true}
+{"at": "18:04:58", "step": 4, "act": "back", "here": "inner"}
+{"at": "18:05:00", "back": true}
+{"at": "18:05:01", "step": 5, "act": "back", "here": "inner"}
+{"at": "18:05:03", "back": true}
+{"at": "18:05:06", "step": 6, "act": "back", "here": "first"}
+{"at": "18:05:07", "step": 7, "tap": "Matters"}
+{"at": "18:05:09", "step": 7, "act": "tap", "here": "first"}
+{"at": "18:05:10", "step": 8, "tap": "Urgent"}
+{"at": "18:05:11", "step": 8, "act": "tap", "here": "inner"}
+{"at": "18:05:12", "back": true}
+{"at": "18:05:14", "step": 9, "act": "back", "here": "inner"}
+{"at": "18:05:15", "step": 10, "tap": "Me"}
+{"at": "18:05:16", "step": 10, "act": "tap", "here": "first"}
+{"at": "18:05:18", "step": 11, "tap": "Remove"}
+{"at": "18:05:19", "step": 11, "act": "tap", "here": "inner"}
+{"at": "18:05:23", "step": 12, "act": "leave and return", "here": "inner"}
+{"at": "18:05:25", "back": true}
+{"at": "18:05:26", "step": 13, "act": "back", "here": "inner"}
+{"at": "18:05:29", "step": 14, "act": "turn", "here": "first"}
+{"at": "18:05:32", "step": 15, "act": "scroll", "here": "first"}
+{"at": "18:05:33", "back": true}
+{"at": "18:05:37", "step": 16, "act": "back", "here": "first"}
+{"at": "18:05:39", "step": 17, "tap": "Has a desktop to watch / 🖥"}
+{"at": "18:05:40", "step": 17, "act": "tap", "here": "first"}
+{"at": "18:05:41", "step": 18, "tap": "Matters"}
+{"at": "18:05:42", "step": 18, "act": "tap", "here": "first"}
+{"at": "18:05:44", "step": 19, "tap": "Sandbox status"}
+{"at": "18:05:45", "step": 19, "act": "tap", "here": "inner"}
+{"at": "18:05:46", "back": true}
+{"at": "18:05:48", "step": 20, "act": "back", "here": "inner"}
+{"at": "18:05:49", "back": true}
+{"at": "18:05:51", "step": 21, "act": "back", "here": "inner"}
+{"at": "18:05:53", "step": 22, "act": "turn", "here": "first"}
+{"at": "18:05:55", "step": 23, "tap": "Me"}
+{"at": "18:05:57", "step": 23, "act": "tap", "here": "first"}
+{"at": "18:06:00", "step": 24, "act": "turn", "here": "inner"}
+{"at": "18:06:02", "back": true}
+{"at": "18:06:04", "step": 25, "act": "back", "here": "inner"}
+{"at": "18:06:06", "step": 26, "act": "turn", "here": "first"}
+{"at": "18:06:13", "step": 27, "act": "leave and return", "here": "first"}
+{"at": "18:06:16", "step": 28, "act": "turn", "here": "first"}
+{"at": "18:06:17", "step": 29, "tap": "Waiting for your reply · Which region: Europe or the US? · A"}
+{"at": "18:06:19", "step": 29, "act": "tap", "here": "first"}
+{"at": "18:06:20", "back": true}
+{"at": "18:06:22", "step": 30, "act": "back", "here": "inner"}
+{"at": "18:06:23", "step": 31, "tap": "● / <address> / Organisation / ▾"}
+{"at": "18:06:24", "outside": "mCurrentFocus=Window{572324e u0 Pop-Up Window}", "after": "● / <address> / Organisation / ▾"}
+{"at": "18:06:24", "back": true}
+{"at": "18:06:25", "step": 31, "act": "tap", "here": "first"}
+{"at": "18:06:28", "step": 32, "act": "turn", "here": "first"}
+{"at": "18:06:30", "step": 33, "act": "turn", "here": "first"}
+{"at": "18:06:32", "back": true}
+{"at": "18:06:35", "step": 34, "act": "back", "here": "first"}
+{"at": "18:06:38", "step": 35, "act": "turn", "here": "first"}
+{"at": "18:06:42", "step": 36, "act": "leave and return", "here": "first"}
+{"at": "18:06:43", "back": true}
+{"at": "18:06:47", "step": 37, "act": "back", "here": "first"}
+{"at": "18:06:49", "step": 38, "act": "turn", "here": "first"}
+{"at": "18:06:50", "step": 39, "tap": "All conversations"}
+{"at": "18:06:52", "step": 39, "act": "tap", "here": "first"}
+{"at": "18:06:54", "step": 40, "act": "turn", "here": "inner"}
+{"at": "18:06:59", "count": 2, "servers": 2, "when": 40}
+{"at": "18:07:00", "back": true}
+{"at": "18:07:03", "step": 41, "act": "back", "here": "first"}
+{"at": "18:07:04", "step": 42, "tap": "Waiting for your reply · Which region: Europe or the US? · A"}
+{"at": "18:07:06", "step": 42, "act": "tap", "here": "first"}
+{"at": "18:07:07", "step": 43, "act": "arrive", "here": "inner"}
+{"at": "18:07:08", "back": true}
+{"at": "18:07:10", "step": 44, "act": "back", "here": "inner"}
+{"at": "18:07:11", "step": 45, "tap": "● / <address> / Organisation / ▾"}
+{"at": "18:07:12", "outside": "mCurrentFocus=Window{fb76f34 u0 Pop-Up Window}", "after": "● / <address> / Organisation / ▾"}
+{"at": "18:07:12", "back": true}
+{"at": "18:07:13", "step": 45, "act": "tap", "here": "first"}
+{"at": "18:07:14", "step": 46, "tap": "Matters"}
+{"at": "18:07:16", "step": 46, "act": "tap", "here": "first"}
+{"at": "18:07:17", "step": 47, "act": "arrive", "here": "inner"}
+{"at": "18:07:21", "step": 48, "act": "type", "here": "inner"}
+{"at": "18:07:22", "step": 49, "tap": "Conversations"}
+{"at": "18:07:23", "step": 49, "act": "tap", "here": "inner"}
+{"at": "18:07:26", "step": 50, "act": "turn", "here": "first"}
+{"at": "18:07:28", "step": 51, "act": "turn", "here": "first"}
+{"at": "18:07:31", "step": 52, "act": "scroll", "here": "first"}
+{"at": "18:07:32", "step": 53, "tap": "○ / Grok / Idle"}
+{"at": "18:07:33", "step": 53, "act": "tap", "here": "first"}
+{"at": "18:07:34", "back": true}
+{"at": "18:07:36", "step": 54, "act": "back", "here": "inner"}
+{"at": "18:07:37", "back": true}
+{"at": "18:07:40", "step": 55, "act": "back", "here": "first"}
+{"at": "18:07:42", "step": 56, "tap": "Me"}
+{"at": "18:07:43", "step": 56, "act": "tap", "here": "first"}
+{"at": "18:07:44", "step": 57, "tap": "Scan to pair"}
+{"at": "18:07:45", "step": 57, "act": "tap", "here": "inner"}
+{"at": "18:07:46", "step": 58, "tap": "Paste link"}
+{"at": "18:07:48", "step": 58, "act": "tap", "here": "inner"}
+{"at": "18:07:51", "step": 59, "tap": "Paste link"}
+{"at": "18:07:52", "step": 59, "act": "tap", "here": "inner"}
+{"at": "18:07:55", "step": 60, "act": "scroll", "here": "inner"}
+{"at": "18:07:56", "step": 61, "tap": "Scan QR code"}
+{"at": "18:08:32", "outside": "", "after": "Scan QR code"}
+{"at": "18:08:32", "back": true}
+{"at": "18:08:33", "back": true}
+{"at": "18:08:33", "back": true}
+{"at": "18:08:35", "step": 61, "act": "tap", "here": "inner"}
