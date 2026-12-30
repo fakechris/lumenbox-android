@@ -1,0 +1,12 @@
+--------- beginning of main
+--------- beginning of system
+12-30 18:39:43.538  2189  2189 E BeaconBle: Missing BluetoothAdapter [CONTEXT service_id=111 ]
+12-30 18:39:43.597  2189  2189 E BeaconBle: Scan couldn't start for Places [CONTEXT service_id=111 ]
+12-30 18:39:43.703  2821  3251 E PlaceStateUpdater: Received no places
+12-30 18:39:45.294  1892  1892 E netmgr  : Failed to open QEMU pipe 'qemud:network': Invalid argument
+12-30 18:39:45.294  1892  1892 E netmgr  : WifiForwarder unable to open QEMU pipe: Invalid argument
+12-30 18:39:46.945  2004  2188 E TaskPersister: File error accessing recents directory (directory doesn't exist?).
+12-30 18:39:53.135  1789  1876 E storaged: getDiskStats failed with result NOT_SUPPORTED and size 0
+12-30 18:39:58.422  2004  2018 E memtrack: Couldn't load memtrack module
+12-30 18:40:00.373  1953  2079 E SurfaceFlinger: ro.sf.lcd_density must be defined as a build property
+12-30 18:40:00.401 14205 14205 E eglCodecCommon: GoldfishAddressSpaceHostMemoryAllocator: ioctl_ping failed for device_type=5, ret=-1

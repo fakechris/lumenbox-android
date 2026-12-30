@@ -1,0 +1,71 @@
+[
+ {
+  "check": "Everything sent on the phone was heard once, as it stood in the box",
+  "ok": true,
+  "seen": {
+   "said": [],
+   "heard": []
+  }
+ },
+ {
+  "check": "Back from an inner screen stays in the app (200 steps)",
+  "ok": true,
+  "seen": {
+   "turn": 40,
+   "tap": 79,
+   "back": 45,
+   "leave and return": 7,
+   "scroll": 11,
+   "arrive": 6,
+   "type": 4,
+   "tab": 8
+  }
+ },
+ {
+  "check": "the number on the first screen is what the servers hold (200 steps)",
+  "ok": true,
+  "seen": {
+   "turn": 40,
+   "tap": 79,
+   "back": 45,
+   "leave and return": 7,
+   "scroll": 11,
+   "arrive": 6,
+   "type": 4,
+   "tab": 8
+  }
+ },
+ {
+  "check": "the app does not crash (200 steps)",
+  "ok": true,
+  "seen": {
+   "turn": 40,
+   "tap": 79,
+   "back": 45,
+   "leave and return": 7,
+   "scroll": 11,
+   "arrive": 6,
+   "type": 4,
+   "tab": 8
+  }
+ },
+ {
+  "check": "the first screen can be reached (200 steps)",
+  "ok": true,
+  "seen": {
+   "turn": 40,
+   "tap": 79,
+   "back": 45,
+   "leave and return": 7,
+   "scroll": 11,
+   "arrive": 6,
+   "type": 4,
+   "tab": 8
+  }
+ },
+ {
+  "check": "no crash of the app",
+  "ok": true,
+  "seen": null
+ }
+]
