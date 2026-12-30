@@ -1,0 +1,10 @@
+{"at":"2026-12-30T17:01:46.871Z","start":"dingtalk"}
+{"at":"2026-12-30T17:01:54.762Z","exchange":200}
+{"at":"2026-12-30T17:02:31.998Z","method":"POST","path":"/api/v1/conversations/c_ZGUzMzVjYzYtZTMwZi00MzE5LWFkMjctYmMzN2JhMjI2OWM3Cm1haW4/messages","body":"{\"clientMessageId\":\"cmsg_99c3567d-77fa-424a-b535-eb03a83b0294\",\"text\":\"please check the report\"}"}
+{"at":"2026-12-30T17:02:59.923Z","method":"POST","path":"/api/v1/conversations/c_ZGUzMzVjYzYtZTMwZi00MzE5LWFkMjctYmMzN2JhMjI2OWM3Cm1haW4/messages","body":"{\"clientMessageId\":\"cmsg_2a9ba49e-4f46-45e9-8114-eba232e17622\",\"text\":\"thanks\"}"}
+{"at":"2026-12-30T17:03:13.513Z","method":"POST","path":"/api/v1/conversations/c_ZGUzMzVjYzYtZTMwZi00MzE5LWFkMjctYmMzN2JhMjI2OWM3Cm1haW4/messages","body":"{\"clientMessageId\":\"cmsg_e02c4808-197d-4b4b-9c27-73b2c5b03462\",\"text\":\"only once\"}"}
+{"at":"2026-12-30T17:03:31.277Z","method":"POST","path":"/api/v1/conversations/c_ZGUzMzVjYzYtZTMwZi00MzE5LWFkMjctYmMzN2JhMjI2OWM3Cm1haW4/messages","body":"{\"clientMessageId\":\"cmsg_714959f3-1569-4555-b7b4-94da0c5a1754\",\"text\":\"Write a very long summary\"}"}
+{"at":"2026-12-30T17:03:55.346Z","method":"POST","path":"/api/v1/conversations/c_ZGUzMzVjYzYtZTMwZi00MzE5LWFkMjctYmMzN2JhMjI2OWM3Cm1haW4/messages","body":"{\"clientMessageId\":\"cmsg_d7c7b446-6fba-4fc0-bf7d-626541704503\",\"text\":\"also this\"}"}
+{"at":"2026-12-30T17:21:27.160Z","method":"POST","path":"/api/v1/conversations/c_ZGUzMzVjYzYtZTMwZi00MzE5LWFkMjctYmMzN2JhMjI2OWM3Cm1haW4/messages","body":"{\"clientMessageId\":\"cmsg_4e937b15-2e5f-4ad3-8983-0dfb9a5d999e\",\"text\":\"helnihao\"}"}
+{"at":"2026-12-30T17:21:44.399Z","method":"POST","path":"/api/v1/conversations/c_ZGUzMzVjYzYtZTMwZi00MzE5LWFkMjctYmMzN2JhMjI2OWM3Cm1haW4/messages","body":"{\"clientMessageId\":\"cmsg_9ebf7460-0f84-434c-a253-3cc514a88de4\",\"text\":\"hello\"}"}
+{"at":"2026-12-30T17:22:04.825Z","method":"POST","path":"/api/v1/conversations/c_ZGUzMzVjYzYtZTMwZi00MzE5LWFkMjctYmMzN2JhMjI2OWM3Cm1haW4/messages","body":"{\"clientMessageId\":\"cmsg_d08b5fc8-2a59-49dd-8856-b7ca0f468776\",\"text\":\"back again\"}"}

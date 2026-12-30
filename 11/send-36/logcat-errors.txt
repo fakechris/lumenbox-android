@@ -1,0 +1,45 @@
+--------- beginning of main
+12-30 17:22:08.154 12188 12188 E FeatureFlagsImplExport: android.os.flagging.AconfigStorageReadException: ERROR_PACKAGE_NOT_FOUND: package android.xr cannot be found on the device
+12-30 17:22:10.150   523   552 E HwcComposer: getLuts failed Status(-8, EX_SERVICE_SPECIFIC): '8: '
+12-30 17:22:10.150   523   552 E HWComposer: getLuts: getLuts failed for display 4619827259835644672: UNSUPPORTED (8)
+12-30 17:22:10.254  1613  2041 E fcqb    : (REDACTED) Trace %s timed out after %d ms. Complete trace: %s
+12-30 17:22:10.254  1613  2041 E fcqb    : fcrl: 
+12-30 17:22:10.254  1613  2041 E fcqb    : 	at tk_trace.OnOpNotedCallback#onAsyncNoted(Started After:0)
+12-30 17:22:10.255  1613  2041 E fcqb    : (REDACTED) Trace %s timed out after %d ms. Complete trace: %s
+12-30 17:22:10.255  1613  2041 E fcqb    : fcrl: 
+12-30 17:22:10.255  1613  2041 E fcqb    : 	at tk_trace.Read SignedOutState(Started After:1)
+12-30 17:22:10.255  1613  2041 E fcqb    : 	at tk_trace.Get SignedOutState(Started After:1)
+12-30 17:22:10.255  1613  2041 E fcqb    : 	at tk_trace.handleBroadcast(Started After:0)
+12-30 17:22:10.255  1613  2041 E fcqb    : 	at tk_trace.Broadcast to com.google.android.apps.search.assistant.surfaces.bisto.interactor.broadcasts.BistoInternalIntentReceiver_Receiver com.google.android.apps.gsa.broadcastreceiver.SETTINGS_CHANGED(Started After:0)
+12-30 17:22:10.255  1613  2041 E fcqb    : (REDACTED) Trace %s timed out after %d ms. Complete trace: %s
+12-30 17:22:10.255  1613  2041 E fcqb    : fcrl: 
+12-30 17:22:10.255  1613  2041 E fcqb    : 	at tk_trace.Write com.google.android.libraries.search.assistant.invocation.device#com.google.android.googlequicksearchbox(Started After:29)
+12-30 17:22:10.255  1613  2041 E fcqb    : 	at tk_trace.Update com.google.android.libraries.search.assistant.invocation.device#com.google.android.googlequicksearchbox(Started After:29)
+12-30 17:22:10.255  1613  2041 E fcqb    : 	at tk_trace.ConsistencyTierState.setNewValues(Started After:29)
+12-30 17:22:10.255  1613  2041 E fcqb    : 	at tk_trace.Fetching experiments for device(Started After:10)
+12-30 17:22:10.255  1613  2041 E fcqb    : 	at tk_trace.VoiceInteractionServiceReliabilityMonitor(Started After:10)
+12-30 17:22:10.255  1613  2041 E fcqb    : 	at tk_trace.Startup Listeners(Started After:9)
+12-30 17:22:10.255  1613  2041 E fcqb    : 	at tk_trace.Application.onCreate(Started After:9)
+12-30 17:22:10.255  1613  2041 E fcqb    : 	at tk_trace.Application creation(Started After:0)
+12-30 17:22:10.260  1613  1980 E fcqb    : (REDACTED) Trace %s timed out after %d ms. Complete trace: %s
+12-30 17:22:10.260  1613  1980 E fcqb    : fcrl: 
+12-30 17:22:10.260  1613  1980 E fcqb    : 	at tk_trace.unbind(Started After:33)
+12-30 17:22:10.260  1613  1980 E fcqb    : 	at tk_trace.PropagatingContext(Started After:24)
+12-30 17:22:10.260  1613  1980 E fcqb    : 	at tk_trace.VoiceInteractionServiceLifecycleCallbacks#onReady(Started After:0)
+12-30 17:22:10.260  1613  1980 E fcqb    : 	at tk_trace.ApaVoiceInteractionService#onReady(Started After:0)
+12-30 17:22:10.260  1613  1980 E fcqb    : 	Suppressed: fcrk: 
+12-30 17:22:10.260  1613  1980 E fcqb    : 		at tk_trace.java.com.google.android.libraries.search.assistant.invocation.triggering.api.ApaTriggeringServiceConnect(unfinished)(Unknown Source:0)
+12-30 17:22:10.260  1613  1980 E fcqb    : 		at tk_trace.VoiceAssistantPinnedClientonCreate 4042 ms(Unknown Source:0)
+12-30 17:22:10.260  1613  1980 E fcqb    : 		at tk_trace.PropagatingContext 6205 ms(Unknown Source:0)
+12-30 17:22:10.260  1613  1980 E fcqb    : 		at tk_trace.VoiceInteractionServiceLifecycleCallbacksonReady 3718 ms(Unknown Source:0)
+12-30 17:22:10.260  1613  1980 E fcqb    : 		at tk_trace.ApaVoiceInteractionServiceonReady 0 ms(Unknown Source:0)
+12-30 17:22:10.260  1613  1980 E fcqb    : 	Suppressed: fcrk: 
+12-30 17:22:10.260  1613  1980 E fcqb    : 		at tk_trace.java.com.google.android.libraries.search.assistant.invocation.triggering.oracle.InvocationOracleServiceOnPreferredClientMappingChanged(unfinished)(Unknown Source:0)
+12-30 17:22:10.260  1613  1980 E fcqb    : 		at tk_trace.VoiceInteractionServiceLifecycleCallbacksonReady 3718 ms(Unknown Source:0)
+12-30 17:22:10.260  1613  1980 E fcqb    : 		at tk_trace.ApaVoiceInteractionServiceonReady 0 ms(Unknown Source:0)
+12-30 17:22:10.260  1613  1980 E fcqb    : 	Suppressed: fcrk: 
+12-30 17:22:10.260  1613  1980 E fcqb    : 		at tk_trace.java.com.google.android.libraries.search.assistant.invocation.invocationstate.InvocationStateServiceObserve(unfinished)(Unknown Source:0)
+12-30 17:22:10.260  1613  1980 E fcqb    : 		at tk_trace.VoiceAssistantPinnedClientonCreate 4042 ms(Unknown Source:0)
+12-30 17:22:10.260  1613  1980 E fcqb    : 		at tk_trace.PropagatingContext 6205 ms(Unknown Source:0)
+12-30 17:22:10.260  1613  1980 E fcqb    : 		at tk_trace.VoiceInteractionServiceLifecycleCallbacksonReady 3718 ms(Unknown Source:0)
+12-30 17:22:10.260  1613  1980 E fcqb    : 		at tk_trace.ApaVoiceInteractionServiceonReady 0 ms(Unknown Source:0)
