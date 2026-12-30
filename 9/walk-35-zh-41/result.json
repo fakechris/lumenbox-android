@@ -1,0 +1,136 @@
+[
+ {
+  "check": "Back from an inner screen stays in the app",
+  "ok": false,
+  "seen": {
+   "step": 104,
+   "was": [
+    "●",
+    "个人 Mac",
+    "Mac",
+    "▾",
+    "需要你 · 6",
+    "等你回答 · Which region: Europe or the US? · Ada · 个人 Mac",
+    "等你回答 · Which region: Europe or the US? · Ada · 10.1.0.206",
+    "等你回答 · Which region: Europe or the US? · Ada · 个人 Mac",
+    "还有 3 条 ›",
+    "对话",
+    "事",
+    "我",
+    "LumenBox",
+    "+ 组织"
+   ],
+   "went to": "com.google.android.apps.nexuslauncher"
+  }
+ },
+ {
+  "check": "Back from an inner screen stays in the app",
+  "ok": false,
+  "seen": {
+   "step": 185,
+   "was": [
+    "○",
+    "个人 Mac",
+    "Mac",
+    "▾",
+    "正在重连 个人 Mac（Noise_IK）…",
+    "需要你 · 4（部分统计）",
+    "等你回答 · Which region: Europe or the US? · Ada · 10.1.0.206",
+    "等你回答 · Which region: Europe or the US? · Ada · 10.1.0.206",
+    "等你回答 · Which region: Europe or the US? · Ada · 10.1.0.206",
+    "对话",
+    "事",
+    "我",
+    "LumenBox",
+    "+ 组织"
+   ],
+   "went to": "com.google.android.apps.nexuslauncher"
+  }
+ },
+ {
+  "check": "Back from an inner screen stays in the app",
+  "ok": false,
+  "seen": {
+   "step": 186,
+   "was": [
+    "○",
+    "个人 Mac",
+    "Mac",
+    "▾",
+    "正在重连 个人 Mac（Noise_IK）…",
+    "需要你 · 4（部分统计）",
+    "等你回答 · Which region: Europe or the US? · Ada · 10.1.0.206",
+    "等你回答 · Which region: Europe or the US? · Ada · 10.1.0.206",
+    "等你回答 · Which region: Europe or the US? · Ada · 10.1.0.206",
+    "对话",
+    "事",
+    "我",
+    "LumenBox",
+    "+ 组织"
+   ],
+   "went to": "com.google.android.apps.nexuslauncher"
+  }
+ },
+ {
+  "check": "Everything sent on the phone was heard once, as it stood in the box",
+  "ok": true,
+  "seen": {
+   "said": [
+    "walk132"
+   ],
+   "heard": [
+    "walk132"
+   ]
+  }
+ },
+ {
+  "check": "the number on the first screen is what the servers hold (200 steps)",
+  "ok": true,
+  "seen": {
+   "leave and return": 12,
+   "scroll": 10,
+   "back": 40,
+   "tap": 70,
+   "turn": 41,
+   "arrive": 8,
+   "tab": 13,
+   "type": 5,
+   "send": 1
+  }
+ },
+ {
+  "check": "the app does not crash (200 steps)",
+  "ok": true,
+  "seen": {
+   "leave and return": 12,
+   "scroll": 10,
+   "back": 40,
+   "tap": 70,
+   "turn": 41,
+   "arrive": 8,
+   "tab": 13,
+   "type": 5,
+   "send": 1
+  }
+ },
+ {
+  "check": "the first screen can be reached (200 steps)",
+  "ok": true,
+  "seen": {
+   "leave and return": 12,
+   "scroll": 10,
+   "back": 40,
+   "tap": 70,
+   "turn": 41,
+   "arrive": 8,
+   "tab": 13,
+   "type": 5,
+   "send": 1
+  }
+ },
+ {
+  "check": "no crash of the app",
+  "ok": true,
+  "seen": null
+ }
+]
