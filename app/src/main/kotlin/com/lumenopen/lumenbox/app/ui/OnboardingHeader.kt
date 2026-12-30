@@ -1,5 +1,6 @@
 package com.lumenopen.lumenbox.app.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -15,6 +16,8 @@ import com.lumenopen.lumenbox.app.R
 
 @Composable
 internal fun OnboardingHeader(title: String, onBack: () -> Unit, backEnabled: Boolean) {
+    // The system's Back is this header's: without it, Back on pairing or sign-in left the app.
+    BackHandler(enabled = backEnabled, onBack = onBack)
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),

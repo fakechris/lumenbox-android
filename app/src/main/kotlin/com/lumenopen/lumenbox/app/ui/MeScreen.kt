@@ -10,6 +10,7 @@ import android.content.Intent
 import android.provider.Settings
 import androidx.core.app.NotificationManagerCompat
 import androidx.compose.foundation.border
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -145,6 +146,8 @@ internal fun MeScreen(
 
     // An organisation installation chosen to be signed out of, waiting for its confirmation.
     var pendingOrganisationRemoval by remember(installationId) { mutableStateOf<NeedsYouProjection?>(null) }
+    // A device whose sign-in the person asked to end: asked about once, whichever list it is in.
+    var pendingDeviceRemoval by remember(installationId) { mutableStateOf<PairedDeviceSummary?>(null) }
 
     // The pane knows the last failure of its own installation's refresh; no other's.
     val lastFailures = if (connectionFailure != null) {
@@ -180,6 +183,7 @@ internal fun MeScreen(
     }
 
     if (showDiagnosis) {
+        BackHandler { showDiagnosis = false }
         val readings = facts?.let { NotificationDiagnosis.check(it) } ?: emptyList()
         MeNotificationDiagnosisPage(
             serverCheck = serverCheck,
@@ -462,10 +466,13 @@ internal fun MeScreen(
             when (installation) {
                 is InstallationContext.Organisation -> MeOrganisationDevices(
                     devices = organisationDevices,
-                    onRevoke = onRevokeOrganisationDevice,
+                    onRevoke = { pendingDeviceRemoval = it },
                     onRefresh = onSyncOrganisation,
                 )
-                is InstallationContext.PersonalMac -> MePersonalDevices(installation = installation)
+                is InstallationContext.PersonalMac -> MePersonalDevices(
+                    installation = installation,
+                    onRevoke = { pendingDeviceRemoval = it },
+                )
             }
         }
 
@@ -497,6 +504,40 @@ internal fun MeScreen(
 
     // Removing an organisation installation: the sign-out the 安装 row or the account row asks
     // for, with its own confirmation — today's sign-out had none.
+    pendingDeviceRemoval?.let { device ->
+        val thisPhone = device.isCurrentDevice
+        AlertDialog(
+            onDismissRequest = { pendingDeviceRemoval = null },
+            title = {
+                Text(
+                    if (thisPhone) {
+                        stringResource(R.string.me_org_sign_out_confirm_title, projections.firstOrNull { it.installationId == installationId }?.displayName.orEmpty())
+                    } else {
+                        stringResource(R.string.me_device_remove_confirm_title, device.name)
+                    },
+                )
+            },
+            text = {
+                Text(stringResource(if (thisPhone) R.string.me_device_sign_out_this_phone_message else R.string.me_device_remove_confirm_message))
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        pendingDeviceRemoval = null
+                        when (installation) {
+                            is InstallationContext.Organisation -> onRevokeOrganisationDevice(device.id)
+                            is InstallationContext.PersonalMac -> installation.onRevokeDevice(device.id)
+                        }
+                    },
+                    modifier = Modifier.testTag("me-device-remove-confirm"),
+                ) { Text(stringResource(if (thisPhone) R.string.me_org_sign_out_confirm_yes else R.string.shell_remove)) }
+            },
+            dismissButton = {
+                OutlinedButton(onClick = { pendingDeviceRemoval = null }) { Text(stringResource(R.string.pairing_cancel)) }
+            },
+        )
+    }
+
     pendingOrganisationRemoval?.let { leaving ->
         AlertDialog(
             onDismissRequest = { pendingOrganisationRemoval = null },
@@ -678,7 +719,7 @@ private fun lastSeenOf(status: ConnectionStatus): String? = when (status) {
 @Composable
 private fun MeOrganisationDevices(
     devices: List<PairedDeviceSummary>,
-    onRevoke: (deviceId: String) -> Unit,
+    onRevoke: (PairedDeviceSummary) -> Unit,
     onRefresh: (() -> Unit)? = null,
 ) {
     if (onRefresh != null) {
@@ -710,7 +751,7 @@ private fun MeOrganisationDevices(
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
-                OutlinedButton(onClick = { onRevoke(dev.id) }) {
+                OutlinedButton(onClick = { onRevoke(dev) }, modifier = Modifier.testTag("me-device-remove-${dev.id}")) {
                     Text(
                         if (dev.isCurrentDevice) {
                             stringResource(R.string.shell_device_sign_out_this_phone)
@@ -727,7 +768,7 @@ private fun MeOrganisationDevices(
 
 /** A personal Mac's paired devices, with their refresh, as the old card listed them. */
 @Composable
-private fun MePersonalDevices(installation: InstallationContext.PersonalMac) {
+private fun MePersonalDevices(installation: InstallationContext.PersonalMac, onRevoke: (PairedDeviceSummary) -> Unit) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -754,7 +795,7 @@ private fun MePersonalDevices(installation: InstallationContext.PersonalMac) {
                 )
             }
             if (!device.isCurrentDevice && installation.online) {
-                OutlinedButton(onClick = { installation.onRevokeDevice(device.id) }) {
+                OutlinedButton(onClick = { onRevoke(device) }, modifier = Modifier.testTag("me-device-remove-${device.id}")) {
                     Text(stringResource(R.string.shell_remove))
                 }
             }

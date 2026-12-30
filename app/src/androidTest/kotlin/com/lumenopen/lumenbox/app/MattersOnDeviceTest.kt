@@ -13,6 +13,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -51,6 +52,7 @@ import com.lumenopen.lumenbox.inbox.ReconnectedInbox
 import com.lumenopen.lumenbox.push.LumenBoxDeepLinkRouter
 import com.lumenopen.lumenbox.push.OpenDeepLinkTarget
 import com.lumenopen.lumenbox.relay.TransportPathMode
+import com.lumenopen.lumenbox.roster.NeedsYouEntry
 import com.lumenopen.lumenbox.session.PersonalMacSessionState
 import com.lumenopen.lumenbox.storage.InMemoryKeyStoreVault
 import com.lumenopen.lumenbox.storage.InstallationConnection
@@ -99,6 +101,8 @@ class MattersOnDeviceTest {
         workById: (String) -> Work? = { null },
         history: List<WorkChange> = emptyList(),
         wakeTarget: MutableState<OpenDeepLinkTarget?>? = null,
+        elsewhere: List<InboxItem> = emptyList(),
+        onOpenNeedsYouEntry: (NeedsYouEntry) -> Unit = {},
         notificationAnswer: (TransportRequest) -> TransportResponse = { TransportResponse(404) },
         postAnswer: (TransportRequest) -> TransportResponse,
     ): Pair<InstallationStore, NeedsYouInboxCoordinator> {
@@ -197,6 +201,7 @@ class MattersOnDeviceTest {
             streamOpenerProvider = { null },
         )
         runBlocking { inboxCoordinator.refreshInbox() }
+        if (elsewhere.isNotEmpty()) seedAnotherInstallation(store, elsewhere)
 
         composeRule.runOnUiThread {
             composeRule.activity.setContent {
@@ -235,7 +240,7 @@ class MattersOnDeviceTest {
                         routedOpenTarget = wakeTarget?.value,
                         onConsumeRoutedOpenTarget = { wakeTarget?.value = null },
                         onImmersiveConversationChanged = {},
-                        onOpenNeedsYouEntry = {},
+                        onOpenNeedsYouEntry = onOpenNeedsYouEntry,
                     )
                 }
             }
@@ -283,6 +288,58 @@ class MattersOnDeviceTest {
         composeRule.onNodeWithText(exact).assertDoesNotExist()
         composeRule.onNodeWithText(another).assertDoesNotExist()
         org.junit.Assert.assertEquals(listOf("/api/v1/notifications/73", "/api/v1/notifications/74"), reads)
+    }
+
+    /** A second installation on this phone, reached, with its inbox as this phone last read it. */
+    private fun seedAnotherInstallation(store: InstallationStore, inbox: List<InboxItem>) {
+        store.addConnection(
+            InstallationConnection(
+                id = "org-other",
+                connId = "c_other",
+                kind = InstallationConnection.Kind.ORGANISATION,
+                displayName = "Other Corp",
+                serverOriginOrRelayUrl = "https://other.lumenbox.example",
+            ),
+        )
+        store.updatePresence("org-other", InstallationPresence.OnlineDirect)
+        val page = LumenBoxJson.default.encodeToString(InboxPage.serializer(), InboxPage(items = inbox))
+        val other = NeedsYouInboxCoordinator(
+            connectionId = "org-other",
+            store = store,
+            transportProvider = { ApiTransport { TransportResponse(200, emptyMap(), page.toByteArray(StandardCharsets.UTF_8)) } },
+        )
+        runBlocking { other.refreshInbox() }
+    }
+
+    @Test
+    fun whatWaitsOnAnotherInstallationIsListedAndOpensThere() {
+        val opened = CopyOnWriteArrayList<NeedsYouEntry>()
+        seededPane(
+            inbox = emptyList(),
+            work = emptyList(),
+            elsewhere = listOf(
+                InboxItem(
+                    id = "question:other", kind = "question", title = "Which cover?", detail = "Blue or green",
+                    decision = true, actions = listOf("answer"), stepUpRequired = false,
+                ),
+            ),
+            onOpenNeedsYouEntry = { opened += it },
+            postAnswer = { TransportResponse(404) },
+        )
+        openMattersSegment()
+        composeRule.onNodeWithText(composeRule.activity.getString(R.string.inbox_empty)).assertDoesNotExist()
+        composeRule.onNodeWithTag("needs-you-elsewhere-org-other").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("needs-you-elsewhere-row-question:other").performScrollTo().performClick()
+        composeRule.runOnIdle { assertEquals(listOf("org-other" to "question:other"), opened.map { it.installationId to it.item.id }) }
+
+        // Back from another tab is the first tab, not the way out of the app.
+        composeRule.runOnUiThread { composeRule.activity.onBackPressedDispatcher.onBackPressed() }
+        composeRule.onNodeWithTag("shell-tab-conversations").assertIsSelected()
+        composeRule.runOnIdle { assertTrue(!composeRule.activity.isFinishing) }
+        composeRule.onNodeWithTag("roster-open-directory").performScrollTo().performClick()
+        composeRule.onNodeWithTag("directory-back").assertIsDisplayed()
+        composeRule.runOnUiThread { composeRule.activity.onBackPressedDispatcher.onBackPressed() }
+        composeRule.onNodeWithTag("roster-open-directory").assertExists()
     }
 
     private fun ackPost(request: TransportRequest): TransportResponse {

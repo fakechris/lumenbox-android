@@ -8,6 +8,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
@@ -32,6 +33,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.lumenopen.lumenbox.app.ui.ConversationComposerAttachmentDrafts
 import com.lumenopen.lumenbox.app.ui.ImmersiveStreamingConversationScreen
+import com.lumenopen.lumenbox.app.ui.LocalKeyboardLanguage
 import com.lumenopen.lumenbox.app.ui.NeedsYouInboxSection
 import com.lumenopen.lumenbox.app.ui.ToolApprovalCard
 import com.lumenopen.lumenbox.contract.ApprovalGrantScope
@@ -97,7 +99,7 @@ class ApprovalConsentOnDeviceTest {
             connection = request.createInputConnection(EditorInfo())
             awaitCancellation()
         }
-        render {
+        render(keyboardLanguage = { "zh" }) {
             InterceptPlatformTextInput(interceptor) {
                 ImmersiveStreamingConversationScreen(
                     conversationId = "chat",
@@ -175,6 +177,65 @@ class ApprovalConsentOnDeviceTest {
         input.assertTextEquals("中文")
         send.performClick()
         compose.runOnIdle { assertEquals(listOf("中文"), sent) }
+    }
+
+    /** An English keyboard marks the word being typed as composing too: Send must not wait for a space. */
+    @Test
+    @OptIn(ExperimentalComposeUiApi::class)
+    fun aWordAnEnglishKeyboardIsStillComposingIsSentAsItReads() {
+        val sent = mutableListOf<String>()
+        var language = "en"
+        lateinit var connection: InputConnection
+        val interceptor = PlatformTextInputInterceptor { request, _ ->
+            connection = request.createInputConnection(EditorInfo())
+            awaitCancellation()
+        }
+        val drafts = ConversationComposerAttachmentDrafts("test-org")
+        render(keyboardLanguage = { language }) {
+            InterceptPlatformTextInput(interceptor) {
+                ImmersiveStreamingConversationScreen(
+                    conversationId = "chat",
+                    composerAttachmentDrafts = drafts,
+                    summary = ConversationSummary("chat", "Ada", "ada", "Ada"),
+                    messages = emptyList(),
+                    pendingQuestions = emptyList(),
+                    liveTurn = null,
+                    agents = emptyList(),
+                    templates = emptyList(),
+                    skills = emptyList(),
+                    skillStatus = null,
+                    isHostReachable = true,
+                    feedback = null,
+                    load = ConversationLoad.Loaded,
+                    onRetry = {},
+                    onUndeliveredAction = { _, _ -> },
+                    onBackToList = {},
+                    onStopTurn = {},
+                    onCardAction = { _, _ -> },
+                    onSendPrompt = { text, _ -> sent += text },
+                    onOpenDeliverableId = {},
+                    onOpenQuestionInbox = {},
+                )
+            }
+        }
+        val input = compose.onNode(hasSetTextAction())
+        val send = compose.onNodeWithContentDescription(compose.activity.getString(R.string.conversation_send))
+        input.performClick()
+        compose.runOnIdle { check(connection.setComposingText("yes", 1)) }
+        input.assertTextEquals("yes")
+        send.assertIsEnabled().performClick()
+        compose.runOnIdle { assertEquals(listOf("yes"), sent) }
+        send.assertIsNotEnabled()
+
+        // The keyboard turns Chinese under a word already begun: the tap asks again, and so does the next key.
+        compose.runOnIdle { check(connection.setComposingText("n", 1)) }
+        send.assertIsEnabled()
+        language = "zh"
+        send.performClick()
+        compose.runOnIdle { assertEquals(listOf("yes"), sent) }
+        compose.runOnIdle { check(connection.setComposingText("ni", 1)) }
+        send.assertIsNotEnabled()
+        input.assertTextEquals("ni")
     }
 
     @Test
@@ -422,9 +483,13 @@ class ApprovalConsentOnDeviceTest {
     private fun language() = InstrumentationRegistry.getArguments().getString("expectedLanguage")
         ?: compose.activity.resources.configuration.locales[0].language
 
-    private fun render(content: @Composable () -> Unit) {
+    private fun render(keyboardLanguage: () -> String? = { null }, content: @Composable () -> Unit) {
         compose.runOnUiThread {
-            compose.activity.setContent { MaterialTheme { content() } }
+            compose.activity.setContent {
+                MaterialTheme {
+                    CompositionLocalProvider(LocalKeyboardLanguage provides { keyboardLanguage() }) { content() }
+                }
+            }
         }
     }
 

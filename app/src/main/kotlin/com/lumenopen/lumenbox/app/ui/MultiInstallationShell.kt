@@ -378,31 +378,38 @@ fun MultiInstallationShell(
     }
     // Bumped once a round of reads is done, so the totals below read the caches the round refilled.
     var othersCacheRevision by remember { mutableIntStateOf(0) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(
         projections.map { it.installationId to it.presence::class },
         activeId,
         othersInboxRevision,
     ) {
-        // What the round finds of the installations it reads; the active one's inbox is read by
-        // its own pane, which says of it itself.
-        val failed = refreshOtherInstallationInboxes(projections, activeId) { projection ->
-            val id = projection.installationId
-            val transport = when (projection.kind) {
-                InstallationConnection.Kind.PERSONAL_MAC -> personalCoordinator.activeApiTransport()
-                InstallationConnection.Kind.ORGANISATION -> organisationCoordinator.transportForOrganisation(id)
-            }
-            if (transport == null) false else {
-                NeedsYouInboxCoordinator(connectionId = id, store = store, transportProvider = { transport }).refreshInbox()
-                true
+        // Nothing tells this phone when something starts to wait on an installation it is not
+        // showing, so while the app is on screen the others are read again and again.
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            readOthersWhileShown(others = projections.any { it.installationId != activeId }) {
+                // What the round finds of the installations it reads; the active one's inbox is read by
+                // its own pane, which says of it itself.
+                val failed = refreshOtherInstallationInboxes(projections, activeId) { projection ->
+                    val id = projection.installationId
+                    val transport = when (projection.kind) {
+                        InstallationConnection.Kind.PERSONAL_MAC -> personalCoordinator.activeApiTransport()
+                        InstallationConnection.Kind.ORGANISATION -> organisationCoordinator.transportForOrganisation(id)
+                    }
+                    if (transport == null) false else {
+                        NeedsYouInboxCoordinator(connectionId = id, store = store, transportProvider = { transport }).refreshInbox()
+                        true
+                    }
+                }
+                // A round that was cancelled while it read says nothing. What it publishes is what it
+                // found, and for the active installation what its own pane says now: a read of its own
+                // that did not get through while this round read the others is not overwritten.
+                coroutineContext.ensureActive()
+                othersUnreachable = OthersInboxRead.published(failed, othersUnreachable, activeId)
+                othersRefreshFailed = failed
+                othersCacheRevision += 1
             }
         }
-        // A round that was cancelled while it read says nothing. What it publishes is what it
-        // found, and for the active installation what its own pane says now: a read of its own
-        // that did not get through while this round read the others is not overwritten.
-        coroutineContext.ensureActive()
-        othersUnreachable = OthersInboxRead.published(failed, othersUnreachable, activeId)
-        othersRefreshFailed = failed
-        othersCacheRevision += 1
     }
 
     LaunchedEffect(selectedProjection?.installationId) {
@@ -2094,6 +2101,19 @@ fun InstallationPane(
             }
         }
 
+        // The system's Back closes what stands over a tab, then goes to the first tab, and only from
+        // there leaves the app. An open conversation answers Back itself, and comes first.
+        BackHandler(
+            enabled = activeDest != WorkspacePrimaryDestination.CONVERSATIONS || desktopViewerOpen ||
+                (directoryRequested && selectedConversationId == null),
+        ) {
+            when {
+                activeDest != WorkspacePrimaryDestination.CONVERSATIONS -> activeDest = WorkspacePrimaryDestination.CONVERSATIONS
+                desktopViewerOpen -> desktopViewerOpen = false
+                else -> directoryRequested = false
+            }
+        }
+
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -2151,6 +2171,7 @@ fun InstallationPane(
                                     directoryRefreshRevision = if (installation is InstallationContext.PersonalMac) null else conversationDirectoryRevision,
                                     selectedConversationId = selectedConversationId,
                                     sidechatParent = sidechatParent.takeIf { selectedConversationId == sidechatId },
+                                    onCloseDirectory = { directoryRequested = false },
                                     onOpenSidechat = { main, child ->
                                         sidechatId = child
                                         sidechatParent = main
@@ -2267,9 +2288,13 @@ fun InstallationPane(
                                         style = MaterialTheme.typography.bodySmall,
                                     )
                                 }
+                                // The badge counts every installation, so the page shows every one:
+                                // this one's items are answered here, another's open where they wait.
+                                val elsewhere = needsYouTotals.entries.filter { it.installationId != connectionId }
                                 NeedsYouInboxSection(
                                     approvalRecovery = approvalRecovery,
                                     items = inboxItems,
+                                    waitsElsewhere = elsewhere.isNotEmpty(),
                                     reconnectInboxRead = reconnectInboxRead,
                                     isOnline = isOnline,
                                     pendingOfflineActions = if (installation is InstallationContext.PersonalMac) {
@@ -2309,6 +2334,7 @@ fun InstallationPane(
                                         onInboxRead()
                                     },
                                 )
+                                NeedsYouElsewhereSection(entries = elsewhere, onOpenEntry = onOpenNeedsYouEntry)
                             }
 
                             MattersSegment.BOARD_DELIVERABLES -> {

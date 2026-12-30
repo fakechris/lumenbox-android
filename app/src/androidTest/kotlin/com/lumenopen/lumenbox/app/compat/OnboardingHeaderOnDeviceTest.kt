@@ -25,6 +25,26 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class OnboardingHeaderOnDeviceTest {
     @Test
+    fun theSystemsBackIsTheHeadersWhileItIsOffered() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            var backs = 0
+            scenario.onActivity { activity ->
+                activity.setContent { OnboardingHeader("Mac", onBack = { backs++ }, backEnabled = true) }
+            }
+            // The header answers Back once it is composed, which waiting for an idle main thread does not promise.
+            val deadline = SystemClock.uptimeMillis() + 5_000
+            var answers = false
+            while (!answers && SystemClock.uptimeMillis() < deadline) {
+                scenario.onActivity { answers = it.onBackPressedDispatcher.hasEnabledCallbacks() }
+                if (!answers) SystemClock.sleep(50)
+            }
+            assertTrue("The header must answer the system's Back", answers)
+            scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            assertEquals(1, backs)
+        }
+    }
+
+    @Test
     fun longTitleDoesNotCompressBackAt320DpScreenWidth() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val label = instrumentation.targetContext.getString(R.string.pairing_back)

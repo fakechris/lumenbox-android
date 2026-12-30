@@ -240,6 +240,7 @@ class MeTabOnDeviceTest {
                 serverOriginOrRelayUrl = "wss://relay.example/mac",
             ),
         )
+        val revoked = mutableListOf<String>()
         val devices = listOf(
             PairedDeviceSummary(id = "dev-tablet", name = "Tablet", platform = "android"),
         )
@@ -260,7 +261,7 @@ class MeTabOnDeviceTest {
                 pairedDevices = devices,
                 onReconnect = {},
                 onRefreshDevices = {},
-                onRevokeDevice = {},
+                onRevokeDevice = { revoked += it },
                 onUnpairMac = {},
             ),
             pushSyncCoordinator = null,
@@ -268,6 +269,11 @@ class MeTabOnDeviceTest {
         theSevenSectionsStand()
         // The paired device of the Mac is listed, as it was before the tab was rebuilt.
         composeRule.onNodeWithTag("me-device-row-dev-tablet").performScrollTo().assertExists()
+        // Removing it is asked about first: one tap ends nothing.
+        composeRule.onNodeWithTag("me-device-remove-dev-tablet").performScrollTo().performClick()
+        composeRule.runOnIdle { assertEquals(emptyList<String>(), revoked) }
+        composeRule.onNodeWithTag("me-device-remove-confirm").performClick()
+        composeRule.runOnIdle { assertEquals(listOf("dev-tablet"), revoked) }
     }
 
     @Test

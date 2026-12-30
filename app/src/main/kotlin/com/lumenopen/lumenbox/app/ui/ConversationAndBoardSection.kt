@@ -278,6 +278,7 @@ internal fun ConversationsSection(
     lightManagementCoordinator: LightManagementCoordinator? = null,
     selectedConversationId: String?,
     onSelectConversationId: (String?, Boolean) -> Unit,
+    onCloseDirectory: (() -> Unit)? = null,
     sidechatParent: String? = null,
     onOpenSidechat: (String, String) -> Unit = { _, child -> onSelectConversationId(child, true) },
     pendingQuestions: List<InboxDecisionItem.Question>,
@@ -526,6 +527,7 @@ internal fun ConversationsSection(
 
         ConversationDirectoryScreen(
             conversations = conversations,
+            onBack = onCloseDirectory,
             isHostReachable = isOnline,
             pendingPromptCount = coordinator.pendingPromptCount() + (lightManagementCoordinator?.pendingCreateConversationCount() ?: 0),
             durableSeq = coordinator.currentDurableSeq(),
@@ -922,6 +924,7 @@ internal fun ConversationDirectoryScreen(
     modifier: Modifier = Modifier,
     startsInMainConversation: Boolean = false,
     ownBoxAgentIds: Set<String> = emptySet(),
+    onBack: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val listState = rememberLazyListState()
@@ -941,6 +944,11 @@ internal fun ConversationDirectoryScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            if (onBack != null) {
+                IconButton(onClick = onBack, modifier = Modifier.testTag("directory-back")) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.conversation_back_to_list))
+                }
+            }
             Column(modifier = Modifier.weight(1f)) {
                 Text(stringResource(R.string.conversation_directory_title, conversations.size), style = MaterialTheme.typography.titleLarge)
                 Text(
@@ -1316,7 +1324,14 @@ internal fun ImmersiveStreamingConversationScreen(
     var stagedAttachments by remember(conversationId, composerAttachmentDrafts) {
         composerAttachmentDrafts.forConversation(conversationId)
     }
-    fun canSendDraft() = editor.composition == null && (editor.text.isNotBlank() || stagedAttachments.isNotEmpty())
+    // Pinyin still being typed is not yet what the person means to say, so it is not sent. An English
+    // keyboard marks the word being typed the same way, and that word is: Send must not wait for a space.
+    val keyboardLanguage = LocalKeyboardLanguage.current
+    // Asked again at every key and at the tap, never remembered from the word's first letter: a keyboard
+    // can change its language under a word, and a stale "English" would send pinyin.
+    fun wordIsFinished() = editor.composition == null || composedTextIsAsMeant(keyboardLanguage(context))
+    fun hasSomethingToSend() = editor.text.isNotBlank() || stagedAttachments.isNotEmpty()
+    val wordFinished = remember(editor.text, editor.composition, context) { wordIsFinished() }
 
     var localPickerError by remember(conversationId) { mutableStateOf<String?>(null) }
     fun editRefused(message: CommittedMessage): (() -> Unit)? {
@@ -2299,7 +2314,7 @@ internal fun ImmersiveStreamingConversationScreen(
                     }
                     FilledIconButton(
                         onClick = {
-                            if (!canSendDraft()) return@FilledIconButton
+                            if (!hasSomethingToSend() || !wordIsFinished()) return@FilledIconButton
                             val prompt = editor.text
                             val files = stagedAttachments
                             replaceDraft("")
@@ -2313,7 +2328,7 @@ internal fun ImmersiveStreamingConversationScreen(
                             followLatest = true
                             onSendPrompt(prompt, files)
                         },
-                        enabled = canSendDraft(),
+                        enabled = hasSomethingToSend() && wordFinished,
                     ) {
                         if (isHostReachable) {
                             Icon(painterResource(R.drawable.ic_chat_send), stringResource(R.string.conversation_send))

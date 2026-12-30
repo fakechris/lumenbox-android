@@ -9,8 +9,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Card
@@ -215,11 +217,6 @@ private fun NeedsYouBox(
                 )
             } else {
                 for ((index, entry) in totals.tightest.withIndex()) {
-                    val verb = when (NeedsYouOrdering.levelOf(entry.item)) {
-                        NeedsYouOrdering.Level.CONFIRMATION -> stringResource(R.string.roster_status_waiting_confirmation)
-                        NeedsYouOrdering.Level.QUESTION -> stringResource(R.string.roster_status_waiting_reply)
-                        NeedsYouOrdering.Level.REST -> stringResource(R.string.roster_status_waiting_other)
-                    }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -227,20 +224,8 @@ private fun NeedsYouBox(
                             .padding(vertical = 2.dp)
                             .testTag("roster-box-row-$index"),
                     ) {
-                        val agent = entry.item.agentName ?: entry.item.agentId
-                        val title = (entry.item as? InboxDecisionItem.ToolApproval)?.let { approvalSubject(it) }
-                            ?: entry.item.summary
                         Text(
-                            text = when {
-                                // With no agent to name (an organisation's own confirmation, say), the
-                                // line has no agent in it — but still the installation it came from,
-                                // when there is more than one.
-                                agent == null && showInstallationNames ->
-                                    stringResource(R.string.inbox_box_row_plain_elsewhere, verb, title, entry.installationName)
-                                agent == null -> stringResource(R.string.inbox_box_row_plain, verb, title)
-                                showInstallationNames -> stringResource(R.string.inbox_box_row_elsewhere, verb, title, agent, entry.installationName)
-                                else -> stringResource(R.string.inbox_box_row, verb, title, agent)
-                            },
+                            text = needsYouEntryLine(entry, showInstallationNames),
                             style = MaterialTheme.typography.bodyMedium,
                             maxLines = 2,
                         )
@@ -275,6 +260,59 @@ private fun NeedsYouBox(
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+            }
+        }
+    }
+}
+
+/** One waiting thing in one line: what it waits for, its title, its agent, and where it is from when asked. */
+@Composable
+internal fun needsYouEntryLine(entry: NeedsYouEntry, showInstallationName: Boolean): String {
+    val verb = when (NeedsYouOrdering.levelOf(entry.item)) {
+        NeedsYouOrdering.Level.CONFIRMATION -> stringResource(R.string.roster_status_waiting_confirmation)
+        NeedsYouOrdering.Level.QUESTION -> stringResource(R.string.roster_status_waiting_reply)
+        NeedsYouOrdering.Level.REST -> stringResource(R.string.roster_status_waiting_other)
+    }
+    val agent = entry.item.agentName ?: entry.item.agentId
+    val title = (entry.item as? InboxDecisionItem.ToolApproval)?.let { approvalSubject(it) } ?: entry.item.summary
+    return when {
+        // With no agent to name (an organisation's own confirmation, say), the line has no agent in
+        // it — but still the installation it came from, when that is asked for.
+        agent == null && showInstallationName ->
+            stringResource(R.string.inbox_box_row_plain_elsewhere, verb, title, entry.installationName)
+        agent == null -> stringResource(R.string.inbox_box_row_plain, verb, title)
+        showInstallationName -> stringResource(R.string.inbox_box_row_elsewhere, verb, title, agent, entry.installationName)
+        else -> stringResource(R.string.inbox_box_row, verb, title, agent)
+    }
+}
+
+/**
+ * What waits on the other installations, under this one's own list on 事 › 需要你: one group each, a
+ * row to a thing. A row only opens where the thing waits — switching to its installation first — so
+ * every answer is still given through that installation's own coordinator.
+ */
+@Composable
+internal fun NeedsYouElsewhereSection(entries: List<NeedsYouEntry>, onOpenEntry: (NeedsYouEntry) -> Unit) {
+    for ((installationId, waiting) in entries.groupBy { it.installationId }) {
+        Card(modifier = Modifier.fillMaxWidth().testTag("needs-you-elsewhere-$installationId")) {
+            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                Text(
+                    stringResource(R.string.inbox_elsewhere_title, waiting.first().installationName, waiting.size),
+                    style = MaterialTheme.typography.titleMedium,
+                )
+                for (entry in waiting) {
+                    Text(
+                        text = needsYouEntryLine(entry, showInstallationName = false),
+                        style = MaterialTheme.typography.bodyMedium,
+                        maxLines = 2,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onOpenEntry(entry) }
+                            .heightIn(min = 48.dp)
+                            .wrapContentHeight()
+                            .testTag("needs-you-elsewhere-row-${entry.item.id}"),
+                    )
+                }
             }
         }
     }
