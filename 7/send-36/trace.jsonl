@@ -1,0 +1,80 @@
+{"at": "15:42:04", "tap": "Continue to sign-in"}
+{"at": "15:42:10", "screen": ["Connect to your organisation server", "Back", "Enter your organisation HTTPS address, then sign in with its DingTalk or Feishu account.", "The organisation server address is filled in. Continue with the existing sign-in flow.", "https://<address>:8443", "Organisation server address", "Scan organisation server QR", "Find organisation sign-in options", "LumenBox"]}
+{"at": "15:42:22", "tap": "Find organisation sign-in options"}
+{"at": "15:42:25", "tap": "Sign in with Stand-in sign-in"}
+{"at": "15:42:44", "tap": "Ada"}
+{"at": "15:42:53", "part": "the last word"}
+{"at": "15:43:01", "typed": "please check the report"}
+{"at": "15:43:05", "check": "English: the box holds what was typed", "ok": false, "seen": "plheck the report"}
+{"at": "15:43:08", "check": "English: Send is offered without a space after the last word", "ok": true, "seen": {"ime": "com.google.android.inputmethod.latin/com.android.inputmethod.latin.LatinIME", "subtype": "1594443099", "seen by the app": []}}
+{"at": "15:43:11", "tap": "Send", "times": 1}
+{"at": "15:43:13", "check": "English: the server heard it once, as typed", "ok": false, "seen": ["plheck the report"]}
+{"at": "15:43:19", "check": "English: the box is empty afterwards", "ok": true, "seen": ""}
+{"at": "15:43:24", "typed": "thanks"}
+{"at": "15:43:29", "check": "English: nothing of the last message comes back with the next", "ok": true, "seen": "thanks"}
+{"at": "15:43:33", "tap": "Send", "times": 1}
+{"at": "15:43:36", "check": "English, the next message: the server heard it once, as typed", "ok": true, "seen": ["thanks"]}
+{"at": "15:43:40", "check": "English, the next message: the box is empty afterwards", "ok": true, "seen": ""}
+{"at": "15:43:41", "part": "three quick taps"}
+{"at": "15:43:43", "typed": "only once "}
+{"at": "15:43:46", "tap": "Send", "times": 3}
+{"at": "15:43:48", "check": "Three quick taps on Send: the server heard it once, as typed", "ok": true, "seen": ["only once"]}
+{"at": "15:43:53", "check": "Three quick taps on Send: the box is empty afterwards", "ok": true, "seen": ""}
+{"at": "15:43:53", "part": "while an agent works"}
+{"at": "15:43:59", "typed": "Write a very long summary "}
+{"at": "15:44:02", "tap": "Send", "times": 1}
+{"at": "15:44:11", "check": "While an agent works: Stop is there", "ok": true, "seen": ["only once", "Agent", "OK.", "User", "Write a very long summary", "Agent", "● Generating", "Other members with access to this agent may see your messages.", "Message tools", "Message Ada", "+ Voice", "Send"]}
+{"at": "15:44:13", "typed": "also this"}
+{"at": "15:44:17", "check": "While an agent works: the box takes words", "ok": true, "seen": "also this"}
+{"at": "15:44:21", "check": "While an agent works: Send is offered", "ok": true, "seen": null}
+{"at": "15:44:24", "tap": "Send", "times": 1}
+{"at": "15:44:27", "check": "While an agent works: the server heard it once, as typed", "ok": true, "seen": ["also this"]}
+{"at": "15:44:31", "check": "While an agent works: the box is empty afterwards", "ok": true, "seen": ""}
+{"at": "15:44:33", "check": "While an agent works: sending did not stop the agent", "ok": true, "seen": null}
+{"at": "15:44:33", "part": "a draft"}
+{"at": "15:44:41", "typed": "keep this "}
+{"at": "15:44:41", "back": true}
+{"at": "15:44:46", "check": "Back with the keyboard open only puts the keyboard away", "ok": true, "seen": ["Back to conversations", "Ada", "● Ada · Working", "1 blocked", "Show what this agent has not finished", "Question history"]}
+{"at": "15:44:46", "back": true}
+{"at": "15:44:51", "check": "Back again goes to the list", "ok": true, "seen": ["Needs you · 0", "Nothing waits on you", "All conversations", "●", "Ada", "Working on 1 thing", "0 minutes ago", "Has a desktop to watch"]}
+{"at": "15:44:53", "tap": "Ada"}
+{"at": "15:45:00", "check": "The draft is still in the box", "ok": true, "seen": "keep this "}
+{"at": "15:45:12", "part": "Pinyin"}
+{"at": "15:45:17", "tap": "Languages"}
+{"at": "15:45:21", "tap": "Add keyboard"}
+{"at": "15:45:26", "tap": "Search language"}
+{"at": "15:45:32", "tap": "简体中文"}
+{"at": "15:45:39", "tap": "Done"}
+{"at": "15:45:52", "languages": ["Languages", "Navigate up", "Edit", "Your keyboard languages and layouts", "English (US), QWERTY", "English (US)", "QWERTY", "简体中文, 拼音", "简体中文", "拼音", "Add keyboard"]}
+{"at": "15:46:04", "typed": "nihao"}
+{"at": "15:46:07", "check": "Pinyin being typed: Send is not offered", "ok": false, "seen": {"box": "nihao", "ime": "com.google.android.inputmethod.latin/com.android.inputmethod.latin.LatinIME", "subtype": "617035939", "seen by the app": []}}
+{"at": "15:46:10", "tap": "Send", "times": 2}
+{"at": "15:46:12", "check": "Pinyin being typed: tapping Send sends nothing", "ok": false, "seen": ["nihao"]}
+{"at": "15:46:18", "check": "Pinyin chosen: the characters are in the box", "ok": false, "seen": ""}
+{"at": "15:46:20", "check": "Pinyin chosen: Send is offered", "ok": false, "seen": null}
+{"at": "15:46:23", "tap": "Send", "times": 1}
+{"at": "15:46:25", "check": "Chinese: the server heard it once, as typed", "ok": false, "seen": ["nihao"]}
+{"at": "15:46:30", "check": "Chinese: the box is empty afterwards", "ok": true, "seen": ""}
+{"at": "15:46:31", "typed": "nihao"}
+{"at": "15:46:34", "typed": "zaijian"}
+{"at": "15:46:39", "tap": "Send", "times": 1}
+{"at": "15:46:44", "check": "Chosen characters, then unfinished pinyin: no pinyin reaches the server", "ok": false, "seen": {"box before": "nihaozaijian", "heard": ["nihaozaijian"], "box after": ""}}
+{"at": "15:46:47", "box": ""}
+{"at": "15:46:52", "part": "switching"}
+{"at": "15:46:56", "typed": "hel"}
+{"at": "15:46:58", "quick": "nihao"}
+{"at": "15:47:03", "tap": "Send", "times": 1}
+{"at": "15:47:06", "check": "Switched mid-word: no pinyin reaches the server", "ok": false, "seen": {"box": "helnihao", "heard": ["helnihao"]}}
+{"at": "15:47:09", "typed": "hello"}
+{"at": "15:47:15", "check": "Chinese keyboard, English letters kept with Enter: they are in the box once", "ok": true, "seen": {"before": "hello", "after": "hello\n"}}
+{"at": "15:47:18", "check": "Chinese keyboard, English letters kept with Enter: Send is offered", "ok": true, "seen": {"ime": "com.google.android.inputmethod.latin/com.android.inputmethod.latin.LatinIME", "subtype": "617035939", "seen by the app": []}}
+{"at": "15:47:20", "tap": "Send", "times": 1}
+{"at": "15:47:23", "check": "English through the Chinese keyboard: the server heard it once, as typed", "ok": true, "seen": ["hello"]}
+{"at": "15:47:27", "check": "English through the Chinese keyboard: the box is empty afterwards", "ok": true, "seen": ""}
+{"at": "15:47:35", "typed": "back again "}
+{"at": "15:47:37", "tap": "Send", "times": 1}
+{"at": "15:47:40", "check": "English again after Chinese: the server heard it once, as typed", "ok": true, "seen": ["back again"]}
+{"at": "15:47:44", "check": "English again after Chinese: the box is empty afterwards", "ok": true, "seen": ""}
+{"at": "15:47:44", "heard": ["plheck the report", "thanks", "only once", "Write a very long summary", "also this", "nihao", "nihaozaijian", "helnihao", "hello", "back again"]}
+{"at": "15:47:44", "check": "no crash of the app", "ok": true, "seen": null}
+{"at": "15:47:44", "done": true, "checks": 33, "faults": ["English: the box holds what was typed", "English: the server heard it once, as typed", "Pinyin being typed: Send is not offered", "Pinyin being typed: tapping Send sends nothing", "Pinyin chosen: the characters are in the box", "Pinyin chosen: Send is offered", "Chinese: the server heard it once, as typed", "Chosen characters, then unfinished pinyin: no pinyin reaches the server", "Switched mid-word: no pinyin reaches the server"], "gaps": []}
