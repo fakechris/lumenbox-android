@@ -1,0 +1,30 @@
+{"at": "15:41:29", "step": "install", "result": "Performing Streamed Install\nSuccess\n"}
+{"at": "15:41:35", "tap": "Continue to sign-in"}
+{"at": "15:41:40", "screen": ["Connect to your organisation server", "Back", "Enter your organisation HTTPS address, then sign in with its DingTalk or Feishu account.", "The organisation server address is filled in. Continue with the existing sign-in flow.", "https://<address>:8443", "Organisation server address", "Scan organisation server QR", "Find organisation sign-in options", "LumenBox"]}
+{"at": "15:41:49", "tap": "Find organisation sign-in options"}
+{"at": "15:41:51", "tap": "Sign in with Stand-in sign-in"}
+{"at": "15:42:05", "step": "organisation", "result": ["Needs you · 0", "Nothing waits on you", "All conversations", "○", "Ada", "Idle", "Has a desktop to watch", "🖥", "○", "Grok", "Idle", "Conversations", "Matters", "Me", "LumenBox", "Add installation", "⋮"]}
+{"at": "15:42:07", "tap": "Ada"}
+{"at": "15:42:14", "step": "ada", "result": "Ada"}
+{"at": "15:42:14", "step": "versions", "result": "13\n"}
+{"at": "15:42:15", "typed": "hello"}
+{"at": "15:42:18", "step": "english only, word being typed", "result": {"box": "hello", "send offered": true, "ime": "com.android.inputmethod.latin/.LatinIME", "subtype": "-1", "seen by the app": ["now=en-US/en_US/keyboard/TrySuppressingImeSwitcher,AsciiCapable,SupportTouchPositionCorrection,EmojiCapable enabled=latin[en-US/en_US/keyboard] locales=[en_US]"]}}
+{"at": "15:42:18", "typed": " "}
+{"at": "15:42:21", "step": "english only, after a space", "result": {"box": "hello ", "send offered": true, "ime": "com.android.inputmethod.latin/.LatinIME", "subtype": "-1", "seen by the app": ["now=en-US/en_US/keyboard/TrySuppressingImeSwitcher,AsciiCapable,SupportTouchPositionCorrection,EmojiCapable enabled=latin[en-US/en_US/keyboard] locales=[en_US]"]}}
+{"at": "15:42:26", "step": "clear", "result": null}
+{"at": "15:42:52", "step": "add chinese", "failed": "nothing to tap: ^(Languages|语言)$; on screen: ['Back to conversations', 'Ada', '● Online', '1 blocked', 'Show what this agent has not finished', 'Question history', 'More conversation actions', 'Start from a common task template', 'Tap a card below to fill the input with its structured prompt. Type / for the skill catalog or @ to mention an agent.', 'Daily brief', 'Productivity', 'Round up recent progress, blockers and what to do next', 'Diagnose a failure', 'Engineering', 'Find the root cause and give the smallest fix, with commands to verify it', 'Digest a long document', 'Summary', 'Condense meeting notes, documents or outside material into structured takeaways', 'Other members with access to this agent may see your messages.', 'Message tools', 'Message Ada', '+ Voice', 'Send']"}
+{"at": "15:42:58", "step": "back in ada", "result": [0, 1499, 1080, 2274]}
+{"at": "15:42:59", "typed": "hello"}
+{"at": "15:43:01", "step": "two languages, english word being typed", "result": {"box": "hello", "send offered": true, "ime": "com.android.inputmethod.latin/.LatinIME", "subtype": "-1", "seen by the app": ["now=en-US/en_US/keyboard/TrySuppressingImeSwitcher,AsciiCapable,SupportTouchPositionCorrection,EmojiCapable enabled=latin[en-US/en_US/keyboard] locales=[en_US]"]}}
+{"at": "15:43:07", "step": "clear 2", "result": null}
+{"at": "15:43:11", "step": "globe", "result": {"box": " ", "send offered": false, "ime": "com.android.inputmethod.latin/.LatinIME", "subtype": "-1", "seen by the app": ["now=en-US/en_US/keyboard/TrySuppressingImeSwitcher,AsciiCapable,SupportTouchPositionCorrection,EmojiCapable enabled=latin[en-US/en_US/keyboard] locales=[en_US]"]}}
+{"at": "15:43:12", "typed": "nihao"}
+{"at": "15:43:14", "step": "pinyin being typed", "result": {"box": " nihao", "send offered": true, "ime": "com.android.inputmethod.latin/.LatinIME", "subtype": "-1", "seen by the app": ["now=en-US/en_US/keyboard/TrySuppressingImeSwitcher,AsciiCapable,SupportTouchPositionCorrection,EmojiCapable enabled=latin[en-US/en_US/keyboard] locales=[en_US]"]}}
+{"at": "15:43:17", "step": "pinyin chosen", "result": {"box": " jihad", "send offered": true, "ime": "com.android.inputmethod.latin/.LatinIME", "subtype": "-1", "seen by the app": ["now=en-US/en_US/keyboard/TrySuppressingImeSwitcher,AsciiCapable,SupportTouchPositionCorrection,EmojiCapable enabled=latin[en-US/en_US/keyboard] locales=[en_US]"]}}
+{"at": "15:43:23", "step": "clear 3", "result": null}
+{"at": "15:43:25", "typed": "hi "}
+{"at": "15:43:27", "quick": "nihao"}
+{"at": "15:43:29", "step": "race: globe, then pinyin at once", "result": {"box": " hi. nihao", "send offered": true, "ime": "com.android.inputmethod.latin/.LatinIME", "subtype": "-1", "seen by the app": ["now=en-US/en_US/keyboard/TrySuppressingImeSwitcher,AsciiCapable,SupportTouchPositionCorrection,EmojiCapable enabled=latin[en-US/en_US/keyboard] locales=[en_US]"]}}
+{"at": "15:43:36", "step": "clear 4", "result": null}
+{"at": "15:43:38", "typed": "hello"}
+{"at": "15:43:41", "step": "globe back", "result": {"box": " hello", "send offered": true, "ime": "com.android.inputmethod.latin/.LatinIME", "subtype": "-1", "seen by the app": ["now=en-US/en_US/keyboard/TrySuppressingImeSwitcher,AsciiCapable,SupportTouchPositionCorrection,EmojiCapable enabled=latin[en-US/en_US/keyboard] locales=[en_US]"]}}
