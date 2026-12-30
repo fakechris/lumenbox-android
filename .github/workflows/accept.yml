@@ -75,7 +75,7 @@ jobs:
           arch: x86_64
           profile: pixel_6
           disable-animations: true
-          emulator-options: -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect
+          emulator-options: -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect ${{ !startsWith(matrix.walk.name, 'scan') && '-camera-back none -camera-front none' || '' }}
           script: bash accept/run.sh ${{ matrix.walk.lang }} ${{ matrix.walk.script }} ${{ matrix.walk.args }}
       - name: Keep what was seen on a branch of its own
         if: always()

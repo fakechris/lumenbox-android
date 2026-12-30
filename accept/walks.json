@@ -8,19 +8,27 @@
     "args": "1301 200"
   },
   {
-    "name": "walk-28-1301-again",
-    "api": 28,
-    "target": "google_apis",
-    "lang": "en",
-    "script": "wander.py",
-    "args": "1301 200"
-  },
-  {
     "name": "walk-28-zh-5",
     "api": 28,
     "target": "google_apis",
     "lang": "zh",
     "script": "wander.py",
     "args": "5 200"
+  },
+  {
+    "name": "scan-33",
+    "api": 33,
+    "target": "google_apis",
+    "lang": "en",
+    "script": "scan.py",
+    "args": ""
+  },
+  {
+    "name": "scan-35-zh",
+    "api": 35,
+    "target": "google_apis",
+    "lang": "zh",
+    "script": "scan.py",
+    "args": ""
   }
 ]
