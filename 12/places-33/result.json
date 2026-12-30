@@ -1,0 +1,882 @@
+[
+ {
+  "check": "Nothing waits at first, and the screen says so",
+  "ok": true,
+  "seen": [
+   "●",
+   "10.1.0.204",
+   "Organisation",
+   "▾",
+   "Needs you · 0",
+   "Nothing waits on you",
+   "All conversations",
+   "○",
+   "Ada",
+   "Idle"
+  ]
+ },
+ {
+  "check": "What arrives on both installations is counted on the first screen",
+  "ok": true,
+  "seen": {
+   "servers": 3,
+   "screen": 3,
+   "seconds": 7
+  }
+ },
+ {
+  "check": "From the personal side: the other installation's items stand in a group with its name and number",
+  "ok": true,
+  "seen": [
+   "●",
+   "Personal Mac",
+   "Mac",
+   "▾",
+   "Needs you",
+   "Tasks",
+   "Automations",
+   "Sandbox status",
+   "Needs you (1)",
+   "Sync",
+   "All",
+   "Approvals",
+   "Verification required",
+   "Urgent",
+   "Decision history",
+   "Waiting for your answer",
+   "Answer it · Which region: Europe or the US?",
+   "Ada is waiting; with no answer it goes with: Default to North.",
+   "Ada",
+   "·",
+   "Dec 30, 9:36 PM",
+   "Type a reply…",
+   "Send",
+   "10.1.0.204 · 2",
+   "Conversations",
+   "Matters",
+   "Me",
+   "LumenBox",
+   "+ Organisation",
+   "Waiting for your confirmation · Create agent “OpsOne” · Ada",
+   "Waiting for your reply · Which region: Europe or the US? · Ada"
+  ]
+ },
+ {
+  "check": "... and this one's own number is right",
+  "ok": true,
+  "seen": [
+   "Needs you (1)"
+  ]
+ },
+ {
+  "check": "... and it lists: Europe or the US?",
+  "ok": true,
+  "seen": null
+ },
+ {
+  "check": "... and it lists: OpsOne",
+  "ok": true,
+  "seen": null
+ },
+ {
+  "check": "... and it lists: Europe or the US?",
+  "ok": true,
+  "seen": null
+ },
+ {
+  "check": "From the organisation side: the other installation's items stand in a group with its name and number",
+  "ok": true,
+  "seen": [
+   "●",
+   "10.1.0.204",
+   "Organisation",
+   "▾",
+   "Needs you",
+   "Tasks",
+   "Automations",
+   "Sandbox status",
+   "Needs you (2)",
+   "Sync",
+   "All",
+   "Approvals",
+   "Verification required",
+   "Urgent",
+   "Decision history",
+   "Waiting for your answer",
+   "Answer it · Which region: Europe or the US?",
+   "Ada is waiting; with no answer it goes with: Default to North.",
+   "Ada",
+   "·",
+   "Dec 30, 9:36 PM",
+   "Type a reply…",
+   "Send",
+   "Waiting for your approval",
+   "Conversations",
+   "Matters",
+   "Me",
+   "LumenBox",
+   "+ Organisation",
+   "Create agent “OpsOne”",
+   "An identity check is needed first",
+   "From 10.1.0.204 · Ada",
+   "The new agent will have its own tools.",
+   "Role: Runs the ops checklist",
+   "If unanswered, this expires at Dec 30, 6:36 PM. Nothing will run.",
+   "View original details",
+   "Verify identity · Allow once",
+   "Allow repeats…",
+   "Refuse",
+   "Personal Mac · 1",
+   "Waiting for your reply · Which region: Europe or the US? · Ada"
+  ]
+ },
+ {
+  "check": "... and this one's own number is right",
+  "ok": true,
+  "seen": [
+   "Needs you (2)"
+  ]
+ },
+ {
+  "check": "... and it lists: OpsOne",
+  "ok": true,
+  "seen": null
+ },
+ {
+  "check": "... and it lists: Europe or the US?",
+  "ok": true,
+  "seen": null
+ },
+ {
+  "check": "... and it lists: Europe or the US?",
+  "ok": true,
+  "seen": null
+ },
+ {
+  "check": "Opening an item that waits elsewhere goes to its installation",
+  "ok": true,
+  "seen": [
+   "●",
+   "10.1.0.204",
+   "Organisation",
+   "▾",
+   "Sandbox status",
+   "Needs you (2)",
+   "Sync",
+   "All",
+   "Approvals",
+   "Verification required",
+   "Urgent",
+   "Decision history",
+   "Opened from a link · approval:1262357d-8643-4276-b29e-11100515f520",
+   "Waiting for your approval",
+   "Create agent “OpsOne”",
+   "An identity check is needed first",
+   "From 10.1.0.204 · Ada",
+   "The new agent will have its own tools.",
+   "Role: Runs the ops checklist",
+   "If unanswered, this expires at Dec 30, 6:36 PM. Nothing will run.",
+   "View original details",
+   "Verify identity · Allow once",
+   "Allow repeats…",
+   "Refuse",
+   "Conversations"
+  ]
+ },
+ {
+  "check": "Back from it stays in the app",
+  "ok": true,
+  "seen": [
+   "●",
+   "10.1.0.204",
+   "Organisation",
+   "▾",
+   "Needs you · 3",
+   "Waiting for your confirmation · Create agent “OpsOne” · Ada · 10.1.0.204",
+   "Waiting for your reply · Which region: Europe or the US? · Ada · Personal Mac",
+   "Waiting for your reply · Which region: Europe or the US? · Ada · 10.1.0.204",
+   "All conversations",
+   "●",
+   "Ada",
+   "Waiting for your confirmation",
+   "Has a desktop to watch",
+   "🖥",
+   "○"
+  ]
+ },
+ {
+  "check": "Settled on another device: the count goes down by itself",
+  "ok": true,
+  "seen": {
+   "before": 3,
+   "now": 2,
+   "seconds": 6
+  }
+ },
+ {
+  "check": "One more arrives: the count goes up by itself",
+  "ok": true,
+  "seen": {
+   "now": 3,
+   "seconds": 2
+  }
+ },
+ {
+  "check": "One installation out of reach: the app says so or still lists what it knew",
+  "ok": true,
+  "seen": {
+   "title": "Needs you · 3",
+   "listed": [
+    "●",
+    "10.1.0.204",
+    "Organisation",
+    "▾",
+    "Sandbox status",
+    "Needs you (2)",
+    "Sync",
+    "All",
+    "Approvals",
+    "Verification required",
+    "Urgent",
+    "Decision history",
+    "Opened from a link · approval:1262357d-8643-4276-b29e-11100515f520",
+    "Waiting for your approval",
+    "Create agent “OpsOne”",
+    "An identity check is needed first",
+    "From 10.1.0.204 · Ada",
+    "The new agent will have its own tools.",
+    "Role: Runs the ops checklist",
+    "If unanswered, this expires at Dec 30, 6:36 PM. Nothing will run.",
+    "View original details",
+    "Verify identity · Allow once",
+    "Allow repeats…",
+    "Refuse",
+    "Conversations",
+    "Matters",
+    "Me",
+    "LumenBox",
+    "+ Organisation",
+    "Waiting for your answer"
+   ]
+  }
+ },
+ {
+  "check": "Within reach again: everything is counted again",
+  "ok": true,
+  "seen": {
+   "servers": 3,
+   "screen": 3,
+   "seconds": 2
+  }
+ },
+ {
+  "check": "A half-written reply is still there after the installations were read again",
+  "ok": true,
+  "seen": "Europe"
+ },
+ {
+  "check": "A question answered on the phone is settled on the server",
+  "ok": true,
+  "seen": []
+ },
+ {
+  "check": "Back from Me",
+  "ok": true,
+  "seen": {
+   "was": [
+    "●",
+    "10.1.0.204",
+    "Organisation",
+    "▾",
+    "Installations",
+    "Scan to pair",
+    "Paste link",
+    "Sign in to an organisation",
+    "Personal Mac"
+   ],
+   "now": [
+    "●",
+    "10.1.0.204",
+    "Organisation",
+    "▾",
+    "Needs you · 2",
+    "Waiting for your confirmation · Create agent “OpsOne” · Ada · 10.1.0.204",
+    "Waiting for your reply · Which region: Europe or the US? · Ada · 10.1.0.204",
+    "All conversations",
+    "●"
+   ]
+  }
+ },
+ {
+  "check": "Back from Matters, Needs you",
+  "ok": true,
+  "seen": {
+   "was": [
+    "●",
+    "10.1.0.204",
+    "Organisation",
+    "▾",
+    "Needs you",
+    "Tasks",
+    "Automations",
+    "Sandbox status",
+    "Needs you (2)"
+   ],
+   "now": [
+    "●",
+    "10.1.0.204",
+    "Organisation",
+    "▾",
+    "Needs you · 2",
+    "Waiting for your confirmation · Create agent “OpsOne” · Ada · 10.1.0.204",
+    "Waiting for your reply · Which region: Europe or the US? · Ada · 10.1.0.204",
+    "All conversations",
+    "●"
+   ]
+  }
+ },
+ {
+  "check": "Back from Matters, tasks",
+  "ok": true,
+  "seen": {
+   "was": [
+    "●",
+    "10.1.0.204",
+    "Organisation",
+    "▾",
+    "Needs you",
+    "Tasks",
+    "Automations",
+    "Sandbox status",
+    "Task list (1)"
+   ],
+   "now": [
+    "●",
+    "10.1.0.204",
+    "Organisation",
+    "▾",
+    "Needs you · 2",
+    "Waiting for your confirmation · Create agent “OpsOne” · Ada · 10.1.0.204",
+    "Waiting for your reply · Which region: Europe or the US? · Ada · 10.1.0.204",
+    "All conversations",
+    "●"
+   ]
+  }
+ },
+ {
+  "check": "Back from Matters, automations",
+  "ok": true,
+  "seen": {
+   "was": [
+    "●",
+    "10.1.0.204",
+    "Organisation",
+    "▾",
+    "Needs you",
+    "Tasks",
+    "Automations",
+    "Sandbox status",
+    "Automations (0)"
+   ],
+   "now": [
+    "●",
+    "10.1.0.204",
+    "Organisation",
+    "▾",
+    "Needs you · 2",
+    "Waiting for your confirmation · Create agent “OpsOne” · Ada · 10.1.0.204",
+    "Waiting for your reply · Which region: Europe or the US? · Ada · 10.1.0.204",
+    "All conversations",
+    "●"
+   ]
+  }
+ },
+ {
+  "check": "Back from the notification check",
+  "ok": true,
+  "seen": {
+   "was": [
+    "●",
+    "10.1.0.204",
+    "Organisation",
+    "▾",
+    "Why no notification arrives",
+    "Back",
+    "Server push diagnostics",
+    "Device not registered. Enable notifications and sync again.",
+    "Send test notification"
+   ],
+   "now": [
+    "●",
+    "10.1.0.204",
+    "Organisation",
+    "▾",
+    "Notifications",
+    "Every installation's notifications",
+    "Background notifications are not available in this build",
+    "Saving a reminder level does not enable background notifications. Open LumenBox and check Needs you for approvals.",
+    "Needs you + finished tasks"
+   ]
+  }
+ },
+ {
+  "check": "Back from the sign-out question",
+  "ok": true,
+  "seen": {
+   "was": [
+    "Sign out of 10.1.0.204?",
+    "The server takes this phone off its device list, and the tokens and the encrypted local cache on this phone are erased.",
+    "Cancel",
+    "Sign out"
+   ],
+   "now": [
+    "●",
+    "10.1.0.204",
+    "Organisation",
+    "▾",
+    "Theme",
+    "Follow the system",
+    "Light",
+    "Dark",
+    "Text size"
+   ]
+  }
+ },
+ {
+  "check": "Back from All conversations",
+  "ok": true,
+  "seen": {
+   "was": [
+    "●",
+    "10.1.0.204",
+    "Organisation",
+    "▾",
+    "Back to conversations",
+    "All conversations (5)",
+    "Synced to #46",
+    "Sync",
+    "Ask a separate question in this topic"
+   ],
+   "now": [
+    "●",
+    "10.1.0.204",
+    "Organisation",
+    "▾",
+    "Needs you · 2",
+    "Waiting for your confirmation · Create agent “OpsOne” · Ada · 10.1.0.204",
+    "Waiting for your reply · Which region: Europe or the US? · Ada · 10.1.0.204",
+    "All conversations",
+    "●"
+   ]
+  }
+ },
+ {
+  "check": "The arrow on All conversations goes back too",
+  "ok": true,
+  "seen": [
+   "●",
+   "10.1.0.204",
+   "Organisation",
+   "▾",
+   "Needs you · 2",
+   "Waiting for your confirmation · Create agent “OpsOne” · Ada · 10.1.0.204",
+   "Waiting for your reply · Which region: Europe or the US? · Ada · 10.1.0.204",
+   "All conversations",
+   "●"
+  ]
+ },
+ {
+  "check": "Back from the desktop",
+  "ok": true,
+  "seen": {
+   "was": [
+    "Live desktop",
+    "Close",
+    "Read-only desktop (RFB 3.8)",
+    "Single-use 60-second view ticket · Sends no touch or keyboard input",
+    "View only",
+    "Ada",
+    "Grok",
+    "Watch live desktop"
+   ],
+   "now": [
+    "●",
+    "10.1.0.204",
+    "Organisation",
+    "▾",
+    "Needs you · 2",
+    "Waiting for your confirmation · Create agent “OpsOne” · Ada · 10.1.0.204",
+    "Waiting for your reply · Which region: Europe or the US? · Ada · 10.1.0.204",
+    "All conversations",
+    "●"
+   ]
+  }
+ },
+ {
+  "check": "Back from a conversation",
+  "ok": true,
+  "seen": {
+   "was": [
+    "Back to conversations",
+    "Ada",
+    "● Online",
+    "1 waiting on you",
+    "Show what this agent has not finished",
+    "Question history",
+    "More conversation actions",
+    "Start from a common task template",
+    "Tap a card below to fill the input with its structured prompt. Type / for the skill catalog or @ to mention an agent."
+   ],
+   "now": [
+    "●",
+    "10.1.0.204",
+    "Organisation",
+    "▾",
+    "Needs you · 2",
+    "Waiting for your confirmation · Create agent “OpsOne” · Ada · 10.1.0.204",
+    "Waiting for your reply · Which region: Europe or the US? · Ada · 10.1.0.204",
+    "All conversations",
+    "●"
+   ]
+  }
+ },
+ {
+  "check": "Back from a conversation with the keyboard open",
+  "ok": true,
+  "seen": {
+   "was": [
+    "Back to conversations",
+    "Ada",
+    "● Online",
+    "1 waiting on you",
+    "Show what this agent has not finished",
+    "Question history",
+    "More conversation actions",
+    "Start from a common task template",
+    "Tap a card below to fill the input with its structured prompt. Type / for the skill catalog or @ to mention an agent."
+   ],
+   "now": [
+    "Back to conversations",
+    "Ada",
+    "● Online",
+    "1 waiting on you",
+    "Show what this agent has not finished",
+    "Question history",
+    "More conversation actions",
+    "Start from a common task template",
+    "Tap a card below to fill the input with its structured prompt. Type / for the skill catalog or @ to mention an agent."
+   ]
+  }
+ },
+ {
+  "check": "Back from a conversation with the keyboard open, twice",
+  "ok": true,
+  "seen": {
+   "was": [
+    "Back to conversations",
+    "Ada",
+    "● Online",
+    "1 waiting on you",
+    "Show what this agent has not finished",
+    "Question history",
+    "More conversation actions",
+    "Start from a common task template",
+    "Tap a card below to fill the input with its structured prompt. Type / for the skill catalog or @ to mention an agent."
+   ],
+   "now": [
+    "●",
+    "10.1.0.204",
+    "Organisation",
+    "▾",
+    "Needs you · 2",
+    "Waiting for your confirmation · Create agent “OpsOne” · Ada · 10.1.0.204",
+    "Waiting for your reply · Which region: Europe or the US? · Ada · 10.1.0.204",
+    "All conversations",
+    "●"
+   ]
+  }
+ },
+ {
+  "check": "Back from a conversation's menu",
+  "ok": true,
+  "seen": {
+   "was": [
+    "Scheduled tasks",
+    "Agent and background tasks",
+    "Search",
+    "Share as long image"
+   ],
+   "now": [
+    "Back to conversations",
+    "Ada",
+    "● Online",
+    "1 waiting on you",
+    "Show what this agent has not finished",
+    "Question history",
+    "More conversation actions",
+    "Start from a common task template",
+    "Tap a card below to fill the input with its structured prompt. Type / for the skill catalog or @ to mention an agent."
+   ]
+  }
+ },
+ {
+  "check": "Back from the question history",
+  "ok": true,
+  "seen": {
+   "was": [
+    "Question history",
+    "No questions in loaded messages yet.",
+    "Cancel"
+   ],
+   "now": [
+    "Back to conversations",
+    "Ada",
+    "● Online",
+    "1 waiting on you",
+    "Show what this agent has not finished",
+    "Question history",
+    "More conversation actions",
+    "Start from a common task template",
+    "Tap a card below to fill the input with its structured prompt. Type / for the skill catalog or @ to mention an agent."
+   ]
+  }
+ },
+ {
+  "check": "Back from the message tools",
+  "ok": true,
+  "seen": {
+   "was": [
+    "@ Mention",
+    "/ Skill",
+    "+ Image",
+    "+ File"
+   ],
+   "now": [
+    "Back to conversations",
+    "Ada",
+    "● Online",
+    "1 waiting on you",
+    "Show what this agent has not finished",
+    "Question history",
+    "More conversation actions",
+    "Start from a common task template",
+    "Tap a card below to fill the input with its structured prompt. Type / for the skill catalog or @ to mention an agent."
+   ]
+  }
+ },
+ {
+  "check": "Back from the installation list",
+  "ok": true,
+  "seen": {
+   "was": [
+    "●",
+    "Personal Mac (Mac)",
+    "●",
+    "10.1.0.204 (Organisation)",
+    "2"
+   ],
+   "now": [
+    "●",
+    "10.1.0.204",
+    "Organisation",
+    "▾",
+    "Needs you · 2",
+    "Waiting for your confirmation · Create agent “OpsOne” · Ada · 10.1.0.204",
+    "Waiting for your reply · Which region: Europe or the US? · Ada · 10.1.0.204",
+    "All conversations",
+    "●"
+   ]
+  }
+ },
+ {
+  "check": "Back from pairing",
+  "ok": true,
+  "seen": {
+   "was": [
+    "Connect a personal Mac",
+    "Back",
+    "On your Mac, open LumenBox → Settings → My account → Phone → Connect a phone. Then scan the QR code or copy the pairing link.",
+    "Scan QR code",
+    "Paste link",
+    "Paste link",
+    "Review pairing link",
+    "LumenBox"
+   ],
+   "now": [
+    "●",
+    "10.1.0.204",
+    "Organisation",
+    "▾",
+    "Needs you · 2",
+    "Waiting for your confirmation · Create agent “OpsOne” · Ada · 10.1.0.204",
+    "Waiting for your reply · Which region: Europe or the US? · Ada · 10.1.0.204",
+    "All conversations",
+    "●"
+   ]
+  }
+ },
+ {
+  "check": "Back from organisation sign-in",
+  "ok": true,
+  "seen": {
+   "was": [
+    "Connect to your organisation server",
+    "Back",
+    "Enter your organisation HTTPS address, then sign in with its DingTalk or Feishu account.",
+    "Organisation server address",
+    "Scan organisation server QR",
+    "Find organisation sign-in options",
+    "LumenBox"
+   ],
+   "now": [
+    "●",
+    "10.1.0.204",
+    "Organisation",
+    "▾",
+    "Needs you · 2",
+    "Waiting for your confirmation · Create agent “OpsOne” · Ada · 10.1.0.204",
+    "Waiting for your reply · Which region: Europe or the US? · Ada · 10.1.0.204",
+    "All conversations",
+    "●"
+   ]
+  }
+ },
+ {
+  "check": "Back from the first screen leaves the app",
+  "ok": true,
+  "seen": "com.android.chrome"
+ },
+ {
+  "check": "Coming back finds the first screen",
+  "ok": true,
+  "seen": [
+   "●",
+   "10.1.0.204",
+   "Organisation",
+   "▾",
+   "Needs you · 2",
+   "Waiting for your confirmation · Create agent “OpsOne” · Ada · 10.1.0.204",
+   "Waiting for your reply · Which region: Europe or the US? · Ada · 10.1.0.204",
+   "All conversations",
+   "●"
+  ]
+ },
+ {
+  "check": "Two devices are signed in to the organisation",
+  "ok": true,
+  "seen": [
+   "Tablet",
+   "Google sdk_gphone64_x86_64"
+  ]
+ },
+ {
+  "check": "Removing another device asks first and names it",
+  "ok": true,
+  "seen": [
+   "Remove Tablet?",
+   "It has to sign in or pair again before it can get anything new.",
+   "Cancel",
+   "Remove"
+  ]
+ },
+ {
+  "check": "Cancel: both devices are still signed in",
+  "ok": true,
+  "seen": [
+   "Tablet",
+   "Google sdk_gphone64_x86_64"
+  ]
+ },
+ {
+  "check": "Back on the question: both devices are still signed in",
+  "ok": true,
+  "seen": [
+   "Tablet",
+   "Google sdk_gphone64_x86_64"
+  ]
+ },
+ {
+  "check": "Confirm: only the tablet is gone",
+  "ok": true,
+  "seen": [
+   "Google sdk_gphone64_x86_64"
+  ]
+ },
+ {
+  "check": "Signing this phone out asks first and names the organisation",
+  "ok": true,
+  "seen": [
+   "Sign out of 10.1.0.204?",
+   "The server takes this phone off its device list, and the tokens and the encrypted local cache on this phone are erased.",
+   "Cancel",
+   "Sign out"
+  ]
+ },
+ {
+  "check": "Cancel: this phone is still signed in",
+  "ok": true,
+  "seen": [
+   "Google sdk_gphone64_x86_64"
+  ]
+ },
+ {
+  "check": "Removing the Mac asks first and names it",
+  "ok": true,
+  "seen": [
+   "Unpair Personal Mac?",
+   "This deletes the Mac's pairing credentials, offline cache and unsent actions from this phone. Nothing on the Mac is deleted.",
+   "Cancel",
+   "Unpair"
+  ]
+ },
+ {
+  "check": "Cancel: both installations are still on the phone",
+  "ok": true,
+  "seen": [
+   "Personal Mac (Mac)",
+   "10.1.0.204 (Organisation)"
+  ]
+ },
+ {
+  "check": "Confirm: the organisation is gone and the Mac is still here",
+  "ok": true,
+  "seen": {
+   "screen": [
+    "Needs you · 0",
+    "Nothing waits on you",
+    "All conversations",
+    "●",
+    "Ada",
+    "Working on 1 thing",
+    "Has a desktop to watch",
+    "🖥",
+    "○",
+    "Grok",
+    "Idle",
+    "Conversations",
+    "Matters",
+    "Me"
+   ],
+   "organisation devices": []
+  }
+ },
+ {
+  "check": "... and the Mac still opens a conversation",
+  "ok": true,
+  "seen": [
+   "Back to conversations",
+   "Ada",
+   "● Online",
+   "1 blocked",
+   "Show what this agent has not finished",
+   "Question history",
+   "More conversation actions",
+   "Start from a common task template"
+  ]
+ },
+ {
+  "check": "no crash of the app",
+  "ok": true,
+  "seen": null
+ }
+]

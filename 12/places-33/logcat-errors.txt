@@ -1,0 +1,19 @@
+--------- beginning of main
+12-30 17:50:46.752 14603 14622 E DialerDialerBaseApplication: com.android.dialer.DialerBaseApplication.getResources:47 getResources() called before resources are initialized
+12-30 17:50:46.752 14603 14622 E DialerDialerBaseApplication: skt: LARGE
+12-30 17:50:46.752 14603 14622 E DialerDialerBaseApplication: 	at bvr.getResources(PG:6)
+12-30 17:50:46.752 14603 14622 E DialerDialerBaseApplication: 	at nkf.a(PG:1)
+12-30 17:50:46.752 14603 14622 E DialerDialerBaseApplication: 	at njs.h(Unknown Source:0)
+12-30 17:50:46.752 14603 14622 E DialerDialerBaseApplication: 	at nmf.d(PG:8)
+12-30 17:50:46.752 14603 14622 E DialerDialerBaseApplication: 	at nmi.j(PG:5)
+12-30 17:50:46.752 14603 14622 E DialerDialerBaseApplication: 	at nmi.handleMessage(PG:60)
+12-30 17:50:46.752 14603 14622 E DialerDialerBaseApplication: 	at android.os.Handler.dispatchMessage(Handler.java:102)
+12-30 17:50:46.752 14603 14622 E DialerDialerBaseApplication: 	at ntu.b(Unknown Source:0)
+12-30 17:50:46.752 14603 14622 E DialerDialerBaseApplication: 	at ntu.dispatchMessage(Unknown Source:0)
+12-30 17:50:46.752 14603 14622 E DialerDialerBaseApplication: 	at android.os.Looper.loopOnce(Looper.java:201)
+12-30 17:50:46.752 14603 14622 E DialerDialerBaseApplication: 	at android.os.Looper.loop(Looper.java:288)
+12-30 17:50:46.752 14603 14622 E DialerDialerBaseApplication: 	at android.os.HandlerThread.run(HandlerThread.java:67)
+12-30 17:50:46.752 14603 14622 E DialerDialerBaseApplication: Caused by: java.lang.IllegalStateException: Resources are not initialized yet. Do not call getResource() in constructors of injected classes
+12-30 17:50:46.752 14603 14622 E DialerDialerBaseApplication: 	at tqe.t(Unknown Source:7)
+12-30 17:50:46.752 14603 14622 E DialerDialerBaseApplication: 	at bvr.getResources(PG:2)
+12-30 17:50:46.752 14603 14622 E DialerDialerBaseApplication: 	... 11 more
