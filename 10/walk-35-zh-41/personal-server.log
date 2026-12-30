@@ -1,0 +1,58 @@
+(node:3258) ExperimentalWarning: Transform Types is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:3258) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+vault: 0 personal secret(s) granted to box:box_668bc551-7eb3-4880-8914-6610b705121f now granted to every agent here (personal-box-grants, recorded in /home/runner/work/_temp/accept-work/personal/home/vault-migrations.jsonl)
+this computer's relay: egress relay on <address>:0, allowing nothing.invalid
+[box] 这台沙盒没有说明它带着哪些引擎
+[box] box box_668bc551-7eb3-4880-8914-6610b705121f: generation 1 (connected)
+[box] lab: health failed: fetch failed
+box: box ready (no display) via walk box
+rescued t1: Host work: walk-held-work
+rescued t1 but cannot reach walk-held: no chat recorded
+channel: nothing can send to feishu:oc_walk; message dropped
+scheduled skills are armed; set AGENTBOX_SCHEDULER=0 to leave them idle
+[events] event ev-099e8c9b-c86: its work was lost and the asker could not be told (nothing can send to feishu:oc_walk; message dropped); kept for the next start
+host egress: egress proxy on <address>:0 via <address>:37457
+agentbox-box: seeded 6 starter skill(s) into /home/box/work/skills: ops-duty, research-brief, data-brief, check-before-delivering, skill-authoring, forget
+agentbox-box: seeded 1 skill package(s): acting-for-them
+console message to seed0 stays on the web: no chat recorded for it
+[context] Ada: history: no transcript for seed0, though this chat has 1 other conversation(s) — if this is not a new subject, the conversation key may be wrong
+console message to seedr0 stays on the web: no chat recorded for it
+[context] Ada: history: no transcript for seedr0, though this chat has 2 other conversation(s) — if this is not a new subject, the conversation key may be wrong
+[prompt] Ada: system+tools ≈ 27873 tokens, whole request ≈ 32477 (28 tools)
+[prompt] Ada: system+tools ≈ 27873 tokens, whole request ≈ 32482 (28 tools)
+[compaction] {"turnId":"d5d51fff-77c9-45c2-b17a-f331fec88277","phase":"window","model":"walk","provider":"Scripted","source":"snapshot","window":1000000,"trigger":650000}
+[conduct] Ada: opened tool-first (1 tool calls, no text)
+[compaction] {"turnId":"36dc7c05-c07e-489b-9526-b9dd1a182c9e","phase":"window","model":"walk","provider":"Scripted","source":"snapshot","window":1000000,"trigger":650000}
+[conduct] Ada: opened tool-first (1 tool calls, no text)
+console message to w8 stays on the web: no chat recorded for it
+[context] Ada: history: no transcript for w8, though this chat has 3 other conversation(s) — if this is not a new subject, the conversation key may be wrong
+[prompt] Ada: system+tools ≈ 6969 tokens, whole request ≈ 8119 (28 tools)
+[compaction] {"turnId":"0da78d3b-1469-47d2-8450-d3b2ca905739","phase":"window","model":"walk","provider":"Scripted","source":"snapshot","window":1000000,"trigger":650000}
+[conduct] Ada: opened tool-first (1 tool calls, no text)
+console message to w25 stays on the web: no chat recorded for it
+[context] Ada: history: no transcript for w25, though this chat has 4 other conversation(s) — if this is not a new subject, the conversation key may be wrong
+[prompt] Ada: system+tools ≈ 6969 tokens, whole request ≈ 8119 (28 tools)
+[compaction] {"turnId":"1b39d83e-a6ba-4276-a334-d3a85d6f3cfb","phase":"window","model":"walk","provider":"Scripted","source":"snapshot","window":1000000,"trigger":650000}
+[conduct] Ada: opened tool-first (1 tool calls, no text)
+console message to w119 stays on the web: no chat recorded for it
+[context] Ada: history: no transcript for w119, though this chat has 5 other conversation(s) — if this is not a new subject, the conversation key may be wrong
+[prompt] Ada: system+tools ≈ 6969 tokens, whole request ≈ 8119 (28 tools)
+[compaction] {"turnId":"8539762b-71f1-4455-8a0a-28845e2398e7","phase":"window","model":"walk","provider":"Scripted","source":"snapshot","window":1000000,"trigger":650000}
+[conduct] Ada: opened tool-first (1 tool calls, no text)
+console message to w130 stays on the web: no chat recorded for it
+[context] Ada: history: no transcript for w130, though this chat has 6 other conversation(s) — if this is not a new subject, the conversation key may be wrong
+[prompt] Ada: system+tools ≈ 6969 tokens, whole request ≈ 8119 (28 tools)
+[compaction] {"turnId":"88870f84-27e0-4d2f-bb55-2de552cffeaf","phase":"window","model":"walk","provider":"Scripted","source":"snapshot","window":1000000,"trigger":650000}
+[conduct] Ada: opened tool-first (1 tool calls, no text)
+console message to w8 stays on the web: no chat recorded for it
+[context] Ada: history: no transcript for w8, though this chat has 6 other conversation(s) — if this is not a new subject, the conversation key may be wrong
+[turn] Ada: prompt changed since last turn: volatile
+[prompt] Ada: system+tools ≈ 6969 tokens, whole request ≈ 8159 (28 tools)
+[compaction] {"turnId":"0fd8bf3f-6b8f-4d26-b98a-f774c7c5463a","phase":"window","model":"walk","provider":"Scripted","source":"snapshot","window":1000000,"trigger":650000}
+[conduct] Ada: opened with a reply (0 tool calls, text first)
+console message to w134 stays on the web: no chat recorded for it
+[context] Ada: history: no transcript for w134, though this chat has 7 other conversation(s) — if this is not a new subject, the conversation key may be wrong
+[prompt] Ada: system+tools ≈ 6969 tokens, whole request ≈ 8119 (28 tools)
+[compaction] {"turnId":"8d14fbbd-820b-4946-aa0f-298dec94cff8","phase":"window","model":"walk","provider":"Scripted","source":"snapshot","window":1000000,"trigger":650000}
+[conduct] Ada: opened tool-first (1 tool calls, no text)
