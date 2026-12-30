@@ -99,7 +99,7 @@ class ApprovalConsentOnDeviceTest {
             connection = request.createInputConnection(EditorInfo())
             awaitCancellation()
         }
-        render(keyboardLanguage = "zh") {
+        render(keyboardLanguage = { "zh" }) {
             InterceptPlatformTextInput(interceptor) {
                 ImmersiveStreamingConversationScreen(
                     conversationId = "chat",
@@ -184,13 +184,14 @@ class ApprovalConsentOnDeviceTest {
     @OptIn(ExperimentalComposeUiApi::class)
     fun aWordAnEnglishKeyboardIsStillComposingIsSentAsItReads() {
         val sent = mutableListOf<String>()
+        var language = "en"
         lateinit var connection: InputConnection
         val interceptor = PlatformTextInputInterceptor { request, _ ->
             connection = request.createInputConnection(EditorInfo())
             awaitCancellation()
         }
         val drafts = ConversationComposerAttachmentDrafts("test-org")
-        render(keyboardLanguage = "en") {
+        render(keyboardLanguage = { language }) {
             InterceptPlatformTextInput(interceptor) {
                 ImmersiveStreamingConversationScreen(
                     conversationId = "chat",
@@ -225,6 +226,16 @@ class ApprovalConsentOnDeviceTest {
         send.assertIsEnabled().performClick()
         compose.runOnIdle { assertEquals(listOf("yes"), sent) }
         send.assertIsNotEnabled()
+
+        // The keyboard turns Chinese under a word already begun: the tap asks again, and so does the next key.
+        compose.runOnIdle { check(connection.setComposingText("n", 1)) }
+        send.assertIsEnabled()
+        language = "zh"
+        send.performClick()
+        compose.runOnIdle { assertEquals(listOf("yes"), sent) }
+        compose.runOnIdle { check(connection.setComposingText("ni", 1)) }
+        send.assertIsNotEnabled()
+        input.assertTextEquals("ni")
     }
 
     @Test
@@ -472,11 +483,11 @@ class ApprovalConsentOnDeviceTest {
     private fun language() = InstrumentationRegistry.getArguments().getString("expectedLanguage")
         ?: compose.activity.resources.configuration.locales[0].language
 
-    private fun render(keyboardLanguage: String? = null, content: @Composable () -> Unit) {
+    private fun render(keyboardLanguage: () -> String? = { null }, content: @Composable () -> Unit) {
         compose.runOnUiThread {
             compose.activity.setContent {
                 MaterialTheme {
-                    CompositionLocalProvider(LocalKeyboardLanguage provides { keyboardLanguage }) { content() }
+                    CompositionLocalProvider(LocalKeyboardLanguage provides { keyboardLanguage() }) { content() }
                 }
             }
         }
