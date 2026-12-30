@@ -26,7 +26,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: app/build/outputs/apk/debug
-          key: accept-apk-${{ hashFiles('app/**', 'core/**', 'contracts/**', '*.gradle.kts', 'gradle/**') }}
+          key: accept-apk-${{ hashFiles('app/**', 'core/**', 'contracts/**', '*.gradle.kts', 'gradle/**', 'accept/probe.py') }}
       - if: steps.apk.outputs.cache-hit != 'true'
         uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: "17" }
@@ -40,7 +40,7 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-${{ runner.arch }}-gradle-instrumented-
       - if: steps.apk.outputs.cache-hit != 'true'
-        run: ./gradlew :app:assembleDebug -PlumenboxLegacyOAuth=true --console=plain
+        run: python3 accept/probe.py && ./gradlew :app:assembleDebug -PlumenboxLegacyOAuth=true --console=plain
       - uses: actions/upload-artifact@v4
         with: { name: apk, path: app/build/outputs/apk/debug, retention-days: 3 }
   walk:

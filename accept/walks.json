@@ -1,18 +1,34 @@
 [
   {
-    "name": "keys-33",
-    "api": 33,
-    "target": "google_apis",
-    "lang": "en",
-    "script": "discover2.py",
-    "args": ""
-  },
-  {
-    "name": "keys-28",
+    "name": "keyboards-28",
     "api": 28,
     "target": "google_apis",
     "lang": "en",
-    "script": "discover2.py",
+    "script": "keyboards.py",
+    "args": ""
+  },
+  {
+    "name": "keyboards-33",
+    "api": 33,
+    "target": "google_apis",
+    "lang": "en",
+    "script": "keyboards.py",
+    "args": ""
+  },
+  {
+    "name": "keyboards-34",
+    "api": 34,
+    "target": "google_apis",
+    "lang": "en",
+    "script": "keyboards.py",
+    "args": ""
+  },
+  {
+    "name": "keyboards-35",
+    "api": 35,
+    "target": "google_apis",
+    "lang": "en",
+    "script": "keyboards.py",
     "args": ""
   }
 ]
