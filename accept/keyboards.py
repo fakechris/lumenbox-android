@@ -47,8 +47,8 @@ if k.sdk >= 29:
     step("pinyin chosen", lambda: (k.candidate(), state())[-1])
     step("clear 3", clear)
     step("race: globe, then pinyin at once", lambda: (k.globe(), k.type("hi "), k.quick_globe("nihao"), state())[-1])
-step("clear 4", clear)
-step("globe back", lambda: (k.globe(), k.type("hello"), state())[-1])
+    step("clear 4", clear)
+    step("globe back", lambda: (k.globe(), k.type("hello"), state())[-1])
 else:
     step("pinyin keyboard", lambda: (p.sh(f"ime enable {PINYIN}/.PinyinIME; ime set {PINYIN}/.PinyinIME"), time.sleep(3), p.wait("DENY", 6) and p.press("DENY"), time.sleep(1), p.texts())[-1])
     step("pinyin compose", lambda: (p.compose(), time.sleep(2), state(), p.keyboard())[-2:])
