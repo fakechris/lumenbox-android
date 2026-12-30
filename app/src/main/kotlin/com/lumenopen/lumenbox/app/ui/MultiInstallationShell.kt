@@ -134,6 +134,10 @@ import com.lumenopen.lumenbox.storage.InstallationStore
 import com.lumenopen.lumenbox.transport.ApiTransport
 import com.lumenopen.lumenbox.storage.NeedsYouProjection
 import com.lumenopen.lumenbox.storage.PersonalInstallationAlreadyExistsException
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ensureActive
@@ -1691,6 +1695,25 @@ fun InstallationPane(
         }
         is InstallationContext.PersonalMac -> ApprovalRecovery(R.string.me_add_pair_scan) { onMeAddPersonalPairing(true) }
     }
+    val remoteRevision by conversationCoordinator.remoteWorkRevision.collectAsState()
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    // A personal relay can go quiet without an offline transition. Recheck pending decisions
+    // while visible, including mark-done on another device without an answer event.
+    LaunchedEffect(inboxCoordinator, isOnline, lifecycle, inboxItems.isNotEmpty()) {
+        if (installation !is InstallationContext.PersonalMac || !isOnline || inboxItems.isEmpty()) return@LaunchedEffect
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (inboxItems.isNotEmpty()) {
+                delay(10_000)
+                OthersInboxRead.read { inboxCoordinator.refreshInbox() }
+                    .onSuccess {
+                        if (it != inboxItems) taskListRevision++
+                        inboxItems = it
+                        onInboxRead()
+                    }
+                    .onFailure { onInboxReadFailed(it) }
+            }
+        }
+    }
     var previousApprovals by remember(inboxCoordinator) {
         mutableStateOf(inboxItems.filterIsInstance<InboxDecisionItem.ToolApproval>())
     }
@@ -2308,7 +2331,7 @@ fun InstallationPane(
                                     onAccessRemoved = onPaneAccessRemoved,
                                     // INV-2762: the list above the board and the detail its rows
                                     // and cards open.
-                                    taskListRevision = taskListRevision,
+                                    taskListRevision = taskListRevision + remoteRevision,
                                     onOpenTaskDetail = { taskDetailReadOnly = false; taskDetailWorkId = it },
                                 )
                             }

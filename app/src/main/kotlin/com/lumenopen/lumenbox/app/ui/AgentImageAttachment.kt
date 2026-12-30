@@ -3,6 +3,12 @@ package com.lumenopen.lumenbox.app.ui
 import android.graphics.BitmapFactory
 import android.util.LruCache
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -93,9 +99,25 @@ internal fun AgentImageAttachment(
                 previewHeight.roundToPx().coerceIn(1, MAX_PREVIEW_EDGE),
             )
         }
+        var expanded by remember(conversationId, attachment.attachmentId, loadImage) { mutableStateOf(false) }
+        if (expanded) {
+            Dialog(onDismissRequest = { expanded = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+                Surface(Modifier.fillMaxSize()) {
+                    Column(horizontalAlignment = Alignment.End) {
+                        TextButton(onClick = { expanded = false }) { Text(stringResource(R.string.board_close)) }
+                        Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                            AgentImagePreview(
+                                conversationId, attachment, Dp.Unspecified, loadImage, onAccessRemoved, onSignIn,
+                                onReconnect, onOpenDeliverable, null, IntSize(2048, 2048),
+                            )
+                        }
+                    }
+                }
+            }
+        }
         AgentImagePreview(
             conversationId, attachment, previewHeight, loadImage, onAccessRemoved, onSignIn,
-            onReconnect, onOpenDeliverable, cache, target,
+            onReconnect, onOpenDeliverable, cache, target, onExpand = { expanded = true },
         )
     }
 }
@@ -112,6 +134,7 @@ private fun AgentImagePreview(
     onOpenDeliverable: ((String) -> Unit)?,
     cache: AttachmentPreviewCache?,
     target: IntSize,
+    onExpand: (() -> Unit)? = null,
 ) {
     val cacheKey = attachment.attachmentId?.let { AttachmentPreviewCache.Key(conversationId, it, target) }
     var attempt by remember(conversationId, attachment.attachmentId, loadImage) { mutableStateOf(0) }
@@ -166,7 +189,8 @@ private fun AgentImagePreview(
         Surface(
             color = MaterialTheme.colorScheme.surfaceVariant,
             shape = RoundedCornerShape(10.dp),
-            modifier = Modifier.fillMaxWidth().height(previewHeight),
+            modifier = if (onExpand == null) Modifier.fillMaxSize()
+                else Modifier.fillMaxWidth().height(previewHeight).clickable(onClick = onExpand),
         ) {
             Image(current.bitmap, attachment.name, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
         }
@@ -175,7 +199,7 @@ private fun AgentImagePreview(
         Column {
             Column(
                 Modifier.fillMaxWidth()
-                    .then(if (failure == null) Modifier.height(previewHeight) else Modifier)
+                    .then(if (failure == null && onExpand != null) Modifier.height(previewHeight) else Modifier)
                     .padding(12.dp),
             ) {
                 val sizeSuffix = attachment.sizeBytes?.let { " · ${LocalFormats.byteSize(LocalContext.current, it)}" }.orEmpty()

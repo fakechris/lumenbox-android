@@ -169,6 +169,7 @@ import com.lumenopen.lumenbox.conversation.LightManagementException
 import com.lumenopen.lumenbox.contract.InboxDecisionItem
 import com.lumenopen.lumenbox.contract.OpenEnum
 import com.lumenopen.lumenbox.conversation.AgentWork
+import com.lumenopen.lumenbox.generated.models.MessageFileReference
 import com.lumenopen.lumenbox.conversation.AttachmentSummary
 import com.lumenopen.lumenbox.conversation.AttachmentMediaKind
 import com.lumenopen.lumenbox.conversation.BoardSnapshot
@@ -1992,6 +1993,7 @@ internal fun ImmersiveStreamingConversationScreen(
                                         }
                                     } else null,
                                     turns = turns,
+                                    workspace = inboxCoordinator?.workspace?.takeIf { isHostReachable },
                                     earlierReports = reports[item.message.id].orEmpty(),
                                     processChoices = processChoices,
                                     onProcessChange = {
@@ -2562,6 +2564,7 @@ private fun ExpandableProcessDisclosurePillView(
 private fun CommittedMessageBubble(
     bodyModifier: Modifier,
     turns: Map<String, TurnProcesses>,
+    workspace: com.lumenopen.lumenbox.inbox.WorkspaceActions?,
     earlierReports: List<AttachmentSummary>,
     processChoices: HashMap<String, Boolean>,
     onProcessChange: (HashMap<String, Boolean>) -> Unit,
@@ -2669,6 +2672,25 @@ private fun CommittedMessageBubble(
                                 if (expand) R.string.conversation_expand_turn else R.string.conversation_collapse_turn,
                             ))
                         }
+                        if (workspace != null && processChoices[turn.key] == true) {
+                            LiveRead(message.conversationId to workspace, onAccessRemoved, {
+                                workspace.forks(message.conversationId)
+                            }) { list ->
+                                turn.completedForks(conversationMessages, list.items).forEach { fork ->
+                                    key(fork.id) {
+                                        Text(fork.title, style = MaterialTheme.typography.labelLarge)
+                                        LiveRead(fork.conversationId, onAccessRemoved, {
+                                            workspace.runMessages(fork.conversationId)
+                                        }) { page ->
+                                            val report = page.items.lastOrNull {
+                                                it.kind == "agent" && it.aside != true && !it.text.isNullOrBlank()
+                                            }
+                                            Text(report?.text ?: workspaceLabel(fork.status))
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                     if (turn?.folded(processChoices) == true) {
                         val urgent = pill.toolCalls.filter { it.alwaysVisible() }
@@ -2690,6 +2712,7 @@ private fun CommittedMessageBubble(
                         markdown = displayText,
                         modifier = bodyModifier,
                         attachments = if (isAssistant) message.attachments + earlierReports else emptyList(),
+                        references = message.fileReferences,
                         onReport = onOpenReport,
                         mark = mark,
                         onCopyCode = onCopyCode,
@@ -2728,7 +2751,7 @@ private fun CommittedMessageBubble(
                                 continue
                             }
                             val deliverableId = id?.takeUnless { it in message.deliverableIds }
-                            if (isAssistant && kind == AttachmentMediaKind.IMAGE && att.attachmentId != null) {
+                            if ((isAssistant || isUser) && kind == AttachmentMediaKind.IMAGE && att.attachmentId != null) {
                                 key(att.attachmentId) {
                                     AgentImageAttachment(
                                         conversationId = message.conversationId,
@@ -3028,6 +3051,7 @@ internal fun MarkdownRichContent(
     modifier: Modifier = Modifier,
     stream: StreamingMarkdown? = null,
     attachments: List<AttachmentSummary> = emptyList(),
+    references: List<MessageFileReference> = emptyList(),
     onReport: (AttachmentSummary) -> Unit = {},
     mark: SearchMark? = null,
     onCopyCode: ((String) -> Unit)? = null,
@@ -3043,7 +3067,7 @@ internal fun MarkdownRichContent(
                 }
                 Spacer(Modifier.height(gap))
             }
-            MarkdownBlockView(block, attachments, onReport, mark, onCopyCode)
+            MarkdownBlockView(block, attachments, references, onReport, mark, onCopyCode)
         }
     }
 }
@@ -3052,13 +3076,14 @@ internal fun MarkdownRichContent(
 private fun MarkdownBlockView(
     block: MarkdownBlock,
     attachments: List<AttachmentSummary>,
+    references: List<MessageFileReference>,
     onReport: (AttachmentSummary) -> Unit,
     mark: SearchMark?,
     onCopyCode: ((String) -> Unit)?,
 ) {
     val context = LocalContext.current
     val inline: @Composable (String) -> AnnotatedString = { source ->
-        markdownInline(source, mark, attachments, onReport)
+        markdownInline(source, mark, attachments, onReport, references)
     }
     val body = MaterialTheme.typography.bodyLarge.copy(
         letterSpacing = 0.sp,
@@ -3176,45 +3201,57 @@ private fun SyntaxHighlightedCodeBlockView(
         tonalElevation = 1.dp,
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
-                    .padding(horizontal = 10.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+        val plain = language.isNullOrBlank() || language.lowercase() in setOf("text", "txt", "plaintext", "plain")
+        val copyButton = @Composable {
+            TextButton(
+                onClick = {
+                    copiedRecently = true
+                    onCopy()
+                },
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
             ) {
                 Text(
-                    text = language ?: stringResource(R.string.conversation_code_block_language_fallback),
+                    stringResource(when {
+                        copiedRecently -> R.string.conversation_code_copied
+                        plain -> R.string.conversation_copy_plain
+                        else -> R.string.conversation_copy_code
+                    }),
                     style = MaterialTheme.typography.labelSmall,
-                    fontFamily = FontFamily.Monospace,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                TextButton(
-                    onClick = {
-                        copiedRecently = true
-                        onCopy()
-                    },
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+            }
+        }
+        val body = @Composable { modifier: Modifier ->
+            Text(
+                text = remember(highlightedCode, mark) { mark?.applyTo(highlightedCode) ?: highlightedCode },
+                modifier = modifier.horizontalScroll(rememberScrollState()).padding(10.dp),
+                style = MaterialTheme.typography.bodySmall,
+                fontFamily = FontFamily.Monospace,
+                softWrap = false,
+            )
+        }
+        if (plain) {
+            Row(Modifier.fillMaxWidth()) {
+                body(Modifier.weight(1f))
+                copyButton()
+            }
+        } else {
+            Column(Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth()
+                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = if (copiedRecently) stringResource(R.string.conversation_code_copied) else stringResource(R.string.conversation_copy_code),
+                        text = language.orEmpty(),
                         style = MaterialTheme.typography.labelSmall,
+                        fontFamily = FontFamily.Monospace,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    copyButton()
                 }
-            }
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(10.dp),
-            ) {
-                Text(
-                    text = remember(highlightedCode, mark) { mark?.applyTo(highlightedCode) ?: highlightedCode },
-                    style = MaterialTheme.typography.bodySmall,
-                    fontFamily = FontFamily.Monospace,
-                )
+                body(Modifier.fillMaxWidth())
             }
         }
     }

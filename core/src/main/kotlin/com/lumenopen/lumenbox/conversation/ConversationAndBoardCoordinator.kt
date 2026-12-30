@@ -348,6 +348,10 @@ class ConversationAndBoardCoordinator(
     private val _acceptedCardActions = MutableStateFlow<Set<String>>(emptySet())
     val acceptedCardActions = _acceptedCardActions.asStateFlow()
 
+    // Unlike workRevision, detail reads themselves must never invalidate an open detail.
+    private val _remoteWorkRevision = MutableStateFlow(0)
+    val remoteWorkRevision = _remoteWorkRevision.asStateFlow()
+
     private val _workRevision = MutableStateFlow(0)
     val workRevision: StateFlow<Int> = _workRevision.asStateFlow()
     private data class LiveTurnTextReconciliation(
@@ -536,7 +540,13 @@ class ConversationAndBoardCoordinator(
             for (id in workChanged) upsertWork(offline, transport, id)
         }
         applyDeliverableChanges(offline, transport, records)
-        if (inboxChanged) refreshInboxSnapshot(offline, transport)
+        val changedWork = workChanged + workGone
+        if (inboxChanged || changedWork.isNotEmpty()) {
+            _remoteWorkRevision.value += 1
+            if (inboxChanged || readCachedInboxItems().any { it.workId in changedWork }) {
+                refreshInboxSnapshot(offline, transport)
+            }
+        }
 
         if (conversationsChanged.isNotEmpty() || conversationsGone.isNotEmpty()) {
             refreshConversations()
@@ -556,6 +566,7 @@ class ConversationAndBoardCoordinator(
     private suspend fun reloadEverything(offline: ConnectionOfflineStore, transport: ApiTransport) {
         refreshBoard()
         refreshWorkItems()
+        _remoteWorkRevision.value += 1
         refreshConversations()
         refreshInboxSnapshot(offline, transport)
         // The open conversation's messages are read when it is opened.
@@ -623,7 +634,11 @@ class ConversationAndBoardCoordinator(
     private suspend fun refreshInboxSnapshot(offline: ConnectionOfflineStore, transport: ApiTransport): List<InboxDecisionItem> {
         // Through `reading`: a card taken out of the cache while this was out is not put back (`INV-2584`).
         val items = InboxCache.reading(offline) {
-            fetch(transport, "/api/v1/inbox?limit=$INBOX_PAGE", InboxPage.serializer())?.items
+            val path = "/api/v1/inbox?limit=$INBOX_PAGE"
+            val first = fetch(transport, path, InboxPage.serializer()) ?: return@reading null
+            InboxCache.allPages(first) { cursor ->
+                fetch(transport, "$path&cursor=${urlEncode(cursor)}", InboxPage.serializer()) ?: throw java.io.IOException()
+            }
         } ?: return readCachedInboxItems()
         store.updateNeedsYouCount(connectionId, items.size)
         return items.map { InboxDecisionItem.from(it) }
@@ -1814,8 +1829,12 @@ class ConversationAndBoardCoordinator(
     suspend fun getWork(workId: String, transportOverride: ApiTransport? = null): WorkItemSummary? {
         val transport = transportOverride ?: transportProvider() ?: return readCachedWorkItems().firstOrNull { it.id == workId }
         val work = fetch(transport, "/api/v1/work/${urlEncodePath(workId)}", Work.serializer()) ?: return null
-        upsertWork(store.openOfflineStore(connectionId), transport, workId)
-        return work.toDomain()
+        val item = work.toDomain()
+        val cached = readCachedWorkItems()
+        if (cached.firstOrNull { it.id == workId } != item) {
+            putWorkItems(store.openOfflineStore(connectionId), cached.filterNot { it.id == workId } + item)
+        }
+        return item
     }
 
     /**

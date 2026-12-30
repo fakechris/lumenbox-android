@@ -93,6 +93,7 @@ fun Message.toDomain(): CommittedMessage {
         from = from,
         question = question?.question,
         sentIds = sentIds.orEmpty(),
+        fileReferences = if (kind == "agent") fileReferences.orEmpty() else emptyList(),
     )
 }
 

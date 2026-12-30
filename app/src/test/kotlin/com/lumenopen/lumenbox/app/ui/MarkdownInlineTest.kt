@@ -13,6 +13,22 @@ import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 
 class MarkdownInlineTest {
+    @Test
+    fun onlyUnambiguousMessageScopedReferencesOpenOutsideOutbox() {
+        val path = "/home/box/work/research/noop-noob/对比研究.md"
+        val ref = com.lumenopen.lumenbox.generated.models.MessageFileReference(
+            java.net.URI(null, null, path, null).toASCIIString(), "对比研究.md", "d1",
+        )
+        fun resolve(href: String) = reportFile(href, emptyList(), listOf(ref))
+        assertEquals("d1", resolve(path)?.deliverableId)
+        assertEquals("d1", resolve(ref.href)?.deliverableId)
+        assertNull(resolve("$path?download"))
+        assertNull(resolve("$path#fragment"))
+        assertNull(resolve(path.replace("research", "reports")))
+        assertNull(reportFile(path, emptyList()))
+        assertNull(reportFile(path, emptyList(), listOf(ref, ref.copy(deliverableId = "d2"))))
+    }
+
     private fun reportId(path: String, attachments: List<AttachmentSummary>) =
         reportFile(path, attachments)?.deliverableId
 

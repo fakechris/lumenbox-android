@@ -2,6 +2,7 @@ package com.lumenopen.lumenbox.inbox
 
 import com.lumenopen.lumenbox.contract.InboxDecisionItem
 import com.lumenopen.lumenbox.generated.models.InboxItem
+import com.lumenopen.lumenbox.generated.models.InboxPage
 import com.lumenopen.lumenbox.storage.ConnectionOfflineStore
 import kotlinx.serialization.builtins.ListSerializer
 import java.util.concurrent.ConcurrentHashMap
@@ -19,6 +20,19 @@ import java.util.concurrent.ConcurrentHashMap
  * removals it orders do not outlive it.
  */
 object InboxCache {
+    internal suspend fun allPages(first: InboxPage, next: suspend (String) -> InboxPage): List<InboxItem> {
+        val items = first.items.toMutableList()
+        val seen = mutableSetOf<String>()
+        var cursor = first.nextCursor
+        while (cursor != null) {
+            if (!seen.add(cursor) || cursor.isBlank()) throw java.io.IOException()
+            val page = next(cursor)
+            items += page.items
+            cursor = page.nextCursor
+        }
+        return items.distinctBy { it.id }
+    }
+
     const val TABLE = "inboxSnapshot"
     private const val ITEMS_ROW = "items"
 

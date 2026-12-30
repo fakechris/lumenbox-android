@@ -14,6 +14,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.style.TextDecoration
 import com.lumenopen.lumenbox.app.R
+import com.lumenopen.lumenbox.generated.models.MessageFileReference
 import com.lumenopen.lumenbox.conversation.AttachmentSummary
 import com.lumenopen.lumenbox.conversation.CommittedMessage
 import org.commonmark.node.Code
@@ -83,12 +84,28 @@ internal fun earlierReports(messages: List<CommittedMessage>): Map<String, List<
     }
 }
 
-internal fun reportFile(path: String, attachments: List<AttachmentSummary>): AttachmentSummary? {
-    if (!outbox.matches(path) || '?' in path || '#' in path) return null
+private fun linkPath(path: String): String? {
+    if (!path.startsWith("/") || path.startsWith("//") || '?' in path || '#' in path) return null
     val decoded = runCatching { URLDecoder.decode(path.replace("+", "%2B"), "UTF-8") }.getOrNull() ?: return null
-    if (path.count { it == '/' } != decoded.count { it == '/' }) return null
+    if (path.count { it == '/' } != decoded.count { it == '/' } ||
+        decoded.split('/').any { it == "." || it == ".." } || decoded.any { it.isISOControl() || it == '�' }
+    ) return null
+    return decoded
+}
+
+internal fun reportFile(
+    path: String,
+    attachments: List<AttachmentSummary>,
+    references: List<MessageFileReference> = emptyList(),
+): AttachmentSummary? {
+    val decoded = linkPath(path) ?: return null
+    if (references.isNotEmpty()) {
+        val ref = references.singleOrNull { linkPath(it.href) == decoded } ?: return null
+        if (ref.deliverableId.isBlank()) return null
+        return AttachmentSummary(ref.deliverableId, ref.name, "application/octet-stream", deliverableId = ref.deliverableId)
+    }
+    // Compatibility for older hosts and standalone Tell copies without a work delivery.
     val name = outbox.matchEntire(decoded)?.groupValues?.get(1) ?: return null
-    if (decoded.split('/').any { it == "." || it == ".." }) return null
     return attachments.singleOrNull { it.name == name }?.takeIf { it.reportKey() != null }
 }
 
@@ -202,12 +219,13 @@ internal fun markdownInline(
     mark: SearchMark?,
     attachments: List<AttachmentSummary>,
     onReport: (AttachmentSummary) -> Unit,
+    references: List<MessageFileReference>,
 ): AnnotatedString {
     val context = LocalContext.current
     val handler = LocalUriHandler.current
     val colors = MaterialTheme.colorScheme
     val callback = androidx.compose.runtime.rememberUpdatedState(onReport)
-    return remember(source, mark, attachments, colors, context, handler) {
+    return remember(source, mark, attachments, references, colors, context, handler) {
         val styles = TextLinkStyles(SpanStyle(color = colors.primary, textDecoration = TextDecoration.Underline))
         renderInline(source, mark) { destination ->
             if (isWebLink(destination)) {
@@ -217,7 +235,7 @@ internal fun markdownInline(
                     }
                 }
             } else {
-                reportFile(destination, attachments)?.let { file ->
+                reportFile(destination, attachments, references)?.let { file ->
                     LinkAnnotation.Clickable(file.id, styles) { callback.value(file) }
                 }
             }

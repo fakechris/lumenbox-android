@@ -169,7 +169,7 @@ object ConversationNoiseReducer {
 
     private fun shouldRenderCommittedMessage(message: CommittedMessage): Boolean {
         val isAssistant = (message.role as? OpenEnum.Known)?.value == MessageRole.ASSISTANT
-        if (!isAssistant) return true
+        if (!isAssistant && message.kind !in setOf("notice", "status")) return true
         return message.text.isNotBlank() ||
             !message.question.isNullOrBlank() ||
             !message.thinking.isNullOrBlank() ||

@@ -198,6 +198,7 @@ data class CommittedMessage(
     /** A `question` the agent asked. */
     val question: String? = null,
     val sentIds: List<String> = emptyList(),
+    val fileReferences: List<com.lumenopen.lumenbox.generated.models.MessageFileReference> = emptyList(),
     val sidePoint: String? = null,
     val sidechats: List<com.lumenopen.lumenbox.generated.models.SidechatLink> = emptyList(),
     @kotlinx.serialization.Transient
