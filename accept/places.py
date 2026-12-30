@@ -200,7 +200,7 @@ def back_everywhere():
         screen = p.look()
         c.check(f"Back from {name}", p.focus() == APP and back_to(screen), {"was": there[:9], "now": p.texts(screen)[:9]})
 
-    me = lambda s: p.find(W("me_section_installations_title"), s) is not None or p.find(W("me_section_account_title"), s) is not None or p.find(W("me_section_troubleshooting_title"), s) is not None or p.find(W("me_section_devices_title"), s) is not None
+    me = lambda s: p.find(W("me_section_installations_title"), s) is not None or p.find(W("me_section_account_title"), s) is not None or p.find(W("me_section_troubleshooting_title"), s) is not None or p.find(W("me_section_devices_title"), s) is not None or (p.find(W("me_diagnosis_entry"), s) is not None and p.find(W("pairing_back"), s) is None)
     chat = lambda s: p.field(s) is not None
     switch_to(ORG)
     one("Me", lambda: tab(ME), at_roster)
