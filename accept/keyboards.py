@@ -23,16 +23,17 @@ def state():
 
 
 def clear():
-    for _ in range(4):
+    for _ in range(3):
         field = p.field()
         if not field or not field.text or field.text.startswith(("Message Ada", "给")):
             return
-        k.delete(len(field.text) + 2)
+        k.delete(min(len(field.text) + 2, 20))
 
 
 step("install", lambda: (w.install(), w.trust(), p.start())[0])
 step("organisation", w.sign_in_organisation)
 step("ada", lambda: (p.press("Ada"), time.sleep(3), p.compose())[0].label)
+step("versions", lambda: p.sh(f"dumpsys package {GBOARD} | grep versionName; getprop ro.build.version.release"))
 step("english only, word being typed", lambda: (k.type("hello"), state())[-1])
 step("english only, after a space", lambda: (k.type(" "), state())[-1])
 step("clear", clear)
@@ -45,7 +46,9 @@ if k.sdk >= 29:
     step("pinyin being typed", lambda: (k.type("nihao"), state())[-1])
     step("pinyin chosen", lambda: (k.candidate(), state())[-1])
     step("clear 3", clear)
-    step("globe back", lambda: (k.globe(), k.type("hello"), state())[-1])
+    step("race: globe, then pinyin at once", lambda: (k.globe(), k.type("hi "), k.quick_globe("nihao"), state())[-1])
+step("clear 4", clear)
+step("globe back", lambda: (k.globe(), k.type("hello"), state())[-1])
 else:
     step("pinyin keyboard", lambda: (p.sh(f"ime enable {PINYIN}/.PinyinIME; ime set {PINYIN}/.PinyinIME"), time.sleep(3), p.wait("DENY", 6) and p.press("DENY"), time.sleep(1), p.texts())[-1])
     step("pinyin compose", lambda: (p.compose(), time.sleep(2), state(), p.keyboard())[-2:])

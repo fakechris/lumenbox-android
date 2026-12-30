@@ -80,7 +80,15 @@ class Phone:
             at = said.find("<?xml")
             if at >= 0:
                 try:
-                    return self.nodes(ET.fromstring(said[at:].strip()))
+                    screen = self.nodes(ET.fromstring(said[at:].strip()))
+                    # A slow emulator's own complaint about another app: a person presses Wait and goes on.
+                    stuck = next((n.text for n in screen if n.text.endswith("isn't responding")), None)
+                    if stuck and "LumenBox" not in stuck:
+                        self.log(emulator=stuck)
+                        self.tap(*next(n for n in screen if n.text == "Wait").centre)
+                        time.sleep(3)
+                        continue
+                    return screen
                 except ET.ParseError:
                     pass
             time.sleep(1)

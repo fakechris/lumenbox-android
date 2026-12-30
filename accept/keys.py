@@ -43,6 +43,14 @@ class Keys:
         self.p.tap(325, self.lines_now[1][3])
         time.sleep(1.5)
 
+    def quick_globe(self, words):
+        """Changes the keyboard's language and types on without waiting, as a quick thumb does."""
+        self.lines_now = self.lines()
+        taps = [(325, self.lines_now[1][3])] + [self.key(c) for c in words]
+        self.p.sh("; ".join(f"input tap {x} {y}" for x, y in taps), timeout=120)
+        self.p.log(quick=words)
+        time.sleep(0.7)
+
     def candidate(self, index=0):
         self.lines_now = self.lines()
         self.p.tap(120 + 200 * index, self.lines_now[0])
@@ -60,7 +68,7 @@ class Keys:
         p.sh(f"am start -n {GBOARD}/com.google.android.apps.inputmethod.latin.preference.SettingsActivity"); time.sleep(3)
         p.press(re.compile("^(Languages|语言)$")); time.sleep(1)
         p.press(re.compile("^(ADD KEYBOARD|Add keyboard|添加键盘)$", re.I)); time.sleep(2)
-        p.press(re.compile("^(Search for a language|Search|搜索.*)$")); time.sleep(1)
+        p.press(re.compile("^(Search for a language|Search language|Search|搜索.*)$")); time.sleep(1)
         p.sh("input text Chinese" if p.lang == "en" else "input text zhongwen"); time.sleep(2)
         p.press(re.compile(r"^(Chinese \(Simplified.*|中文（简体.*|简体中文.*)$")); time.sleep(4)
         p.shot("chinese keyboard choices")
@@ -70,6 +78,6 @@ class Keys:
 
     def declared(self):
         p = self.p
-        probe = p.adb("logcat", "-d", "-s", "accept-keyboard:I", "-t", "3").strip().splitlines()
+        probe = p.adb("logcat", "-d", "-s", "accept-keyboard:I").strip().splitlines()
         return {"ime": p.sh("settings get secure default_input_method").strip(), "subtype": p.sh("settings get secure selected_input_method_subtype").strip(),
                 "seen by the app": [line.split("accept-keyboard:")[-1].strip() for line in probe if "accept-keyboard" in line][-1:]}
