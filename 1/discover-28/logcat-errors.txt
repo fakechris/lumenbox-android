@@ -1,0 +1,68 @@
+--------- beginning of main
+--------- beginning of system
+12-30 14:56:15.489  1899  1913 E system_server: No package ID 7f found for ID 0x7f08017c.
+12-30 14:56:15.489  1899  1913 E system_server: No package ID 7f found for ID 0x7f120f74.
+12-30 14:56:15.489  1899  1913 E system_server: No package ID 7f found for ID 0x7f08017b.
+12-30 14:56:15.489  1899  1913 E system_server: No package ID 7f found for ID 0x7f120480.
+12-30 14:56:15.489  1899  1913 E system_server: No package ID 7f found for ID 0x7f08017a.
+12-30 14:56:15.489  1899  1913 E system_server: No package ID 7f found for ID 0x7f12099f.
+12-30 14:56:15.522  1899  1913 E memtrack: Couldn't load memtrack module
+12-30 14:56:15.855  3475  3518 E CarrierServices: [42] iez.getFile: File not found.: /data/user/0/com.google.android.apps.messaging/files/httpft_pending (No such file or directory)
+12-30 14:56:15.855  3475  3518 E CarrierServices: 	java.io.FileInputStream.open0(Native Method)
+12-30 14:56:15.855  3475  3518 E CarrierServices: 	java.io.FileInputStream.open(FileInputStream.java:231)
+12-30 14:56:15.855  3475  3518 E CarrierServices: 	java.io.FileInputStream.<init>(FileInputStream.java:165)
+12-30 14:56:15.855  3475  3518 E CarrierServices: 	android.app.ContextImpl.openFileInput(ContextImpl.java:560)
+12-30 14:56:15.855  3475  3518 E CarrierServices: 	android.content.ContextWrapper.openFileInput(ContextWrapper.java:202)
+12-30 14:56:15.855  3475  3518 E CarrierServices: 	iez.getFile(SourceFile:20)
+12-30 14:56:15.855  3475  3518 E CarrierServices: 	com.google.android.apps.messaging.rcsmigration.RcsStateProvider.buildRcsState(SourceFile:136)
+12-30 14:56:15.855  3475  3518 E CarrierServices: 	com.google.android.apps.messaging.rcsmigration.RcsStateProvider.getRcsState(SourceFile:6)
+12-30 14:56:15.855  3475  3518 E CarrierServices: 	com.google.android.ims.rcsmigration.IRcsStateProvider$Stub.dispatchTransaction(SourceFile:10)
+12-30 14:56:15.855  3475  3518 E CarrierServices: 	com.google.android.aidl.BaseStub.onTransact(SourceFile:18)
+12-30 14:56:15.855  3475  3518 E CarrierServices: 	android.os.Binder.execTransact(Binder.java:731)
+12-30 14:56:16.280  3475  3518 E CarrierServices: [42] iez.getFile: File not found.: /data/user/0/com.google.android.apps.messaging/files/httpft_pending (No such file or directory)
+12-30 14:56:16.280  3475  3518 E CarrierServices: 	java.io.FileInputStream.open0(Native Method)
+12-30 14:56:16.280  3475  3518 E CarrierServices: 	java.io.FileInputStream.open(FileInputStream.java:231)
+12-30 14:56:16.280  3475  3518 E CarrierServices: 	java.io.FileInputStream.<init>(FileInputStream.java:165)
+12-30 14:56:16.280  3475  3518 E CarrierServices: 	android.app.ContextImpl.openFileInput(ContextImpl.java:560)
+12-30 14:56:16.280  3475  3518 E CarrierServices: 	android.content.ContextWrapper.openFileInput(ContextWrapper.java:202)
+12-30 14:56:16.280  3475  3518 E CarrierServices: 	iez.getFile(SourceFile:20)
+12-30 14:56:16.280  3475  3518 E CarrierServices: 	com.google.android.apps.messaging.rcsmigration.RcsStateProvider.buildRcsState(SourceFile:136)
+12-30 14:56:16.280  3475  3518 E CarrierServices: 	com.google.android.apps.messaging.rcsmigration.RcsStateProvider.getRcsState(SourceFile:6)
+12-30 14:56:16.280  3475  3518 E CarrierServices: 	com.google.android.ims.rcsmigration.IRcsStateProvider$Stub.dispatchTransaction(SourceFile:10)
+12-30 14:56:16.280  3475  3518 E CarrierServices: 	com.google.android.aidl.BaseStub.onTransact(SourceFile:18)
+12-30 14:56:16.280  3475  3518 E CarrierServices: 	android.os.Binder.execTransact(Binder.java:731)
+12-30 14:56:16.562  1899  1913 E memtrack: Couldn't load memtrack module
+12-30 14:56:17.102  1899  1913 E memtrack: Couldn't load memtrack module
+12-30 14:56:18.076  1849  1849 E netmgr  : Failed to open QEMU pipe 'qemud:network': Invalid argument
+12-30 14:56:18.076  1849  1849 E netmgr  : WifiForwarder unable to open QEMU pipe: Invalid argument
+12-30 14:56:20.087  1750  1776 E storaged: getDiskStats failed with result NOT_SUPPORTED and size 0
+12-30 14:56:20.387  1736  1833 E SurfaceFlinger: ro.sf.lcd_density must be defined as a build property
+12-30 14:56:20.403  5949  5949 E eglCodecCommon: GoldfishAddressSpaceHostMemoryAllocator: ioctl_ping failed for device_type=5, ret=-1
+12-30 14:56:20.541  1899  1913 E memtrack: Couldn't load memtrack module
+12-30 14:56:20.547  1899  1913 E memtrack: Couldn't load memtrack module
+12-30 14:56:20.552  1899  1913 E memtrack: Couldn't load memtrack module
+12-30 14:56:21.240  1899  1913 E memtrack: Couldn't load memtrack module
+12-30 14:56:21.247  1899  1913 E memtrack: Couldn't load memtrack module
+12-30 14:56:24.032  1899  1913 E memtrack: Couldn't load memtrack module
+12-30 14:56:26.449  1736  1833 E SurfaceFlinger: ro.sf.lcd_density must be defined as a build property
+12-30 14:56:26.468  6009  6009 E eglCodecCommon: GoldfishAddressSpaceHostMemoryAllocator: ioctl_ping failed for device_type=5, ret=-1
+12-30 14:56:26.472  1899  1913 E memtrack: Couldn't load memtrack module
+12-30 14:56:26.482  1899  1913 E memtrack: Couldn't load memtrack module
+12-30 14:56:26.616  2920  2920 E AndroidIME: evo: Failed to dump cda
+12-30 14:56:26.616  2920  2920 E AndroidIME: java.lang.NullPointerException: Attempt to invoke virtual method 'boolean cxn.a(android.content.Context, java.util.Locale)' on a null object reference
+12-30 14:56:26.616  2920  2920 E AndroidIME: 	at com.google.android.apps.inputmethod.libs.search.nativecard.FeatureCardNoticeExtension.a(PG:132)
+12-30 14:56:26.616  2920  2920 E AndroidIME: 	at cda.a(PG:352)
+12-30 14:56:26.616  2920  2920 E AndroidIME: 	at evo.a(PG:20)
+12-30 14:56:26.616  2920  2920 E AndroidIME: 	at bgm.a(PG:2502)
+12-30 14:56:26.616  2920  2920 E AndroidIME: 	at com.android.inputmethod.latin.LatinIME.a(PG:573)
+12-30 14:56:26.616  2920  2920 E AndroidIME: 	at bgm.dump(PG:2496)
+12-30 14:56:26.616  2920  2920 E AndroidIME: 	at android.inputmethodservice.IInputMethodWrapper.executeMessage(IInputMethodWrapper.java:151)
+12-30 14:56:26.616  2920  2920 E AndroidIME: 	at com.android.internal.os.HandlerCaller$MyHandler.handleMessage(HandlerCaller.java:37)
+12-30 14:56:26.616  2920  2920 E AndroidIME: 	at android.os.Handler.dispatchMessage(Handler.java:106)
+12-30 14:56:26.616  2920  2920 E AndroidIME: 	at android.os.Looper.loop(Looper.java:193)
+12-30 14:56:26.616  2920  2920 E AndroidIME: 	at android.app.ActivityThread.main(ActivityThread.java:6669)
+12-30 14:56:26.616  2920  2920 E AndroidIME: 	at java.lang.reflect.Method.invoke(Native Method)
+12-30 14:56:26.616  2920  2920 E AndroidIME: 	at com.android.internal.os.RuntimeInit$MethodAndArgsCaller.run(RuntimeInit.java:493)
+12-30 14:56:26.616  2920  2920 E AndroidIME: 	at com.android.internal.os.ZygoteInit.main(ZygoteInit.java:858)
+12-30 14:56:26.654  1736  2387 E SurfaceFlinger: ro.sf.lcd_density must be defined as a build property
+12-30 14:56:26.669  6022  6022 E eglCodecCommon: GoldfishAddressSpaceHostMemoryAllocator: ioctl_ping failed for device_type=5, ret=-1
