@@ -1,0 +1,31 @@
+{"at": "15:20:30", "step": "install", "result": "Performing Streamed Install\nSuccess\n"}
+{"at": "15:20:39", "tap": "Continue to sign-in"}
+{"at": "15:20:45", "screen": ["Connect to your organisation server", "Back", "Enter your organisation HTTPS address, then sign in with its DingTalk or Feishu account.", "The organisation server address is filled in. Continue with the existing sign-in flow.", "https://<address>:8443", "Organisation server address", "Scan organisation server QR", "Find organisation sign-in options", "LumenBox"]}
+{"at": "15:20:56", "tap": "Find organisation sign-in options"}
+{"at": "15:20:59", "tap": "Sign in with Stand-in sign-in"}
+{"at": "15:21:15", "step": "organisation", "result": ["Needs you · 0", "Nothing waits on you", "All conversations", "○", "Ada", "Idle", "Has a desktop to watch", "🖥", "○", "Grok", "Idle", "Conversations", "Matters", "Me", "LumenBox", "Add installation", "⋮"]}
+{"at": "15:21:18", "tap": "Ada"}
+{"at": "15:21:25", "step": "ada", "result": "Ada"}
+{"at": "15:21:27", "step": "versions", "result": "    versionName=15.1.08.726012951-preload-x86_64\n16\n"}
+{"at": "15:21:34", "typed": "hello"}
+{"at": "15:21:37", "step": "english only, word being typed", "result": {"box": "hello", "send offered": true, "ime": "com.google.android.inputmethod.latin/com.android.inputmethod.latin.LatinIME", "subtype": "1594443099", "seen by the app": []}}
+{"at": "15:21:38", "typed": " "}
+{"at": "15:21:40", "step": "english only, after a space", "result": {"box": "hello ", "send offered": true, "ime": "com.google.android.inputmethod.latin/com.android.inputmethod.latin.LatinIME", "subtype": "1594443099", "seen by the app": []}}
+{"at": "15:21:46", "step": "clear", "result": null}
+{"at": "15:21:51", "tap": "Languages"}
+{"at": "15:21:55", "tap": "Add keyboard"}
+{"at": "15:22:00", "tap": "Search language"}
+{"at": "15:22:06", "tap": "简体中文"}
+{"at": "15:22:13", "tap": "Done"}
+{"at": "15:22:25", "step": "add chinese", "result": ["Languages", "Navigate up", "Edit", "Your keyboard languages and layouts", "English (US), QWERTY", "English (US)", "QWERTY", "简体中文, 拼音", "简体中文", "拼音", "Add keyboard"]}
+{"at": "15:22:34", "step": "back in ada", "result": [0, 1268, 1080, 2400]}
+{"at": "15:22:37", "typed": "hello"}
+{"at": "15:22:40", "step": "two languages, english word being typed", "result": {"box": null, "send offered": null, "ime": "com.google.android.inputmethod.latin/com.android.inputmethod.latin.LatinIME", "subtype": "1594443099", "seen by the app": []}}
+{"at": "15:22:42", "step": "clear 2", "result": null}
+{"at": "15:22:43", "step": "globe", "failed": "the keyboard is away"}
+{"at": "15:22:43", "step": "pinyin being typed", "failed": "the keyboard is away"}
+{"at": "15:22:44", "step": "pinyin chosen", "failed": "the keyboard is away"}
+{"at": "15:22:46", "step": "clear 3", "result": null}
+{"at": "15:22:46", "step": "race: globe, then pinyin at once", "failed": "the keyboard is away"}
+{"at": "15:22:48", "step": "clear 4", "result": null}
+{"at": "15:22:49", "step": "globe back", "failed": "the keyboard is away"}

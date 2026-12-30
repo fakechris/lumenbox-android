@@ -1,0 +1,33 @@
+--------- beginning of main
+12-30 15:22:46.521  5959  5959 E FeatureFlagsImplExport: android.os.flagging.AconfigStorageReadException: ERROR_PACKAGE_NOT_FOUND: package android.xr cannot be found on the device
+12-30 15:22:48.423   521  1325 E HwcComposer: getLuts failed Status(-8, EX_SERVICE_SPECIFIC): '8: '
+12-30 15:22:48.423   521  1325 E HWComposer: getLuts: getLuts failed for display 4619827259835644672: UNSUPPORTED (8)
+12-30 15:22:48.641  1507  1855 E MDD     : LogUtil.e():130 FileValidator: Failed to open file, uri = android://com.google.android.inputmethod.latin/files/datadownload/shared/public/datadownloadfile_1798644004228
+12-30 15:22:48.641  1507  1855 E MDD     : LogUtil.e():130 FileValidator: Failed to open file, uri = android://com.google.android.inputmethod.latin/files/datadownload/shared/public/datadownloadfile_1798644004218
+12-30 15:22:48.642  1507  1855 E MDD     : LogUtil.e():130 FileValidator: Failed to open file, uri = android://com.google.android.inputmethod.latin/files/datadownload/shared/public/datadownloadfile_1798644004208
+12-30 15:22:48.642  1507  1855 E MDD     : LogUtil.e():130 FileValidator: Failed to open file, uri = android://com.google.android.inputmethod.latin/files/datadownload/shared/public/datadownloadfile_1798644004230
+12-30 15:22:48.701  1507  1855 E MDD     : LogUtil.e():130 FileValidator: Failed to open file, uri = android://com.google.android.inputmethod.latin/files/datadownload/shared/public/datadownloadfile_1798644004222
+12-30 15:22:48.701  1507  1855 E MDD     : LogUtil.e():130 FileValidator: Failed to open file, uri = android://com.google.android.inputmethod.latin/files/datadownload/shared/public/datadownloadfile_1798644004221
+12-30 15:22:48.702  1507  1855 E MDD     : LogUtil.e():130 FileValidator: Failed to open file, uri = android://com.google.android.inputmethod.latin/files/datadownload/shared/public/datadownloadfile_1798644004217
+12-30 15:22:48.702  1507  1855 E MDD     : LogUtil.e():130 FileValidator: Failed to open file, uri = android://com.google.android.inputmethod.latin/files/datadownload/shared/public/datadownloadfile_1798644004227
+12-30 15:22:48.702  1507  1855 E MDD     : LogUtil.e():130 FileValidator: Failed to open file, uri = android://com.google.android.inputmethod.latin/files/datadownload/shared/public/datadownloadfile_1798644004210
+12-30 15:22:48.702  1507  1855 E MDD     : LogUtil.e():130 FileValidator: Failed to open file, uri = android://com.google.android.inputmethod.latin/files/datadownload/shared/public/datadownloadfile_1798644004198
+12-30 15:22:48.703  1507  1855 E MDD     : LogUtil.e():130 FileValidator: Failed to open file, uri = android://com.google.android.inputmethod.latin/files/datadownload/shared/public/datadownloadfile_1798644004232
+12-30 15:22:48.704  1507  1855 E MDD     : LogUtil.e():130 FileValidator: Failed to open file, uri = android://com.google.android.inputmethod.latin/files/datadownload/shared/public/datadownloadfile_1798644004226
+12-30 15:22:48.705  1507  1855 E MDD     : LogUtil.e():130 FileValidator: Failed to open file, uri = android://com.google.android.inputmethod.latin/files/datadownload/shared/public/datadownloadfile_1798644004202
+12-30 15:22:48.705  1507  1855 E MDD     : LogUtil.e():130 FileValidator: Failed to open file, uri = android://com.google.android.inputmethod.latin/files/datadownload/shared/public/datadownloadfile_1798644004231
+12-30 15:22:48.705  1507  1855 E MDD     : LogUtil.e():130 FileValidator: Failed to open file, uri = android://com.google.android.inputmethod.latin/files/datadownload/shared/public/datadownloadfile_1798644004229
+12-30 15:22:48.719  1507  1855 E MDD     : LogUtil.e():130 FileValidator: Failed to open file, uri = android://com.google.android.inputmethod.latin/files/datadownload/shared/public/datadownloadfile_1798644004195
+12-30 15:22:48.719  1507  1855 E MDD     : LogUtil.e():130 FileValidator: Failed to open file, uri = android://com.google.android.inputmethod.latin/files/datadownload/shared/public/datadownloadfile_1798644004201
+12-30 15:22:48.720  1507  1855 E MDD     : LogUtil.e():130 FileValidator: Failed to open file, uri = android://com.google.android.inputmethod.latin/files/datadownload/shared/public/datadownloadfile_1798644004233
+12-30 15:22:48.720  1507  1855 E MDD     : LogUtil.e():130 FileValidator: Failed to open file, uri = android://com.google.android.inputmethod.latin/files/datadownload/shared/public/datadownloadfile_1798644004197
+12-30 15:22:48.720  1507  1855 E MDD     : LogUtil.e():130 FileValidator: Failed to open file, uri = android://com.google.android.inputmethod.latin/files/datadownload/shared/public/datadownloadfile_1798644004234
+12-30 15:22:48.720  1507  1855 E MDD     : LogUtil.e():130 FileValidator: Failed to open file, uri = android://com.google.android.inputmethod.latin/files/datadownload/shared/public/datadownloadfile_1798644004200
+12-30 15:22:48.721  1507  1855 E MDD     : LogUtil.e():130 FileValidator: Failed to open file, uri = android://com.google.android.inputmethod.latin/files/datadownload/shared/public/datadownloadfile_1798644004209
+12-30 15:22:48.721  1507  1855 E MDD     : LogUtil.e():130 FileValidator: Failed to open file, uri = android://com.google.android.inputmethod.latin/files/datadownload/shared/public/datadownloadfile_1798644004207
+12-30 15:22:48.722  1507  1855 E MDD     : LogUtil.e():130 FileValidator: Failed to open file, uri = android://com.google.android.inputmethod.latin/files/datadownload/shared/public/datadownloadfile_1798644004196
+12-30 15:22:48.742  1507  1855 E MDD     : LogUtil.e():130 FileValidator: Failed to open file, uri = android://com.google.android.inputmethod.latin/files/datadownload/shared/public/datadownloadfile_1798644004199
+12-30 15:22:48.742  1507  1855 E MDD     : LogUtil.e():130 FileValidator: Failed to open file, uri = android://com.google.android.inputmethod.latin/files/datadownload/shared/public/datadownloadfile_1798644004220
+12-30 15:22:48.742  1507  1855 E MDD     : LogUtil.e():130 FileValidator: Failed to open file, uri = android://com.google.android.inputmethod.latin/files/datadownload/shared/public/datadownloadfile_1798644004219
+12-30 15:22:48.823   521  1325 E HwcComposer: getLuts failed Status(-8, EX_SERVICE_SPECIFIC): '8: '
+12-30 15:22:48.823   521  1325 E HWComposer: getLuts: getLuts failed for display 4619827259835644672: UNSUPPORTED (8)
