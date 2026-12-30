@@ -1,0 +1,43 @@
+{"at": "15:20:15", "step": "install", "result": "Performing Streamed Install\nSuccess\n"}
+{"at": "15:20:23", "emulator": "Pixel Launcher isn't responding"}
+{"at": "15:20:29", "tap": "Continue to sign-in"}
+{"at": "15:20:35", "screen": ["Confirm organisation server", "This QR only identifies the server. It does not sign you in or grant membership.", "https://<address>:8443", "Continue to sign-in", "Cancel"]}
+{"at": "15:20:38", "emulator": "Pixel Launcher isn't responding"}
+{"at": "15:20:46", "emulator": "Pixel Launcher isn't responding"}
+{"at": "15:20:54", "emulator": "Pixel Launcher isn't responding"}
+{"at": "15:21:00", "step": "organisation", "failed": "nothing to tap: ^Find\\ organisation\\ sign\\-in\\ options$; on screen: ['Confirm organisation server', 'This QR only identifies the server. It does not sign you in or grant membership.', 'https://<address>:8443', 'Continue to sign-in', 'Cancel']"}
+{"at": "15:21:03", "emulator": "Pixel Launcher isn't responding"}
+{"at": "15:21:11", "emulator": "Pixel Launcher isn't responding"}
+{"at": "15:21:18", "emulator": "Pixel Launcher isn't responding"}
+{"at": "15:21:26", "emulator": "Pixel Launcher isn't responding"}
+{"at": "15:21:31", "step": "ada", "failed": "nothing to tap: Ada; on screen: ['Confirm organisation server', 'This QR only identifies the server. It does not sign you in or grant membership.', 'https://<address>:8443', 'Continue to sign-in', 'Cancel']"}
+{"at": "15:21:31", "step": "versions", "result": "    versionName=14.2.09.629370537-preload-x86_64\n15\n"}
+{"at": "15:21:32", "step": "english only, word being typed", "failed": "the keyboard is away"}
+{"at": "15:21:32", "step": "english only, after a space", "failed": "the keyboard is away"}
+{"at": "15:21:34", "emulator": "Pixel Launcher isn't responding"}
+{"at": "15:21:39", "step": "clear", "result": null}
+{"at": "15:21:45", "emulator": "Pixel Launcher isn't responding"}
+{"at": "15:21:50", "tap": "Languages"}
+{"at": "15:21:54", "emulator": "Pixel Launcher isn't responding"}
+{"at": "15:21:59", "tap": "Add keyboard"}
+{"at": "15:22:04", "emulator": "Pixel Launcher isn't responding"}
+{"at": "15:22:09", "tap": "Search language"}
+{"at": "15:22:15", "emulator": "Pixel Launcher isn't responding"}
+{"at": "15:22:23", "emulator": "Pixel Launcher isn't responding"}
+{"at": "15:22:30", "emulator": "Pixel Launcher isn't responding"}
+{"at": "15:22:38", "emulator": "Pixel Launcher isn't responding"}
+{"at": "15:22:43", "step": "add chinese", "failed": "nothing to tap: ^(Chinese \\(Simplified.*|中文（简体.*|简体中文.*)$; on screen: ['Add keyboard', 'Navigate up', 'Search language', 'Suggested languages', 'English (US)', 'Español (EE.UU.)', 'All languages', 'Abkhaz', 'Aborlan', 'Abron', 'Acehnese', 'Acholi', 'Achomi', 'Adamawa Fulfulde']"}
+{"at": "15:22:49", "emulator": "Pixel Launcher isn't responding"}
+{"at": "15:22:54", "step": "back in ada", "failed": "'NoneType' object has no attribute 'centre'"}
+{"at": "15:22:55", "step": "two languages, english word being typed", "failed": "the keyboard is away"}
+{"at": "15:22:57", "emulator": "Pixel Launcher isn't responding"}
+{"at": "15:23:02", "step": "clear 2", "result": null}
+{"at": "15:23:03", "step": "globe", "failed": "the keyboard is away"}
+{"at": "15:23:04", "step": "pinyin being typed", "failed": "the keyboard is away"}
+{"at": "15:23:04", "step": "pinyin chosen", "failed": "the keyboard is away"}
+{"at": "15:23:06", "emulator": "Pixel Launcher isn't responding"}
+{"at": "15:23:11", "step": "clear 3", "result": null}
+{"at": "15:23:12", "step": "race: globe, then pinyin at once", "failed": "the keyboard is away"}
+{"at": "15:23:14", "emulator": "Pixel Launcher isn't responding"}
+{"at": "15:23:19", "step": "clear 4", "result": null}
+{"at": "15:23:20", "step": "globe back", "failed": "the keyboard is away"}
