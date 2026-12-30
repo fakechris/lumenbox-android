@@ -1,0 +1,93 @@
+{"at": "18:04:05", "lan": {"enabled": true}, "link": "lumenbox://pair#hostPub=...&relay=ws%3A%2F%2F10.1.0.223%3A33297%2Fdirect&route=host_U4SZlZftpCwXhhOt&pairSecret=...&direct=ws%3A%2F%2F10.1.0.223%3A33297%2Fdirect", "shown": null}
+{"at": "18:04:13", "tap": "连接"}
+{"at": "18:04:28", "tap": "继续登录"}
+{"at": "18:04:32", "screen": ["连接组织服务器", "返回", "输入组织的 LumenBox HTTPS 地址，然后使用组织配置的钉钉或飞书账号登录。", "已填入组织服务器地址。请继续使用现有登录流程。", "https://<address>:8443", "组织服务器地址", "扫描组织服务器二维码", "查找企业登录渠道", "LumenBox"]}
+{"at": "18:04:40", "tap": "查找企业登录渠道"}
+{"at": "18:04:42", "tap": "使用 Stand-in sign-in 登录"}
+{"at": "18:05:01", "step": 1, "tap": "事"}
+{"at": "18:05:03", "step": 1, "act": "tap", "here": "first"}
+{"at": "18:05:06", "step": 2, "act": "type", "here": "inner"}
+{"at": "18:05:08", "step": 3, "act": "turn", "here": "inner"}
+{"at": "18:05:11", "step": 4, "act": "turn", "here": "inner"}
+{"at": "18:05:12", "step": 5, "tap": "● / <address> / 组织 / ▾"}
+{"at": "18:05:14", "outside": "mCurrentFocus=Window{a7f5b96 u0 弹出式窗口}", "after": "● / <address> / 组织 / ▾"}
+{"at": "18:05:14", "back": true}
+{"at": "18:05:15", "step": 5, "act": "tap", "here": "inner"}
+{"at": "18:05:17", "step": 6, "act": "scroll", "here": "inner"}
+{"at": "18:05:20", "step": 7, "act": "turn", "here": "inner"}
+{"at": "18:05:24", "step": 8, "act": "leave and return", "here": "inner"}
+{"at": "18:05:26", "step": 9, "act": "scroll", "here": "inner"}
+{"at": "18:05:29", "step": 10, "act": "turn", "here": "inner"}
+{"at": "18:05:30", "step": 11, "tap": "需验证"}
+{"at": "18:05:32", "step": 11, "act": "tap", "here": "inner"}
+{"at": "18:05:34", "step": 12, "act": "tab", "here": "inner"}
+{"at": "18:05:35", "step": 13, "tap": "自动化"}
+{"at": "18:05:36", "step": 13, "act": "tap", "here": "inner"}
+{"at": "18:05:39", "step": 14, "act": "turn", "here": "inner"}
+{"at": "18:05:41", "back": true}
+{"at": "18:05:42", "step": 15, "act": "back", "here": "inner"}
+{"at": "18:05:43", "back": true}
+{"at": "18:05:47", "step": 16, "act": "back", "here": "first"}
+{"at": "18:05:49", "step": 17, "act": "tab", "here": "first"}
+{"at": "18:05:53", "step": 18, "act": "leave and return", "here": "inner"}
+{"at": "18:05:55", "step": 19, "act": "tab", "here": "inner"}
+{"at": "18:05:56", "step": 20, "tap": "需要你 + 任务完成"}
+{"at": "18:05:58", "step": 20, "act": "tap", "here": "inner"}
+{"at": "18:05:59", "back": true}
+{"at": "18:06:00", "step": 21, "act": "back", "here": "inner"}
+{"at": "18:06:02", "step": 22, "act": "tab", "here": "first"}
+{"at": "18:06:05", "step": 23, "act": "turn", "here": "first"}
+{"at": "18:06:08", "step": 24, "act": "turn", "here": "first"}
+{"at": "18:06:09", "back": true}
+{"at": "18:06:13", "step": 25, "act": "back", "here": "first"}
+{"at": "18:06:14", "step": 26, "tap": "● / Ada / 等你回答 / 有可观看的桌面 / 🖥"}
+{"at": "18:06:15", "step": 26, "act": "tap", "here": "first"}
+{"at": "18:06:18", "step": 27, "act": "type", "here": "inner"}
+{"at": "18:06:19", "back": true}
+{"at": "18:06:21", "step": 28, "act": "back", "here": "inner"}
+{"at": "18:06:22", "step": 29, "tap": "1 件等你 / 展开这个智能体没做完的事"}
+{"at": "18:06:23", "outside": "mCurrentFocus=Window{2d36528 u0 弹出式窗口}", "after": "1 件等你 / 展开这个智能体没做完的事"}
+{"at": "18:06:23", "back": true}
+{"at": "18:06:24", "step": 29, "act": "tap", "here": "inner"}
+{"at": "18:06:27", "step": 30, "act": "turn", "here": "inner"}
+{"at": "18:06:29", "step": 31, "act": "scroll", "here": "inner"}
+{"at": "18:06:30", "sending": "walk 27"}
+{"at": "18:06:32", "step": 32, "act": "send", "here": "inner"}
+{"at": "18:06:33", "step": 33, "tap": "1 件等你 / 展开这个智能体没做完的事"}
+{"at": "18:06:34", "outside": "mCurrentFocus=Window{d780d9a u0 弹出式窗口}", "after": "1 件等你 / 展开这个智能体没做完的事"}
+{"at": "18:06:34", "back": true}
+{"at": "18:06:35", "step": 33, "act": "tap", "here": "inner"}
+{"at": "18:06:38", "step": 34, "act": "type", "here": "inner"}
+{"at": "18:06:39", "step": 35, "tap": "+ 语音"}
+{"at": "18:06:41", "step": 35, "act": "tap", "here": "inner"}
+{"at": "18:06:42", "step": 36, "tap": "提问目录"}
+{"at": "18:06:43", "step": 36, "act": "tap", "here": "inner"}
+{"at": "18:06:46", "step": 37, "act": "turn", "here": "inner"}
+{"at": "18:06:47", "back": true}
+{"at": "18:06:49", "step": 38, "act": "back", "here": "inner"}
+{"at": "18:06:52", "step": 39, "act": "type", "here": "inner"}
+{"at": "18:06:54", "step": 40, "act": "type", "here": "inner"}
+{"at": "18:06:57", "back": true}
+{"at": "18:07:00", "back": true}
+{"at": "18:07:04", "count": 2, "servers": 2, "when": 40}
+{"at": "18:07:05", "step": 41, "tap": "我"}
+{"at": "18:07:06", "step": 41, "act": "tap", "here": "first"}
+{"at": "18:07:08", "step": 42, "tap": "组织登录"}
+{"at": "18:07:09", "step": 42, "act": "tap", "here": "inner"}
+{"at": "18:07:10", "step": 43, "act": "arrive", "here": "inner"}
+{"at": "18:07:11", "step": 44, "tap": "组织服务器地址"}
+{"at": "18:07:13", "step": 44, "act": "tap", "here": "inner"}
+{"at": "18:07:17", "step": 45, "act": "leave and return", "here": "inner"}
+{"at": "18:07:20", "step": 46, "act": "type", "here": "inner"}
+{"at": "18:07:21", "step": 47, "act": "arrive", "here": "inner"}
+{"at": "18:07:22", "step": 48, "tap": "walk4 6"}
+{"at": "18:07:23", "step": 48, "act": "tap", "here": "inner"}
+{"at": "18:07:26", "step": 49, "act": "turn", "here": "inner"}
+{"at": "18:07:27", "step": 50, "tap": "扫描组织服务器二维码"}
+{"at": "18:07:28", "step": 50, "act": "tap", "here": "inner"}
+{"at": "18:07:31", "step": 51, "act": "turn", "here": "inner"}
+{"at": "18:07:32", "step": 52, "act": "tab", "here": "inner"}
+{"at": "18:08:05", "note": "screen could not be read", "said": ""}
+{"at": "18:08:05", "back": true}
+{"at": "18:08:06", "check": "Back from an inner screen stays in the app", "ok": false, "seen": {"step": 53, "was": [], "went to": ""}}
+{"at": "18:08:07", "step": 53, "act": "back", "here": "inner"}

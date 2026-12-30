@@ -1,0 +1,11 @@
+[
+ {
+  "check": "Back from an inner screen stays in the app",
+  "ok": false,
+  "seen": {
+   "step": 53,
+   "was": [],
+   "went to": ""
+  }
+ }
+]
