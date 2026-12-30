@@ -1,0 +1,66 @@
+--------- beginning of main
+12-30 15:04:42.683  1827  1827 E A       : Task 255 failed or timed out. Client 8037029618700122 disconnecting from SearchService!
+12-30 15:04:42.683  1827  1827 E A       : java.util.concurrent.CancellationException: Task was cancelled.
+12-30 15:04:42.683  1827  1827 E A       : 	at com.google.common.util.concurrent.d.s(PG:3)
+12-30 15:04:42.683  1827  1827 E A       : 	at com.google.common.util.concurrent.d.get(PG:4)
+12-30 15:04:42.683  1827  1827 E A       : 	at com.google.common.util.concurrent.eb.a(PG:1)
+12-30 15:04:42.683  1827  1827 E A       : 	at com.google.common.util.concurrent.ci.r(PG:2)
+12-30 15:04:42.683  1827  1827 E A       : 	at com.google.common.util.concurrent.cb.run(PG:4)
+12-30 15:04:42.683  1827  1827 E A       : 	at com.google.android.apps.gsa.shared.util.c.a.ba.run(PG:1)
+12-30 15:04:42.683  1827  1827 E A       : 	at android.os.Handler.handleCallback(Handler.java:942)
+12-30 15:04:42.683  1827  1827 E A       : 	at android.os.Handler.dispatchMessage(Handler.java:99)
+12-30 15:04:42.683  1827  1827 E A       : 	at android.os.Looper.loopOnce(Looper.java:201)
+12-30 15:04:42.683  1827  1827 E A       : 	at android.os.Looper.loop(Looper.java:288)
+12-30 15:04:42.683  1827  1827 E A       : 	at android.app.ActivityThread.main(ActivityThread.java:7924)
+12-30 15:04:42.683  1827  1827 E A       : 	at java.lang.reflect.Method.invoke(Native Method)
+12-30 15:04:42.683  1827  1827 E A       : 	at com.android.internal.os.RuntimeInit$MethodAndArgsCaller.run(RuntimeInit.java:548)
+12-30 15:04:42.683  1827  1827 E A       : 	at com.android.internal.os.ZygoteInit.main(ZygoteInit.java:936)
+12-30 15:04:42.686  1827  7422 E BgTaskExecutorImpl: PERIODIC background task MDD_CELLULAR_CHARGING_TASK was cancelled.
+12-30 15:04:42.686  1827  7422 E BgTaskExecutorImpl: java.util.concurrent.CancellationException: Task was cancelled.
+12-30 15:04:42.686  1827  7422 E BgTaskExecutorImpl: 	at com.google.common.util.concurrent.d.s(PG:3)
+12-30 15:04:42.686  1827  7422 E BgTaskExecutorImpl: 	at com.google.common.util.concurrent.d.get(PG:4)
+12-30 15:04:42.686  1827  7422 E BgTaskExecutorImpl: 	at com.google.common.util.concurrent.eb.a(PG:1)
+12-30 15:04:42.686  1827  7422 E BgTaskExecutorImpl: 	at com.google.common.util.concurrent.ci.r(PG:2)
+12-30 15:04:42.686  1827  7422 E BgTaskExecutorImpl: 	at com.google.common.util.concurrent.cb.run(PG:4)
+12-30 15:04:42.686  1827  7422 E BgTaskExecutorImpl: 	at com.google.android.apps.gsa.shared.util.c.a.cf.b(PG:1)
+12-30 15:04:42.686  1827  7422 E BgTaskExecutorImpl: 	at com.google.android.apps.gsa.shared.util.c.a.ci.run(PG:1)
+12-30 15:04:42.686  1827  7422 E BgTaskExecutorImpl: 	at com.google.android.libraries.i.ae.run(PG:1)
+12-30 15:04:42.686  1827  7422 E BgTaskExecutorImpl: 	at java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1137)
+12-30 15:04:42.686  1827  7422 E BgTaskExecutorImpl: 	at java.util.concurrent.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:637)
+12-30 15:04:42.686  1827  7422 E BgTaskExecutorImpl: 	at com.google.android.libraries.i.i.run(PG:2)
+12-30 15:04:42.686  1827  7422 E BgTaskExecutorImpl: 	at com.google.android.libraries.i.p.run(PG:4)
+12-30 15:04:42.686  1827  7422 E BgTaskExecutorImpl: 	at java.lang.Thread.run(Thread.java:1012)
+12-30 15:04:43.146  1827  7422 E MDD     : DownloadProgressMonitor: Can't find file group for uri: android://com.google.android.googlequicksearchbox/files/datadownload/shared/public/datadownloadfile_1798642966224
+12-30 15:04:43.147  1827  2366 E MDD     : DownloadProgressMonitor: Can't find file group for uri: android://com.google.android.googlequicksearchbox/files/datadownload/shared/public/datadownloadfile_1798642966223
+12-30 15:04:43.166  1827  2293 E MDD     : DownloadProgressMonitor: Can't find file group for uri: android://com.google.android.googlequicksearchbox/files/datadownload/shared/public/datadownloadfile_1798642966222
+12-30 15:04:47.343  1827  1827 E A       : Task 255 failed or timed out. Client 8037029618700131 disconnecting from SearchService!
+12-30 15:04:47.343  1827  1827 E A       : java.util.concurrent.CancellationException: Task was cancelled.
+12-30 15:04:47.343  1827  1827 E A       : 	at com.google.common.util.concurrent.d.s(PG:3)
+12-30 15:04:47.343  1827  1827 E A       : 	at com.google.common.util.concurrent.d.get(PG:4)
+12-30 15:04:47.343  1827  1827 E A       : 	at com.google.common.util.concurrent.eb.a(PG:1)
+12-30 15:04:47.343  1827  1827 E A       : 	at com.google.common.util.concurrent.ci.r(PG:2)
+12-30 15:04:47.343  1827  1827 E A       : 	at com.google.common.util.concurrent.cb.run(PG:4)
+12-30 15:04:47.343  1827  1827 E A       : 	at com.google.android.apps.gsa.shared.util.c.a.ba.run(PG:1)
+12-30 15:04:47.343  1827  1827 E A       : 	at android.os.Handler.handleCallback(Handler.java:942)
+12-30 15:04:47.343  1827  1827 E A       : 	at android.os.Handler.dispatchMessage(Handler.java:99)
+12-30 15:04:47.343  1827  1827 E A       : 	at android.os.Looper.loopOnce(Looper.java:201)
+12-30 15:04:47.343  1827  1827 E A       : 	at android.os.Looper.loop(Looper.java:288)
+12-30 15:04:47.343  1827  1827 E A       : 	at android.app.ActivityThread.main(ActivityThread.java:7924)
+12-30 15:04:47.343  1827  1827 E A       : 	at java.lang.reflect.Method.invoke(Native Method)
+12-30 15:04:47.343  1827  1827 E A       : 	at com.android.internal.os.RuntimeInit$MethodAndArgsCaller.run(RuntimeInit.java:548)
+12-30 15:04:47.343  1827  1827 E A       : 	at com.android.internal.os.ZygoteInit.main(ZygoteInit.java:936)
+12-30 15:04:47.347  1827  2356 E BgTaskExecutorImpl: PERIODIC background task MDD_WIFI_CHARGING_TASK was cancelled.
+12-30 15:04:47.347  1827  2356 E BgTaskExecutorImpl: java.util.concurrent.CancellationException: Task was cancelled.
+12-30 15:04:47.347  1827  2356 E BgTaskExecutorImpl: 	at com.google.common.util.concurrent.d.s(PG:3)
+12-30 15:04:47.347  1827  2356 E BgTaskExecutorImpl: 	at com.google.common.util.concurrent.d.get(PG:4)
+12-30 15:04:47.347  1827  2356 E BgTaskExecutorImpl: 	at com.google.common.util.concurrent.eb.a(PG:1)
+12-30 15:04:47.347  1827  2356 E BgTaskExecutorImpl: 	at com.google.common.util.concurrent.ci.r(PG:2)
+12-30 15:04:47.347  1827  2356 E BgTaskExecutorImpl: 	at com.google.common.util.concurrent.cb.run(PG:4)
+12-30 15:04:47.347  1827  2356 E BgTaskExecutorImpl: 	at com.google.android.apps.gsa.shared.util.c.a.cf.b(PG:1)
+12-30 15:04:47.347  1827  2356 E BgTaskExecutorImpl: 	at com.google.android.apps.gsa.shared.util.c.a.ci.run(PG:1)
+12-30 15:04:47.347  1827  2356 E BgTaskExecutorImpl: 	at com.google.android.libraries.i.ae.run(PG:1)
+12-30 15:04:47.347  1827  2356 E BgTaskExecutorImpl: 	at java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1137)
+12-30 15:04:47.347  1827  2356 E BgTaskExecutorImpl: 	at java.util.concurrent.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:637)
+12-30 15:04:47.347  1827  2356 E BgTaskExecutorImpl: 	at com.google.android.libraries.i.i.run(PG:2)
+12-30 15:04:47.347  1827  2356 E BgTaskExecutorImpl: 	at com.google.android.libraries.i.p.run(PG:4)
+12-30 15:04:47.347  1827  2356 E BgTaskExecutorImpl: 	at java.lang.Thread.run(Thread.java:1012)
