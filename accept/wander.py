@@ -28,7 +28,9 @@ def fault(name, seen):
 
 
 def at_roster(screen):
-    return p.find(W("roster_open_all_conversations"), screen) is not None and p.find(CHATS, screen) is not None
+    """The first screen, also where a phone on its side shows only its top."""
+    top = [W("roster_open_all_conversations"), W("inbox_box_title"), W("inbox_box_partial_title")]
+    return p.find(CHATS, screen) is not None and any(p.find(t, screen) for t in top)
 
 
 def crashed():
