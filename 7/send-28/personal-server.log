@@ -1,0 +1,17 @@
+(node:3227) ExperimentalWarning: Transform Types is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:3227) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+vault: 0 personal secret(s) granted to box:box_e0d82b98-98ef-489c-891d-ab4b433fe31d now granted to every agent here (personal-box-grants, recorded in /home/runner/work/_temp/accept-work/personal/home/vault-migrations.jsonl)
+this computer's relay: egress relay on <address>:0, allowing nothing.invalid
+[box] 这台沙盒没有说明它带着哪些引擎
+[box] box box_e0d82b98-98ef-489c-891d-ab4b433fe31d: generation 1 (connected)
+[box] lab: health failed: fetch failed
+box: box ready (no display) via walk box
+rescued t1: Host work: walk-held-work
+rescued t1 but cannot reach walk-held: no chat recorded
+channel: nothing can send to feishu:oc_walk; message dropped
+scheduled skills are armed; set AGENTBOX_SCHEDULER=0 to leave them idle
+[events] event ev-736ecefe-35b: its work was lost and the asker could not be told (nothing can send to feishu:oc_walk; message dropped); kept for the next start
+host egress: egress proxy on <address>:0 via <address>:45741
+agentbox-box: seeded 6 starter skill(s) into /home/box/work/skills: ops-duty, research-brief, data-brief, check-before-delivering, skill-authoring, forget
+agentbox-box: seeded 1 skill package(s): acting-for-them

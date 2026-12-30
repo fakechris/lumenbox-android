@@ -1,0 +1,4 @@
+--------- beginning of main
+--------- beginning of system
+12-30 15:45:26.908  1897  2019 E SurfaceFlinger: ro.sf.lcd_density must be defined as a build property
+12-30 15:45:26.927  9304  9304 E eglCodecCommon: GoldfishAddressSpaceHostMemoryAllocator: ioctl_ping failed for device_type=5, ret=-1
