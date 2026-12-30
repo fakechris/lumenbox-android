@@ -1,0 +1,2 @@
+--------- beginning of main
+12-30 15:58:09.338  2666  8961 E GnssPsdsDownloader: No Long-Term PSDS servers were specified in the GnssConfiguration
