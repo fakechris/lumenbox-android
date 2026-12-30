@@ -1,0 +1,13 @@
+--------- beginning of main
+--------- beginning of system
+12-30 16:04:38.569  3901  5357 E memtrack: Couldn't load memtrack module
+12-30 16:04:38.987  1841  1841 E netmgr  : Failed to open QEMU pipe 'qemud:network': Invalid argument
+12-30 16:04:38.988  1841  1841 E netmgr  : WifiForwarder unable to open QEMU pipe: Invalid argument
+12-30 16:04:41.273  3901  3915 E memtrack: Couldn't load memtrack module
+12-30 16:04:41.362  3901  3915 E memtrack: Couldn't load memtrack module
+12-30 16:04:45.107  1756  1781 E storaged: getDiskStats failed with result NOT_SUPPORTED and size 0
+12-30 16:04:56.501  3901  3915 E memtrack: Couldn't load memtrack module
+12-30 16:05:08.268  1958  2472 E SurfaceFlinger: ro.sf.lcd_density must be defined as a build property
+12-30 16:05:08.281 13355 13355 E eglCodecCommon: GoldfishAddressSpaceHostMemoryAllocator: ioctl_ping failed for device_type=5, ret=-1
+12-30 16:05:08.484  1958  2472 E SurfaceFlinger: ro.sf.lcd_density must be defined as a build property
+12-30 16:05:08.501 13359 13359 E eglCodecCommon: GoldfishAddressSpaceHostMemoryAllocator: ioctl_ping failed for device_type=5, ret=-1
