@@ -1,0 +1,57 @@
+(node:3283) ExperimentalWarning: Transform Types is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:3283) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+this computer's relay: egress relay on <address>:0, allowing nothing.invalid
+[box] 这台沙盒没有说明它带着哪些引擎
+[box] box box_c009bb12-2aaa-43bd-acd5-7b4b2a8e9c62: generation 1 (connected)
+[box] lab: health failed: fetch failed
+box: box ready (no display) via walk box
+rescued t1: Host work: walk-held-work
+rescued t1 but cannot reach walk-held: no chat recorded
+channel: nothing can send to feishu:oc_walk; message dropped
+scheduled skills are armed; set AGENTBOX_SCHEDULER=0 to leave them idle
+[events] event ev-9c0f47db-2a7: its work was lost and the asker could not be told (nothing can send to feishu:oc_walk; message dropped); kept for the next start
+host egress: egress proxy on <address>:0 via <address>:40763
+agentbox-box: seeded 6 starter skill(s) into /home/box/work/skills: ops-duty, research-brief, data-brief, check-before-delivering, skill-authoring, forget
+agentbox-box: seeded 1 skill package(s): acting-for-them
+[prompt] Ada: system+tools ≈ 30921 tokens, whole request ≈ 35317 (29 tools)
+[compaction] {"turnId":"89eef9d3-e2ed-4f55-963c-840522f275f2","phase":"window","model":"walk","provider":"Scripted","source":"snapshot","window":1000000,"trigger":650000}
+[conduct] Ada: opened with a reply (0 tool calls, text first)
+[turn] Ada: prompt changed since last turn: volatile
+[prompt] Ada: system+tools ≈ 7731 tokens, whole request ≈ 8993 (29 tools)
+[compaction] {"turnId":"383fc125-f940-456e-9449-3b954be3ac98","phase":"window","model":"walk","provider":"Scripted","source":"snapshot","window":1000000,"trigger":650000}
+[conduct] Ada: opened with a reply (0 tool calls, text first)
+[turn] Ada: prompt changed since last turn: volatile
+[prompt] Ada: system+tools ≈ 7731 tokens, whole request ≈ 9157 (29 tools)
+[compaction] {"turnId":"d696beac-bb83-4c8c-9d3f-8babdc2060ad","phase":"window","model":"walk","provider":"Scripted","source":"snapshot","window":1000000,"trigger":650000}
+[conduct] Ada: opened with a reply (0 tool calls, text first)
+[memory] extraction dropped 1 malformed
+[turn] Ada: prompt changed since last turn: volatile
+[prompt] Ada: system+tools ≈ 7731 tokens, whole request ≈ 9324 (29 tools)
+[compaction] {"turnId":"f23d7c9c-60a2-4886-bde2-5112e31931d2","phase":"window","model":"walk","provider":"Scripted","source":"snapshot","window":1000000,"trigger":650000}
+[conduct] Ada: opened with a reply (0 tool calls, text first)
+[prompt] Ada: system+tools ≈ 7731 tokens, whole request ≈ 9415 (29 tools)
+[compaction] {"turnId":"48cd9dd3-df97-4441-8af6-4a8d2b52b2b7","phase":"window","model":"walk","provider":"Scripted","source":"snapshot","window":1000000,"trigger":650000}
+[conduct] Ada: opened with a reply (0 tool calls, text first)
+[turn] Ada: prompt changed since last turn: volatile
+[prompt] Ada: system+tools ≈ 7731 tokens, whole request ≈ 9578 (29 tools)
+[compaction] {"turnId":"7a838a0d-22b4-4fd2-8b09-cd9147a92912","phase":"window","model":"walk","provider":"Scripted","source":"snapshot","window":1000000,"trigger":650000}
+[conduct] Ada: opened with a reply (0 tool calls, text first)
+[turn] Ada: prompt changed since last turn: volatile
+[prompt] Ada: system+tools ≈ 7731 tokens, whole request ≈ 9740 (29 tools)
+[compaction] {"turnId":"e0487698-7dbb-4a2b-8c6d-fbfaf4fb00b4","phase":"window","model":"walk","provider":"Scripted","source":"snapshot","window":1000000,"trigger":650000}
+[conduct] Ada: opened with a reply (0 tool calls, text first)
+[turn] Ada: prompt changed since last turn: volatile
+[prompt] Ada: system+tools ≈ 7731 tokens, whole request ≈ 9903 (29 tools)
+[compaction] {"turnId":"00310941-0b2a-4610-a438-8ab828f96119","phase":"window","model":"walk","provider":"Scripted","source":"snapshot","window":1000000,"trigger":650000}
+[conduct] Ada: opened with a reply (0 tool calls, text first)
+[turn] Ada: prompt changed since last turn: volatile
+[prompt] Ada: system+tools ≈ 7731 tokens, whole request ≈ 10066 (29 tools)
+[compaction] {"turnId":"939d2736-7f2f-470c-97f1-09034678102c","phase":"window","model":"walk","provider":"Scripted","source":"snapshot","window":1000000,"trigger":650000}
+[conduct] Ada: opened with a reply (0 tool calls, text first)
+[memory] extraction dropped 1 malformed
+[memory] extraction dropped 1 malformed
+[turn] Ada: prompt changed since last turn: volatile
+[prompt] Ada: system+tools ≈ 7731 tokens, whole request ≈ 10231 (29 tools)
+[compaction] {"turnId":"194b18e0-af5a-4ac2-a450-88aa6291c663","phase":"window","model":"walk","provider":"Scripted","source":"snapshot","window":1000000,"trigger":650000}
+[conduct] Ada: opened with a reply (0 tool calls, text first)
