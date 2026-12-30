@@ -1,0 +1,172 @@
+{"at": "17:01:04", "lan": {"enabled": true}, "link": "lumenbox://pair#hostPub=...&relay=ws%3A%2F%2F10.1.0.176%3A45909%2Fdirect&route=host_-MEOT5bk32BcsLE0&pairSecret=...&direct=ws%3A%2F%2F10.1.0.176%3A45909%2Fdirect", "shown": null}
+{"at": "17:01:15", "tap": "Connect"}
+{"at": "17:01:26", "personal": ["Needs you · 0", "Nothing waits on you", "All conversations", "○", "Ada", "Idle", "Has a desktop to watch", "🖥", "○", "Grok", "Idle", "Conversations", "Matters", "Me", "LumenBox", "+ Organisation"]}
+{"at": "17:01:33", "tap": "Continue to sign-in"}
+{"at": "17:01:38", "screen": ["Connect to your organisation server", "Back", "Enter your organisation HTTPS address, then sign in with its DingTalk or Feishu account.", "The organisation server address is filled in. Continue with the existing sign-in flow.", "https://<address>:8443", "Organisation server address", "Scan organisation server QR", "Find organisation sign-in options", "LumenBox"]}
+{"at": "17:01:47", "tap": "Find organisation sign-in options"}
+{"at": "17:01:50", "tap": "Sign in with Stand-in sign-in"}
+{"at": "17:02:09", "tap": "▾"}
+{"at": "17:02:13", "back": true}
+{"at": "17:02:14", "mac": "Personal Mac"}
+{"at": "17:02:14", "part": "things arriving"}
+{"at": "17:02:18", "check": "Nothing waits at first, and the screen says so", "ok": true, "seen": ["●", "<address>", "Organisation", "▾", "Needs you · 0", "Nothing waits on you", "All conversations", "○", "Ada", "Idle"]}
+{"at": "17:02:42", "check": "What arrives on both installations is counted on the first screen", "ok": true, "seen": {"servers": 3, "screen": 3, "seconds": 10}}
+{"at": "17:02:44", "badge": ["Needs you · 3"]}
+{"at": "17:02:44", "part": "listed from both sides"}
+{"at": "17:02:50", "tap": "▾"}
+{"at": "17:02:53", "tap": "Personal Mac (Mac)"}
+{"at": "17:02:59", "tap": "Matters"}
+{"at": "17:03:16", "check": "From the personal side: the other installation's items stand in a group with its name and number", "ok": true, "seen": ["●", "Personal Mac", "Mac", "▾", "Needs you", "Tasks", "Automations", "Sandbox status", "Needs you (1)", "Sync", "All", "Approvals", "Verification required", "Urgent", "Decision history", "Waiting for your answer", "Answer it · Which region: Europe or the US?", "Ada is waiting; with no answer it goes with: Default to North.", "Ada", "·", "Dec 30, 9:02 PM", "Type a reply…", "Send", "<address> · 2", "Conversations", "Matters", "Me", "LumenBox", "+ Organisation", "Waiting for your confirmation · Create agent “OpsOne” · Ada", "Waiting for your reply · Which region: Europe or the US? · Ada"]}
+{"at": "17:03:16", "check": "... and this one's own number is right", "ok": true, "seen": ["Needs you (1)"]}
+{"at": "17:03:16", "check": "... and it lists: Europe or the US?", "ok": true, "seen": null}
+{"at": "17:03:16", "check": "... and it lists: OpsOne", "ok": true, "seen": null}
+{"at": "17:03:16", "check": "... and it lists: Europe or the US?", "ok": true, "seen": null}
+{"at": "17:03:20", "tap": "Conversations"}
+{"at": "17:03:27", "tap": "▾"}
+{"at": "17:03:31", "tap": "<address> (Organisation)"}
+{"at": "17:03:36", "tap": "Matters"}
+{"at": "17:03:56", "check": "From the organisation side: the other installation's items stand in a group with its name and number", "ok": true, "seen": ["●", "<address>", "Organisation", "▾", "Needs you", "Tasks", "Automations", "Sandbox status", "Needs you (2)", "Sync", "All", "Approvals", "Verification required", "Urgent", "Decision history", "Waiting for your answer", "Answer it · Which region: Europe or the US?", "Ada is waiting; with no answer it goes with: Default to North.", "Ada", "·", "Dec 30, 9:02 PM", "Type a reply…", "Send", "Waiting for your approval", "Conversations", "Matters", "Me", "LumenBox", "+ Organisation", "Create agent “OpsOne”", "An identity check is needed first", "From <address> · Ada", "The new agent will have its own tools.", "Role: Runs the ops checklist", "If unanswered, this expires at Dec 30, 6:02 PM. Nothing will run.", "View original details", "Verify identity · Allow once", "Allow repeats…", "Refuse", "Personal Mac · 1", "Waiting for your reply · Which region: Europe or the US? · Ada"]}
+{"at": "17:03:56", "check": "... and this one's own number is right", "ok": true, "seen": ["Needs you (2)"]}
+{"at": "17:03:56", "check": "... and it lists: OpsOne", "ok": true, "seen": null}
+{"at": "17:03:56", "check": "... and it lists: Europe or the US?", "ok": true, "seen": null}
+{"at": "17:03:56", "check": "... and it lists: Europe or the US?", "ok": true, "seen": null}
+{"at": "17:03:56", "part": "opening one that waits elsewhere"}
+{"at": "17:04:00", "tap": "Conversations"}
+{"at": "17:04:07", "tap": "▾"}
+{"at": "17:04:11", "tap": "Personal Mac (Mac)"}
+{"at": "17:04:16", "tap": "Matters"}
+{"at": "17:04:39", "opening": "Waiting for your confirmation · Create agent “OpsOne” · Ada"}
+{"at": "17:04:46", "check": "Opening an item that waits elsewhere goes to its installation", "ok": true, "seen": ["●", "<address>", "Organisation", "▾", "Sandbox status", "Needs you (2)", "Sync", "All", "Approvals", "Verification required", "Urgent", "Decision history", "Opened from a link · approval:ca941ffe-0be3-4d01-8245-8e02e6fcfa43", "Waiting for your approval", "Create agent “OpsOne”", "An identity check is needed first", "From <address> · Ada", "The new agent will have its own tools.", "Role: Runs the ops checklist", "If unanswered, this expires at Dec 30, 6:02 PM. Nothing will run.", "View original details", "Verify identity · Allow once", "Allow repeats…", "Refuse", "Conversations"]}
+{"at": "17:04:46", "back": true}
+{"at": "17:04:49", "check": "Back from it stays in the app", "ok": true, "seen": ["●", "<address>", "Organisation", "▾", "Needs you · 3", "Waiting for your confirmation · Create agent “OpsOne” · Ada · <address>", "Waiting for your reply · Which region: Europe or the US? · Ada · Personal Mac", "Waiting for your reply · Which region: Europe or the US? · Ada · <address>", "All conversations", "●", "Ada", "Waiting for your confirmation", "Has a desktop to watch", "🖥", "○"]}
+{"at": "17:04:51", "part": "settled and arriving"}
+{"at": "17:04:55", "answered": {"id": "question:qmyadup671", "outcome": "answered", "at": "2026-12-30T17:04:55Z"}}
+{"at": "17:04:59", "check": "Settled on another device: the count goes down by itself", "ok": true, "seen": {"before": 3, "now": 2, "seconds": 2}}
+{"at": "17:05:07", "check": "One more arrives: the count goes up by itself", "ok": true, "seen": {"now": 3, "seconds": 2}}
+{"at": "17:05:07", "part": "one installation out of reach"}
+{"at": "17:05:38", "tap": "Matters"}
+{"at": "17:05:56", "check": "One installation out of reach: the app says so or still lists what it knew", "ok": true, "seen": {"title": "Needs you · 3", "listed": ["●", "<address>", "Organisation", "▾", "Sandbox status", "Needs you (2)", "Sync", "All", "Approvals", "Verification required", "Urgent", "Decision history", "Opened from a link · approval:ca941ffe-0be3-4d01-8245-8e02e6fcfa43", "Waiting for your approval", "Create agent “OpsOne”", "An identity check is needed first", "From <address> · Ada", "The new agent will have its own tools.", "Role: Runs the ops checklist", "If unanswered, this expires at Dec 30, 6:02 PM. Nothing will run.", "View original details", "Verify identity · Allow once", "Allow repeats…", "Refuse", "Conversations", "Matters", "Me", "LumenBox", "+ Organisation", "Waiting for your answer"]}}
+{"at": "17:06:00", "tap": "Conversations"}
+{"at": "17:06:08", "check": "Within reach again: everything is counted again", "ok": true, "seen": {"servers": 3, "screen": 3, "seconds": 2}}
+{"at": "17:06:08", "part": "the question on the phone"}
+{"at": "17:06:14", "tap": "▾"}
+{"at": "17:06:17", "tap": "Personal Mac (Mac)"}
+{"at": "17:06:23", "tap": "Matters"}
+{"at": "17:06:41", "card": ["●", "Personal Mac", "Mac", "▾", "Needs you", "Tasks", "Automations", "Sandbox status", "Needs you (1)", "Sync", "All", "Approvals", "Verification required", "Urgent", "Decision history", "Waiting for your answer", "Answer it · Which region: Europe or the US?", "Ada is waiting; with no answer it goes with: Default to North.", "Ada", "·", "Dec 30, 9:02 PM", "Type a reply…", "Send", "<address> · 2", "Conversations", "Matters", "Me", "LumenBox", "+ Organisation"]}
+{"at": "17:06:51", "typed": "Europe"}
+{"at": "17:06:54", "written": "Europe"}
+{"at": "17:07:48", "check": "A half-written reply is still there after the installations were read again", "ok": true, "seen": "Europe"}
+{"at": "17:07:48", "back": true}
+{"at": "17:07:52", "buttons": [[[147, 1522, 231, 1575], true]]}
+{"at": "17:07:58", "check": "A question answered on the phone is settled on the server", "ok": true, "seen": []}
+{"at": "17:07:58", "part": "Back"}
+{"at": "17:08:02", "tap": "Conversations"}
+{"at": "17:08:10", "tap": "▾"}
+{"at": "17:08:13", "tap": "<address> (Organisation)"}
+{"at": "17:08:21", "tap": "Me"}
+{"at": "17:08:26", "back": true}
+{"at": "17:08:29", "check": "Back from Me", "ok": true, "seen": {"was": ["●", "<address>", "Organisation", "▾", "Installations", "Scan to pair", "Paste link", "Sign in to an organisation", "Personal Mac"], "now": ["●", "<address>", "Organisation", "▾", "Needs you · 2", "Waiting for your confirmation · Create agent “OpsOne” · Ada · <address>", "Waiting for your reply · Which region: Europe or the US? · Ada · <address>", "All conversations", "●"]}}
+{"at": "17:08:33", "tap": "Matters"}
+{"at": "17:08:38", "back": true}
+{"at": "17:08:41", "check": "Back from Matters, Needs you", "ok": true, "seen": {"was": ["●", "<address>", "Organisation", "▾", "Needs you", "Tasks", "Automations", "Sandbox status", "Needs you (2)"], "now": ["●", "<address>", "Organisation", "▾", "Needs you · 2", "Waiting for your confirmation · Create agent “OpsOne” · Ada · <address>", "Waiting for your reply · Which region: Europe or the US? · Ada · <address>", "All conversations", "●"]}}
+{"at": "17:08:45", "tap": "Matters"}
+{"at": "17:08:48", "tap": "Tasks"}
+{"at": "17:08:52", "back": true}
+{"at": "17:08:55", "check": "Back from Matters, tasks", "ok": true, "seen": {"was": ["●", "<address>", "Organisation", "▾", "Needs you", "Tasks", "Automations", "Sandbox status", "Task list (1)"], "now": ["●", "<address>", "Organisation", "▾", "Needs you · 2", "Waiting for your confirmation · Create agent “OpsOne” · Ada · <address>", "Waiting for your reply · Which region: Europe or the US? · Ada · <address>", "All conversations", "●"]}}
+{"at": "17:08:59", "tap": "Matters"}
+{"at": "17:09:03", "tap": "Automations"}
+{"at": "17:09:07", "back": true}
+{"at": "17:09:10", "check": "Back from Matters, automations", "ok": true, "seen": {"was": ["●", "<address>", "Organisation", "▾", "Needs you", "Tasks", "Automations", "Sandbox status", "Automations (0)"], "now": ["●", "<address>", "Organisation", "▾", "Needs you · 2", "Waiting for your confirmation · Create agent “OpsOne” · Ada · <address>", "Waiting for your reply · Which region: Europe or the US? · Ada · <address>", "All conversations", "●"]}}
+{"at": "17:09:14", "tap": "Me"}
+{"at": "17:09:22", "tap": "Why no notification arrives"}
+{"at": "17:09:26", "back": true}
+{"at": "17:09:29", "check": "Back from the notification check", "ok": false, "seen": {"was": ["●", "<address>", "Organisation", "▾", "Why no notification arrives", "Back", "Server push diagnostics", "Device not registered. Enable notifications and sync again.", "Send test notification"], "now": ["●", "<address>", "Organisation", "▾", "Connected · HTTPS", "Remove", "Notifications", "Every installation's notifications", "Background notifications are not available in this build"]}}
+{"at": "17:09:33", "tap": "Conversations"}
+{"at": "17:09:39", "tap": "Me"}
+{"at": "17:09:59", "tap": "Sign out"}
+{"at": "17:10:03", "back": true}
+{"at": "17:10:06", "check": "Back from the sign-out question", "ok": true, "seen": {"was": ["Sign out of <address>?", "The server takes this phone off its device list, and the tokens and the encrypted local cache on this phone are erased.", "Cancel", "Sign out"], "now": ["●", "<address>", "Organisation", "▾", "Language", "English", "The language is chosen in the system's settings for this app.", "Security", "Opening the app asks for the fingerprint or the screen lock"]}}
+{"at": "17:10:10", "tap": "Conversations"}
+{"at": "17:10:16", "tap": "All conversations"}
+{"at": "17:10:20", "back": true}
+{"at": "17:10:22", "check": "Back from All conversations", "ok": true, "seen": {"was": ["●", "<address>", "Organisation", "▾", "Back to conversations", "All conversations (5)", "Synced to #48", "Sync", "Ask a separate question in this topic"], "now": ["●", "<address>", "Organisation", "▾", "Needs you · 2", "Waiting for your confirmation · Create agent “OpsOne” · Ada · <address>", "Waiting for your reply · Which region: Europe or the US? · Ada · <address>", "All conversations", "●"]}}
+{"at": "17:10:26", "tap": "All conversations"}
+{"at": "17:10:30", "tap": "Back to conversations"}
+{"at": "17:10:36", "check": "The arrow on All conversations goes back too", "ok": true, "seen": ["●", "<address>", "Organisation", "▾", "Needs you · 2", "Waiting for your confirmation · Create agent “OpsOne” · Ada · <address>", "Waiting for your reply · Which region: Europe or the US? · Ada · <address>", "All conversations", "●"]}
+{"at": "17:10:40", "tap": "🖥"}
+{"at": "17:10:44", "back": true}
+{"at": "17:10:46", "check": "Back from the desktop", "ok": true, "seen": {"was": ["Live desktop", "Close", "Read-only desktop (RFB 3.8)", "Single-use 60-second view ticket · Sends no touch or keyboard input", "View only", "Ada", "Grok", "Watch live desktop"], "now": ["●", "<address>", "Organisation", "▾", "Needs you · 2", "Waiting for your confirmation · Create agent “OpsOne” · Ada · <address>", "Waiting for your reply · Which region: Europe or the US? · Ada · <address>", "All conversations", "●"]}}
+{"at": "17:10:50", "tap": "Ada"}
+{"at": "17:10:54", "back": true}
+{"at": "17:10:57", "check": "Back from a conversation", "ok": true, "seen": {"was": ["Back to conversations", "Ada", "● Online", "1 waiting on you", "Show what this agent has not finished", "Question history", "More conversation actions", "Start from a common task template", "Tap a card below to fill the input with its structured prompt. Type / for the skill catalog or @ to mention an agent."], "now": ["●", "<address>", "Organisation", "▾", "Needs you · 2", "Waiting for your confirmation · Create agent “OpsOne” · Ada · <address>", "Waiting for your reply · Which region: Europe or the US? · Ada · <address>", "All conversations", "●"]}}
+{"at": "17:11:01", "tap": "Ada"}
+{"at": "17:11:10", "back": true}
+{"at": "17:11:13", "check": "Back from a conversation with the keyboard open", "ok": true, "seen": {"was": ["Back to conversations", "Ada", "● Online", "1 waiting on you", "Show what this agent has not finished", "Question history", "More conversation actions", "Start from a common task template", "Tap a card below to fill the input with its structured prompt. Type / for the skill catalog or @ to mention an agent."], "now": ["Back to conversations", "Ada", "● Online", "1 waiting on you", "Show what this agent has not finished", "Question history", "More conversation actions", "Start from a common task template", "Tap a card below to fill the input with its structured prompt. Type / for the skill catalog or @ to mention an agent."]}}
+{"at": "17:11:15", "back": true}
+{"at": "17:11:20", "tap": "Ada"}
+{"at": "17:11:29", "back": true}
+{"at": "17:11:30", "back": true}
+{"at": "17:11:33", "check": "Back from a conversation with the keyboard open, twice", "ok": true, "seen": {"was": ["Back to conversations", "Ada", "● Online", "1 waiting on you", "Show what this agent has not finished", "Question history", "More conversation actions", "Start from a common task template", "Tap a card below to fill the input with its structured prompt. Type / for the skill catalog or @ to mention an agent."], "now": ["●", "<address>", "Organisation", "▾", "Needs you · 2", "Waiting for your confirmation · Create agent “OpsOne” · Ada · <address>", "Waiting for your reply · Which region: Europe or the US? · Ada · <address>", "All conversations", "●"]}}
+{"at": "17:11:36", "tap": "Ada"}
+{"at": "17:11:41", "tap": "More conversation actions"}
+{"at": "17:11:45", "back": true}
+{"at": "17:11:48", "check": "Back from a conversation's menu", "ok": true, "seen": {"was": ["Scheduled tasks", "Agent and background tasks", "Search", "Share as long image"], "now": ["Back to conversations", "Ada", "● Online", "1 waiting on you", "Show what this agent has not finished", "Question history", "More conversation actions", "Start from a common task template", "Tap a card below to fill the input with its structured prompt. Type / for the skill catalog or @ to mention an agent."]}}
+{"at": "17:11:50", "back": true}
+{"at": "17:11:55", "tap": "Ada"}
+{"at": "17:11:59", "tap": "Question history"}
+{"at": "17:12:03", "back": true}
+{"at": "17:12:06", "check": "Back from the question history", "ok": true, "seen": {"was": ["Question history", "No questions in loaded messages yet.", "Cancel"], "now": ["Back to conversations", "Ada", "● Online", "1 waiting on you", "Show what this agent has not finished", "Question history", "More conversation actions", "Start from a common task template", "Tap a card below to fill the input with its structured prompt. Type / for the skill catalog or @ to mention an agent."]}}
+{"at": "17:12:08", "back": true}
+{"at": "17:12:13", "tap": "Ada"}
+{"at": "17:12:17", "tap": "Message tools"}
+{"at": "17:12:21", "back": true}
+{"at": "17:12:24", "check": "Back from the message tools", "ok": true, "seen": {"was": ["@ Mention", "/ Skill", "+ Image", "+ File"], "now": ["Back to conversations", "Ada", "● Online", "1 waiting on you", "Show what this agent has not finished", "Question history", "More conversation actions", "Start from a common task template", "Tap a card below to fill the input with its structured prompt. Type / for the skill catalog or @ to mention an agent."]}}
+{"at": "17:12:26", "back": true}
+{"at": "17:12:31", "tap": "▾"}
+{"at": "17:12:35", "back": true}
+{"at": "17:12:37", "check": "Back from the installation list", "ok": true, "seen": {"was": ["●", "Personal Mac (Mac)", "●", "<address> (Organisation)", "2"], "now": ["●", "<address>", "Organisation", "▾", "Needs you · 2", "Waiting for your confirmation · Create agent “OpsOne” · Ada · <address>", "Waiting for your reply · Which region: Europe or the US? · Ada · <address>", "All conversations", "●"]}}
+{"at": "17:12:41", "tap": "Me"}
+{"at": "17:12:45", "tap": "Paste link"}
+{"at": "17:12:49", "back": true}
+{"at": "17:12:52", "check": "Back from pairing", "ok": true, "seen": {"was": ["Connect a personal Mac", "Back", "On your Mac, open LumenBox → Settings → My account → Phone → Connect a phone. Then scan the QR code or copy the pairing link.", "Scan QR code", "Paste link", "Paste link", "Review pairing link", "LumenBox"], "now": ["●", "<address>", "Organisation", "▾", "Needs you · 2", "Waiting for your confirmation · Create agent “OpsOne” · Ada · <address>", "Waiting for your reply · Which region: Europe or the US? · Ada · <address>", "All conversations", "●"]}}
+{"at": "17:12:56", "tap": "Me"}
+{"at": "17:12:59", "tap": "Sign in to an organisation"}
+{"at": "17:13:04", "back": true}
+{"at": "17:13:06", "check": "Back from organisation sign-in", "ok": true, "seen": {"was": ["Connect to your organisation server", "Back", "Enter your organisation HTTPS address, then sign in with its DingTalk or Feishu account.", "Organisation server address", "Scan organisation server QR", "Find organisation sign-in options", "LumenBox"], "now": ["●", "<address>", "Organisation", "▾", "Needs you · 2", "Waiting for your confirmation · Create agent “OpsOne” · Ada · <address>", "Waiting for your reply · Which region: Europe or the US? · Ada · <address>", "All conversations", "●"]}}
+{"at": "17:13:08", "back": true}
+{"at": "17:13:09", "check": "Back from the first screen leaves the app", "ok": true, "seen": "com.android.chrome"}
+{"at": "17:13:16", "check": "Coming back finds the first screen", "ok": true, "seen": ["●", "<address>", "Organisation", "▾", "Needs you · 2", "Waiting for your confirmation · Create agent “OpsOne” · Ada · <address>", "Waiting for your reply · Which region: Europe or the US? · Ada · <address>", "All conversations", "●"]}
+{"at": "17:13:16", "part": "leaving"}
+{"at": "17:13:16", "tablet": "authenticated"}
+{"at": "17:13:16", "check": "Two devices are signed in to the organisation", "ok": true, "seen": ["Tablet", "Google sdk_gphone64_x86_64"]}
+{"at": "17:13:22", "tap": "▾"}
+{"at": "17:13:26", "tap": "<address> (Organisation)"}
+{"at": "17:13:31", "tap": "Me"}
+{"at": "17:14:04", "check": "Removing another device asks first and names it", "ok": true, "seen": ["Remove Tablet?", "It has to sign in or pair again before it can get anything new.", "Cancel", "Remove"]}
+{"at": "17:14:06", "tap": "Cancel"}
+{"at": "17:14:09", "check": "Cancel: both devices are still signed in", "ok": true, "seen": ["Tablet", "Google sdk_gphone64_x86_64"]}
+{"at": "17:14:12", "back": true}
+{"at": "17:14:14", "check": "Back on the question: both devices are still signed in", "ok": true, "seen": ["Tablet", "Google sdk_gphone64_x86_64"]}
+{"at": "17:14:19", "tap": "Remove"}
+{"at": "17:14:24", "check": "Confirm: only the tablet is gone", "ok": true, "seen": ["Google sdk_gphone64_x86_64"]}
+{"at": "17:14:26", "sign_out_buttons": [[797, 1525, 933, 1578], [472, 1978, 608, 2031]]}
+{"at": "17:14:31", "check": "Signing this phone out asks first and names the organisation", "ok": true, "seen": ["Sign out of <address>?", "The server takes this phone off its device list, and the tokens and the encrypted local cache on this phone are erased.", "Cancel", "Sign out"]}
+{"at": "17:14:33", "tap": "Cancel"}
+{"at": "17:14:35", "check": "Cancel: this phone is still signed in", "ok": true, "seen": ["Google sdk_gphone64_x86_64"]}
+{"at": "17:14:51", "check": "Removing the Mac asks first and names it", "ok": true, "seen": ["Unpair Personal Mac?", "This deletes the Mac's pairing credentials, offline cache and unsent actions from this phone. Nothing on the Mac is deleted.", "Cancel", "Unpair"]}
+{"at": "17:14:53", "tap": "Cancel"}
+{"at": "17:14:59", "tap": "▾"}
+{"at": "17:15:03", "back": true}
+{"at": "17:15:03", "check": "Cancel: both installations are still on the phone", "ok": true, "seen": ["Personal Mac (Mac)", "<address> (Organisation)"]}
+{"at": "17:15:09", "tap": "▾"}
+{"at": "17:15:13", "tap": "<address> (Organisation)"}
+{"at": "17:15:18", "tap": "Me"}
+{"at": "17:15:38", "tap": "Sign out"}
+{"at": "17:15:41", "tap": "Sign out"}
+{"at": "17:15:50", "check": "Confirm: the organisation is gone and the Mac is still here", "ok": true, "seen": {"screen": ["Needs you · 0", "Nothing waits on you", "All conversations", "●", "Ada", "Working on 1 thing", "Has a desktop to watch", "🖥", "○", "Grok", "Idle", "Conversations", "Matters", "Me"], "organisation devices": []}}
+{"at": "17:15:54", "tap": "Ada"}
+{"at": "17:16:01", "check": "... and the Mac still opens a conversation", "ok": true, "seen": ["Back to conversations", "Ada", "● Online", "1 blocked", "Show what this agent has not finished", "Question history", "More conversation actions", "Start from a common task template"]}
+{"at": "17:16:01", "back": true}
+{"at": "17:16:02", "back": true}
+{"at": "17:16:06", "check": "no crash of the app", "ok": true, "seen": null}
+{"at": "17:16:06", "done": true, "checks": 52, "faults": ["Back from the notification check"], "gaps": []}

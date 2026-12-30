@@ -1,0 +1,42 @@
+(node:3087) ExperimentalWarning: Transform Types is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:3087) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+this computer's relay: egress relay on <address>:0, allowing nothing.invalid
+[box] 这台沙盒没有说明它带着哪些引擎
+[box] box box_224caede-49b9-4f53-ba60-8ab883ff4910: generation 1 (connected)
+[box] lab: health failed: fetch failed
+box: box ready (no display) via walk box
+rescued t1: Host work: walk-held-work
+rescued t1 but cannot reach walk-held: no chat recorded
+channel: nothing can send to feishu:oc_walk; message dropped
+scheduled skills are armed; set AGENTBOX_SCHEDULER=0 to leave them idle
+[events] event ev-84cf9cd2-28b: its work was lost and the asker could not be told (nothing can send to feishu:oc_walk; message dropped); kept for the next start
+host egress: egress proxy on <address>:0 via <address>:32891
+agentbox-box: seeded 6 starter skill(s) into /home/box/work/skills: ops-duty, research-brief, data-brief, check-before-delivering, skill-authoring, forget
+agentbox-box: seeded 1 skill package(s): acting-for-them
+console message to two stays on the web: no chat recorded for it
+[context] Ada: history: no transcript for two, though this chat has 1 other conversation(s) — if this is not a new subject, the conversation key may be wrong
+console message to three stays on the web: no chat recorded for it
+[context] Ada: history: no transcript for three, though this chat has 2 other conversation(s) — if this is not a new subject, the conversation key may be wrong
+[prompt] Ada: system+tools ≈ 27876 tokens, whole request ≈ 32477 (28 tools)
+[prompt] Ada: system+tools ≈ 27876 tokens, whole request ≈ 32470 (28 tools)
+[compaction] {"turnId":"7d9d9f0b-812e-446c-b432-33c7f012d262","phase":"window","model":"walk","provider":"Scripted","source":"snapshot","window":1000000,"trigger":650000}
+[conduct] Ada: opened tool-first (1 tool calls, no text)
+[compaction] {"turnId":"ded278c6-c654-4d05-b96a-be4dfcaa1a51","phase":"window","model":"walk","provider":"Scripted","source":"snapshot","window":1000000,"trigger":650000}
+[conduct] Ada: opened tool-first (1 tool calls, no text)
+[policy] waiting for a person to approve: Ada: CreateAgent — {"name":"OpsOne","role":"Runs the ops checklist"}
+approval ca941ffe-0be3-4d01-8245-8e02e6fcfa43: nobody who may answer it can be reached in a chat; it waits on the page
+[policy] refused Ada: CreateAgent — {"name":"OpsOne","role":"Runs the ops checklist"}: This needs a person's approval before it can run: Ada: CreateAgent — {"name":"OpsOne","role":"Runs the ops checklist"}
+It has been put in front of them. Do not try to work around it, and do not repeat the request — ask the person directly if it is urgent, or continue with something else.
+[auto-review] Ada: ALLOW CreateAgent [shadow, unavailable] — reviewer unavailable in observation mode
+[context] Ada: history: no transcript for two, though this chat has 2 other conversation(s) — if this is not a new subject, the conversation key may be wrong
+[turn] Ada: prompt changed since last turn: volatile
+[prompt] Ada: system+tools ≈ 6969 tokens, whole request ≈ 8160 (28 tools)
+[compaction] {"turnId":"f6a0f104-04c2-4aef-9441-38cf069ba56a","phase":"window","model":"walk","provider":"Scripted","source":"snapshot","window":1000000,"trigger":650000}
+[conduct] Ada: opened with a reply (0 tool calls, text first)
+[memory] extraction dropped 1 malformed
+console message to four stays on the web: no chat recorded for it
+[context] Ada: history: no transcript for four, though this chat has 3 other conversation(s) — if this is not a new subject, the conversation key may be wrong
+[prompt] Ada: system+tools ≈ 6969 tokens, whole request ≈ 8120 (28 tools)
+[compaction] {"turnId":"7aa92b43-9b73-4ed8-827b-473941e9a4a2","phase":"window","model":"walk","provider":"Scripted","source":"snapshot","window":1000000,"trigger":650000}
+[conduct] Ada: opened tool-first (1 tool calls, no text)
