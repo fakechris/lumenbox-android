@@ -1,0 +1,2 @@
+--------- beginning of system
+12-30 16:53:37.075   478  1077 E WindowManager: setOnBackInvokedCallback(): No window state for package:com.lumenopen.lumenbox
