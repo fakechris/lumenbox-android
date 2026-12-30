@@ -1,21 +1,5 @@
 [
   {
-    "name": "keyboards-33",
-    "api": 33,
-    "target": "google_apis",
-    "lang": "en",
-    "script": "keyboards.py",
-    "args": ""
-  },
-  {
-    "name": "keyboards-34",
-    "api": 34,
-    "target": "google_apis",
-    "lang": "en",
-    "script": "keyboards.py",
-    "args": ""
-  },
-  {
     "name": "keyboards-35",
     "api": 35,
     "target": "google_apis",

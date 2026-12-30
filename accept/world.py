@@ -19,6 +19,8 @@ class World:
             return {"status": error.code, **json.loads(error.read() or b"{}")}
 
     def install(self):
+        # A slow emulator's dialogs about other apps stay away; the app's own crashes are read from the log.
+        self.p.sh("settings put global hide_error_dialogs 1")
         apk = glob.glob("app/build/outputs/apk/debug/*.apk")[0]
         return self.p.adb("install", "-r", "-g", apk, timeout=300)
 

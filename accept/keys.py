@@ -17,6 +17,8 @@ class Keys:
         if not box:
             raise AssertionError("the keyboard is away")
         l, t, r, b = box
+        if self.sdk >= 29:
+            t = max(t, b - 883)  # a notice of the keyboard's own can stand above its strip
         self.top = t
         return t + 58, [t + 199, t + 353, t + 507, t + 661]
 
