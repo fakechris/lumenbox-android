@@ -1,0 +1,6 @@
+--------- beginning of main
+--------- beginning of system
+12-30 16:26:31.589  4292  4306 E memtrack: Couldn't load memtrack module
+12-30 16:26:32.888  1896  2026 E SurfaceFlinger: ro.sf.lcd_density must be defined as a build property
+12-30 16:26:32.910 14312 14312 E eglCodecCommon: GoldfishAddressSpaceHostMemoryAllocator: ioctl_ping failed for device_type=5, ret=-1
+12-30 16:26:33.104  4292  4393 E TaskPersister: File error accessing recents directory (directory doesn't exist?).

@@ -1,0 +1,169 @@
+{"at": "16:15:05", "lan": {"enabled": true}, "link": "lumenbox://pair#hostPub=...&relay=ws%3A%2F%2F10.1.0.126%3A36657%2Fdirect&route=host_nICHd1N0DOqJPTs_&pairSecret=...&direct=ws%3A%2F%2F10.1.0.126%3A36657%2Fdirect", "shown": null}
+{"at": "16:15:14", "tap": "连接"}
+{"at": "16:15:23", "personal": ["需要你 · 0", "没有事等你", "全部对话", "○", "Ada", "空闲", "有可观看的桌面", "🖥", "○", "Grok", "空闲", "对话", "事", "我", "LumenBox", "+ 组织"]}
+{"at": "16:15:28", "tap": "继续登录"}
+{"at": "16:15:32", "screen": ["连接组织服务器", "返回", "输入组织的 LumenBox HTTPS 地址，然后使用组织配置的钉钉或飞书账号登录。", "已填入组织服务器地址。请继续使用现有登录流程。", "https://<address>:8443", "组织服务器地址", "扫描组织服务器二维码", "查找企业登录渠道", "LumenBox"]}
+{"at": "16:15:40", "tap": "查找企业登录渠道"}
+{"at": "16:15:42", "tap": "使用 Stand-in sign-in 登录"}
+{"at": "16:15:57", "tap": "▾"}
+{"at": "16:16:00", "back": true}
+{"at": "16:16:01", "mac": "个人 Mac"}
+{"at": "16:16:01", "part": "things arriving"}
+{"at": "16:16:04", "check": "Nothing waits at first, and the screen says so", "ok": true, "seen": ["●", "<address>", "组织", "▾", "需要你 · 0", "没有事等你", "全部对话", "○", "Ada", "空闲"]}
+{"at": "16:16:18", "check": "What arrives on both installations is counted on the first screen", "ok": true, "seen": {"servers": 3, "screen": 3, "seconds": 1}}
+{"at": "16:16:19", "check": "The badge on the tab gives the same number", "ok": false, "seen": []}
+{"at": "16:16:20", "part": "listed from both sides"}
+{"at": "16:16:24", "tap": "▾"}
+{"at": "16:16:26", "tap": "个人 Mac (Mac)"}
+{"at": "16:16:31", "tap": "事"}
+{"at": "16:16:47", "check": "From the personal side: the other installation's items stand in a group with its name and number", "ok": true, "seen": ["●", "个人 Mac", "Mac", "▾", "需要你", "任务", "自动化", "沙盒状态", "需要你（1）", "同步", "全部", "审批", "需验证", "紧急", "处理回执", "等你回答", "请回答 · Which region: Europe or the US?", "Ada is waiting; with no answer it goes with: Default to North.", "Ada", "·", "12月30日 下午8:16", "输入回复…", "发送", "<address> · 2", "对话", "事", "我", "LumenBox", "+ 组织", "等你确认 · 创建智能体「OpsOne」 · Ada", "等你回答 · Which region: Europe or the US? · Ada"]}
+{"at": "16:16:47", "check": "... and this one's own number is right", "ok": true, "seen": ["需要你（1）"]}
+{"at": "16:16:47", "check": "... and it lists: Europe or the US?", "ok": true, "seen": null}
+{"at": "16:16:47", "check": "... and it lists: Ada wants to create a new agen", "ok": false, "seen": null}
+{"at": "16:16:47", "check": "... and it lists: Europe or the US?", "ok": true, "seen": null}
+{"at": "16:16:50", "tap": "对话"}
+{"at": "16:16:55", "tap": "▾"}
+{"at": "16:16:58", "tap": "<address> (组织)"}
+{"at": "16:17:03", "tap": "事"}
+{"at": "16:17:20", "check": "From the organisation side: the other installation's items stand in a group with its name and number", "ok": true, "seen": ["●", "<address>", "组织", "▾", "需要你", "任务", "自动化", "沙盒状态", "需要你（2）", "同步", "全部", "审批", "需验证", "紧急", "处理回执", "等你回答", "请回答 · Which region: Europe or the US?", "Ada is waiting; with no answer it goes with: Default to North.", "Ada", "·", "12月30日 下午8:16", "输入回复…", "发送", "等你批准", "对话", "事", "我", "LumenBox", "+ 组织", "创建智能体「OpsOne」", "需要先验证身份", "来源：<address> · Ada", "新智能体将拥有自己的工具。", "角色：Runs the ops checklist", "如不处理，审批将在12月30日 下午5:16过期，不会执行该操作。", "查看原始详情", "验证身份 · 允许一次", "允许重复执行…", "拒绝", "个人 Mac · 1", "等你回答 · Which region: Europe or the US? · Ada"]}
+{"at": "16:17:20", "check": "... and this one's own number is right", "ok": true, "seen": ["需要你（2）"]}
+{"at": "16:17:20", "check": "... and it lists: Ada wants to create a new agen", "ok": false, "seen": null}
+{"at": "16:17:20", "check": "... and it lists: Europe or the US?", "ok": true, "seen": null}
+{"at": "16:17:20", "check": "... and it lists: Europe or the US?", "ok": true, "seen": null}
+{"at": "16:17:20", "part": "opening one that waits elsewhere"}
+{"at": "16:17:23", "tap": "对话"}
+{"at": "16:17:28", "tap": "▾"}
+{"at": "16:17:31", "tap": "个人 Mac (Mac)"}
+{"at": "16:17:36", "tap": "事"}
+{"at": "16:17:56", "opening": "等你确认 · 创建智能体「OpsOne」 · Ada"}
+{"at": "16:18:02", "check": "Opening an item that waits elsewhere goes to its installation", "ok": true, "seen": ["●", "<address>", "组织", "▾", "沙盒状态", "需要你（2）", "同步", "全部", "审批", "需验证", "紧急", "处理回执", "从链接打开 · approval:09194152-1e84-435c-965e-ce9fb91f090a", "等你批准", "创建智能体「OpsOne」", "需要先验证身份", "来源：<address> · Ada", "新智能体将拥有自己的工具。", "角色：Runs the ops checklist", "如不处理，审批将在12月30日 下午5:16过期，不会执行该操作。", "查看原始详情", "验证身份 · 允许一次", "允许重复执行…", "拒绝", "对话"]}
+{"at": "16:18:02", "back": true}
+{"at": "16:18:04", "check": "Back from it stays in the app", "ok": true, "seen": ["●", "<address>", "组织", "▾", "需要你 · 3", "等你确认 · 创建智能体「OpsOne」 · Ada · <address>", "等你回答 · Which region: Europe or the US? · Ada · 个人 Mac", "等你回答 · Which region: Europe or the US? · Ada · <address>", "全部对话", "●", "Ada", "等你确认", "有可观看的桌面", "🖥", "○"]}
+{"at": "16:18:06", "part": "settled and arriving"}
+{"at": "16:18:08", "answered": {"id": "question:qmyac78so1", "outcome": "answered", "at": "2026-12-30T16:18:08Z"}}
+{"at": "16:18:14", "check": "Settled on another device: the count goes down by itself", "ok": true, "seen": {"before": 3, "now": 2, "seconds": 4}}
+{"at": "16:18:20", "check": "One more arrives: the count goes up by itself", "ok": true, "seen": {"now": 3, "seconds": 1}}
+{"at": "16:18:20", "part": "one installation out of reach"}
+{"at": "16:18:49", "tap": "事"}
+{"at": "16:19:05", "check": "One installation out of reach: the app says so or still lists what it knew", "ok": true, "seen": {"title": "需要你 · 3", "listed": ["●", "<address>", "组织", "▾", "沙盒状态", "需要你（2）", "同步", "全部", "审批", "需验证", "紧急", "处理回执", "从链接打开 · approval:09194152-1e84-435c-965e-ce9fb91f090a", "等你批准", "创建智能体「OpsOne」", "需要先验证身份", "来源：<address> · Ada", "新智能体将拥有自己的工具。", "角色：Runs the ops checklist", "如不处理，审批将在12月30日 下午5:16过期，不会执行该操作。", "查看原始详情", "验证身份 · 允许一次", "允许重复执行…", "拒绝", "对话", "事", "我", "LumenBox", "+ 组织", "等你回答"]}}
+{"at": "16:19:08", "tap": "对话"}
+{"at": "16:19:13", "check": "Within reach again: everything is counted again", "ok": true, "seen": {"servers": 3, "screen": 3, "seconds": 1}}
+{"at": "16:19:13", "part": "the question on the phone"}
+{"at": "16:19:17", "tap": "▾"}
+{"at": "16:19:20", "tap": "个人 Mac (Mac)"}
+{"at": "16:19:25", "tap": "事"}
+{"at": "16:19:41", "card": ["●", "个人 Mac", "Mac", "▾", "需要你", "任务", "自动化", "沙盒状态", "需要你（1）", "同步", "全部", "审批", "需验证", "紧急", "处理回执", "等你回答", "请回答 · Which region: Europe or the US?", "Ada is waiting; with no answer it goes with: Default to North.", "Ada", "·", "12月30日 下午8:16", "输入回复…", "发送", "<address> · 2", "对话", "事", "我", "LumenBox", "+ 组织"]}
+{"at": "16:19:49", "back": true}
+{"at": "16:19:53", "buttons": [[[147, 1459, 220, 1513], true]]}
+{"at": "16:19:59", "check": "A question answered on the phone is settled on the server", "ok": true, "seen": []}
+{"at": "16:19:59", "part": "Back"}
+{"at": "16:20:02", "tap": "对话"}
+{"at": "16:20:07", "tap": "▾"}
+{"at": "16:20:10", "tap": "<address> (组织)"}
+{"at": "16:20:16", "tap": "我"}
+{"at": "16:20:20", "back": true}
+{"at": "16:20:22", "check": "Back from Me", "ok": true, "seen": {"was": ["●", "<address>", "组织", "▾", "安装", "扫码配对", "粘贴链接", "组织登录", "个人 Mac"], "now": ["●", "<address>", "组织", "▾", "需要你 · 2", "等你确认 · 创建智能体「OpsOne」 · Ada · <address>", "等你回答 · Which region: Europe or the US? · Ada · <address>", "全部对话", "●"]}}
+{"at": "16:20:25", "tap": "事"}
+{"at": "16:20:30", "back": true}
+{"at": "16:20:32", "check": "Back from Matters, Needs you", "ok": true, "seen": {"was": ["●", "<address>", "组织", "▾", "需要你", "任务", "自动化", "沙盒状态", "需要你（2）"], "now": ["●", "<address>", "组织", "▾", "需要你 · 2", "等你确认 · 创建智能体「OpsOne」 · Ada · <address>", "等你回答 · Which region: Europe or the US? · Ada · <address>", "全部对话", "●"]}}
+{"at": "16:20:34", "tap": "事"}
+{"at": "16:20:37", "tap": "任务"}
+{"at": "16:20:40", "back": true}
+{"at": "16:20:42", "check": "Back from Matters, tasks", "ok": true, "seen": {"was": ["●", "<address>", "组织", "▾", "需要你", "任务", "自动化", "沙盒状态", "任务列表（1）"], "now": ["●", "<address>", "组织", "▾", "需要你 · 2", "等你确认 · 创建智能体「OpsOne」 · Ada · <address>", "等你回答 · Which region: Europe or the US? · Ada · <address>", "全部对话", "●"]}}
+{"at": "16:20:45", "tap": "事"}
+{"at": "16:20:48", "tap": "自动化"}
+{"at": "16:20:51", "back": true}
+{"at": "16:20:53", "check": "Back from Matters, automations", "ok": true, "seen": {"was": ["●", "<address>", "组织", "▾", "需要你", "任务", "自动化", "沙盒状态", "自动化（0）"], "now": ["●", "<address>", "组织", "▾", "需要你 · 2", "等你确认 · 创建智能体「OpsOne」 · Ada · <address>", "等你回答 · Which region: Europe or the US? · Ada · <address>", "全部对话", "●"]}}
+{"at": "16:20:56", "tap": "我"}
+{"at": "16:21:02", "tap": "为什么没收到通知"}
+{"at": "16:21:06", "back": true}
+{"at": "16:21:08", "check": "Back from the notification check", "ok": true, "seen": {"was": ["●", "<address>", "组织", "▾", "为什么没收到通知", "返回", "服务端推送诊断", "设备未注册。请开启通知并重新同步。", "发送测试通知"], "now": ["●", "<address>", "组织", "▾", "通知", "每个安装的通知", "此版本不支持后台通知", "保存提醒级别不会开启后台通知。请打开 LumenBox，在「需要你」查看待审批事项。", "需要你 + 任务完成"]}}
+{"at": "16:21:10", "tap": "对话"}
+{"at": "16:21:15", "tap": "我"}
+{"at": "16:21:33", "tap": "退出登录"}
+{"at": "16:21:36", "back": true}
+{"at": "16:21:38", "check": "Back from the sign-out question", "ok": true, "seen": {"was": ["退出登录「<address>」？", "这台手机上的令牌和加密的本地缓存会被删掉，服务器上的东西不受影响。", "取消", "退出登录"], "now": ["●", "<address>", "组织", "▾", "语言跟着这台手机的系统语言；那一行打开的是系统设置，改的是整台手机，别的 app 也会跟着变。", "安全", "打开 app 要指纹 / 锁屏密码", "凭据放在系统的 Android Keystore 里，每个安装一个位置。连接是端到端加密的：个人 Mac 走 Noise，组织走 HTTPS 加短时令牌。", "设备"]}}
+{"at": "16:21:41", "tap": "对话"}
+{"at": "16:21:45", "tap": "全部对话"}
+{"at": "16:21:48", "back": true}
+{"at": "16:21:50", "check": "Back from All conversations", "ok": true, "seen": {"was": ["●", "<address>", "组织", "▾", "返回对话列表", "全部对话（5）", "已同步到 #50", "同步", "Ask a separate question in this topic"], "now": ["●", "<address>", "组织", "▾", "需要你 · 2", "等你确认 · 创建智能体「OpsOne」 · Ada · <address>", "等你回答 · Which region: Europe or the US? · Ada · <address>", "全部对话", "●"]}}
+{"at": "16:21:53", "tap": "全部对话"}
+{"at": "16:21:56", "tap": "返回对话列表"}
+{"at": "16:22:00", "check": "The arrow on All conversations goes back too", "ok": true, "seen": ["●", "<address>", "组织", "▾", "需要你 · 2", "等你确认 · 创建智能体「OpsOne」 · Ada · <address>", "等你回答 · Which region: Europe or the US? · Ada · <address>", "全部对话", "●"]}
+{"at": "16:22:02", "tap": "🖥"}
+{"at": "16:22:06", "back": true}
+{"at": "16:22:08", "check": "Back from the desktop", "ok": true, "seen": {"was": ["实时桌面", "关闭", "只读桌面观看 (RFB 3.8)", "60 秒单次观看票据 · 不发送触控或键盘输入", "仅观看", "Ada", "Grok", "观看实时桌面"], "now": ["●", "<address>", "组织", "▾", "需要你 · 2", "等你确认 · 创建智能体「OpsOne」 · Ada · <address>", "等你回答 · Which region: Europe or the US? · Ada · <address>", "全部对话", "●"]}}
+{"at": "16:22:10", "tap": "Ada"}
+{"at": "16:22:14", "back": true}
+{"at": "16:22:16", "check": "Back from a conversation", "ok": true, "seen": {"was": ["返回对话列表", "Ada", "● 在线就绪", "1 件等你", "展开这个智能体没做完的事", "提问目录", "更多对话操作", "从常用任务模板快速开始", "点选下方卡片将结构化提示词填入输入框，也可输入 / 唤起技能目录或 @ 提及协同的智能体。"], "now": ["●", "<address>", "组织", "▾", "需要你 · 2", "等你确认 · 创建智能体「OpsOne」 · Ada · <address>", "等你回答 · Which region: Europe or the US? · Ada · <address>", "全部对话", "●"]}}
+{"at": "16:22:18", "tap": "Ada"}
+{"at": "16:22:26", "back": true}
+{"at": "16:22:28", "check": "Back from a conversation with the keyboard open", "ok": true, "seen": {"was": ["返回对话列表", "Ada", "● 在线就绪", "1 件等你", "展开这个智能体没做完的事", "提问目录", "更多对话操作", "从常用任务模板快速开始", "点选下方卡片将结构化提示词填入输入框，也可输入 / 唤起技能目录或 @ 提及协同的智能体。"], "now": ["返回对话列表", "Ada", "● 在线就绪", "1 件等你", "展开这个智能体没做完的事", "提问目录", "更多对话操作", "从常用任务模板快速开始", "点选下方卡片将结构化提示词填入输入框，也可输入 / 唤起技能目录或 @ 提及协同的智能体。"]}}
+{"at": "16:22:30", "back": true}
+{"at": "16:22:33", "tap": "Ada"}
+{"at": "16:22:41", "back": true}
+{"at": "16:22:42", "back": true}
+{"at": "16:22:44", "check": "Back from a conversation with the keyboard open, twice", "ok": true, "seen": {"was": ["返回对话列表", "Ada", "● 在线就绪", "1 件等你", "展开这个智能体没做完的事", "提问目录", "更多对话操作", "从常用任务模板快速开始", "点选下方卡片将结构化提示词填入输入框，也可输入 / 唤起技能目录或 @ 提及协同的智能体。"], "now": ["●", "<address>", "组织", "▾", "需要你 · 2", "等你确认 · 创建智能体「OpsOne」 · Ada · <address>", "等你回答 · Which region: Europe or the US? · Ada · <address>", "全部对话", "●"]}}
+{"at": "16:22:46", "tap": "Ada"}
+{"at": "16:22:50", "tap": "更多对话操作"}
+{"at": "16:22:54", "back": true}
+{"at": "16:22:56", "check": "Back from a conversation's menu", "ok": true, "seen": {"was": ["定时任务", "智能体与后台子任务", "搜索", "分享聊天长图"], "now": ["返回对话列表", "Ada", "● 在线就绪", "1 件等你", "展开这个智能体没做完的事", "提问目录", "更多对话操作", "从常用任务模板快速开始", "点选下方卡片将结构化提示词填入输入框，也可输入 / 唤起技能目录或 @ 提及协同的智能体。"]}}
+{"at": "16:22:57", "back": true}
+{"at": "16:23:00", "tap": "Ada"}
+{"at": "16:23:04", "tap": "提问目录"}
+{"at": "16:23:07", "back": true}
+{"at": "16:23:09", "check": "Back from the question history", "ok": true, "seen": {"was": ["提问目录", "已加载的消息中还没有提问。", "取消"], "now": ["返回对话列表", "Ada", "● 在线就绪", "1 件等你", "展开这个智能体没做完的事", "提问目录", "更多对话操作", "从常用任务模板快速开始", "点选下方卡片将结构化提示词填入输入框，也可输入 / 唤起技能目录或 @ 提及协同的智能体。"]}}
+{"at": "16:23:11", "back": true}
+{"at": "16:23:14", "tap": "Ada"}
+{"at": "16:23:18", "tap": "消息工具"}
+{"at": "16:23:21", "back": true}
+{"at": "16:23:23", "check": "Back from the message tools", "ok": true, "seen": {"was": ["@ 提及", "/ 技能", "+ 图片", "+ 文件"], "now": ["返回对话列表", "Ada", "● 在线就绪", "1 件等你", "展开这个智能体没做完的事", "提问目录", "更多对话操作", "从常用任务模板快速开始", "点选下方卡片将结构化提示词填入输入框，也可输入 / 唤起技能目录或 @ 提及协同的智能体。"]}}
+{"at": "16:23:25", "back": true}
+{"at": "16:23:28", "tap": "▾"}
+{"at": "16:23:31", "back": true}
+{"at": "16:23:33", "check": "Back from the installation list", "ok": true, "seen": {"was": ["●", "个人 Mac (Mac)", "●", "<address> (组织)", "2"], "now": ["●", "<address>", "组织", "▾", "需要你 · 2", "等你确认 · 创建智能体「OpsOne」 · Ada · <address>", "等你回答 · Which region: Europe or the US? · Ada · <address>", "全部对话", "●"]}}
+{"at": "16:23:36", "tap": "我"}
+{"at": "16:23:39", "tap": "粘贴链接"}
+{"at": "16:23:42", "back": true}
+{"at": "16:23:44", "check": "Back from pairing", "ok": true, "seen": {"was": ["连接个人 Mac", "返回", "在 Mac 上打开 LumenBox → 设置 → 我的 → 手机 → 连接手机，然后扫描二维码或复制配对链接。", "扫描二维码", "粘贴链接", "粘贴链接", "验证并配对", "LumenBox"], "now": ["●", "<address>", "组织", "▾", "需要你 · 2", "等你确认 · 创建智能体「OpsOne」 · Ada · <address>", "等你回答 · Which region: Europe or the US? · Ada · <address>", "全部对话", "●"]}}
+{"at": "16:23:47", "tap": "我"}
+{"at": "16:23:50", "tap": "组织登录"}
+{"at": "16:23:53", "back": true}
+{"at": "16:23:55", "check": "Back from organisation sign-in", "ok": true, "seen": {"was": ["连接组织服务器", "返回", "输入组织的 LumenBox HTTPS 地址，然后使用组织配置的钉钉或飞书账号登录。", "组织服务器地址", "扫描组织服务器二维码", "查找企业登录渠道", "LumenBox"], "now": ["●", "<address>", "组织", "▾", "需要你 · 2", "等你确认 · 创建智能体「OpsOne」 · Ada · <address>", "等你回答 · Which region: Europe or the US? · Ada · <address>", "全部对话", "●"]}}
+{"at": "16:23:57", "back": true}
+{"at": "16:23:57", "check": "Back from the first screen leaves the app", "ok": true, "seen": "com.android.chrome"}
+{"at": "16:24:04", "check": "Coming back finds the first screen", "ok": true, "seen": ["●", "<address>", "组织", "▾", "需要你 · 2", "等你确认 · 创建智能体「OpsOne」 · Ada · <address>", "等你回答 · Which region: Europe or the US? · Ada · <address>", "全部对话", "●"]}
+{"at": "16:24:04", "part": "leaving"}
+{"at": "16:24:04", "tablet": "authenticated"}
+{"at": "16:24:04", "check": "Two devices are signed in to the organisation", "ok": true, "seen": ["Tablet", "Google Android SDK built for x86_64"]}
+{"at": "16:24:07", "tap": "▾"}
+{"at": "16:24:10", "tap": "<address> (组织)"}
+{"at": "16:24:15", "tap": "我"}
+{"at": "16:24:46", "check": "Removing another device asks first and names it", "ok": true, "seen": ["移除 Tablet？", "它要重新登录或配对，才能再看到内容。", "取消", "移除"]}
+{"at": "16:24:47", "tap": "取消"}
+{"at": "16:24:50", "check": "Cancel: both devices are still signed in", "ok": true, "seen": ["Tablet", "Google Android SDK built for x86_64"]}
+{"at": "16:24:52", "back": true}
+{"at": "16:24:54", "check": "Back on the question: both devices are still signed in", "ok": true, "seen": ["Tablet", "Google Android SDK built for x86_64"]}
+{"at": "16:24:58", "tap": "移除"}
+{"at": "16:25:03", "check": "Confirm: only the tablet is gone", "ok": true, "seen": ["Google Android SDK built for x86_64"]}
+{"at": "16:25:04", "sign_out_buttons": [[572, 1391, 933, 1445]]}
+{"at": "16:25:08", "check": "Signing this phone out asks first and names the organisation", "ok": true, "seen": ["退出登录「<address>」？", "这台手机上的令牌和加密的本地缓存会被删掉，服务器上的东西不受影响。", "取消", "退出登录"]}
+{"at": "16:25:09", "tap": "取消"}
+{"at": "16:25:12", "check": "Cancel: this phone is still signed in", "ok": true, "seen": ["Google Android SDK built for x86_64"]}
+{"at": "16:25:27", "check": "Removing the Mac asks first and names it", "ok": true, "seen": ["解除与 个人 Mac 的配对？", "此操作会从这台手机删除该 Mac 的配对凭据、离线缓存和未同步操作。Mac 上的数据不会被删除。", "取消", "解除配对"]}
+{"at": "16:25:28", "tap": "取消"}
+{"at": "16:25:33", "tap": "▾"}
+{"at": "16:25:36", "back": true}
+{"at": "16:25:36", "check": "Cancel: both installations are still on the phone", "ok": true, "seen": ["个人 Mac (Mac)", "<address> (组织)"]}
+{"at": "16:25:40", "tap": "▾"}
+{"at": "16:25:43", "tap": "<address> (组织)"}
+{"at": "16:25:48", "tap": "我"}
+{"at": "16:26:08", "tap": "退出登录"}
+{"at": "16:26:11", "tap": "退出登录"}
+{"at": "16:26:19", "check": "Confirm: the organisation is gone and the Mac is still here", "ok": true, "seen": {"screen": ["需要你 · 0", "没有事等你", "全部对话", "●", "Ada", "正在做 1 件事", "有可观看的桌面", "🖥", "○", "Grok", "空闲", "对话", "事", "我"], "organisation devices": []}}
+{"at": "16:26:22", "tap": "Ada"}
+{"at": "16:26:27", "check": "... and the Mac still opens a conversation", "ok": true, "seen": ["返回对话列表", "Ada", "● 在线就绪", "1 件受阻", "展开这个智能体没做完的事", "提问目录", "更多对话操作", "从常用任务模板快速开始"]}
+{"at": "16:26:28", "back": true}
+{"at": "16:26:29", "back": true}
+{"at": "16:26:33", "check": "no crash of the app", "ok": true, "seen": null}
+{"at": "16:26:33", "done": true, "checks": 52, "faults": ["The badge on the tab gives the same number", "... and it lists: Ada wants to create a new agen", "... and it lists: Ada wants to create a new agen"], "gaps": []}
