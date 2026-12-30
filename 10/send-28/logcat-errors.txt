@@ -1,0 +1,6 @@
+--------- beginning of main
+--------- beginning of system
+12-30 16:44:39.050  1826  1826 E netmgr  : Failed to open QEMU pipe 'qemud:network': Invalid argument
+12-30 16:44:39.050  1826  1826 E netmgr  : WifiForwarder unable to open QEMU pipe: Invalid argument
+12-30 16:44:39.269  1937  1942 E SurfaceFlinger: ro.sf.lcd_density must be defined as a build property
+12-30 16:44:39.293  9551  9551 E eglCodecCommon: GoldfishAddressSpaceHostMemoryAllocator: ioctl_ping failed for device_type=5, ret=-1
