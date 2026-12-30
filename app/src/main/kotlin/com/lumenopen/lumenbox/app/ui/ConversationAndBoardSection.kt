@@ -1327,9 +1327,11 @@ internal fun ImmersiveStreamingConversationScreen(
     // Pinyin still being typed is not yet what the person means to say, so it is not sent. An English
     // keyboard marks the word being typed the same way, and that word is: Send must not wait for a space.
     val keyboardLanguage = LocalKeyboardLanguage.current
-    val composing = editor.composition != null
-    val composedAsMeant = remember(composing, context) { composing && composedTextIsAsMeant(keyboardLanguage(context)) }
-    fun canSendDraft() = (!composing || composedAsMeant) && (editor.text.isNotBlank() || stagedAttachments.isNotEmpty())
+    // Asked again at every key and at the tap, never remembered from the word's first letter: a keyboard
+    // can change its language under a word, and a stale "English" would send pinyin.
+    fun wordIsFinished() = editor.composition == null || composedTextIsAsMeant(keyboardLanguage(context))
+    fun hasSomethingToSend() = editor.text.isNotBlank() || stagedAttachments.isNotEmpty()
+    val wordFinished = remember(editor.text, editor.composition, context) { wordIsFinished() }
 
     var localPickerError by remember(conversationId) { mutableStateOf<String?>(null) }
     fun editRefused(message: CommittedMessage): (() -> Unit)? {
@@ -2312,7 +2314,7 @@ internal fun ImmersiveStreamingConversationScreen(
                     }
                     FilledIconButton(
                         onClick = {
-                            if (!canSendDraft()) return@FilledIconButton
+                            if (!hasSomethingToSend() || !wordIsFinished()) return@FilledIconButton
                             val prompt = editor.text
                             val files = stagedAttachments
                             replaceDraft("")
@@ -2326,7 +2328,7 @@ internal fun ImmersiveStreamingConversationScreen(
                             followLatest = true
                             onSendPrompt(prompt, files)
                         },
-                        enabled = canSendDraft(),
+                        enabled = hasSomethingToSend() && wordFinished,
                     ) {
                         if (isHostReachable) {
                             Icon(painterResource(R.drawable.ic_chat_send), stringResource(R.string.conversation_send))
