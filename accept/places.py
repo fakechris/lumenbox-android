@@ -174,7 +174,13 @@ def answer_on_the_phone():
     card = scroll_to(re.compile("Which region")); p.tap(*card.target().centre); time.sleep(3)
     p.shot("the question, opened")
     reply = p.field()
-    p.tap(*reply.centre); time.sleep(1); p.sh("input text 'Europe'"); time.sleep(1); p.back(); time.sleep(1)
+    p.tap(*reply.centre); time.sleep(2)
+    if lang == "zh":
+        k.globe()  # its keyboard opens in Pinyin
+    k.type("Europe"); p.log(written=p.field().text)
+    time.sleep(50)  # the app reads both installations again meanwhile, twice and more
+    c.check("A half-written reply is still there after the installations were read again", p.field().text.strip() == "Europe", p.field().text)
+    p.back(); time.sleep(1)
     p.shot("the reply, written"); buttons = p.find(W("conversation_send"), every=True); p.log(buttons=[(n.box, n.target().enabled) for n in buttons])
     p.tap(*[n for n in buttons if n.target().enabled][0].target().centre); time.sleep(6)
     c.check("A question answered on the phone is settled on the server", len(personal.inbox()) == before - 1, [i["title"] for i in personal.inbox()]); p.shot("answered on the phone")

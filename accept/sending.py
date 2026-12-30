@@ -152,8 +152,16 @@ def pinyin():
     if k.sdk >= 29:
         if lang == "en":
             p.log(languages=k.add_chinese())
-            time.sleep(200 if k.sdk >= 36 else 0)  # the keyboard fetches its Chinese words
         p.start(); time.sleep(2); p.compose(); time.sleep(1)
+        pinyin_on()
+        for _ in range(20):  # until the keyboard has fetched its Chinese words: before that its Pinyin keys type plain letters
+            clear(); k.type("nihao"); k.candidate()
+            if box() == "你好":
+                break
+            p.log(keyboard="has no Chinese words yet", box=box()); clear(); time.sleep(30)
+        else:
+            raise AssertionError("the keyboard never got its Chinese words")
+        clear(); pinyin_off()
     pinyin_on(); clear()
     before = len(org.heard())
     k.type("nihao")
