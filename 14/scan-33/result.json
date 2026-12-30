@@ -1,0 +1,84 @@
+[
+ {
+  "check": "the pairing scanner, Back 1: still in the app",
+  "ok": true,
+  "seen": [
+   "Needs you · 0",
+   "Nothing waits on you",
+   "All conversations",
+   "○",
+   "Ada",
+   "Idle",
+   "Has a desktop to watch",
+   "🖥",
+   "○",
+   "Grok"
+  ]
+ },
+ {
+  "check": "the pairing scanner: Back leads to the tabs",
+  "ok": true,
+  "seen": [
+   "Needs you · 0",
+   "Nothing waits on you",
+   "All conversations",
+   "○",
+   "Ada",
+   "Idle",
+   "Has a desktop to watch",
+   "🖥",
+   "○",
+   "Grok"
+  ]
+ },
+ {
+  "check": "the organisation scanner, Back 1: still in the app",
+  "ok": true,
+  "seen": [
+   "Connect to your organisation server",
+   "Back",
+   "Enter your organisation HTTPS address, then sign in with its DingTalk or Feishu account.",
+   "Organisation server address",
+   "Scan organisation server QR",
+   "Find organisation sign-in options",
+   "LumenBox"
+  ]
+ },
+ {
+  "check": "the organisation scanner, Back 2: still in the app",
+  "ok": true,
+  "seen": [
+   "Needs you · 0",
+   "Nothing waits on you",
+   "All conversations",
+   "○",
+   "Ada",
+   "Idle",
+   "Has a desktop to watch",
+   "🖥",
+   "○",
+   "Grok"
+  ]
+ },
+ {
+  "check": "the organisation scanner: Back leads to the tabs",
+  "ok": true,
+  "seen": [
+   "Needs you · 0",
+   "Nothing waits on you",
+   "All conversations",
+   "○",
+   "Ada",
+   "Idle",
+   "Has a desktop to watch",
+   "🖥",
+   "○",
+   "Grok"
+  ]
+ },
+ {
+  "check": "no crash of the app",
+  "ok": true,
+  "seen": null
+ }
+]

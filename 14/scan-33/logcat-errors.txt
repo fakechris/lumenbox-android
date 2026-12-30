@@ -1,0 +1,56 @@
+--------- beginning of kernel
+12-30 18:28:04.777     0     0 E audit   : rate limit exceeded
+--------- beginning of main
+12-30 18:28:05.305   484   484 E PermissionControllerManager: Error updating user_sensitive flags for uid 10119
+12-30 18:28:05.305   484   484 E PermissionControllerManager: java.util.concurrent.TimeoutException
+12-30 18:28:05.305   484   484 E PermissionControllerManager: 	at com.android.internal.infra.AndroidFuture.triggerTimeout(AndroidFuture.java:289)
+12-30 18:28:05.305   484   484 E PermissionControllerManager: 	at com.android.internal.infra.AndroidFuture$$ExternalSyntheticLambda1.run(Unknown Source:2)
+12-30 18:28:05.305   484   484 E PermissionControllerManager: 	at android.os.Handler.handleCallback(Handler.java:942)
+12-30 18:28:05.305   484   484 E PermissionControllerManager: 	at android.os.Handler.dispatchMessage(Handler.java:99)
+12-30 18:28:05.305   484   484 E PermissionControllerManager: 	at android.os.Looper.loopOnce(Looper.java:201)
+12-30 18:28:05.305   484   484 E PermissionControllerManager: 	at android.os.Looper.loop(Looper.java:288)
+12-30 18:28:05.305   484   484 E PermissionControllerManager: 	at com.android.server.SystemServer.run(SystemServer.java:962)
+12-30 18:28:05.305   484   484 E PermissionControllerManager: 	at com.android.server.SystemServer.main(SystemServer.java:647)
+12-30 18:28:05.305   484   484 E PermissionControllerManager: 	at java.lang.reflect.Method.invoke(Native Method)
+12-30 18:28:05.305   484   484 E PermissionControllerManager: 	at com.android.internal.os.RuntimeInit$MethodAndArgsCaller.run(RuntimeInit.java:548)
+12-30 18:28:05.305   484   484 E PermissionControllerManager: 	at com.android.internal.os.ZygoteInit.main(ZygoteInit.java:914)
+12-30 18:28:05.310   484   484 E PermissionControllerManager: Error updating user_sensitive flags for uid 10144
+12-30 18:28:05.310   484   484 E PermissionControllerManager: java.util.concurrent.TimeoutException
+12-30 18:28:05.310   484   484 E PermissionControllerManager: 	at com.android.internal.infra.AndroidFuture.triggerTimeout(AndroidFuture.java:289)
+12-30 18:28:05.310   484   484 E PermissionControllerManager: 	at com.android.internal.infra.AndroidFuture$$ExternalSyntheticLambda1.run(Unknown Source:2)
+12-30 18:28:05.310   484   484 E PermissionControllerManager: 	at android.os.Handler.handleCallback(Handler.java:942)
+12-30 18:28:05.310   484   484 E PermissionControllerManager: 	at android.os.Handler.dispatchMessage(Handler.java:99)
+12-30 18:28:05.310   484   484 E PermissionControllerManager: 	at android.os.Looper.loopOnce(Looper.java:201)
+12-30 18:28:05.310   484   484 E PermissionControllerManager: 	at android.os.Looper.loop(Looper.java:288)
+12-30 18:28:05.310   484   484 E PermissionControllerManager: 	at com.android.server.SystemServer.run(SystemServer.java:962)
+12-30 18:28:05.310   484   484 E PermissionControllerManager: 	at com.android.server.SystemServer.main(SystemServer.java:647)
+12-30 18:28:05.310   484   484 E PermissionControllerManager: 	at java.lang.reflect.Method.invoke(Native Method)
+12-30 18:28:05.310   484   484 E PermissionControllerManager: 	at com.android.internal.os.RuntimeInit$MethodAndArgsCaller.run(RuntimeInit.java:548)
+12-30 18:28:05.310   484   484 E PermissionControllerManager: 	at com.android.internal.os.ZygoteInit.main(ZygoteInit.java:914)
+12-30 18:28:05.312   484   484 E PermissionControllerManager: Error updating user_sensitive flags for uid 10120
+12-30 18:28:05.312   484   484 E PermissionControllerManager: java.util.concurrent.TimeoutException
+12-30 18:28:05.312   484   484 E PermissionControllerManager: 	at com.android.internal.infra.AndroidFuture.triggerTimeout(AndroidFuture.java:289)
+12-30 18:28:05.312   484   484 E PermissionControllerManager: 	at com.android.internal.infra.AndroidFuture$$ExternalSyntheticLambda1.run(Unknown Source:2)
+12-30 18:28:05.312   484   484 E PermissionControllerManager: 	at android.os.Handler.handleCallback(Handler.java:942)
+12-30 18:28:05.312   484   484 E PermissionControllerManager: 	at android.os.Handler.dispatchMessage(Handler.java:99)
+12-30 18:28:05.312   484   484 E PermissionControllerManager: 	at android.os.Looper.loopOnce(Looper.java:201)
+12-30 18:28:05.312   484   484 E PermissionControllerManager: 	at android.os.Looper.loop(Looper.java:288)
+12-30 18:28:05.312   484   484 E PermissionControllerManager: 	at com.android.server.SystemServer.run(SystemServer.java:962)
+12-30 18:28:05.312   484   484 E PermissionControllerManager: 	at com.android.server.SystemServer.main(SystemServer.java:647)
+12-30 18:28:05.312   484   484 E PermissionControllerManager: 	at java.lang.reflect.Method.invoke(Native Method)
+12-30 18:28:05.312   484   484 E PermissionControllerManager: 	at com.android.internal.os.RuntimeInit$MethodAndArgsCaller.run(RuntimeInit.java:548)
+12-30 18:28:05.312   484   484 E PermissionControllerManager: 	at com.android.internal.os.ZygoteInit.main(ZygoteInit.java:914)
+12-30 18:28:05.423   484   484 E PermissionControllerManager: Error updating user_sensitive flags for uid 10159
+12-30 18:28:05.423   484   484 E PermissionControllerManager: java.util.concurrent.TimeoutException
+12-30 18:28:05.423   484   484 E PermissionControllerManager: 	at com.android.internal.infra.AndroidFuture.triggerTimeout(AndroidFuture.java:289)
+12-30 18:28:05.423   484   484 E PermissionControllerManager: 	at com.android.internal.infra.AndroidFuture$$ExternalSyntheticLambda1.run(Unknown Source:2)
+12-30 18:28:05.423   484   484 E PermissionControllerManager: 	at android.os.Handler.handleCallback(Handler.java:942)
+12-30 18:28:05.423   484   484 E PermissionControllerManager: 	at android.os.Handler.dispatchMessage(Handler.java:99)
+12-30 18:28:05.423   484   484 E PermissionControllerManager: 	at android.os.Looper.loopOnce(Looper.java:201)
+12-30 18:28:05.423   484   484 E PermissionControllerManager: 	at android.os.Looper.loop(Looper.java:288)
+12-30 18:28:05.423   484   484 E PermissionControllerManager: 	at com.android.server.SystemServer.run(SystemServer.java:962)
+12-30 18:28:05.423   484   484 E PermissionControllerManager: 	at com.android.server.SystemServer.main(SystemServer.java:647)
+12-30 18:28:05.423   484   484 E PermissionControllerManager: 	at java.lang.reflect.Method.invoke(Native Method)
+12-30 18:28:05.423   484   484 E PermissionControllerManager: 	at com.android.internal.os.RuntimeInit$MethodAndArgsCaller.run(RuntimeInit.java:548)
+12-30 18:28:05.423   484   484 E PermissionControllerManager: 	at com.android.internal.os.ZygoteInit.main(ZygoteInit.java:914)
+12-30 18:28:05.800     0     0 E audit   : rate limit exceeded

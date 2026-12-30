@@ -1,0 +1,26 @@
+{"at": "18:26:23", "tap": "Continue to sign-in"}
+{"at": "18:26:29", "screen": ["Connect to your organisation server", "Back", "Enter your organisation HTTPS address, then sign in with its DingTalk or Feishu account.", "The organisation server address is filled in. Continue with the existing sign-in flow.", "https://<address>:8443", "Organisation server address", "Scan organisation server QR", "Find organisation sign-in options", "LumenBox"]}
+{"at": "18:26:39", "tap": "Find organisation sign-in options"}
+{"at": "18:26:42", "tap": "Sign in with Stand-in sign-in"}
+{"at": "18:26:57", "part": "the pairing scanner"}
+{"at": "18:26:59", "tap": "Me"}
+{"at": "18:27:04", "tap": "Scan to pair"}
+{"at": "18:27:20", "on_screen": ["Connect a personal Mac", "Back", "On your Mac, open LumenBox → Settings → My account → Phone → Connect a phone. Then scan the QR code or copy the pairing link.", "Scan QR code", "Paste link", "LumenBox"]}
+{"at": "18:27:20", "back": true}
+{"at": "18:27:24", "after_back": 1, "screen": ["Needs you · 0", "Nothing waits on you", "All conversations", "○", "Ada", "Idle", "Has a desktop to watch", "🖥", "○", "Grok"], "app": "com.lumenopen.lumenbox"}
+{"at": "18:27:24", "check": "the pairing scanner, Back 1: still in the app", "ok": true, "seen": ["Needs you · 0", "Nothing waits on you", "All conversations", "○", "Ada", "Idle", "Has a desktop to watch", "🖥", "○", "Grok"]}
+{"at": "18:27:29", "check": "the pairing scanner: Back leads to the tabs", "ok": true, "seen": ["Needs you · 0", "Nothing waits on you", "All conversations", "○", "Ada", "Idle", "Has a desktop to watch", "🖥", "○", "Grok"]}
+{"at": "18:27:29", "part": "the organisation scanner"}
+{"at": "18:27:32", "tap": "Me"}
+{"at": "18:27:36", "tap": "Sign in to an organisation"}
+{"at": "18:27:41", "tap": "Scan organisation server QR"}
+{"at": "18:27:54", "on_screen": ["Scan the organisation server QR", "Scan the QR from your administrator or from Phones and devices. Check the HTTPS address before signing in.", "Cancel"]}
+{"at": "18:27:55", "back": true}
+{"at": "18:27:59", "after_back": 1, "screen": ["Connect to your organisation server", "Back", "Enter your organisation HTTPS address, then sign in with its DingTalk or Feishu account.", "Organisation server address", "Scan organisation server QR", "Find organisation sign-in options", "LumenBox"], "app": "com.lumenopen.lumenbox"}
+{"at": "18:27:59", "check": "the organisation scanner, Back 1: still in the app", "ok": true, "seen": ["Connect to your organisation server", "Back", "Enter your organisation HTTPS address, then sign in with its DingTalk or Feishu account.", "Organisation server address", "Scan organisation server QR", "Find organisation sign-in options", "LumenBox"]}
+{"at": "18:27:59", "back": true}
+{"at": "18:28:03", "after_back": 2, "screen": ["Needs you · 0", "Nothing waits on you", "All conversations", "○", "Ada", "Idle", "Has a desktop to watch", "🖥", "○", "Grok"], "app": "com.lumenopen.lumenbox"}
+{"at": "18:28:03", "check": "the organisation scanner, Back 2: still in the app", "ok": true, "seen": ["Needs you · 0", "Nothing waits on you", "All conversations", "○", "Ada", "Idle", "Has a desktop to watch", "🖥", "○", "Grok"]}
+{"at": "18:28:07", "check": "the organisation scanner: Back leads to the tabs", "ok": true, "seen": ["Needs you · 0", "Nothing waits on you", "All conversations", "○", "Ada", "Idle", "Has a desktop to watch", "🖥", "○", "Grok"]}
+{"at": "18:28:07", "check": "no crash of the app", "ok": true, "seen": null}
+{"at": "18:28:07", "done": true, "checks": 6, "faults": [], "gaps": []}
