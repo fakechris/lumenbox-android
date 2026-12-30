@@ -25,6 +25,7 @@ import com.lumenopen.lumenbox.storage.InstallationConnection
 import com.lumenopen.lumenbox.storage.InstallationPresence
 import com.lumenopen.lumenbox.storage.InstallationStore
 import com.lumenopen.lumenbox.storage.NeedsYouProjection
+import kotlinx.coroutines.delay
 
 internal fun canOpenOfflineData(store: InstallationStore, installationId: String): Boolean =
     try {
@@ -33,6 +34,21 @@ internal fun canOpenOfflineData(store: InstallationStore, installationId: String
     } catch (_: Exception) {
         false
     }
+
+internal const val OTHERS_INBOX_EVERY_MILLIS = 20_000L
+
+/** Reads the other installations' inboxes once, and again after each pause while there are [others]. */
+internal suspend fun readOthersWhileShown(
+    others: Boolean,
+    pause: suspend () -> Unit = { delay(OTHERS_INBOX_EVERY_MILLIS) },
+    read: suspend () -> Unit,
+) {
+    read()
+    while (others) {
+        pause()
+        read()
+    }
+}
 
 internal suspend fun refreshOtherInstallationInboxes(
     projections: List<NeedsYouProjection>,

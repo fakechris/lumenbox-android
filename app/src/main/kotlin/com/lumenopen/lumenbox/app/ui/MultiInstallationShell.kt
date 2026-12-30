@@ -378,31 +378,38 @@ fun MultiInstallationShell(
     }
     // Bumped once a round of reads is done, so the totals below read the caches the round refilled.
     var othersCacheRevision by remember { mutableIntStateOf(0) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(
         projections.map { it.installationId to it.presence::class },
         activeId,
         othersInboxRevision,
     ) {
-        // What the round finds of the installations it reads; the active one's inbox is read by
-        // its own pane, which says of it itself.
-        val failed = refreshOtherInstallationInboxes(projections, activeId) { projection ->
-            val id = projection.installationId
-            val transport = when (projection.kind) {
-                InstallationConnection.Kind.PERSONAL_MAC -> personalCoordinator.activeApiTransport()
-                InstallationConnection.Kind.ORGANISATION -> organisationCoordinator.transportForOrganisation(id)
-            }
-            if (transport == null) false else {
-                NeedsYouInboxCoordinator(connectionId = id, store = store, transportProvider = { transport }).refreshInbox()
-                true
+        // Nothing tells this phone when something starts to wait on an installation it is not
+        // showing, so while the app is on screen the others are read again and again.
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            readOthersWhileShown(others = projections.any { it.installationId != activeId }) {
+                // What the round finds of the installations it reads; the active one's inbox is read by
+                // its own pane, which says of it itself.
+                val failed = refreshOtherInstallationInboxes(projections, activeId) { projection ->
+                    val id = projection.installationId
+                    val transport = when (projection.kind) {
+                        InstallationConnection.Kind.PERSONAL_MAC -> personalCoordinator.activeApiTransport()
+                        InstallationConnection.Kind.ORGANISATION -> organisationCoordinator.transportForOrganisation(id)
+                    }
+                    if (transport == null) false else {
+                        NeedsYouInboxCoordinator(connectionId = id, store = store, transportProvider = { transport }).refreshInbox()
+                        true
+                    }
+                }
+                // A round that was cancelled while it read says nothing. What it publishes is what it
+                // found, and for the active installation what its own pane says now: a read of its own
+                // that did not get through while this round read the others is not overwritten.
+                coroutineContext.ensureActive()
+                othersUnreachable = OthersInboxRead.published(failed, othersUnreachable, activeId)
+                othersRefreshFailed = failed
+                othersCacheRevision += 1
             }
         }
-        // A round that was cancelled while it read says nothing. What it publishes is what it
-        // found, and for the active installation what its own pane says now: a read of its own
-        // that did not get through while this round read the others is not overwritten.
-        coroutineContext.ensureActive()
-        othersUnreachable = OthersInboxRead.published(failed, othersUnreachable, activeId)
-        othersRefreshFailed = failed
-        othersCacheRevision += 1
     }
 
     LaunchedEffect(selectedProjection?.installationId) {
