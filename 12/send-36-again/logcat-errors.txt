@@ -1,0 +1,4 @@
+--------- beginning of main
+12-30 17:40:04.818  8341  8341 E FeatureFlagsImplExport: android.os.flagging.AconfigStorageReadException: ERROR_PACKAGE_NOT_FOUND: package android.xr cannot be found on the device
+12-30 17:40:06.723   520   612 E HwcComposer: getLuts failed Status(-8, EX_SERVICE_SPECIFIC): '8: '
+12-30 17:40:06.723   520   612 E HWComposer: getLuts: getLuts failed for display 4619827259835644672: UNSUPPORTED (8)
