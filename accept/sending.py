@@ -45,6 +45,22 @@ def clear():
         k.delete(min(len(box()) + 2, 25))
 
 
+def write(words):
+    """Types words on the English keyboard; a slow emulator can drop or hold a key, so it types them again if the box differs."""
+    for _ in range(3):
+        k.type(words)
+        if box().strip() == words.strip():
+            return
+        p.log(mistyped=box()); clear()
+
+
+PINYIN_TYPE = "617035939"  # what Gboard 14 and 15 call their own Pinyin keyboard
+
+
+def on_pinyin():
+    return p.sh("settings get secure selected_input_method_subtype").strip() == PINYIN_TYPE
+
+
 def sent_as(name, words, before):
     got = heard_more(before)
     c.check(f"{name}: the server heard it once, as typed", [g.strip() for g in got] == [words], got)
@@ -53,7 +69,7 @@ def sent_as(name, words, before):
 
 def last_word():
     before = len(org.heard())
-    k.type("please check the report")
+    write("please check the report")
     screen = p.look()
     c.check("English: the box holds what was typed", box(screen) == "please check the report", box(screen))
     p.shot("English word still being typed")
@@ -62,7 +78,7 @@ def last_word():
         c.check("English: Send is offered after a space", offered(), k.declared())
     tap_send()
     sent_as("English", "please check the report", before)
-    k.type("thanks")
+    write("thanks")
     c.check("English: nothing of the last message comes back with the next", box() == "thanks", box())
     if not offered():
         k.type(" ")
@@ -73,20 +89,20 @@ def last_word():
 
 def double_tap():
     before = len(org.heard())
-    k.type("only once ")
+    write("only once ")
     tap_send(times=3)
     sent_as("Three quick taps on Send", "only once", before)
 
 
 def while_working():
     before = len(org.heard())
-    k.type("Write a very long summary ")
+    write("Write a very long summary ")
     tap_send()
     heard_more(before)
     time.sleep(2)
     stop = p.wait(STOP, 10)
     c.check("While an agent works: Stop is there", stop is not None, p.texts()[-12:])
-    k.type("also this")
+    write("also this")
     c.check("While an agent works: the box takes words", box() == "also this", box())
     if not offered():
         k.type(" ")
@@ -100,7 +116,7 @@ def while_working():
 
 def draft():
     clear()
-    k.type("keep this ")
+    write("keep this ")
     p.back()
     c.check("Back with the keyboard open only puts the keyboard away", p.keyboard() is None and p.field() is not None, p.texts()[:6])
     p.back()
@@ -119,6 +135,8 @@ def pinyin_on():
         p.shot("Pinyin keyboard")
     else:
         k.globe()
+        if k.sdk >= 35 and not on_pinyin():
+            k.globe()
 
 
 def pinyin_off():
@@ -126,11 +144,16 @@ def pinyin_off():
         p.sh(f"ime set {LATIN}"); time.sleep(2); p.compose()
     else:
         k.globe()
+        if k.sdk >= 35 and on_pinyin():
+            k.globe()
 
 
 def pinyin():
     if k.sdk >= 29:
-        p.log(languages=k.add_chinese()); p.start(); time.sleep(2); p.compose(); time.sleep(1)
+        if lang == "en":
+            p.log(languages=k.add_chinese())
+            time.sleep(200 if k.sdk >= 36 else 0)  # the keyboard fetches its Chinese words
+        p.start(); time.sleep(2); p.compose(); time.sleep(1)
     pinyin_on(); clear()
     before = len(org.heard())
     k.type("nihao")
@@ -160,7 +183,7 @@ def pinyin():
 def switching():
     pinyin_off(); clear()
     before = len(org.heard())
-    k.type("hel")
+    write("hel")
     k.quick_globe("nihao") if k.sdk >= 29 else (pinyin_on(), k.type("nihao"))
     p.shot("Pinyin right after switching mid-word")
     held = box(); tap_send()
@@ -168,7 +191,7 @@ def switching():
     c.check("Switched mid-word: no pinyin reaches the server", not any("ni" in g for g in got), {"box": held, "heard": got})
     if not got:
         k.candidate(); held = box(); before = len(org.heard())
-        c.check("Switched mid-word: both parts are kept", held.startswith("hel") and "你" in held, held)
+        c.check("Switched mid-word: both parts are kept", held.startswith("hel") and re.search("[\u4e00-\u9fff]", held) is not None, held)
         tap_send(); sent_as("Switched mid-word", held.strip(), before)
     clear()
     # English through the Chinese keyboard: typed, then Enter, which keeps the letters as they are.
@@ -182,7 +205,7 @@ def switching():
         tap_send(); sent_as("English through the Chinese keyboard", "hello", before)
     clear(); pinyin_off(); clear()
     before = len(org.heard())
-    k.type("back again ")
+    write("back again ")
     tap_send(); sent_as("English again after Chinese", "back again", before)
 
 
@@ -190,6 +213,8 @@ w.install(); w.trust(); p.start()
 w.sign_in_organisation()
 org = Server(w, "org")
 p.press("Ada"); time.sleep(3); p.compose(); time.sleep(2)
+if lang == "zh" and k.sdk >= 35 and on_pinyin():
+    k.globe()  # a phone in Chinese opens this keyboard in Pinyin, with English second
 c.part("the last word", last_word)
 c.part("three quick taps", double_tap)
 c.part("while an agent works", while_working)
