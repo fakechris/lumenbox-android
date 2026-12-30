@@ -1,0 +1,60 @@
+"""Acceptance only, never merged. The two servers and how the app gets into them."""
+import glob, json, os, re, subprocess, time, urllib.request
+from phone import APP, run
+
+
+class World:
+    def __init__(self, phone, work):
+        self.p, self.work = phone, work
+        self.web = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        self.said = {name: json.loads(open(f"{work}/{name}/out.json").readline()) for name in ("personal", "org")}
+
+    def ask(self, url, body=None):
+        headers = {"authorization": "Bearer walk", "x-agentbox-user": "web:chris", "content-type": "application/json"}
+        request = urllib.request.Request(url, None if body is None else json.dumps(body).encode(), headers)
+        try:
+            return json.loads(self.web.open(request, timeout=30).read() or b"{}")
+        except urllib.error.HTTPError as error:
+            return {"status": error.code, **json.loads(error.read() or b"{}")}
+
+    def install(self):
+        apk = glob.glob("app/build/outputs/apk/debug/*.apk")[0]
+        return self.p.adb("install", "-r", "-g", apk, timeout=300)
+
+    def trust(self):
+        """The test servers' own certificate authority, as an organisation's administrator installs one."""
+        p, ca = self.p, f"{self.work}/ca.pem"
+        name = run("openssl", "x509", "-inform", "PEM", "-subject_hash_old", "-in", ca, "-noout").strip()
+        p.adb("root"); time.sleep(3); p.adb("wait-for-device")
+        folder = "/data/misc/user/0/cacerts-added"
+        p.adb("push", ca, "/data/local/tmp/ca.pem")
+        return p.sh(f"mkdir -p {folder}; cp /data/local/tmp/ca.pem {folder}/{name}.0; chown -R system:system /data/misc/user/0/cacerts-added; chmod 755 {folder}; chmod 644 {folder}/{name}.0; restorecon -R {folder}; ls -laZ {folder}; am force-stop {APP}")
+
+    def pair_personal(self):
+        base = self.said["personal"]["base"]
+        lan = self.ask(base + "/api/devices/lan", {"enabled": True})
+        shown = self.ask(base + "/api/devices/pairing", {})
+        link = shown.get("link", "")
+        self.p.log(lan=lan, link=re.sub(r"(pairSecret|hostPub)=[^&]+", r"\1=...", link), shown=None if link else shown)
+        self.p.open_link(link)
+        time.sleep(6)
+        return self.p.texts()
+
+    def sign_in_organisation(self):
+        p = self.p
+        p.open_link("lumenbox://org#server=https%3A%2F%2F10.0.2.2%3A8443")
+        time.sleep(3)
+        p.shot("organisation confirm")
+        p.press(p.word("organisation_discovery_continue"))
+        time.sleep(2)
+        p.shot("organisation address")
+        p.log(screen=p.texts())
+        if not p.wait(p.word("organisation_sign_in_provider_button"), 6):
+            p.press(p.word("organisation_discovery_start"), 8)
+        p.press(p.word("organisation_sign_in_provider_button"), 20)
+        time.sleep(5)
+        p.shot("browser")
+        back = json.loads(self.web.open("http://127.0.0.1:8444/callback").read())["uri"]
+        p.open_link(back)
+        time.sleep(6)
+        return p.texts()

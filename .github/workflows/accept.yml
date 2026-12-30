@@ -1,0 +1,91 @@
+# Acceptance only, on this branch only, never merged: the app of pull request 118 on emulators with a real keyboard,
+# talking to two scripted LumenBox servers on the runner. No secrets are used.
+name: Accept 118
+on:
+  push:
+    branches: [accept/118-emulator-walk]
+concurrency:
+  group: accept-118
+  cancel-in-progress: true
+permissions:
+  contents: write
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      walks: ${{ steps.read.outputs.walks }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: read
+        run: echo "walks=$(jq -c . accept/walks.json)" >> "$GITHUB_OUTPUT"
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - id: apk
+        uses: actions/cache@v4
+        with:
+          path: app/build/outputs/apk/debug
+          key: accept-apk-${{ hashFiles('app/**', 'core/**', 'contracts/**', '*.gradle.kts', 'gradle/**') }}
+      - if: steps.apk.outputs.cache-hit != 'true'
+        uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "17" }
+      - if: steps.apk.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-${{ runner.arch }}-gradle-instrumented-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties', 'gradle/libs.versions.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-gradle-instrumented-
+      - if: steps.apk.outputs.cache-hit != 'true'
+        run: ./gradlew :app:assembleDebug -PlumenboxLegacyOAuth=true --console=plain
+      - uses: actions/upload-artifact@v4
+        with: { name: apk, path: app/build/outputs/apk/debug, retention-days: 3 }
+  walk:
+    needs: [plan, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        walk: ${{ fromJSON(needs.plan.outputs.walks) }}
+    name: ${{ matrix.walk.name }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with: { repository: fakechris/lumenbox, ref: 6cc3305daadcd32937caf2f431af62fd8422d8e3, path: server }
+      - uses: actions/setup-node@v4
+        with: { node-version: "22" }
+      - run: npm ci --ignore-scripts --omit=dev --no-audit --no-fund --replace-registry-host=registry.npmmirror.com
+        working-directory: server
+        env: { ELECTRON_SKIP_BINARY_DOWNLOAD: "1" }
+      - uses: actions/download-artifact@v4
+        with: { name: apk, path: app/build/outputs/apk/debug }
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.walk.api }}
+          target: ${{ matrix.walk.target }}
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect
+          script: bash accept/run.sh ${{ matrix.walk.lang }} ${{ matrix.walk.script }} ${{ matrix.walk.args }}
+      - name: Keep what was seen on a branch of its own
+        if: always()
+        run: |
+          test -d accept-out || exit 0
+          git config user.name "github-actions[bot]"; git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          for try in 1 2 3 4 5 6; do
+            rm -rf "$RUNNER_TEMP/results"
+            if git fetch -q --depth 1 origin accept/118-results 2>/dev/null; then git worktree add -q --detach "$RUNNER_TEMP/results" FETCH_HEAD; else git worktree add -q --orphan -b "results-$try" "$RUNNER_TEMP/results"; fi
+            mkdir -p "$RUNNER_TEMP/results/${{ github.run_number }}"; cp -r accept-out "$RUNNER_TEMP/results/${{ github.run_number }}/${{ matrix.walk.name }}"
+            (cd "$RUNNER_TEMP/results" && git add -A && git commit -qm "Seen in run ${{ github.run_number }}: ${{ matrix.walk.name }}" && git push -q origin HEAD:refs/heads/accept/118-results) && break
+            git worktree remove --force "$RUNNER_TEMP/results"; sleep $((RANDOM % 8 + 2))
+          done
