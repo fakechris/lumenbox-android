@@ -104,4 +104,7 @@
     <string name="inbox_exception_title">Stuck%1$s</string>
 
     <!-- A decision the phone cannot make. -->
+    <!-- 事 › 需要你 with more than one installation: this one empty, and a group for each other one. -->
+    <string name="inbox_empty_here">Nothing waits on you in %1$s.</string>
+    <string name="inbox_elsewhere_title">%1$s · %2$d</string>
 </resources>

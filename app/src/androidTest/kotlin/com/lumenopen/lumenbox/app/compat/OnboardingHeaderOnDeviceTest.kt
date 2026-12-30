@@ -25,6 +25,19 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class OnboardingHeaderOnDeviceTest {
     @Test
+    fun theSystemsBackIsTheHeadersWhileItIsOffered() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            var backs = 0
+            scenario.onActivity { activity ->
+                activity.setContent { OnboardingHeader("Mac", onBack = { backs++ }, backEnabled = true) }
+            }
+            InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+            scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            assertEquals(1, backs)
+        }
+    }
+
+    @Test
     fun longTitleDoesNotCompressBackAt320DpScreenWidth() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val label = instrumentation.targetContext.getString(R.string.pairing_back)

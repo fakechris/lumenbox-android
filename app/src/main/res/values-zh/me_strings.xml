@@ -98,4 +98,7 @@
     <string name="me_org_member">当前登录：%1$s</string>
     <string name="me_org_member_loading">正在确认当前登录的账号…</string>
     <string name="me_org_member_unavailable">暂时无法获取账号名称。</string>
+    <!-- 第六部分 · 设备：结束一台设备的登录之前先问一次。 -->
+    <string name="me_device_remove_confirm_title">移除 %1$s？</string>
+    <string name="me_device_remove_confirm_message">它要重新登录或配对，才能再看到内容。</string>
 </resources>

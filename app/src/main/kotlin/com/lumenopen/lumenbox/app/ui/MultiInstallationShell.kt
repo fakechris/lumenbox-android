@@ -2094,6 +2094,19 @@ fun InstallationPane(
             }
         }
 
+        // The system's Back closes what stands over a tab, then goes to the first tab, and only from
+        // there leaves the app. An open conversation answers Back itself, and comes first.
+        BackHandler(
+            enabled = activeDest != WorkspacePrimaryDestination.CONVERSATIONS || desktopViewerOpen ||
+                (directoryRequested && selectedConversationId == null),
+        ) {
+            when {
+                activeDest != WorkspacePrimaryDestination.CONVERSATIONS -> activeDest = WorkspacePrimaryDestination.CONVERSATIONS
+                desktopViewerOpen -> desktopViewerOpen = false
+                else -> directoryRequested = false
+            }
+        }
+
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -2151,6 +2164,7 @@ fun InstallationPane(
                                     directoryRefreshRevision = if (installation is InstallationContext.PersonalMac) null else conversationDirectoryRevision,
                                     selectedConversationId = selectedConversationId,
                                     sidechatParent = sidechatParent.takeIf { selectedConversationId == sidechatId },
+                                    onCloseDirectory = { directoryRequested = false },
                                     onOpenSidechat = { main, child ->
                                         sidechatId = child
                                         sidechatParent = main
@@ -2267,9 +2281,13 @@ fun InstallationPane(
                                         style = MaterialTheme.typography.bodySmall,
                                     )
                                 }
+                                // The badge counts every installation, so the page shows every one:
+                                // this one's items are answered here, another's open where they wait.
+                                val elsewhere = needsYouTotals.entries.filter { it.installationId != connectionId }
                                 NeedsYouInboxSection(
                                     approvalRecovery = approvalRecovery,
                                     items = inboxItems,
+                                    waitsElsewhere = elsewhere.isNotEmpty(),
                                     reconnectInboxRead = reconnectInboxRead,
                                     isOnline = isOnline,
                                     pendingOfflineActions = if (installation is InstallationContext.PersonalMac) {
@@ -2309,6 +2327,7 @@ fun InstallationPane(
                                         onInboxRead()
                                     },
                                 )
+                                NeedsYouElsewhereSection(entries = elsewhere, onOpenEntry = onOpenNeedsYouEntry)
                             }
 
                             MattersSegment.BOARD_DELIVERABLES -> {

@@ -142,6 +142,8 @@ fun NeedsYouInboxSection(
     // INV-2760: this inbox was read again from the installation — the box over every installation
     // reads the others with it. Only a read calls it; answering a card does not.
     onRefreshed: () -> Unit = {},
+    // Something waits on another installation: an empty list here says it is this one that is empty.
+    waitsElsewhere: Boolean = false,
     reconnectInboxRead: ReconnectedInbox? = null,
     reviewOrganisationOrigin: String? = null,
     approvalRecovery: ApprovalRecovery? = null,
@@ -403,7 +405,10 @@ fun NeedsYouInboxSection(
             if (filtered.isEmpty() && items.isNotEmpty()) {
                 Text(stringResource(R.string.parity_no_match))
             } else if (items.isEmpty()) {
-                Text(stringResource(R.string.inbox_empty), style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    if (waitsElsewhere) stringResource(R.string.inbox_empty_here, source.orEmpty()) else stringResource(R.string.inbox_empty),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
             } else {
                 // Keep the opened card above other groups so it is visible without searching the list.
                 val highlighted = filtered.firstOrNull { it.id == highlightedInboxId }
