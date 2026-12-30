@@ -1,0 +1,22 @@
+--------- beginning of main
+12-30 15:03:20.693  1925  2051 E SurfaceFlinger: ro.sf.lcd_density must be defined as a build property
+12-30 15:03:20.722  6255  6255 E eglCodecCommon: GoldfishAddressSpaceHostMemoryAllocator: ioctl_ping failed for device_type=5, ret=-1
+--------- beginning of system
+12-30 15:03:20.827  2931  2931 E ActivityThread: Service com.firebase.jobdispatcher.GooglePlayReceiver has leaked ServiceConnection ait@8f30a48 that was originally bound here
+12-30 15:03:20.827  2931  2931 E ActivityThread: android.app.ServiceConnectionLeaked: Service com.firebase.jobdispatcher.GooglePlayReceiver has leaked ServiceConnection ait@8f30a48 that was originally bound here
+12-30 15:03:20.827  2931  2931 E ActivityThread: 	at android.app.LoadedApk$ServiceDispatcher.<init>(LoadedApk.java:1610)
+12-30 15:03:20.827  2931  2931 E ActivityThread: 	at android.app.LoadedApk.getServiceDispatcher(LoadedApk.java:1502)
+12-30 15:03:20.827  2931  2931 E ActivityThread: 	at android.app.ContextImpl.bindServiceCommon(ContextImpl.java:1659)
+12-30 15:03:20.827  2931  2931 E ActivityThread: 	at android.app.ContextImpl.bindService(ContextImpl.java:1612)
+12-30 15:03:20.827  2931  2931 E ActivityThread: 	at android.content.ContextWrapper.bindService(ContextWrapper.java:698)
+12-30 15:03:20.827  2931  2931 E ActivityThread: 	at ahu.a(PG:56)
+12-30 15:03:20.827  2931  2931 E ActivityThread: 	at aib.handleMessage(PG:22)
+12-30 15:03:20.827  2931  2931 E ActivityThread: 	at android.os.Handler.dispatchMessage(Handler.java:106)
+12-30 15:03:20.827  2931  2931 E ActivityThread: 	at android.os.Looper.loop(Looper.java:193)
+12-30 15:03:20.827  2931  2931 E ActivityThread: 	at android.app.ActivityThread.main(ActivityThread.java:6669)
+12-30 15:03:20.827  2931  2931 E ActivityThread: 	at java.lang.reflect.Method.invoke(Native Method)
+12-30 15:03:20.827  2931  2931 E ActivityThread: 	at com.android.internal.os.RuntimeInit$MethodAndArgsCaller.run(RuntimeInit.java:493)
+12-30 15:03:20.827  2931  2931 E ActivityThread: 	at com.android.internal.os.ZygoteInit.main(ZygoteInit.java:858)
+12-30 15:03:21.576  2155  3514 E NetworkScheduler.ATC: Received callback from client for task that is already complete. ComponentInfo{com.google.android.inputmethod.latin/com.firebase.jobdispatcher.GooglePlayReceiver} superpacks-main [CONTEXT service_id=218 ]
+12-30 15:03:24.411  1925  2051 E SurfaceFlinger: ro.sf.lcd_density must be defined as a build property
+12-30 15:03:24.437  6318  6318 E eglCodecCommon: GoldfishAddressSpaceHostMemoryAllocator: ioctl_ping failed for device_type=5, ret=-1
