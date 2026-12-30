@@ -1,0 +1,13 @@
+--------- beginning of system
+--------- beginning of main
+12-30 16:51:32.238  2007  2164 E TaskPersister: File error accessing recents directory (directory doesn't exist?).
+12-30 16:51:33.992  1849  1849 E netmgr  : Failed to open QEMU pipe 'qemud:network': Invalid argument
+12-30 16:51:33.992  1849  1849 E netmgr  : WifiForwarder unable to open QEMU pipe: Invalid argument
+12-30 16:51:34.341  2007  2022 E memtrack: Couldn't load memtrack module
+12-30 16:51:37.198  2007  2022 E memtrack: Couldn't load memtrack module
+12-30 16:51:37.202  2007  2022 E memtrack: Couldn't load memtrack module
+12-30 16:51:37.207  2007  2022 E memtrack: Couldn't load memtrack module
+12-30 16:51:37.211  2007  2022 E memtrack: Couldn't load memtrack module
+12-30 16:51:39.730  1757  1804 E storaged: getDiskStats failed with result NOT_SUPPORTED and size 0
+12-30 16:51:45.853  1961  2601 E SurfaceFlinger: ro.sf.lcd_density must be defined as a build property
+12-30 16:51:45.870 13970 13970 E eglCodecCommon: GoldfishAddressSpaceHostMemoryAllocator: ioctl_ping failed for device_type=5, ret=-1
