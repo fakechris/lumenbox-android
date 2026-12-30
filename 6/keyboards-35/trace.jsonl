@@ -1,0 +1,36 @@
+{"at": "15:29:03", "step": "install", "result": "Performing Streamed Install\nSuccess\n"}
+{"at": "15:29:12", "emulator": "Pixel Launcher isn't responding"}
+{"at": "15:29:18", "tap": "Continue to sign-in"}
+{"at": "15:29:25", "screen": ["Connect to your organisation server", "Back", "Enter your organisation HTTPS address, then sign in with its DingTalk or Feishu account.", "The organisation server address is filled in. Continue with the existing sign-in flow.", "https://<address>:8443", "Organisation server address", "Scan organisation server QR", "Find organisation sign-in options", "LumenBox"]}
+{"at": "15:29:36", "tap": "Find organisation sign-in options"}
+{"at": "15:29:39", "tap": "Sign in with Stand-in sign-in"}
+{"at": "15:29:55", "step": "organisation", "result": ["Needs you · 0", "Nothing waits on you", "All conversations", "○", "Ada", "Idle", "Has a desktop to watch", "🖥", "○", "Grok", "Idle", "Conversations", "Matters", "Me", "LumenBox", "Add installation", "⋮"]}
+{"at": "15:29:58", "tap": "Ada"}
+{"at": "15:30:04", "step": "ada", "result": "Ada"}
+{"at": "15:30:06", "step": "versions", "result": "    versionName=14.2.09.629370537-preload-x86_64\n15\n"}
+{"at": "15:30:08", "typed": "hello"}
+{"at": "15:30:11", "step": "english only, word being typed", "result": {"box": "hello", "send offered": true, "ime": "com.google.android.inputmethod.latin/com.android.inputmethod.latin.LatinIME", "subtype": "1594443099", "seen by the app": []}}
+{"at": "15:30:12", "typed": " "}
+{"at": "15:30:15", "step": "english only, after a space", "result": {"box": "hello ", "send offered": true, "ime": "com.google.android.inputmethod.latin/com.android.inputmethod.latin.LatinIME", "subtype": "1594443099", "seen by the app": []}}
+{"at": "15:30:26", "step": "clear", "result": null}
+{"at": "15:30:31", "tap": "Languages"}
+{"at": "15:30:35", "tap": "Add keyboard"}
+{"at": "15:30:40", "tap": "Search language"}
+{"at": "15:30:46", "tap": "中文（简体）"}
+{"at": "15:30:53", "tap": "Done"}
+{"at": "15:31:06", "step": "add chinese", "result": ["Languages", "Navigate up", "Edit", "Your keyboard languages and layouts", "English (US), QWERTY", "English (US)", "QWERTY", "中文（简体）, 拼音", "中文（简体）", "拼音", "Add keyboard"]}
+{"at": "15:31:13", "step": "back in ada", "result": [0, 1268, 1080, 2400]}
+{"at": "15:31:15", "typed": "hello"}
+{"at": "15:31:18", "step": "two languages, english word being typed", "result": {"box": "hello", "send offered": true, "ime": "com.google.android.inputmethod.latin/com.android.inputmethod.latin.LatinIME", "subtype": "1594443099", "seen by the app": []}}
+{"at": "15:31:24", "step": "clear 2", "result": null}
+{"at": "15:31:29", "step": "globe", "result": {"box": "", "send offered": false, "ime": "com.google.android.inputmethod.latin/com.android.inputmethod.latin.LatinIME", "subtype": "617035939", "seen by the app": []}}
+{"at": "15:31:30", "typed": "nihao"}
+{"at": "15:31:33", "step": "pinyin being typed", "result": {"box": "", "send offered": false, "ime": "com.google.android.inputmethod.latin/com.android.inputmethod.latin.LatinIME", "subtype": "617035939", "seen by the app": []}}
+{"at": "15:31:36", "step": "pinyin chosen", "result": {"box": "你好", "send offered": true, "ime": "com.google.android.inputmethod.latin/com.android.inputmethod.latin.LatinIME", "subtype": "617035939", "seen by the app": []}}
+{"at": "15:31:42", "step": "clear 3", "result": null}
+{"at": "15:31:45", "typed": "hi "}
+{"at": "15:31:47", "quick": "nihao"}
+{"at": "15:31:50", "step": "race: globe, then pinyin at once", "result": {"box": "hi ", "send offered": true, "ime": "com.google.android.inputmethod.latin/com.android.inputmethod.latin.LatinIME", "subtype": "617035939", "seen by the app": []}}
+{"at": "15:31:59", "step": "clear 4", "result": null}
+{"at": "15:32:03", "typed": "hello"}
+{"at": "15:32:06", "step": "globe back", "result": {"box": "hello", "send offered": true, "ime": "com.google.android.inputmethod.latin/com.android.inputmethod.latin.LatinIME", "subtype": "1594443099", "seen by the app": []}}
