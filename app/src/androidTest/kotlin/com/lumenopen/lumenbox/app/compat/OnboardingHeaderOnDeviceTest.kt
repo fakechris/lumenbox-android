@@ -31,7 +31,14 @@ class OnboardingHeaderOnDeviceTest {
             scenario.onActivity { activity ->
                 activity.setContent { OnboardingHeader("Mac", onBack = { backs++ }, backEnabled = true) }
             }
-            InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+            // The header answers Back once it is composed, which waiting for an idle main thread does not promise.
+            val deadline = SystemClock.uptimeMillis() + 5_000
+            var answers = false
+            while (!answers && SystemClock.uptimeMillis() < deadline) {
+                scenario.onActivity { answers = it.onBackPressedDispatcher.hasEnabledCallbacks() }
+                if (!answers) SystemClock.sleep(50)
+            }
+            assertTrue("The header must answer the system's Back", answers)
             scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
             assertEquals(1, backs)
         }
