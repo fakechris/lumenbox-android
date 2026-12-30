@@ -1,0 +1,33 @@
+--------- beginning of main
+12-30 17:54:48.186  3468  3468 E ConfigUpdater: Content URL or Metadata URL from flag is empty, ignoring flag change.
+12-30 17:54:48.199  3468  3468 E ConfigUpdater: Content URL or Metadata URL from flag is empty, ignoring flag change.
+12-30 17:54:48.199  3468  3468 E ConfigUpdater: Content URL or Metadata URL from flag is empty, ignoring flag change.
+12-30 17:54:48.199  3468  3468 E ConfigUpdater: Content URL or Metadata URL from flag is empty, ignoring flag change.
+12-30 17:54:48.275  5462  5462 E rdv     : onError
+12-30 17:54:48.275  5462  5462 E rdv     : afvv: errorCode: 65561, engine: 2
+12-30 17:54:48.275  5462  5462 E rdv     : 	at auki.a(PG:23)
+12-30 17:54:48.275  5462  5462 E rdv     : 	at abhl.hv(PG:13)
+12-30 17:54:48.275  5462  5462 E rdv     : 	at fyqd.e(PG:9)
+12-30 17:54:48.275  5462  5462 E rdv     : 	at ahbi.d(PG:154)
+12-30 17:54:48.275  5462  5462 E rdv     : 	at ahbi.iW(PG:26)
+12-30 17:54:48.275  5462  5462 E rdv     : 	at abhm.c(PG:102)
+12-30 17:54:48.275  5462  5462 E rdv     : 	at abhn.run(PG:1)
+12-30 17:54:48.275  5462  5462 E rdv     : 	at java.util.concurrent.Executors$RunnableAdapter.call(Executors.java:524)
+12-30 17:54:48.275  5462  5462 E rdv     : 	at java.util.concurrent.FutureTask.run(FutureTask.java:317)
+12-30 17:54:48.275  5462  5462 E rdv     : 	at aggv.run(PG:20)
+12-30 17:54:48.275  5462  5462 E rdv     : 	at aght.run(PG:3)
+12-30 17:54:48.275  5462  5462 E rdv     : 	at aght.run(PG:3)
+12-30 17:54:48.275  5462  5462 E rdv     : 	at java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1156)
+12-30 17:54:48.275  5462  5462 E rdv     : 	at java.util.concurrent.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:651)
+12-30 17:54:48.275  5462  5462 E rdv     : 	at java.lang.Thread.run(Thread.java:1119)
+12-30 17:54:48.275  5462  5462 E rdv     : 	at aggj.run(PG:42)
+12-30 17:54:48.275  5462  5462 E rdv     : Caused by: afvx: errorCode: 65586, engine: 2
+12-30 17:54:48.275  5462  5462 E rdv     : 	at abhl.hv(PG:6)
+12-30 17:54:48.275  5462  5462 E rdv     : 	... 14 more
+12-30 17:54:48.275  5462  5462 E rdv     : Caused by: afvt: errorCode: 401, engine: 2
+12-30 17:54:48.275  5462  5462 E rdv     : 	at rds.b(PG:30)
+12-30 17:54:48.275  5462  5462 E rdv     : 	at abii.hJ(PG:11)
+12-30 17:54:48.275  5462  5462 E rdv     : 	at ahbi.d(PG:129)
+12-30 17:54:48.275  5462  5462 E rdv     : 	... 12 more
+12-30 17:54:48.428   519   542 E HwcComposer: getLuts failed Status(-8, EX_SERVICE_SPECIFIC): '8: '
+12-30 17:54:48.428   519   542 E HWComposer: getLuts: getLuts failed for display 4619827259835644672: UNSUPPORTED (8)
