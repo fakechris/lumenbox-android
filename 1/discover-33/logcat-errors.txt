@@ -1,0 +1,100 @@
+--------- beginning of main
+12-30 14:57:25.347  1870  2570 E SingleDataFileGroupPop: Failed to add file group 
+12-30 14:57:25.461  1870  2566 E SingleDataFileGroupPop: Failed to add file group 
+12-30 14:57:25.473  1870  2570 E PhFileGroupPop: Failed to add file group 
+12-30 14:57:25.473  1870  2570 E PhFileGroupPop: Failed to add file group 
+12-30 14:57:25.473  1870  2570 E PhFileGroupPop: Failed to add file group 
+12-30 14:57:25.473  1870  2570 E PhFileGroupPop: Failed to add file group 
+12-30 14:57:25.473  1870  2570 E PhFileGroupPop: Failed to add file group 
+12-30 14:57:25.474  1870  2566 E PhFileGroupPop: Failed to add file group 
+12-30 14:57:25.474  1870  2566 E PhFileGroupPop: Failed to add file group 
+12-30 14:57:25.474  1870  2566 E PhFileGroupPop: Failed to add file group 
+12-30 14:57:25.475  1870  2566 E PhFileGroupPop: Failed to add file group 
+12-30 14:57:25.475  1870  2566 E PhFileGroupPop: Failed to add file group 
+12-30 14:57:25.481  1870  2566 E d       : RuntimeException while executing runnable cb{com.google.apps.tiktok.tracing.ej@ebd178f} with executor MoreExecutors.directExecutor()
+12-30 14:57:25.481  1870  2566 E d       : java.lang.NullPointerException: Attempt to read from field 'java.lang.String com.google.android.libraries.mdi.download.ae.b' on a null object reference in method 'void com.google.android.libraries.mdi.download.h.bq.gH(java.lang.Object)'
+12-30 14:57:25.481  1870  2566 E d       : 	at com.google.android.libraries.mdi.download.h.bq.gH(PG:2)
+12-30 14:57:25.481  1870  2566 E d       : 	at com.google.apps.tiktok.tracing.ej.gH(PG:2)
+12-30 14:57:25.481  1870  2566 E d       : 	at com.google.common.util.concurrent.cb.run(PG:7)
+12-30 14:57:25.481  1870  2566 E d       : 	at com.google.common.util.concurrent.bf.execute(PG:1)
+12-30 14:57:25.481  1870  2566 E d       : 	at com.google.common.util.concurrent.d.i(PG:1)
+12-30 14:57:25.481  1870  2566 E d       : 	at com.google.common.util.concurrent.d.iq(PG:5)
+12-30 14:57:25.481  1870  2566 E d       : 	at com.google.common.util.concurrent.ci.t(PG:1)
+12-30 14:57:25.481  1870  2566 E d       : 	at com.google.android.libraries.mdi.download.h.bu.b(PG:26)
+12-30 14:57:25.481  1870  2566 E d       : 	at com.google.android.libraries.mdi.download.gs.p(PG:3)
+12-30 14:57:25.481  1870  2566 E d       : 	at com.google.android.libraries.mdi.download.gs.g(PG:4)
+12-30 14:57:25.481  1870  2566 E d       : 	at com.google.android.apps.gsa.staticplugins.bw.a.a(PG:1)
+12-30 14:57:25.481  1870  2566 E d       : 	at com.google.android.libraries.gsa.k.a.i.apply(PG:2)
+12-30 14:57:25.481  1870  2566 E d       : 	at com.google.common.util.concurrent.h.e(PG:2)
+12-30 14:57:25.481  1870  2566 E d       : 	at com.google.common.util.concurrent.j.run(PG:9)
+12-30 14:57:25.481  1870  2566 E d       : 	at com.google.android.libraries.i.ae.run(PG:1)
+12-30 14:57:25.481  1870  2566 E d       : 	at java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1137)
+12-30 14:57:25.481  1870  2566 E d       : 	at java.util.concurrent.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:637)
+12-30 14:57:25.481  1870  2566 E d       : 	at com.google.android.libraries.i.i.run(PG:2)
+12-30 14:57:25.481  1870  2566 E d       : 	at com.google.android.libraries.i.p.run(PG:4)
+12-30 14:57:25.481  1870  2566 E d       : 	at java.lang.Thread.run(Thread.java:1012)
+12-30 14:57:25.483  1870  2570 E d       : RuntimeException while executing runnable cb{com.google.apps.tiktok.tracing.ej@d5d3fa} with executor MoreExecutors.directExecutor()
+12-30 14:57:25.483  1870  2570 E d       : java.lang.NullPointerException: Attempt to read from field 'java.lang.String com.google.android.libraries.mdi.download.ae.b' on a null object reference in method 'void com.google.android.libraries.mdi.download.h.bq.gH(java.lang.Object)'
+12-30 14:57:25.483  1870  2570 E d       : 	at com.google.android.libraries.mdi.download.h.bq.gH(PG:2)
+12-30 14:57:25.483  1870  2570 E d       : 	at com.google.apps.tiktok.tracing.ej.gH(PG:2)
+12-30 14:57:25.483  1870  2570 E d       : 	at com.google.common.util.concurrent.cb.run(PG:7)
+12-30 14:57:25.483  1870  2570 E d       : 	at com.google.common.util.concurrent.bf.execute(PG:1)
+12-30 14:57:25.483  1870  2570 E d       : 	at com.google.common.util.concurrent.d.i(PG:1)
+12-30 14:57:25.483  1870  2570 E d       : 	at com.google.common.util.concurrent.d.iq(PG:5)
+12-30 14:57:25.483  1870  2570 E d       : 	at com.google.common.util.concurrent.ci.t(PG:1)
+12-30 14:57:25.483  1870  2570 E d       : 	at com.google.android.libraries.mdi.download.h.bu.b(PG:26)
+12-30 14:57:25.483  1870  2570 E d       : 	at com.google.android.libraries.mdi.download.gs.p(PG:3)
+12-30 14:57:25.483  1870  2570 E d       : 	at com.google.android.libraries.mdi.download.gs.s(PG:1)
+12-30 14:57:25.483  1870  2570 E d       : 	at com.google.android.libraries.mdi.download.gs.g(PG:3)
+12-30 14:57:25.483  1870  2570 E d       : 	at com.google.android.apps.gsa.staticplugins.bw.a.a(PG:1)
+12-30 14:57:25.483  1870  2570 E d       : 	at com.google.android.libraries.gsa.k.a.i.apply(PG:2)
+12-30 14:57:25.483  1870  2570 E d       : 	at com.google.common.util.concurrent.h.e(PG:2)
+12-30 14:57:25.483  1870  2570 E d       : 	at com.google.common.util.concurrent.j.run(PG:9)
+12-30 14:57:25.483  1870  2570 E d       : 	at com.google.android.libraries.i.ae.run(PG:1)
+12-30 14:57:25.483  1870  2570 E d       : 	at java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1137)
+12-30 14:57:25.483  1870  2570 E d       : 	at java.util.concurrent.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:637)
+12-30 14:57:25.483  1870  2570 E d       : 	at com.google.android.libraries.i.i.run(PG:2)
+12-30 14:57:25.483  1870  2570 E d       : 	at com.google.android.libraries.i.p.run(PG:4)
+12-30 14:57:25.483  1870  2570 E d       : 	at java.lang.Thread.run(Thread.java:1012)
+12-30 14:57:25.484  1870  2566 E PhFileGroupPop: Failed to add file group 
+12-30 14:57:25.484  1870  2566 E PhFileGroupPop: Failed to add file group 
+12-30 14:57:25.484  1870  2566 E PhFileGroupPop: Failed to add file group 
+12-30 14:57:25.485  1870  2570 E PhFileGroupPop: Failed to add file group 
+12-30 14:57:25.485  1870  2570 E PhFileGroupPop: Failed to add file group 
+12-30 14:57:25.485  1870  2570 E PhFileGroupPop: Failed to add file group 
+12-30 14:57:25.711  1870  2612 E SingleDataFileGroupPop: Failed to add file group 
+12-30 14:57:25.711  1870  2612 E PhFileGroupPop: Failed to add file group 
+12-30 14:57:25.714  1870  2612 E PhFileGroupPop: Failed to add file group 
+12-30 14:57:25.715  1870  2612 E PhFileGroupPop: Failed to add file group 
+12-30 14:57:25.715  1870  2612 E PhFileGroupPop: Failed to add file group 
+12-30 14:57:25.715  1870  2612 E PhFileGroupPop: Failed to add file group 
+12-30 14:57:25.716  1870  2612 E d       : RuntimeException while executing runnable cb{com.google.apps.tiktok.tracing.ej@49d86ac} with executor MoreExecutors.directExecutor()
+12-30 14:57:25.716  1870  2612 E d       : java.lang.NullPointerException: Attempt to read from field 'java.lang.String com.google.android.libraries.mdi.download.ae.b' on a null object reference in method 'void com.google.android.libraries.mdi.download.h.bq.gH(java.lang.Object)'
+12-30 14:57:25.716  1870  2612 E d       : 	at com.google.android.libraries.mdi.download.h.bq.gH(PG:2)
+12-30 14:57:25.716  1870  2612 E d       : 	at com.google.apps.tiktok.tracing.ej.gH(PG:2)
+12-30 14:57:25.716  1870  2612 E d       : 	at com.google.common.util.concurrent.cb.run(PG:7)
+12-30 14:57:25.716  1870  2612 E d       : 	at com.google.common.util.concurrent.bf.execute(PG:1)
+12-30 14:57:25.716  1870  2612 E d       : 	at com.google.common.util.concurrent.d.i(PG:1)
+12-30 14:57:25.716  1870  2612 E d       : 	at com.google.common.util.concurrent.d.iq(PG:5)
+12-30 14:57:25.716  1870  2612 E d       : 	at com.google.common.util.concurrent.ci.t(PG:1)
+12-30 14:57:25.716  1870  2612 E d       : 	at com.google.android.libraries.mdi.download.h.bu.b(PG:26)
+12-30 14:57:25.716  1870  2612 E d       : 	at com.google.android.libraries.mdi.download.gs.p(PG:3)
+12-30 14:57:25.716  1870  2612 E d       : 	at com.google.android.libraries.mdi.download.gs.s(PG:1)
+12-30 14:57:25.716  1870  2612 E d       : 	at com.google.android.libraries.mdi.download.gs.g(PG:2)
+12-30 14:57:25.716  1870  2612 E d       : 	at com.google.android.apps.gsa.staticplugins.bw.a.a(PG:1)
+12-30 14:57:25.716  1870  2612 E d       : 	at com.google.android.libraries.gsa.k.a.i.apply(PG:2)
+12-30 14:57:25.716  1870  2612 E d       : 	at com.google.common.util.concurrent.h.e(PG:2)
+12-30 14:57:25.716  1870  2612 E d       : 	at com.google.common.util.concurrent.j.run(PG:9)
+12-30 14:57:25.716  1870  2612 E d       : 	at com.google.android.libraries.i.ae.run(PG:1)
+12-30 14:57:25.716  1870  2612 E d       : 	at java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1137)
+12-30 14:57:25.716  1870  2612 E d       : 	at java.util.concurrent.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:637)
+12-30 14:57:25.716  1870  2612 E d       : 	at com.google.android.libraries.i.i.run(PG:2)
+12-30 14:57:25.716  1870  2612 E d       : 	at com.google.android.libraries.i.p.run(PG:4)
+12-30 14:57:25.716  1870  2612 E d       : 	at java.lang.Thread.run(Thread.java:1012)
+12-30 14:57:25.716  1870  2612 E PhFileGroupPop: Failed to add file group 
+12-30 14:57:25.716  1870  2612 E PhFileGroupPop: Failed to add file group 
+12-30 14:57:25.716  1870  2612 E PhFileGroupPop: Failed to add file group 
+--------- beginning of system
+12-30 14:57:25.989   481  2438 E AppOps  : Bad call made by uid 10119. Package "com.google.android.gms" does not belong to uid 10119.
+12-30 14:57:26.020   481  1838 E AppOps  : Bad call made by uid 10119. Package "com.google.android.gms" does not belong to uid 10119.
+12-30 14:57:26.033   481  1307 E AppOps  : Bad call made by uid 10119. Package "com.google.android.gms" does not belong to uid 10119.
