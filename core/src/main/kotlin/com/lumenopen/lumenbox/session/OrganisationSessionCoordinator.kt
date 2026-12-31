@@ -45,8 +45,6 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.builtins.ListSerializer
@@ -213,8 +211,6 @@ class OrganisationSessionCoordinator(
         }
     }
 
-    private val codeSignIn = Mutex()
-
     fun resetOnboarding() {
         _onboardingState.value = OrganisationOnboardingState.Idle
     }
@@ -323,17 +319,35 @@ class OrganisationSessionCoordinator(
     /**
      * Signs in with the one-time code a signed-in page showed ([QrScanOutcome.OrganisationOffer]), once the
      * person confirmed the server. The code is spent by the server's answer, so from the request on the
-     * sign-in is finished whatever happens to the screen that asked for it. One at a time: another code the
-     * person confirms meanwhile waits for this one.
+     * sign-in is finished whatever happens to the screen that asked for it. One at a time on this phone,
+     * also when turning it gave the next screen a coordinator of its own: another code the person confirms
+     * meanwhile waits for this one, and the code confirmed last is the one that stays signed in.
      */
     suspend fun signInWithCode(
         offer: QrScanOutcome.OrganisationOffer,
         deviceName: String,
-    ): OAuthExchangeOutcome = codeSignIn.withLock {
-        _onboardingState.value = OrganisationOnboardingState.ExchangingCode(hostOf(offer.serverUrl))
+    ): OAuthExchangeOutcome {
+        val exchanging = OrganisationOnboardingState.ExchangingCode(hostOf(offer.serverUrl))
+        val shown = _onboardingState.value !is OrganisationOnboardingState.ExchangingCode
+        if (shown) _onboardingState.value = exchanging
+        try {
+            store.codeSignIn.lock()
+        } catch (err: CancellationException) {
+            if (shown) _onboardingState.value = OrganisationOnboardingState.Idle
+            throw err
+        }
+        return try {
+            _onboardingState.value = exchanging
+            exchangeCode(offer, deviceName)
+        } finally {
+            store.codeSignIn.unlock()
+        }
+    }
+
+    private suspend fun exchangeCode(offer: QrScanOutcome.OrganisationOffer, deviceName: String): OAuthExchangeOutcome {
         // A browser sign-in left open before this one; a newer one is not this sign-in's to end.
         val superseded = loadPendingPkce()
-        try {
+        return try {
             val origin = oauthClient.normalizeOrganisationOrigin(offer.serverUrl)
             // Before the code leaves the phone: a server that cannot be reached, or is no organisation's, spends nothing.
             // A mode this app does not know is not sent a code either: only discovery is that lenient.
@@ -395,7 +409,8 @@ class OrganisationSessionCoordinator(
                     requestId = outcome.requestId,
                 )
             }
-            is OAuthExchangeOutcome.Authenticated -> {
+            // One step: another sign-in to this organisation is replaced by all of this one, or replaces all of it.
+            is OAuthExchangeOutcome.Authenticated -> store.replacingDeviceSession {
                 val connectionId = deriveOrganisationConnectionId(origin)
                 val connection = InstallationConnection(
                     id = connectionId,

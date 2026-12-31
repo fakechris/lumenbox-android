@@ -26,6 +26,7 @@ import com.lumenopen.lumenbox.storage.InMemoryKeyStoreVault
 import com.lumenopen.lumenbox.storage.InstallationStore
 import com.lumenopen.lumenbox.transport.TransportResponse
 import java.util.concurrent.CopyOnWriteArrayList
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
@@ -46,6 +47,9 @@ class OrganisationSignInCodeOnDeviceTest {
     @Volatile private var signedIn = false
     private lateinit var scan: (QrScanOutcome) -> Unit
 
+    /** Answers `slow` once this is completed. */
+    private val slowAnswer = CompletableDeferred<Unit>()
+
     private val signedInBody = """
         {"status":"authenticated",
          "tokens":{"deviceId":"dev_7","tokenType":"Bearer","accessToken":"access-1","expiresInSeconds":900,
@@ -55,7 +59,7 @@ class OrganisationSignInCodeOnDeviceTest {
     """.trimIndent()
 
     /** A server that takes `good` once, and refuses the other codes as the real one does. */
-    private fun answer(path: String, body: ByteArray?): TransportResponse = when (path) {
+    private suspend fun answer(path: String, body: ByteArray?): TransportResponse = when (path) {
         "/api/v1/meta" ->
             TransportResponse(200, body = """{"api":"1.7","server":"0.5.32","installation":{"mode":"organisation"},"capabilities":[],"preview":[]}""".encodeToByteArray())
         "/api/v1/auth/pair" -> {
@@ -63,6 +67,10 @@ class OrganisationSignInCodeOnDeviceTest {
             codesSent += code
             when (code) {
                 "good" -> TransportResponse(200, body = signedInBody.encodeToByteArray())
+                "slow" -> {
+                    slowAnswer.await()
+                    TransportResponse(200, body = signedInBody.replace("dev_7", "dev_6").replace("-1\"", "-0\"").encodeToByteArray())
+                }
                 "removed" -> TransportResponse(401, body = """{"code":"access-removed","error":"-"}""".encodeToByteArray())
                 "limited" -> TransportResponse(429, body = """{"code":"sign-in-limited","error":"-"}""".encodeToByteArray())
                 else -> TransportResponse(400, body = """{"code":"pairing-code-invalid","error":"-"}""".encodeToByteArray())
@@ -71,9 +79,12 @@ class OrganisationSignInCodeOnDeviceTest {
         else -> error("A scanned code opens no browser and asks for no channel: $path")
     }
 
-    private fun show(confirmedCode: QrScanOutcome.OrganisationOffer? = null): InstallationStore {
-        val vault = InMemoryKeyStoreVault()
-        val store = InstallationStore(vault, files.newFolder())
+    private val vault = InMemoryKeyStoreVault()
+
+    private fun show(
+        confirmedCode: QrScanOutcome.OrganisationOffer? = null,
+        store: InstallationStore = InstallationStore(vault, files.newFolder()),
+    ): InstallationStore {
         val coordinator = OrganisationSessionCoordinator(
             store = store,
             vault = vault,
@@ -146,6 +157,27 @@ class OrganisationSignInCodeOnDeviceTest {
         scanAndConfirm("good")
         compose.waitUntil(timeoutMillis = 10_000L) { signedIn }
         assertEquals(1, store.listConnections().size)
+    }
+
+    @Test
+    fun turningThePhoneAndScanningAnotherCodeKeepsOnlyTheSecondSignIn() {
+        val store = show()
+        compose.onNodeWithText(words(R.string.organisation_discovery_scan_qr)).performScrollTo().performClick()
+        scanAndConfirm("slow")
+        compose.waitUntil(timeoutMillis = 10_000L) { codesSent.toList() == listOf("slow") }
+
+        compose.activityRule.scenario.recreate()
+        show(store = store) // as the app does: the same installations, a coordinator of its own
+        compose.onNodeWithText(words(R.string.organisation_discovery_scan_qr)).performScrollTo().performClick()
+        scanAndConfirm("good")
+        assertEquals("The second code waits for the first", listOf("slow"), codesSent.toList())
+        slowAnswer.complete(Unit)
+
+        compose.waitUntil(timeoutMillis = 10_000L) { signedIn }
+        assertEquals(listOf("slow", "good"), codesSent.toList())
+        val connection = store.listConnections().single()
+        assertEquals("conn_dev_7", connection.connId)
+        assertEquals("refresh-1", store.readRefreshToken(connection.id))
     }
 
     @Test

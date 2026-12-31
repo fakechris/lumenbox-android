@@ -610,6 +610,57 @@ class PersonalRelayCredentialsTest {
     }
 
     @Test
+    fun `another manager's new sign-in is the one every request and refresh of this phone uses`() = runTest {
+        val tmpDir = Files.createTempDirectory("lumenbox-signed-in-again").toFile()
+        try {
+            val vault = RecordingVault()
+            val store = InstallationStore(vault, tmpDir)
+            val locks = File(tmpDir, "locks")
+            val presented = CopyOnWriteArrayList<String>()
+            val bearers = CopyOnWriteArrayList<String?>()
+            var whileRefreshing: () -> Unit = {}
+            val refresh: suspend (String, TransportRequest) -> TransportResponse = { _, request ->
+                val token = json.parseToJsonElement(String(request.body!!, StandardCharsets.UTF_8)).jsonObject["refreshToken"]!!.jsonPrimitive.content
+                presented.add(token)
+                whileRefreshing()
+                tokens("access-after-$token", "$token-next")
+            }
+            val (older, newer) = (1..2).map { OrganisationTokenManager(store, vault, locks, refresh, clockMillis = { 0L }) }
+            fun signIn(manager: OrganisationTokenManager, session: String) = store.replacingDeviceSession {
+                store.addConnection(organisationConnection().copy(connId = "conn_$session"))
+                manager.seedAuthenticatedSession("org-1", "access-$session", 900, "refresh-$session")
+            }
+            suspend fun request() = older.createAuthenticatedTransport("org-1") { _, _, headers ->
+                bearers.add(headers["Authorization"])
+                TransportResponse(200, body = ByteArray(0))
+            }.send(TransportRequest("GET", "/api/v1/inbox"))
+
+            signIn(older, "first")
+            request()
+            signIn(newer, "second")
+            assertNull(older.peekAccessTokenInMemory("org-1"))
+            request()
+            assertEquals(listOf<String?>("Bearer access-first", "Bearer access-after-refresh-second"), bearers.toList())
+            assertEquals(listOf("refresh-second"), presented.toList())
+
+            // Signed in again while a stream's refresh is out: its answer is dropped, and the stream goes on as the new sign-in.
+            presented.clear()
+            whileRefreshing = { whileRefreshing = {}; signIn(newer, "third") }
+            assertEquals("access-after-refresh-third", older.validAccessToken("org-1", forceRefresh = true))
+            assertEquals(listOf("refresh-second-next", "refresh-third"), presented.toList())
+            assertEquals("refresh-third-next", store.readRefreshToken("org-1"))
+
+            // Turning a pair over is not a new sign-in: each manager keeps the token it holds until that one ends.
+            presented.clear()
+            assertEquals("access-third", newer.validAccessToken("org-1"))
+            assertEquals("access-after-refresh-third", older.validAccessToken("org-1"))
+            assertTrue(presented.isEmpty())
+        } finally {
+            tmpDir.deleteRecursively()
+        }
+    }
+
+    @Test
     fun `a superseded refresh stops at three presentations and leaves a newer token it did not present`() = runTest {
         val tmpDir = Files.createTempDirectory("lumenbox-refresh-limit").toFile()
         try {

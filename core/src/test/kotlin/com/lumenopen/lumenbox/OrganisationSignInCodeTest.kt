@@ -2,6 +2,7 @@ package com.lumenopen.lumenbox
 
 import com.lumenopen.lumenbox.auth.OAuthExchangeOutcome
 import com.lumenopen.lumenbox.auth.OrganisationTokenManager
+import com.lumenopen.lumenbox.auth.RefreshRoundTrip
 import com.lumenopen.lumenbox.auth.PkceOAuthClient
 import com.lumenopen.lumenbox.contract.LumenBoxJson
 import com.lumenopen.lumenbox.pairing.QrScanOutcome
@@ -28,6 +29,7 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
@@ -41,8 +43,17 @@ class OrganisationSignInCodeTest {
     private var pairAnswer: suspend (attempt: Int) -> TransportResponse = { signedIn }
     private val pairs get() = requests.filter { it.path == "/api/v1/auth/pair" }
 
-    private val tokens = OrganisationTokenManager(store, vault, File(root, "locks"), refreshRoundTrip = { _, _ -> error("No refresh") })
-    private val coordinator = OrganisationSessionCoordinator(
+    private val tokens = tokenManager()
+    private val coordinator = coordinator(tokens)
+
+    private fun tokenManager(refresh: RefreshRoundTrip = { _, _ -> error("No refresh") }) =
+        OrganisationTokenManager(store, vault, File(root, "locks"), refresh)
+
+    /** What the app makes when it starts: turning the phone mid-sign-in makes a second one beside the first. */
+    private fun coordinator(
+        tokenManager: OrganisationTokenManager,
+        send: suspend (String, TransportRequest, Map<String, String>) -> TransportResponse = { _, _, _ -> error("Nothing sent") },
+    ) = OrganisationSessionCoordinator(
         store = store,
         vault = vault,
         oauthClient = PkceOAuthClient(unauthenticatedRoundTrip = { origin, request ->
@@ -54,8 +65,9 @@ class OrganisationSignInCodeTest {
                 else -> error("Signing in with a code asks nothing else: ${request.path}")
             }
         }),
-        tokenManager = tokens,
+        tokenManager = tokenManager,
         stepUpSigner = JcaP256StepUpSigner.generate("key_stepup_android_1").first,
+        authenticatedRoundTrip = send,
     )
     private val offer = QrScanOutcome.OrganisationOffer("https://org.example:8443", "fixture-code")
     private val connectionId = coordinator.deriveOrganisationConnectionId("https://org.example:8443")
@@ -64,11 +76,13 @@ class OrganisationSignInCodeTest {
         200, body = """{"api":"1.7","server":"0.5.32","installation":{"mode":"$mode"},"capabilities":[],"preview":[]}""".toByteArray(),
     )
 
-    private val signedIn = TransportResponse(200, body = """
+    private val signedIn = signedIn(1, "dev_7")
+
+    private fun signedIn(n: Int, device: String) = TransportResponse(200, body = """
         {"status":"authenticated",
-         "tokens":{"deviceId":"dev_7","tokenType":"Bearer","accessToken":"access-1","expiresInSeconds":900,
-          "accessTokenExpiresAt":"2026-12-31T10:15:00Z","refreshToken":"refresh-1","refreshTokenExpiresAt":"2027-01-31T10:00:00Z","scopes":["work:read"]},
-         "me":{"id":"p_dee","name":"Dee","role":"driver","credential":{"id":"dev_7","kind":"device","label":"Pixel 9","scopes":["work:read"],
+         "tokens":{"deviceId":"$device","tokenType":"Bearer","accessToken":"access-$n","expiresInSeconds":900,
+          "accessTokenExpiresAt":"2026-12-31T10:15:00Z","refreshToken":"refresh-$n","refreshTokenExpiresAt":"2027-01-31T10:00:00Z","scopes":["work:read"]},
+         "me":{"id":"p_dee","name":"Dee","role":"driver","credential":{"id":"$device","kind":"device","label":"Pixel 9","scopes":["work:read"],
           "createdAt":"2026-12-31T10:00:00Z","expiresAt":"2027-12-31T10:00:00Z"}}}
     """.trimIndent().toByteArray())
 
@@ -177,6 +191,56 @@ class OrganisationSignInCodeTest {
         second.await()
         assertEquals(2, pairs.size)
         assertTrue(pending.contentEquals(vault.read("oauth.pkce.pending", "sessionJson")))
+    }
+
+    @Test
+    fun `turning the phone and scanning another code ends signed in with the second code alone`() = runTest {
+        val sent = CompletableDeferred<Unit>()
+        val answer = CompletableDeferred<TransportResponse>()
+        pairAnswer = { attempt -> if (attempt == 1) { sent.complete(Unit); answer.await() } else signedIn(2, "dev_8") }
+        val firstScreen = async { coordinator.signInWithCode(offer, "Pixel 9") }
+        sent.await()
+
+        // The phone is turned: the first screen is gone, the next one has a coordinator and tokens of its own.
+        firstScreen.cancel()
+        val bearers = mutableListOf<String?>()
+        val turned = coordinator(tokenManager(), send = { _, _, headers ->
+            bearers += headers["Authorization"]
+            TransportResponse(200, body = "{}".toByteArray())
+        })
+        val second = async { turned.signInWithCode(offer.copy(code = "next-code"), "Pixel 9") }
+        testScheduler.runCurrent()
+        assertEquals(1, pairs.size, "the second code waits for the first to be answered")
+        assertTrue(turned.onboardingState.value is OrganisationOnboardingState.ExchangingCode, "and its screen says it is under way")
+
+        answer.complete(signedIn)
+        firstScreen.join()
+        second.await()
+
+        assertEquals("conn_dev_8", store.findById(connectionId)?.connId)
+        assertEquals("refresh-2", store.readRefreshToken(connectionId))
+        turned.transportForOrganisation(connectionId).send(TransportRequest("GET", "/api/v1/inbox"))
+        assertEquals(listOf<String?>("Bearer access-2"), bearers)
+        assertNull(tokens.peekAccessTokenInMemory(connectionId), "the first sign-in's token is no longer this connection's")
+    }
+
+    @Test
+    fun `a second code given up while it waits is never sent, and the first still signs in`() = runTest {
+        val sent = CompletableDeferred<Unit>()
+        val answer = CompletableDeferred<TransportResponse>()
+        pairAnswer = { sent.complete(Unit); answer.await() }
+        val first = async { coordinator.signInWithCode(offer, "Pixel 9") }
+        sent.await()
+        val turned = coordinator(tokenManager())
+        val second = async { turned.signInWithCode(offer.copy(code = "next-code"), "Pixel 9") }
+        testScheduler.runCurrent()
+        second.cancel()
+        second.join()
+        assertEquals(OrganisationOnboardingState.Idle, turned.onboardingState.value)
+        answer.complete(signedIn)
+        first.await()
+        assertEquals(1, pairs.size)
+        assertEquals("conn_dev_7", store.findById(connectionId)?.connId)
     }
 
     @Test
