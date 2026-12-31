@@ -225,8 +225,14 @@ class OrganisationAuthAndTokenRotationTest {
     }
 
     @Test
-    fun `DingTalk and Feishu PKCE discovery, state mismatch defense, asked_to_join state, and authenticated SPKI exchange`() = runTest {
-        val redirect = "https://return.example/oauth/callback"
+    fun `DingTalk and Feishu PKCE with the standard app callback`() =
+        verifyPkceFlow("lumenbox://oauth/callback", "https://return.example/oauth/callback")
+
+    @Test
+    fun `DingTalk and Feishu PKCE with a verified App Link`() =
+        verifyPkceFlow("https://return.example/oauth/callback", "lumenbox://oauth/callback")
+
+    private fun verifyPkceFlow(redirect: String, otherRedirect: String) = runTest {
         val tmpDir = Files.createTempDirectory("lumenbox-inv2255-oauth").toFile()
         try {
             val vault = InMemoryKeyStoreVault()
@@ -386,7 +392,7 @@ class OrganisationAuthAndTokenRotationTest {
             val addressTestState = coordinator.beginCustomTabsSignIn(ready.discovery, "dingtalk").substringAfter("state=")
             val differentAddress = assertThrows(OrganisationAuthException::class.java) {
                 kotlinx.coroutines.runBlocking {
-                    coordinator.handleOAuthCallback("lumenbox://oauth/callback?code=fixture&state=$addressTestState")
+                    coordinator.handleOAuthCallback("$otherRedirect?code=fixture&state=$addressTestState")
                 }
             }
             assertEquals(AuthProblem.UNEXPECTED_OAUTH_CALLBACK_PATH, differentAddress.problem)

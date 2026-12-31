@@ -63,23 +63,29 @@ the file is what `ParsedPairingOffer.parse` has to follow.
 
 ## Organisation sign-in for Android release candidates
 
-Use an approved HTTPS callback on a domain the team controls, for example
-`-PlumenboxOAuthAppLink=https://return.example/oauth/callback`. This single setting supplies both
-the exact manifest App Link and the OAuth redirect, including for any additional release build type.
-Use a lowercase DNS host, HTTPS on the default port, and a canonical, case-sensitive path without
-credentials, query, or fragment. A build without the setting can still pair with a personal host,
-but cannot start organisation OAuth. For isolated development against older servers only,
-`:app:assembleDebug -PlumenboxLegacyOAuth=true` explicitly selects the old custom scheme instead.
+Standard builds use `lumenbox://oauth/callback` for DingTalk and Feishu sign-in. No public
+callback domain or build flag is required. The QR code identifies the HTTPS organisation
+server, not the app callback. The browser returns a one-time code and state, not credentials.
+The app checks the pending sign-in and exchanges the code with its PKCE verifier only at the
+original server. Use an organisation server that supports the `lumenbox:` app redirect;
+DingTalk and Feishu still return to that server over HTTPS. Other apps can register the same
+scheme, so Android may show an app chooser.
 
 Build the signed standard APK and AAB with the existing external `LUMENBOX_RELEASE_STORE_FILE`,
 `LUMENBOX_RELEASE_STORE_PASSWORD`, `LUMENBOX_RELEASE_KEY_ALIAS`, and `LUMENBOX_RELEASE_KEY_PASSWORD`
-signing inputs and the callback setting:
+signing inputs:
 
 ```bash
-./gradlew :app:assembleRelease :app:bundleRelease -PlumenboxOAuthAppLink=https://return.example/oauth/callback
+./gradlew :app:assembleRelease :app:bundleRelease
 ```
 
-Pass the same setting to `assembleGmsRelease` and `bundleGmsRelease` with the GMS build inputs.
+### Optional verified HTTPS App Link
+
+To bind the callback to a domain you control, pass
+`-PlumenboxOAuthAppLink=https://return.example/oauth/callback` to the standard or GMS build.
+This replaces the OAuth redirect and sets the exact manifest App Link. There is no fallback
+to the custom scheme. Use a lowercase DNS host, HTTPS on the default port, and a canonical,
+case-sensitive path without credentials, query, or fragment.
 If both packages are installed on the same phone, build them with separate callback hosts so
 Android never has to choose between two apps for the same URL.
 
@@ -101,11 +107,12 @@ Run **Signed APK** from GitHub Actions. Configure the repository Actions secrets
 (the release key's alias is `lumenbox`), and `LUMENBOX_RELEASE_KEY_PASSWORD` first. The workflow
 checks the APK against the release certificate in [the App Links template](release/assetlinks.json).
 
-Leave `version_name` blank to use the app's Gradle version. If supplied, `oauth_app_link` must
+Leave `version_name` blank to use the app's Gradle version and `oauth_app_link` blank for
+`lumenbox://oauth/callback`. If supplied, `oauth_app_link` must
 satisfy the same rules as a local release build. For `gms`, also configure the Actions secret
 `LUMENBOX_GMS_CONFIG_JSON` with the approved Firebase Android client config JSON and the Actions
 variable `LUMENBOX_GMS_GATEWAY` with the approved HTTPS gateway origin. The GMS artifact contains
-the GMS APK and an App Links file for its package. Serve the artifact's `assetlinks.json` on the
+the GMS APK and an App Links file for its package. Only for HTTPS, serve `assetlinks.json` on the
 callback host as described above.
 
 The verified APK, `SHA256SUMS`, and `assetlinks.json` are always uploaded as a workflow artifact.

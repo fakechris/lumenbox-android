@@ -8,7 +8,7 @@ on:
         type: string
         required: false
       oauth_app_link:
-        description: Canonical HTTPS organisation OAuth callback (optional)
+        description: Canonical HTTPS organisation OAuth callback (blank uses the LumenBox deep link)
         type: string
         required: false
       gms:
