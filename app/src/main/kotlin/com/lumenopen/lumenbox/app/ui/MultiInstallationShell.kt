@@ -334,6 +334,11 @@ internal fun MultiInstallationShell(
     var isImmersiveConversationOpen by remember(selectedProjection?.installationId) { mutableStateOf(false) }
     var showingMe by remember(selectedProjection?.installationId) { mutableStateOf(false) }
     var openMeFor by rememberSaveable { mutableStateOf<String?>(null) }
+    fun switchInstallation(id: String, keepMe: Boolean = false) {
+        openMeFor = id.takeIf { keepMe && it != activeId }
+        store.selectActiveInstallation(id)
+    }
+
     val workspaceStates = rememberSaveableStateHolder()
     val workspaceDrafts = remember { mutableMapOf<String, ConversationComposerAttachmentDrafts>() }
     val installationIds = projections.map { it.installationId }.toSet()
@@ -460,7 +465,7 @@ internal fun MultiInstallationShell(
         activeModal = ActiveModal.None
         val matched = LumenBoxDeepLinkRouter.resolveTargetConnection(store, openTarget)
         if (matched != null) {
-            store.selectActiveInstallation(matched.id)
+            switchInstallation(matched.id)
             routedOpenTarget = openTarget
         } else {
             globalBannerMessage = deepLinkNotSignedInBanner
@@ -610,10 +615,7 @@ internal fun MultiInstallationShell(
                             TopLevelInstallationSwitcherBar(
                                 projections = projections,
                                 activeInstallationId = activeId,
-                                onSelectInstallation = { id ->
-                                    if (showingMe && id != activeId) openMeFor = id
-                                    store.selectActiveInstallation(id)
-                                },
+                                onSelectInstallation = { id -> switchInstallation(id, keepMe = showingMe) },
                                 unavailableCounts = othersRefreshFailed,
                             )
                             HorizontalDivider()
@@ -849,7 +851,7 @@ internal fun MultiInstallationShell(
                                     // is then carried to that installation's pane (BoxRowOpen).
                                     onOpenNeedsYouEntry = { entry ->
                                         if (entry.installationId != selectedProjection.installationId) {
-                                            store.selectActiveInstallation(entry.installationId)
+                                            switchInstallation(entry.installationId)
                                         }
                                         boxRowOpen = BoxRowOpen.of(entry)
                                     },
@@ -877,11 +879,8 @@ internal fun MultiInstallationShell(
                                     appLock = appLock,
                                     onMeVisibilityChanged = { showingMe = it },
                                     openMe = openMeFor == id,
-                                    onMeOpened = { openMeFor = null },
-                                    onMeSwitch = { target ->
-                                        openMeFor = target
-                                        store.selectActiveInstallation(target)
-                                    },
+                                    onMeOpened = { if (openMeFor == id) openMeFor = null },
+                                    onMeSwitch = { target -> switchInstallation(target, keepMe = true) },
                                     onMeAddPersonalPairing = { scan ->
                                         pairInitialUri = null
                                         pairingError = null
