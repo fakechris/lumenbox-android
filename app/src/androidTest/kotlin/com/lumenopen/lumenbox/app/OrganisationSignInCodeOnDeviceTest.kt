@@ -5,6 +5,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
@@ -104,7 +107,8 @@ class OrganisationSignInCodeOnDeviceTest {
         val offer = PairingQrDecoder.evaluateDecodedText("lumenbox://pair#server=https%3A%2F%2Forg.example&code=$code")
         compose.runOnIdle { scan(offer) }
         compose.onNodeWithText(words(R.string.organisation_code_confirm_title)).assertIsDisplayed()
-        compose.onNodeWithText("https://org.example").assertIsDisplayed()
+        // In the question itself: after a refusal the address is also in the field behind it.
+        compose.onNode(hasText("https://org.example") and hasAnyAncestor(isDialog())).assertIsDisplayed()
         assertFalse("The code was sent before the person confirmed", code in codesSent)
         compose.onNodeWithTag("organisation-discovery-continue").performClick()
     }

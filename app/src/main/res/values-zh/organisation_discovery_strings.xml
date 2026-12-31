@@ -18,9 +18,9 @@
     <string name="organisation_discovery_scan_again">重新扫描</string>
     <string name="organisation_discovery_invalid_qr">请扫描 LumenBox 组织二维码，或输入管理员提供的 HTTPS 地址。</string>
     <string name="organisation_code_confirm_title">登录这个组织？</string>
-    <string name="organisation_code_confirm_message">请确认这个码是你自己在电脑上打开的。登录后，这部手机将使用打开这个码的人的账号。</string>
+    <string name="organisation_code_confirm_message">请确认这个码是你自己在组织网页上打开的。登录后，这部手机将使用打开这个码的人的账号。</string>
     <string name="organisation_code_sign_in">登录</string>
-    <string name="organisation_code_not_accepted">这个码已过期、已用过或无效。请在电脑上打开新的码，再扫一次。</string>
+    <string name="organisation_code_not_accepted">这个码已过期、已用过或无效。请在组织网页上打开新的码，再扫一次。</string>
     <string name="organisation_code_access_removed">这个账号已无法访问该组织。请联系组织管理员。</string>
     <string name="organisation_code_too_many_tries">尝试次数太多。请稍等片刻，再扫描新的码。</string>
     <string name="organisation_code_network">无法连接服务器。请检查网络，然后重新扫码。</string>
