@@ -1,20 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 「我」标签（INV-2763）：安装、通知、排障、外观、安全、设备、账号。连接状态每种一句；没有「连接失败」。 -->
+<!-- 「我」标签（INV-2763）：账号、通知、排障、外观、安全、设备。连接状态每种一句；没有「连接失败」。 -->
 <resources>
-    <!-- 标签的七个部分。 -->
-    <string name="me_section_installations_title">安装</string>
+    <!-- 标签的各个部分。 -->
     <string name="me_section_notifications_title">通知</string>
     <string name="me_section_troubleshooting_title">排障</string>
     <string name="me_section_security_title">安全</string>
     <string name="me_section_devices_title">设备</string>
     <string name="me_section_account_title">账号</string>
+    <string name="me_manage">管理</string>
+    <string name="me_done">完成</string>
 
     <!-- 第一部分 · 安装：添加、每个安装一行、一句状态、下一步的按钮。 -->
     <string name="me_add_pair_scan">扫码配对</string>
-    <string name="me_add_pair_paste">粘贴链接</string>
     <string name="me_add_organisation">组织登录</string>
-    <string name="me_transport_https">经 HTTPS 连接</string>
-    <string name="me_transport_offline">连接方式：未连接</string>
     <string name="me_status_direct">连接方式：直连</string>
     <string name="me_status_relay">连接方式：中继（Relay）</string>
     <string name="me_status_connected_org">已连接 · HTTPS</string>
@@ -37,8 +35,8 @@
     <string name="me_org_sign_out_confirm_yes">退出登录</string>
 
     <!-- 第二部分 · 通知：一次开关全部安装，以及为什么没收到通知。 -->
-    <string name="me_push_all_label">每个安装的通知</string>
-    <string name="me_push_all_told">每个安装都告诉过了。</string>
+    <string name="me_push_all_label">所有账号的提醒偏好</string>
+    <string name="me_push_all_told">已同步所有账号的提醒偏好。</string>
     <plurals name="me_push_all_not_told">
         <item quantity="other">还有 %1$d 个安装连不上，等连上再告诉它</item>
     </plurals>
@@ -102,4 +100,6 @@
     <string name="me_device_remove_confirm_title">移除 %1$s？</string>
     <string name="me_device_remove_confirm_message">它要重新登录或配对，才能再收到新内容。</string>
     <string name="me_device_sign_out_this_phone_message">服务器会把这台手机从设备列表里移除，这台手机上的令牌和加密的本地缓存会被删掉。</string>
+    <string name="me_show_preferences">查看已保存的提醒偏好</string>
+    <string name="me_hide_preferences">收起提醒偏好</string>
 </resources>

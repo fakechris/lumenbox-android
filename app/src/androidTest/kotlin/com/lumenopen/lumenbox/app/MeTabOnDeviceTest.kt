@@ -7,6 +7,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.assertHasClickAction
+import androidx.compose.ui.test.assertHasNoClickAction
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasTestTag
@@ -62,7 +65,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * The 「我」 tab on a device (`INV-2763`): the seven sections stand for an organisation and for a
+ * The 「我」 tab on a device (`INV-2763`): the sections stand for an organisation and for a
  * personal Mac alike, the push preferences card is reachable from 我 and its chips still write the
  * preference, the connection sentence tells the statuses apart, 「为什么没收到通知」 shows where the
  * notification stops and what this app cannot see, the cover of the app lock follows its
@@ -202,18 +205,53 @@ class MeTabOnDeviceTest {
             onAccessRemoved = {},
         )
 
-    private fun theSevenSectionsStand() {
+    private fun theSectionsStand() {
         composeRule.onNodeWithTag("me-section-installations").performScrollTo().assertExists()
         composeRule.onNodeWithTag("me-section-notifications").performScrollTo().assertExists()
         composeRule.onNodeWithTag("me-section-troubleshooting").performScrollTo().assertExists()
         composeRule.onNodeWithTag("me-section-appearance").performScrollTo().assertExists()
         composeRule.onNodeWithTag("me-section-security").performScrollTo().assertExists()
         composeRule.onNodeWithTag("me-section-devices").performScrollTo().assertExists()
-        composeRule.onNodeWithTag("me-section-account").performScrollTo().assertExists()
     }
 
     @Test
-    fun theSevenSectionsStandForAnOrganisation() {
+    fun accountRowsSwitchWithoutRemovingAndManagementNeverSwitches() {
+        val tmpDir = Files.createTempDirectory("lumenbox-me-switch").toFile()
+        val store = seedOrgStore(tmpDir, "org-me", "Me Corp", "me-host")
+        val org = orgInstallation(store, orgCoordinator(targetContext(), store))
+        store.addConnection(
+            InstallationConnection(
+                id = "mac-me",
+                connId = "c_mac-me",
+                kind = InstallationConnection.Kind.PERSONAL_MAC,
+                displayName = "Me Mac",
+                serverOriginOrRelayUrl = "wss://relay.example/mac",
+            ),
+        )
+        store.selectActiveInstallation("org-me")
+        composeMePane(store, "org-me", org, null)
+        val current = composeRule.onNodeWithTag("me-installation-row-org-me")
+        val other = composeRule.onNodeWithTag("me-installation-row-mac-me")
+        val manage = composeRule.onNodeWithTag("me-manage")
+        current.assertIsSelected().assertHasNoClickAction()
+        other.assertHasClickAction()
+        composeRule.onNodeWithTag("me-remove-org-me").assertDoesNotExist()
+        manage.performClick()
+        other.assertHasNoClickAction()
+        composeRule.onNodeWithTag("me-remove-org-me").assertHasClickAction()
+        composeRule.onNodeWithTag("me-remove-mac-me").assertHasClickAction()
+        manage.performClick()
+        composeRule.onNodeWithTag("me-remove-mac-me").assertDoesNotExist()
+        composeRule.runOnIdle { assertEquals("org-me", store.activeInstallationId.value) }
+        other.performScrollTo().performClick()
+        composeRule.runOnIdle {
+            assertEquals("mac-me", store.activeInstallationId.value)
+            assertEquals(2, store.listConnections().size)
+        }
+    }
+
+    @Test
+    fun theSectionsStandForAnOrganisation() {
         val context = targetContext()
         val tmpDir = Files.createTempDirectory("lumenbox-me-org").toFile()
         val store = seedOrgStore(tmpDir, "org-me", "Me Corp", "me-host")
@@ -223,11 +261,11 @@ class MeTabOnDeviceTest {
             installation = orgInstallation(store, orgCoordinator(context, store)),
             pushSyncCoordinator = null,
         )
-        theSevenSectionsStand()
+        theSectionsStand()
     }
 
     @Test
-    fun theSevenSectionsStandForAPersonalMac() {
+    fun theSectionsStandForAPersonalMac() {
         val context = targetContext()
         val tmpDir = Files.createTempDirectory("lumenbox-me-mac").toFile()
         val store = InstallationStore(InMemoryKeyStoreVault(), File(tmpDir, "store"))
@@ -266,9 +304,11 @@ class MeTabOnDeviceTest {
             ),
             pushSyncCoordinator = null,
         )
-        theSevenSectionsStand()
+        theSectionsStand()
         // The paired device of the Mac is listed, as it was before the tab was rebuilt.
         composeRule.onNodeWithTag("me-device-row-dev-tablet").performScrollTo().assertExists()
+        composeRule.onNodeWithTag("me-device-remove-dev-tablet").assertDoesNotExist()
+        composeRule.onNodeWithTag("me-manage-devices").performScrollTo().performClick()
         // Removing it is asked about first: one tap ends nothing.
         composeRule.onNodeWithTag("me-device-remove-dev-tablet").performScrollTo().performClick()
         composeRule.runOnIdle { assertEquals(emptyList<String>(), revoked) }
@@ -294,11 +334,14 @@ class MeTabOnDeviceTest {
             installation = orgInstallation(store, orgCoordinator(context, store)),
             pushSyncCoordinator = coordinator,
         )
-        composeRule.onNodeWithTag("me-push-card").performScrollTo().assertExists()
         val unavailable = composeRule.activity.getString(R.string.push_background_unavailable)
         val fallback = composeRule.activity.getString(R.string.push_background_check_app)
         composeRule.onNodeWithText(unavailable).performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText(fallback).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("me-push-card").assertDoesNotExist()
+        composeRule.onNodeWithTag("me-push-all-switch").assertDoesNotExist()
+        composeRule.onNodeWithTag("me-show-preferences").performScrollTo().performClick()
+        composeRule.onNodeWithText(composeRule.activity.getString(R.string.push_saved_only)).performScrollTo().assertIsDisplayed()
         assertEquals(PushNotificationLevel.NEEDS_YOU_AND_COMPLETIONS, coordinator.readPreferences("org-push").level)
         // One switch for every installation, both ways: turning it off is what remembers what each
         // installation had, and turning it on gives that back.

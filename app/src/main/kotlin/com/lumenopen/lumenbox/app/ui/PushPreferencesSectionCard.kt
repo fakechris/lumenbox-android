@@ -65,10 +65,8 @@ internal fun PushPreferencesSectionCard(
     val savedLocally = stringResource(
         if (includesNativeChannel) R.string.push_saved_local else R.string.push_preferences_saved_on_phone,
     )
-    val manualSyncSuccess = if (includesNativeChannel) stringResource(R.string.push_sync_success) else syncedToApi
-    val manualSyncFailure = stringResource(
-        if (includesNativeChannel) R.string.push_sync_no_token else R.string.push_background_unavailable,
-    )
+    val manualSyncSuccess = stringResource(R.string.push_sync_success)
+    val manualSyncFailure = stringResource(R.string.push_sync_no_token)
 
     Card(
         modifier = modifier
@@ -90,13 +88,13 @@ internal fun PushPreferencesSectionCard(
         ) {
             Text(
                 stringResource(
-                    if (includesNativeChannel) R.string.push_wake_only_title else R.string.push_background_unavailable,
+                    if (includesNativeChannel) R.string.push_wake_only_title else R.string.push_current_preferences,
                 ),
                 style = MaterialTheme.typography.titleMedium,
             )
             Text(
                 stringResource(
-                    if (includesNativeChannel) R.string.push_wake_only_description else R.string.push_background_check_app,
+                    if (includesNativeChannel) R.string.push_wake_only_description else R.string.push_saved_only,
                 ),
                 style = MaterialTheme.typography.bodySmall,
             )
@@ -119,6 +117,7 @@ internal fun PushPreferencesSectionCard(
                             onLevelsChosen()
                             pushSyncCoordinator.savePreferencesLocal(connectionId, updated)
                             onLevelSaved()
+                            syncNotice = savedLocally
                             if (isOnline) {
                                 scope.launch {
                                     // Local preferences were just persisted above; sync reads the latest stored state inside the coordinator lock.
@@ -157,7 +156,7 @@ internal fun PushPreferencesSectionCard(
                 )
             }
 
-            if (isOnline) {
+            if (isOnline && includesNativeChannel) {
                 OutlinedButton(
                     onClick = {
                         scope.launch {

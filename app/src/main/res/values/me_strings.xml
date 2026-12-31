@@ -1,21 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The 「我」 tab (INV-2763): installations, notifications, troubleshooting, appearance, security,
-     devices, account. One sentence per connection status; never a "connection failed". -->
+<!-- The 「我」 tab (INV-2763): accounts, notifications, troubleshooting, appearance, security,
+     devices. One sentence per connection status; never a "connection failed". -->
 <resources>
-    <!-- The seven sections of the tab. -->
-    <string name="me_section_installations_title">Installations</string>
+    <!-- Sections of the tab. -->
     <string name="me_section_notifications_title">Notifications</string>
     <string name="me_section_troubleshooting_title">Troubleshooting</string>
     <string name="me_section_security_title">Security</string>
     <string name="me_section_devices_title">Devices</string>
-    <string name="me_section_account_title">Account</string>
+    <string name="me_section_account_title">Accounts</string>
+    <string name="me_manage">Manage</string>
+    <string name="me_done">Done</string>
 
     <!-- Section 1 · installations: adding, one row per installation, its sentence, its next thing. -->
     <string name="me_add_pair_scan">Scan to pair</string>
-    <string name="me_add_pair_paste">Paste link</string>
     <string name="me_add_organisation">Sign in to an organisation</string>
-    <string name="me_transport_https">Over HTTPS</string>
-    <string name="me_transport_offline">Connection: Not connected</string>
     <string name="me_status_direct">Connection: Direct</string>
     <string name="me_status_relay">Connection: Relay</string>
     <string name="me_status_connected_org">Connected · HTTPS</string>
@@ -38,8 +36,8 @@
     <string name="me_org_sign_out_confirm_yes">Sign out</string>
 
     <!-- Section 2 · notifications: one switch for every installation, and why no notification arrives. -->
-    <string name="me_push_all_label">Every installation\'s notifications</string>
-    <string name="me_push_all_told">Every installation was told.</string>
+    <string name="me_push_all_label">Reminder preferences across accounts</string>
+    <string name="me_push_all_told">Reminder preferences synced for all accounts.</string>
     <plurals name="me_push_all_not_told">
         <item quantity="one">%1$d installation could not be reached; it will be told when it is.</item>
         <item quantity="other">%1$d installations could not be reached; they will be told when they are.</item>
@@ -104,4 +102,6 @@
     <string name="me_device_remove_confirm_title">Remove %1$s?</string>
     <string name="me_device_remove_confirm_message">It has to sign in or pair again before it can get anything new.</string>
     <string name="me_device_sign_out_this_phone_message">The server takes this phone off its device list, and the tokens and the encrypted local cache on this phone are erased.</string>
+    <string name="me_show_preferences">View saved reminder preferences</string>
+    <string name="me_hide_preferences">Hide reminder preferences</string>
 </resources>

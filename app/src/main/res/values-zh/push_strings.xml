@@ -16,14 +16,14 @@
     <string name="notification_decision_not_carried">决定已保存，下次同步时发送。</string>
 
     <!-- 零明文唤醒推送设置区。 -->
-    <string name="push_wake_only_title">零明文唤醒推送 (Wake-Only Push)</string>
-    <string name="push_wake_only_description">仅通过网关转发 { connId, seq } 唤醒信封；手机收到后先秒弹通用兜底通知，再直连服务器拉取真实标题并支持锁屏脱敏。</string>
+    <string name="push_wake_only_title">当前账号的通知</string>
+    <string name="push_wake_only_description">选择要接收的提醒。通知内容由手机直接从服务器获取。</string>
     <string name="push_background_unavailable">此版本不支持后台通知</string>
-    <string name="push_background_check_app">保存提醒级别不会开启后台通知。请打开 LumenBox，在「需要你」查看待审批事项。</string>
+    <string name="push_background_check_app">请打开 LumenBox，在「需要你」查看待审批事项。修改提醒偏好不会开启后台通知。</string>
     <string name="push_preferences_saved_on_phone">偏好已保存在此手机上。</string>
     <string name="push_level_needs_you_and_completions">需要你 + 任务完成</string>
     <string name="push_level_needs_you_only">仅需要你</string>
-    <string name="push_level_off">关闭推送</string>
+    <string name="push_level_off">不提醒</string>
     <string name="push_synced_api">推送设置已同步。</string>
     <string name="push_saved_local">偏好已本地保存（待原生推送令牌就绪后自动上报）</string>
     <string name="push_sync_success">已成功同步 LumenPushToken 能力令牌与偏好</string>
@@ -33,4 +33,6 @@
     <!-- 锁屏通知脱敏。 -->
     <string name="push_redact_title">锁屏通知脱敏</string>
     <string name="push_redact_description">锁屏仅显示连接名称与通用提示，隐藏具体确认与任务标题</string>
+    <string name="push_current_preferences">当前账号的提醒偏好</string>
+    <string name="push_saved_only">这些设置会保存在手机上，此版本不会发送后台通知。</string>
 </resources>
