@@ -1,4 +1,6 @@
 <resources>
+    <string name="organisation_discovery_denied">The server denied access to sign-in options. Ask your administrator to check the mobile sign-in address and access rules.</string>
+    <string name="organisation_discovery_missing">Mobile sign-in is unavailable at this address. Ask your administrator for the mobile sign-in address and try again.</string>
     <string name="organisation_discovery_address">Enter a valid HTTPS address for your organisation server and try again.</string>
     <string name="organisation_discovery_server">This address is not a LumenBox organisation server. Check the address with your administrator and try again.</string>
     <string name="organisation_discovery_providers">This organisation has no sign-in providers enabled. Ask your administrator to enable one and try again.</string>
