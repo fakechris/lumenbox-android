@@ -21,6 +21,7 @@ import java.io.File
 import java.util.Base64
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -33,6 +34,18 @@ class ExternalOrganisationLinkOnDeviceTest {
     private val discoveryUri = "lumenbox://org#server=https%3A%2F%2Forg.example%3A8443"
     private val legacyPairUri = "lumenbox://pair#server=https%3A%2F%2Forg.example%3A8443&code=fixture-code"
     private val serverUrl = "https://org.example:8443"
+
+    @Test
+    fun coldStartCallbackWithoutPendingSignInShowsExpiredRequest() {
+        val redirect = BuildConfig.ORGANISATION_OAUTH_REDIRECT
+        assumeTrue(redirect == "lumenbox://oauth/callback")
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        assertNoPersistedInstallationData(context)
+        launchDeepLink("$redirect?code=fixture&state=test").use {
+            assertTextVisible(context.getString(R.string.organisation_sign_in_login_expired))
+            assertNoPersistedInstallationData(context)
+        }
+    }
 
     @Test
     fun coldStartDiscoveryLinkShowsDestinationAndCancelKeepsThePriorScreen() {

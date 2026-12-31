@@ -9,7 +9,6 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
-import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -48,12 +47,6 @@ class OrganisationOAuthLinkOnDeviceTest {
             .addCategory(Intent.CATEGORY_BROWSABLE)
             .setPackage(activity.packageName)
         assertEquals(activity.componentName, intent.resolveActivity(activity.packageManager))
-        val explanation = activity.getString(R.string.organisation_sign_in_login_expired)
-        compose.runOnUiThread { activity.startActivity(intent) }
-        compose.waitUntil(timeoutMillis = 5_000L) {
-            compose.onAllNodesWithText(explanation).fetchSemanticsNodes().isNotEmpty()
-        }
-        compose.onNodeWithText(explanation).assertIsDisplayed()
     }
 
     @Test
