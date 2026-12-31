@@ -9,14 +9,18 @@ import android.content.Context
 import android.content.Intent
 import android.provider.Settings
 import androidx.core.app.NotificationManagerCompat
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.border
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -54,6 +58,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import com.lumenopen.lumenbox.app.AppPushProvider
 import com.lumenopen.lumenbox.app.R
 import com.lumenopen.lumenbox.app.security.DeviceAuthCapabilityProbe
 import com.lumenopen.lumenbox.app.security.MeAppLockController
@@ -86,11 +91,10 @@ import kotlinx.coroutines.launch
 /**
  * The 「我」 tab, one screen for both installation kinds (`INV-2763`): what differs between a
  * personal Mac and an organisation is read from [installation], [macStateFor] and the pane's own
- * [connectionFailure]; the seven sections — 安装 · 通知 · 排障 · 外观 · 安全 · 设备 · 账号 — are
+ * [connectionFailure]; the sections — 账号 · 通知 · 排障 · 外观 · 安全 · 设备 — are
  * written once here. Every sentence comes from the resources; there is no 「连接失败」: each
  * connection status says what is the case, and the next thing to do stands beside it.
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun MeScreen(
     serverCheck: @Composable () -> Unit = {},
@@ -110,7 +114,7 @@ internal fun MeScreen(
     onRemoveOrganisation: (connectionId: String) -> Unit = {},
     // Installations list asks to forget a specific personal Mac — even while another pane is active (`INV-2763`).
     onRemovePersonalMac: (installationId: String) -> Unit = {},
-    onUnpairPersonalMac: () -> Unit = {},
+    onSwitch: (String) -> Unit,
     onReconnect: () -> Unit = {},
     // Re-syncs the active organisation and refreshes its device list.
     onSyncOrganisation: (() -> Unit)? = null,
@@ -119,10 +123,12 @@ internal fun MeScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val scrollState = rememberScrollState()
+    // Do not restore another visit's scroll offset above the newly selected account.
+    val scrollState = remember(installationId) { ScrollState(0) }
     var showDiagnosis by remember(installationId) { mutableStateOf(false) }
     // What the 通知 section stands at inside the scroll, so 「去开通知等级」 can bring it up.
     var notificationsOffset by remember(installationId) { mutableStateOf(0f) }
+    var expanded by remember(installationId) { mutableStateOf(false) }
     var highlightLevels by remember(installationId) { mutableStateOf(false) }
 
     // What the 通知 section's every-installation switch ended up telling.
@@ -181,6 +187,7 @@ internal fun MeScreen(
     fun turnLevelOn() {
         showDiagnosis = false
         highlightLevels = true
+        expanded = true
         scope.launch { scrollState.animateScrollTo(notificationsOffset.toInt().coerceAtLeast(0)) }
     }
 
@@ -213,44 +220,30 @@ internal fun MeScreen(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        // 1 · 安装: one row per installation, its sentence, its next thing; adding and removing.
-        MeSectionCard(tag = "me-section-installations", title = R.string.me_section_installations_title) {
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                OutlinedButton(
-                    onClick = { onAddPersonalPairing(true) },
-                    modifier = Modifier.testTag("me-add-pair-scan"),
+        var managing by remember(installationId) { mutableStateOf(false) }
+        BackHandler(enabled = managing) { managing = false }
+        MeSectionCard(
+            tag = "me-section-installations",
+            title = R.string.me_section_account_title,
+            action = {
+                TextButton(
+                    onClick = { managing = !managing },
+                    modifier = Modifier.testTag("me-manage"),
                 ) {
-                    Text(stringResource(R.string.me_add_pair_scan))
+                    Text(stringResource(if (managing) R.string.me_done else R.string.me_manage))
                 }
-                OutlinedButton(
-                    onClick = { onAddPersonalPairing(false) },
-                    modifier = Modifier.testTag("me-add-pair-paste"),
-                ) {
-                    Text(stringResource(R.string.me_add_pair_paste))
-                }
-                OutlinedButton(
-                    onClick = onAddOrganisation,
-                    modifier = Modifier.testTag("me-add-organisation"),
-                ) {
-                    Text(stringResource(R.string.me_add_organisation))
-                }
-            }
-            for (projection in projections) {
+            },
+        ) {
+            for ((index, projection) in projections.sortedByDescending { it.installationId == installationId }.withIndex()) {
+                if (index > 0) HorizontalDivider()
                 val status = statusOf(projection)
                 val own = projection.installationId == installationId
-                val transportLine = when {
-                    projection.kind == InstallationConnection.Kind.ORGANISATION -> stringResource(R.string.me_transport_https)
-                    status == ConnectionStatus.Direct || status == ConnectionStatus.Relay -> null
-                    else -> stringResource(R.string.me_transport_offline)
-                }
                 MeInstallationRow(
                     projection = projection,
                     status = status,
                     ownInstallation = own,
-                    transportLine = transportLine,
+                    managing = managing,
+                    onSwitch = { onSwitch(projection.installationId) },
                     onAction = {
                         when (status) {
                             ConnectionStatus.SignInExpired ->
@@ -273,6 +266,9 @@ internal fun MeScreen(
                         }
                     },
                 )
+                if (own && installation is InstallationContext.Organisation) {
+                    MeOrganisationMember(installation, store, onOrganisationSignInAgain)
+                }
             }
         }
 
@@ -283,14 +279,34 @@ internal fun MeScreen(
                 .fillMaxWidth()
                 .testTag("me-section-notifications")
                 .onGloballyPositioned { notificationsOffset = it.positionInParent().y },
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            val nativePush = AppPushProvider.includesNativeChannel
+            val showPreferences = nativePush || expanded
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text(stringResource(R.string.me_section_notifications_title), style = MaterialTheme.typography.titleMedium)
-                    if (pushSyncCoordinator != null) {
+                    Text(
+                        stringResource(if (nativePush) R.string.me_section_notifications_title else R.string.push_background_unavailable),
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                    if (!nativePush) {
+                        Text(stringResource(R.string.push_background_check_app), style = MaterialTheme.typography.bodyMedium)
+                        if (pushSyncCoordinator != null) {
+                            OutlinedButton(
+                                onClick = {
+                                    expanded = !showPreferences
+                                    highlightLevels = false
+                                },
+                                modifier = Modifier.testTag("me-show-preferences"),
+                            ) {
+                                Text(stringResource(if (showPreferences) R.string.me_hide_preferences else R.string.me_show_preferences))
+                            }
+                        }
+                    }
+                    if (pushSyncCoordinator != null && showPreferences) {
                         val anyOn = remember(projections, pushRevision) {
                             projections.any {
                                 pushSyncCoordinator.readPreferences(it.installationId).level != PushNotificationLevel.OFF
@@ -306,28 +322,30 @@ internal fun MeScreen(
                                 style = MaterialTheme.typography.bodyMedium,
                                 modifier = Modifier.weight(1f),
                             )
-                                Switch(
-                                    checked = anyOn,
-                                    onCheckedChange = { wanted ->
-                                        switchOutcome = null
-                                        scope.launch {
-                                            // Refresh the card and master switch immediately after local preferences
-                                            // are saved, before awaiting network sync, so chips never show a stale level.
-                                            switchOutcome = if (wanted) {
-                                                pushSyncCoordinator.restoreAll(onLocalSaved = { pushRevision += 1 })
-                                            } else {
-                                                pushSyncCoordinator.turnAllOff(onLocalSaved = { pushRevision += 1 })
-                                            }
-                                            pushRevision += 1
+                            Switch(
+                                checked = anyOn,
+                                onCheckedChange = { wanted ->
+                                    switchOutcome = null
+                                    scope.launch {
+                                        // Refresh the card and master switch immediately after local preferences
+                                        // are saved, before awaiting network sync, so chips never show a stale level.
+                                        switchOutcome = if (wanted) {
+                                            pushSyncCoordinator.restoreAll(onLocalSaved = { pushRevision += 1 })
+                                        } else {
+                                            pushSyncCoordinator.turnAllOff(onLocalSaved = { pushRevision += 1 })
                                         }
-                                    },
-                                    modifier = Modifier.testTag("me-push-all-switch"),
-                                )
+                                        pushRevision += 1
+                                    }
+                                },
+                                modifier = Modifier.testTag("me-push-all-switch"),
+                            )
                         }
                         switchOutcome?.let { outcome ->
                             val count = outcome.notTold.size
                             Text(
-                                text = if (count == 0) {
+                                text = if (!nativePush) {
+                                    stringResource(R.string.push_preferences_saved_on_phone)
+                                } else if (count == 0) {
                                     stringResource(R.string.me_push_all_told)
                                 } else {
                                     pluralStringResource(R.plurals.me_push_all_not_told, count, count)
@@ -339,7 +357,7 @@ internal fun MeScreen(
                     }
                 }
             }
-            PushPreferencesSectionCard(
+            if (showPreferences) PushPreferencesSectionCard(
                 connectionId = installationId,
                 isOnline = installation.online,
                 store = store,
@@ -348,7 +366,7 @@ internal fun MeScreen(
                 levelsHighlighted = highlightLevels,
                 onLevelsChosen = { highlightLevels = false },
                 revision = pushRevision,
-                onLevelSaved = { pushRevision += 1 },
+                onLevelSaved = { switchOutcome = null; pushRevision += 1 },
                 modifier = Modifier.testTag("me-push-card"),
             )
             Row(
@@ -463,49 +481,35 @@ internal fun MeScreen(
             Text(stringResource(R.string.me_security_details), style = MaterialTheme.typography.bodySmall)
         }
 
-        // 6 · 设备: the same lists both kinds had, moved here unchanged.
-        MeSectionCard(tag = "me-section-devices", title = R.string.me_section_devices_title) {
+        MeSectionCard(
+            tag = "me-section-devices",
+            title = R.string.me_section_devices_title,
+            action = {
+                TextButton(onClick = { managing = !managing }, modifier = Modifier.testTag("me-manage-devices")) {
+                    Text(stringResource(if (managing) R.string.me_done else R.string.me_manage))
+                }
+            },
+        ) {
+            if (installation is InstallationContext.Organisation && onSyncOrganisation != null) {
+                TextButton(onClick = onSyncOrganisation, modifier = Modifier.testTag("me-devices-refresh")) {
+                    Text(stringResource(R.string.shell_refresh))
+                }
+            }
             when (installation) {
                 is InstallationContext.Organisation -> MeOrganisationDevices(
                     devices = organisationDevices,
                     onRevoke = { pendingDeviceRemoval = it },
-                    onRefresh = onSyncOrganisation,
+                    managing = managing,
                 )
                 is InstallationContext.PersonalMac -> MePersonalDevices(
+                    managing = managing,
                     installation = installation,
                     onRevoke = { pendingDeviceRemoval = it },
                 )
             }
         }
-
-        // 7 · 账号: leaving an installation, each in its own words and confirmation.
-        MeSectionCard(tag = "me-section-account", title = R.string.me_section_account_title) {
-            when (installation) {
-                is InstallationContext.Organisation -> {
-                    MeOrganisationMember(
-                        organisation = installation,
-                        store = store,
-                        onSignInAgain = onOrganisationSignInAgain,
-                    )
-                    OutlinedButton(
-                        onClick = { pendingOrganisationRemoval = installation.projection },
-                        modifier = Modifier.fillMaxWidth().testTag("me-org-sign-out"),
-                    ) {
-                        Text(stringResource(R.string.me_org_sign_out))
-                    }
-                }
-                is InstallationContext.PersonalMac -> OutlinedButton(
-                    onClick = onUnpairPersonalMac,
-                    modifier = Modifier.fillMaxWidth().testTag("me-unpair-personal-mac"),
-                ) {
-                    Text(stringResource(R.string.shell_unpair_personal_mac_button))
-                }
-            }
-        }
     }
 
-    // Removing an organisation installation: the sign-out the 安装 row or the account row asks
-    // for, with its own confirmation — today's sign-out had none.
     pendingDeviceRemoval?.let { device ->
         val thisPhone = device.isCurrentDevice
         AlertDialog(
@@ -620,6 +624,7 @@ private fun MeOrganisationMember(
 private fun MeSectionCard(
     tag: String,
     title: Int,
+    action: (@Composable () -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Column(modifier = Modifier.fillMaxWidth().testTag(tag)) {
@@ -628,7 +633,10 @@ private fun MeSectionCard(
                 modifier = Modifier.padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text(stringResource(title), style = MaterialTheme.typography.titleMedium)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(stringResource(title), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                    action?.invoke()
+                }
                 content()
             }
         }
@@ -648,46 +656,62 @@ internal fun liveMacStatus(id: String, state: PersonalMacSessionState?): Connect
     return ConnectionStatuses.of(state)
 }
 
-/** One installation of the 安装 section: its name, how it connects, its sentence, its buttons. */
+/** One installation of the 账号 section: its name, how it connects, its sentence, its buttons. */
 @Composable
 private fun MeInstallationRow(
     projection: NeedsYouProjection,
     status: ConnectionStatus,
     ownInstallation: Boolean,
-    transportLine: String?,
+    managing: Boolean,
+    onSwitch: () -> Unit,
     onAction: () -> Unit,
     onRemove: () -> Unit,
 ) {
     val context = LocalContext.current
     val lastSeenText = LocalFormats.relative(context, lastSeenOf(status))
-    Column(modifier = Modifier.fillMaxWidth().testTag("me-installation-row-${projection.installationId}")) {
+    val switchLabel = stringResource(R.string.shell_switch)
+    val switchable = !ownInstallation && !managing
+    Column(modifier = Modifier.fillMaxWidth()) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier.fillMaxWidth()
+                .testTag("me-installation-row-${projection.installationId}")
+                .semantics { selected = ownInstallation }
+                .then(if (switchable) Modifier.clickable(onClickLabel = switchLabel, role = Role.Button, onClick = onSwitch) else Modifier)
+                .heightIn(min = 56.dp)
+                .padding(vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(projection.displayName, style = MaterialTheme.typography.bodyLarge)
-                transportLine?.let {
-                    Text(
-                        it,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    installationLabel(projection.displayName, projection.kind, stringResource(R.string.shell_installation_kind_organisation)),
+                    style = MaterialTheme.typography.titleSmall,
+                )
                 Text(
                     status.sentence(projection.kind, projection.displayName, lastSeenText),
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.testTag("me-installation-status-${projection.installationId}"),
                 )
             }
-            OutlinedButton(onClick = onRemove) {
-                Text(stringResource(R.string.shell_remove))
+            if (managing) {
+                TextButton(onClick = onRemove, modifier = Modifier.testTag("me-remove-${projection.installationId}")) {
+                    Text(
+                        stringResource(if (projection.kind == InstallationConnection.Kind.ORGANISATION) R.string.me_org_sign_out else R.string.shell_remove),
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            } else {
+                Text(
+                    if (ownInstallation) stringResource(R.string.shell_installation_current) else switchLabel,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = if (ownInstallation) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary,
+                )
             }
         }
         // The next thing is the pane's own installation's to do: another installation's row keeps
         // its sentence, and the pane is switched to first.
-        if (ownInstallation) {
+        if (ownInstallation && !managing) {
             actionFor(status, projection.kind)?.let { res ->
                 OutlinedButton(
                     onClick = onAction,
@@ -722,19 +746,8 @@ private fun lastSeenOf(status: ConnectionStatus): String? = when (status) {
 private fun MeOrganisationDevices(
     devices: List<PairedDeviceSummary>,
     onRevoke: (PairedDeviceSummary) -> Unit,
-    onRefresh: (() -> Unit)? = null,
+    managing: Boolean,
 ) {
-    if (onRefresh != null) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.End,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            OutlinedButton(onClick = onRefresh, modifier = Modifier.testTag("me-devices-refresh")) {
-                Text(stringResource(R.string.shell_refresh))
-            }
-        }
-    }
     if (devices.isEmpty()) {
         Text(stringResource(R.string.shell_no_registered_devices), style = MaterialTheme.typography.bodySmall)
     } else {
@@ -753,7 +766,7 @@ private fun MeOrganisationDevices(
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
-                OutlinedButton(onClick = { onRevoke(dev) }, modifier = Modifier.testTag("me-device-remove-${dev.id}")) {
+                if (managing) OutlinedButton(onClick = { onRevoke(dev) }, modifier = Modifier.testTag("me-device-remove-${dev.id}")) {
                     Text(
                         if (dev.isCurrentDevice) {
                             stringResource(R.string.shell_device_sign_out_this_phone)
@@ -770,7 +783,11 @@ private fun MeOrganisationDevices(
 
 /** A personal Mac's paired devices, with their refresh, as the old card listed them. */
 @Composable
-private fun MePersonalDevices(installation: InstallationContext.PersonalMac, onRevoke: (PairedDeviceSummary) -> Unit) {
+private fun MePersonalDevices(
+    installation: InstallationContext.PersonalMac,
+    managing: Boolean,
+    onRevoke: (PairedDeviceSummary) -> Unit,
+) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -796,7 +813,7 @@ private fun MePersonalDevices(installation: InstallationContext.PersonalMac, onR
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
-            if (!device.isCurrentDevice && installation.online) {
+            if (managing && !device.isCurrentDevice && installation.online) {
                 OutlinedButton(onClick = { onRevoke(device) }, modifier = Modifier.testTag("me-device-remove-${device.id}")) {
                     Text(stringResource(R.string.shell_remove))
                 }

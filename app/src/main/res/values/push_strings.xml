@@ -17,14 +17,14 @@
     <string name="push_channel_description">Needs-you and task-completion reminders, pulled from the server by this phone after a zero-content wake-up.</string>
 
     <!-- The wake-only push section. -->
-    <string name="push_wake_only_title">Wake-only push</string>
-    <string name="push_wake_only_description">The gateway forwards only a { connId, seq } wake envelope. This phone first posts a generic fallback notice, then pulls the real title from the server and can hide it on the lock screen.</string>
+    <string name="push_wake_only_title">Notifications for this account</string>
+    <string name="push_wake_only_description">Choose which reminders to receive. Your phone fetches notification details directly from the server.</string>
     <string name="push_background_unavailable">Background notifications are not available in this build</string>
-    <string name="push_background_check_app">Saving a reminder level does not enable background notifications. Open LumenBox and check Needs you for approvals.</string>
+    <string name="push_background_check_app">Open LumenBox and check Needs you for approvals. Changing reminder preferences won’t enable background notifications.</string>
     <string name="push_preferences_saved_on_phone">Preferences saved on this phone.</string>
     <string name="push_level_needs_you_and_completions">Needs you + finished tasks</string>
     <string name="push_level_needs_you_only">Needs you only</string>
-    <string name="push_level_off">Turn off push</string>
+    <string name="push_level_off">No reminders</string>
     <string name="push_synced_api">Push settings synced.</string>
     <string name="push_saved_local">Saved on this phone. It uploads automatically once the native push token is ready.</string>
     <string name="push_sync_success">Synced the LumenPushToken capability token and preferences</string>
@@ -34,4 +34,6 @@
     <!-- Lock-screen redaction. -->
     <string name="push_redact_title">Hide details on the lock screen</string>
     <string name="push_redact_description">The lock screen shows only the connection name and a generic notice, hiding approval and task titles.</string>
+    <string name="push_current_preferences">Reminder preferences for this account</string>
+    <string name="push_saved_only">Settings are saved on this phone. This build won’t send background notifications.</string>
 </resources>

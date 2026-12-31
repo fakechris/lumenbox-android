@@ -332,6 +332,8 @@ internal fun MultiInstallationShell(
     val selectedProjection = projections.firstOrNull { it.installationId == activeId }
         ?: projections.firstOrNull()
     var isImmersiveConversationOpen by remember(selectedProjection?.installationId) { mutableStateOf(false) }
+    var showingMe by remember(selectedProjection?.installationId) { mutableStateOf(false) }
+    var openMeFor by rememberSaveable { mutableStateOf<String?>(null) }
     val workspaceStates = rememberSaveableStateHolder()
     val workspaceDrafts = remember { mutableMapOf<String, ConversationComposerAttachmentDrafts>() }
     val installationIds = projections.map { it.installationId }.toSet()
@@ -608,7 +610,10 @@ internal fun MultiInstallationShell(
                             TopLevelInstallationSwitcherBar(
                                 projections = projections,
                                 activeInstallationId = activeId,
-                                onSelectInstallation = { id -> store.selectActiveInstallation(id) },
+                                onSelectInstallation = { id ->
+                                    if (showingMe && id != activeId) openMeFor = id
+                                    store.selectActiveInstallation(id)
+                                },
                                 unavailableCounts = othersRefreshFailed,
                             )
                             HorizontalDivider()
@@ -870,6 +875,13 @@ internal fun MultiInstallationShell(
                                     // only the shell can open — pairing, organisation sign-in, removal.
                                     appearanceState = appearanceState,
                                     appLock = appLock,
+                                    onMeVisibilityChanged = { showingMe = it },
+                                    openMe = openMeFor == id,
+                                    onMeOpened = { openMeFor = null },
+                                    onMeSwitch = { target ->
+                                        openMeFor = target
+                                        store.selectActiveInstallation(target)
+                                    },
                                     onMeAddPersonalPairing = { scan ->
                                         pairInitialUri = null
                                         pairingError = null
@@ -1040,7 +1052,12 @@ fun TopLevelInstallationSwitcherBar(
                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
-                Text(text = "▾", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    stringResource(R.string.shell_switch),
+                    color = MaterialTheme.colorScheme.primary,
+                    style = MaterialTheme.typography.labelLarge,
+                )
+                Text(text = "▾", color = MaterialTheme.colorScheme.primary)
             }
         }
         ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
@@ -1254,6 +1271,10 @@ fun InstallationPane(
     // The 「我」 tab (INV-2763): what the activity holds, and the flows only the shell can open.
     appearanceState: MeAppearanceState? = null,
     appLock: MeAppLockController? = null,
+    onMeVisibilityChanged: (Boolean) -> Unit = {},
+    openMe: Boolean = false,
+    onMeOpened: () -> Unit = {},
+    onMeSwitch: (String) -> Unit = store::selectActiveInstallation,
     onMeAddPersonalPairing: (scan: Boolean) -> Unit = {},
     onMeAddOrganisation: () -> Unit = {},
     onMeOrganisationSignInAgain: (serverOrigin: String) -> Unit = {},
@@ -1271,6 +1292,12 @@ fun InstallationPane(
 
     // Kept by name: a tab this version no longer has comes back as the first screen (SavedTabs.kt).
     var activeDest by rememberSaveable(connectionId, stateSaver = destinationSaver) { mutableStateOf(WorkspacePrimaryDestination.CONVERSATIONS) }
+    LaunchedEffect(openMe) {
+        if (openMe) {
+            activeDest = WorkspacePrimaryDestination.ME
+            onMeOpened()
+        }
+    }
     // The segment the matters tab lands on when nothing waits; a tap on the tab overrides it while something does.
     var focusRoutine by remember(connectionId) { mutableStateOf<String?>(null) }
     var segment by rememberSaveable(connectionId, stateSaver = mattersSegmentSaver) { mutableStateOf(MattersSegment.BOARD_DELIVERABLES) }
@@ -1549,6 +1576,7 @@ fun InstallationPane(
     }
 
     LaunchedEffect(activeDest, selectedConversationId, desktopViewerOpen) {
+        onMeVisibilityChanged(activeDest == WorkspacePrimaryDestination.ME)
         onImmersiveConversationChanged(
             activeDest == WorkspacePrimaryDestination.CONVERSATIONS &&
                 (selectedConversationId != null || desktopViewerOpen)
@@ -2410,7 +2438,7 @@ fun InstallationPane(
                                 onMeRemovePersonalMac(personalId)
                             }
                         },
-                        onUnpairPersonalMac = { confirmUnpair = true },
+                        onSwitch = onMeSwitch,
                         onReconnect = onPaneReconnect,
                         onSyncOrganisation = { scope.launch { refreshOrganisation() } },
                         organisationDevices = devices,
