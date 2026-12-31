@@ -43,6 +43,7 @@ import com.lumenopen.lumenbox.session.OrganisationDiscoveryError
 import com.lumenopen.lumenbox.session.OrganisationOnboardingState
 import com.lumenopen.lumenbox.session.OrganisationSessionCoordinator
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /**
@@ -82,14 +83,14 @@ fun OrganisationSignInScreen(
     }
 
     fun signInWithCode(offer: QrScanOutcome.OrganisationOffer) {
-        if (coordinator.onboardingState.value is OrganisationOnboardingState.ExchangingCode) return
         scope.launch {
             val attempt = login?.begin()
             try {
                 val outcome = coordinator.signInWithCode(offer, deviceName)
                 if (outcome is OAuthExchangeOutcome.Authenticated) {
                     login?.finish(End.SUCCESS, attempt)
-                    onSignedIn()
+                    // Finished after this screen was left: what shows now is not this sign-in's to close.
+                    if (isActive) onSignedIn()
                 } else {
                     login?.finish(End.AUTH, attempt)
                 }

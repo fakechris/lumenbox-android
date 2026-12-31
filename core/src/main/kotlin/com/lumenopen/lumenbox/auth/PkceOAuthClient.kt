@@ -526,6 +526,8 @@ class PkceOAuthClient(
                 headers = mapOf("Content-Type" to "application/json", "Accept" to "application/json"),
                 body = bodyBytes,
                 idempotencyKey = idempotencyKey,
+                // The server repeats a lost answer for 30 seconds: give up early enough to ask for it again.
+                readTimeoutMillis = 10_000,
             ),
         )
         throwIfErrorResponse(res)

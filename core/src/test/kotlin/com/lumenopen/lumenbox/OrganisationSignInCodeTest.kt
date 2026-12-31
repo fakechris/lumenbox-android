@@ -131,15 +131,18 @@ class OrganisationSignInCodeTest {
         coordinator.signInWithCode(offer, "Pixel 9")
         assertEquals(2, pairs.size)
         assertEquals(1, pairs.map { checkNotNull(it.idempotencyKey) }.toSet().size)
+        assertTrue(pairs.first().readTimeoutMillis * 2 < 30_000, "asked again while the server still repeats the answer")
         assertNotNull(store.findById(connectionId))
     }
 
     @Test
     fun `the code stays on the phone when the server cannot be reached or is no organisation's`() = runTest {
-        mode = "single-machine"
-        assertTrue(runCatching { coordinator.signInWithCode(offer, "Pixel 9") }.isFailure)
-        assertEquals(OrganisationOnboardingState.PairingFailed(OrganisationPairingError.Server), coordinator.onboardingState.value)
-        assertTrue(pairs.isEmpty())
+        for (other in listOf("single-machine", "a-mode-of-later")) {
+            mode = other
+            assertTrue(runCatching { coordinator.signInWithCode(offer, "Pixel 9") }.isFailure)
+            assertEquals(OrganisationOnboardingState.PairingFailed(OrganisationPairingError.Server), coordinator.onboardingState.value)
+            assertTrue(pairs.isEmpty(), other)
+        }
 
         for ((failure, expected) in listOf(
             UnknownHostException() to OrganisationPairingError.Network,
@@ -154,6 +157,26 @@ class OrganisationSignInCodeTest {
             assertTrue(runCatching { unreachable.signInWithCode(offer, "Pixel 9") }.isFailure)
             assertEquals(OrganisationOnboardingState.PairingFailed(expected), unreachable.onboardingState.value)
         }
+    }
+
+    @Test
+    fun `a second code waits for the first, and a browser sign-in begun meanwhile is left alone`() = runTest {
+        val sent = CompletableDeferred<Unit>()
+        val answer = CompletableDeferred<TransportResponse>()
+        pairAnswer = { attempt -> if (attempt == 1) { sent.complete(Unit); answer.await() } else signedIn }
+        val first = async { coordinator.signInWithCode(offer, "Pixel 9") }
+        sent.await()
+        val second = async { coordinator.signInWithCode(offer.copy(code = "next-code"), "Pixel 9") }
+        testScheduler.runCurrent()
+        assertEquals(1, pairs.size)
+
+        val pending = "a browser sign-in begun after the code was sent".toByteArray()
+        vault.write("oauth.pkce.pending", "sessionJson", pending)
+        answer.complete(signedIn)
+        first.await()
+        second.await()
+        assertEquals(2, pairs.size)
+        assertTrue(pending.contentEquals(vault.read("oauth.pkce.pending", "sessionJson")))
     }
 
     @Test

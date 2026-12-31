@@ -11,7 +11,10 @@ import com.lumenopen.lumenbox.auth.PkceOAuthClient
 import com.lumenopen.lumenbox.auth.organisationDeviceConnectionId
 import com.lumenopen.lumenbox.contract.ApiEnvelopeException
 import com.lumenopen.lumenbox.contract.InboxDecisionItem
+import com.lumenopen.lumenbox.contract.InstallationMode
 import com.lumenopen.lumenbox.contract.LumenBoxJson
+import com.lumenopen.lumenbox.contract.OpenEnum
+import com.lumenopen.lumenbox.contract.installationMode
 import com.lumenopen.lumenbox.conversation.isoInstant
 import com.lumenopen.lumenbox.generated.models.DevicePage
 import com.lumenopen.lumenbox.generated.models.InboxPage
@@ -42,6 +45,8 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.builtins.ListSerializer
@@ -169,7 +174,7 @@ class OrganisationSessionCoordinator(
             val conn = (URI.create("$trimmed${request.path}").toURL().openConnection() as HttpURLConnection).apply {
                 requestMethod = request.method.uppercase()
                 connectTimeout = 10_000
-                readTimeout = 30_000
+                readTimeout = request.readTimeoutMillis
                 useCaches = false
                 instanceFollowRedirects = false
                 headers
@@ -207,6 +212,8 @@ class OrganisationSessionCoordinator(
             }
         }
     }
+
+    private val codeSignIn = Mutex()
 
     fun resetOnboarding() {
         _onboardingState.value = OrganisationOnboardingState.Idle
@@ -316,17 +323,24 @@ class OrganisationSessionCoordinator(
     /**
      * Signs in with the one-time code a signed-in page showed ([QrScanOutcome.OrganisationOffer]), once the
      * person confirmed the server. The code is spent by the server's answer, so from the request on the
-     * sign-in is finished whatever happens to the screen that asked for it.
+     * sign-in is finished whatever happens to the screen that asked for it. One at a time: another code the
+     * person confirms meanwhile waits for this one.
      */
     suspend fun signInWithCode(
         offer: QrScanOutcome.OrganisationOffer,
         deviceName: String,
-    ): OAuthExchangeOutcome {
+    ): OAuthExchangeOutcome = codeSignIn.withLock {
         _onboardingState.value = OrganisationOnboardingState.ExchangingCode(hostOf(offer.serverUrl))
-        return try {
+        // A browser sign-in left open before this one; a newer one is not this sign-in's to end.
+        val superseded = loadPendingPkce()
+        try {
             val origin = oauthClient.normalizeOrganisationOrigin(offer.serverUrl)
             // Before the code leaves the phone: a server that cannot be reached, or is no organisation's, spends nothing.
-            oauthClient.readOrganisationMeta(origin)
+            // A mode this app does not know is not sent a code either: only discovery is that lenient.
+            val mode = oauthClient.readOrganisationMeta(origin).installationMode
+            if (mode !is OpenEnum.Known || mode.value != InstallationMode.ORGANISATION) {
+                throw OrganisationAuthException(AuthProblem.NOT_ORGANISATION_SERVER, argument = mode.rawValue)
+            }
             withContext(NonCancellable) {
                 val stepUp = runCatching {
                     stepUpSigner?.registrationKey(StepUpSecurityPolicy.ORGANISATION_DEFAULT)
@@ -343,7 +357,7 @@ class OrganisationSessionCoordinator(
                 )
                 // An answer lost on the way: the same key is answered the same sign-in, for 30 seconds.
                 val outcome = try { pair() } catch (_: IOException) { pair() }
-                clearPendingPkce()
+                if (superseded != null && loadPendingPkce() == superseded) clearPendingPkce()
                 adopt(
                     outcome = outcome,
                     origin = origin,
