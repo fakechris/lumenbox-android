@@ -43,7 +43,7 @@ class InMemoryKeyStoreVault : KeyStoreVault {
 }
 
 class PersonalInstallationAlreadyExistsException :
-    IllegalStateException("At most one personal Mac installation may be paired")
+    IllegalStateException("This personal Mac is already paired")
 
 @Serializable
 data class PersonalMacPairingMetadata(
@@ -138,11 +138,6 @@ class InstallationStore(
 
     fun addConnection(connection: InstallationConnection) {
         synchronized(lock) {
-            if (connection.kind == InstallationConnection.Kind.PERSONAL_MAC &&
-                connections.values.any { it.kind == InstallationConnection.Kind.PERSONAL_MAC && it.id != connection.id }
-            ) {
-                throw PersonalInstallationAlreadyExistsException()
-            }
             if (vault.read("conn.${connection.id}", "dbKey") == null) {
                 val dbKey = ByteArray(32).also { random.nextBytes(it) }
                 vault.write("conn.${connection.id}", "dbKey", dbKey)
@@ -155,14 +150,6 @@ class InstallationStore(
             persistRegistryLocked()
             refreshFlowsLocked()
         }
-    }
-
-    fun hasPersonalInstallation(): Boolean = synchronized(lock) {
-        connections.values.any { it.kind == InstallationConnection.Kind.PERSONAL_MAC }
-    }
-
-    fun findPersonalInstallation(): InstallationConnection? = synchronized(lock) {
-        connections.values.firstOrNull { it.kind == InstallationConnection.Kind.PERSONAL_MAC }
     }
 
     fun findById(id: String): InstallationConnection? = synchronized(lock) { connections[id] }

@@ -34,7 +34,8 @@ class SessionRuntimeOnDeviceTest {
                 }
                 val worker = started.await()
                 job.cancelAndJoin()
-                assertSame(original.personal, worker.personal)
+                assertSame(original.personal("mac-a"), worker.personal("mac-a"))
+                assertNotSame(original.personal("mac-a"), worker.personal("mac-b"))
                 assertSame(original.organisation, worker.organisation)
                 SessionRuntime.acquire(app).use { push ->
                     assertSame(original, push.runtime)

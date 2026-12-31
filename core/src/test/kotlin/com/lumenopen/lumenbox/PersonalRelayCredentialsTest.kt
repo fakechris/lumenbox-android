@@ -85,7 +85,7 @@ class PersonalRelayCredentialsTest {
     fun `shared background users keep the live mux and cannot reopen it after final release`() = runTest {
         val (fixture, owner) = paired()
         try {
-            val id = fixture.store.findPersonalInstallation()!!.connId
+            val id = fixture.store.findById(PersonalMacSessionCoordinator.PERSONAL_INSTALLATION_ID)!!.connId
             val live = requireNotNull(owner.activeRelayMux())
             assertNull(owner.reconnectForDevice("retired-device"))
             assertNotNull(owner.reconnectForDevice(id))
@@ -96,7 +96,7 @@ class PersonalRelayCredentialsTest {
             assertTrue(live.isClosed)
             assertNull(owner.reconnectForDevice(id))
             assertNull(owner.activeRelayMux())
-            assertEquals(id, fixture.store.findPersonalInstallation()?.connId)
+            assertEquals(id, fixture.store.findById(PersonalMacSessionCoordinator.PERSONAL_INSTALLATION_ID)?.connId)
         } finally {
             owner.shutdown()
             fixture.close()
@@ -221,7 +221,7 @@ class PersonalRelayCredentialsTest {
                 kotlinx.coroutines.runBlocking { transport.send(TransportRequest(method = "GET", path = "/api/v1/me")) }
             }
             assertTrue(refused.envelope.isAccessRemoved)
-            assertFalse(fixture.store.hasPersonalInstallation())
+            assertFalse(fixture.store.findById(PersonalMacSessionCoordinator.PERSONAL_INSTALLATION_ID) != null)
             assertNull(fixture.store.readRefreshToken(PersonalMacSessionCoordinator.PERSONAL_INSTALLATION_ID))
             assertEquals(PersonalMacSessionState.Unpaired, coordinator.state.value)
             assertNull(coordinator.activeRelayMux())
@@ -236,7 +236,7 @@ class PersonalRelayCredentialsTest {
         val (fixture, coordinator) = paired(signsIn = false)
         try {
             assertNull(fixture.store.readRefreshToken(PersonalMacSessionCoordinator.PERSONAL_INSTALLATION_ID))
-            assertNull(coordinator.activePairedDeviceTransport(fixture.store.findPersonalInstallation()!!.connId))
+            assertNull(coordinator.activePairedDeviceTransport(fixture.store.findById(PersonalMacSessionCoordinator.PERSONAL_INSTALLATION_ID)!!.connId))
             val response = coordinator.activeApiTransport()!!.send(TransportRequest(method = "GET", path = "/api/v1/me"))
             assertEquals(200, response.statusCode)
             assertNull(authorization(fixture.host.requests.last().headers))
@@ -253,7 +253,7 @@ class PersonalRelayCredentialsTest {
             lockDirectory = fixture.locks, clockMillis = fixture.clock::get,
         )
         try {
-            val conn = fixture.store.findPersonalInstallation()!!
+            val conn = fixture.store.findById(PersonalMacSessionCoordinator.PERSONAL_INSTALLATION_ID)!!
             fixture.store.addConnection(organisationConnection())
             val gatewayBodies = mutableListOf<JsonObject>()
             fun capability(letter: Char) = "LumenPushToken[${letter.toString().repeat(22)}]"
@@ -318,7 +318,7 @@ class PersonalRelayCredentialsTest {
 
             fixture.host.deviceRemoved = true
             assertNull(wake.enrich(WakePayload(conn.connId, 73)))
-            assertNull(fixture.store.findPersonalInstallation())
+            assertNull(fixture.store.findById(PersonalMacSessionCoordinator.PERSONAL_INSTALLATION_ID))
             assertNull(fixture.store.readRefreshToken(conn.id))
             assertNotNull(fixture.store.findById("org-1"))
             assertEquals(2, notifications.size)
@@ -334,7 +334,7 @@ class PersonalRelayCredentialsTest {
     fun `a delayed removal on a worker connection cannot wipe the new pairing`() = runTest {
         val (fixture, worker) = paired()
         try {
-            val first = fixture.store.findPersonalInstallation()!!
+            val first = fixture.store.findById(PersonalMacSessionCoordinator.PERSONAL_INSTALLATION_ID)!!
             val api = worker.activeApiTransport()!!
             val replacement = first.copy(connId = "replacement")
             fixture.host.beforeReply = {
@@ -347,7 +347,7 @@ class PersonalRelayCredentialsTest {
             assertThrows(CancellationException::class.java) {
                 kotlinx.coroutines.runBlocking { api.send(TransportRequest(method = "GET", path = "/api/v1/me")) }
             }
-            assertEquals(replacement.connId, fixture.store.findPersonalInstallation()?.connId)
+            assertEquals(replacement.connId, fixture.store.findById(PersonalMacSessionCoordinator.PERSONAL_INSTALLATION_ID)?.connId)
             assertEquals("new-credential", fixture.store.readRefreshToken(first.id))
             assertEquals("pending", fixture.store.openOfflineStore(first.id).getText("drafts", "1"))
         } finally {
@@ -360,14 +360,14 @@ class PersonalRelayCredentialsTest {
     fun `retained API and push transports cannot call a replacement pairing under the same local id`() = runTest {
         val (fixture, coordinator) = paired()
         try {
-            val first = fixture.store.findPersonalInstallation()!!
+            val first = fixture.store.findById(PersonalMacSessionCoordinator.PERSONAL_INSTALLATION_ID)!!
             val stale = coordinator.activePairedDeviceTransport(first.connId)!!
             val api = coordinator.activeApiTransport()!!
             coordinator.unpairLocalMac()
             val fresh = secret(0x66)
             fixture.host.showNewSecret(fresh)
             coordinator.pairAndConnect(fixture.offerUriFor(fresh), "Another fixture pairing", "Test phone")
-            val current = fixture.store.findPersonalInstallation()!!
+            val current = fixture.store.findById(PersonalMacSessionCoordinator.PERSONAL_INSTALLATION_ID)!!
             assertEquals(first.id, current.id)
             assertFalse(first.connId == current.connId)
             val requestCount = fixture.host.requests.size
@@ -468,7 +468,7 @@ class PersonalRelayCredentialsTest {
                 kotlinx.coroutines.runBlocking { coordinator.sseConnector().openSseStream(StreamTarget.EVENTS, "/api/v1/events", null).toList() }
             }
             assertTrue(refused.envelope.isAccessRemoved)
-            assertFalse(fixture.store.hasPersonalInstallation())
+            assertFalse(fixture.store.findById(PersonalMacSessionCoordinator.PERSONAL_INSTALLATION_ID) != null)
             assertEquals(PersonalMacSessionState.Unpaired, coordinator.state.value)
             assertNull(coordinator.activeRelayMux())
         } finally {
@@ -506,7 +506,7 @@ class PersonalRelayCredentialsTest {
     fun `unreadable credentials preserve the pairing and drafts until the vault recovers`() = runTest {
         val (fixture, coordinator) = paired()
         try {
-            val pairing = fixture.store.findPersonalInstallation()!!
+            val pairing = fixture.store.findById(PersonalMacSessionCoordinator.PERSONAL_INSTALLATION_ID)!!
             val offline = fixture.store.openOfflineStore(pairing.id)
             offline.putText("drafts", "pending", "kept")
             val requests = fixture.host.requests.size
@@ -514,7 +514,7 @@ class PersonalRelayCredentialsTest {
             assertNull(coordinator.activeApiTransport())
             assertNull(coordinator.activePairedDeviceTransport(pairing.connId))
             assertEquals(requests, fixture.host.requests.size)
-            assertEquals(pairing.connId, fixture.store.findPersonalInstallation()?.connId)
+            assertEquals(pairing.connId, fixture.store.findById(PersonalMacSessionCoordinator.PERSONAL_INSTALLATION_ID)?.connId)
             fixture.vault.unavailable = false
             assertEquals("kept", fixture.store.openOfflineStore(pairing.id).getText("drafts", "pending"))
             assertEquals(200, coordinator.activeApiTransport()!!.send(TransportRequest("GET", "/api/v1/me")).statusCode)
@@ -532,7 +532,7 @@ class PersonalRelayCredentialsTest {
             fixture.vault.write("conn.${PersonalMacSessionCoordinator.PERSONAL_INSTALLATION_ID}", "refreshToken", ByteArray(0))
             assertNull(coordinator.activeApiTransport())
             assertEquals(PersonalMacSessionState.Unpaired, coordinator.state.value)
-            assertFalse(fixture.store.hasPersonalInstallation())
+            assertFalse(fixture.store.findById(PersonalMacSessionCoordinator.PERSONAL_INSTALLATION_ID) != null)
             assertNull(coordinator.activeRelayMux())
         } finally {
             fixture.close()
@@ -545,7 +545,7 @@ class PersonalRelayCredentialsTest {
         try {
             fixture.vault.failWritesOf = "refreshToken"
             assertThrows(java.security.KeyStoreException::class.java) { pairIt(fixture, coordinator) }
-            assertFalse(fixture.store.hasPersonalInstallation())
+            assertFalse(fixture.store.findById(PersonalMacSessionCoordinator.PERSONAL_INSTALLATION_ID) != null)
             assertEquals(PersonalMacSessionState.Unpaired, coordinator.state.value)
             assertNull(fixture.store.readRefreshToken(PersonalMacSessionCoordinator.PERSONAL_INSTALLATION_ID))
 
@@ -659,7 +659,7 @@ class PersonalRelayCredentialsTest {
             }
             assertEquals("expired_pairing_offer", refused.code)
             // Nothing was retired for a QR code that could not be read.
-            assertTrue(fixture.store.hasPersonalInstallation())
+            assertTrue(fixture.store.findById(PersonalMacSessionCoordinator.PERSONAL_INSTALLATION_ID) != null)
             assertNotNull(coordinator.activeRelayMux())
         } finally {
             fixture.close()
@@ -681,7 +681,7 @@ class PersonalRelayCredentialsTest {
             assertThrows(CancellationException::class.java) {
                 kotlinx.coroutines.runBlocking { stale.openSseStream(StreamTarget.EVENTS, "/api/v1/events", null).toList() }
             }
-            assertTrue(fixture.store.hasPersonalInstallation())
+            assertTrue(fixture.store.findById(PersonalMacSessionCoordinator.PERSONAL_INSTALLATION_ID) != null)
             assertEquals("dev_2", (coordinator.state.value as PersonalMacSessionState.Online).deviceId)
         } finally {
             fixture.close()

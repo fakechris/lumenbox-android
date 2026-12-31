@@ -164,6 +164,7 @@ class PersonalMacSessionCoordinator(
     clockMillis: () -> Long = { System.currentTimeMillis() },
     private val allowLoopbackCandidates: Boolean = false,
     private val upgradeDrainMillis: Long = 5_000L,
+    private val installationId: String = PERSONAL_INSTALLATION_ID,
 ) {
     companion object {
         const val PERSONAL_INSTALLATION_ID = "personal-mac"
@@ -208,8 +209,11 @@ class PersonalMacSessionCoordinator(
         restorePersistedState()
     }
 
+    private fun pairing(): InstallationConnection? =
+        store.findById(installationId)?.takeIf { it.kind == InstallationConnection.Kind.PERSONAL_MAC }
+
     fun restorePersistedState() {
-        val personal = store.findPersonalInstallation()
+        val personal = pairing()
         if (personal == null) {
             _state.value = PersonalMacSessionState.Unpaired
             return
@@ -267,11 +271,12 @@ class PersonalMacSessionCoordinator(
         qrUri: String,
         displayName: String = "Personal Mac",
         deviceName: String = "Android Phone",
-    ): ConnectedPhoneSession {
+    ): ConnectedPhoneSession = reconnectMutex.withLock {
+        if (retired) throw CancellationException()
         // The offer is read first: a bad or expired QR code changes nothing, whatever stands.
         val nowMillis = clock().toEpochMilli()
         val offer = ParsedPairingOffer.parse(qrUri, nowMillis)
-        store.findPersonalInstallation()?.let { standing ->
+        pairing()?.let { standing ->
             // A pairing whose credential is gone is paired over; any other stands until it is unpaired.
             if (credential() != Credential.LOST) throw PersonalInstallationAlreadyExistsException()
             retirePairing(standing)
@@ -306,7 +311,7 @@ class PersonalMacSessionCoordinator(
             signedIn = pairResult.tokens != null,
         )
         val connection = InstallationConnection(
-            id = PERSONAL_INSTALLATION_ID,
+            id = installationId,
             connId = pairResult.connId,
             kind = InstallationConnection.Kind.PERSONAL_MAC,
             displayName = displayName,
@@ -324,7 +329,6 @@ class PersonalMacSessionCoordinator(
             } else {
                 offline.deleteRow(PERSONAL_META_TABLE, STEP_UP_KEY_ID_ROW)
             }
-            store.selectActiveInstallation(connection.id)
             // The pairing answer's token pair is the device's credential; a server before INV-2327 sends none.
             pairResult.tokens?.let { tokens ->
                 tokenManager.seedAuthenticatedSession(
@@ -334,6 +338,7 @@ class PersonalMacSessionCoordinator(
                     refreshToken = tokens.refreshToken,
                 )
             }
+            store.selectActiveInstallation(connection.id)
         } catch (err: Throwable) {
             // Nothing half-paired is left for the next QR code to trip over.
             tokenManager.clearMemoryToken(connection.id)
@@ -343,11 +348,11 @@ class PersonalMacSessionCoordinator(
         }
 
         synchronized(sessionLock) { pairingGeneration += 1 }
-        return reconnect()
+        connectPairedMac()
     }
 
-    fun registeredStepUpKeyId(connectionId: String = PERSONAL_INSTALLATION_ID): String? =
-        runCatching { store.openOfflineStore(connectionId).getText(PERSONAL_META_TABLE, STEP_UP_KEY_ID_ROW) }.getOrNull()
+    fun registeredStepUpKeyId(): String? =
+        runCatching { store.openOfflineStore(installationId).getText(PERSONAL_META_TABLE, STEP_UP_KEY_ID_ROW) }.getOrNull()
 
     /**
      * Reconnects the paired Personal Mac over `Noise_IK` (preferring `_lumenbox._tcp` / explicit direct
@@ -359,14 +364,14 @@ class PersonalMacSessionCoordinator(
 
     /** Background work must never reconnect to a replacement pairing or disturb an active session. */
     suspend fun reconnectForDevice(connId: String): ApiTransport? = reconnectMutex.withLock {
-        if (retired || store.findPersonalInstallation()?.connId != connId) return@withLock null
+        if (retired || pairing()?.connId != connId) return@withLock null
         if (activeBinding()?.connId != connId) connectPairedMac(expectedConnId = connId)
         activeApiTransport(connId)
     }
 
     suspend fun reconnectPairedDeviceTransport(connId: String, publishPresence: Boolean = true): ApiTransport? = reconnectMutex.withLock {
         activePairedDeviceTransport(connId)?.let { return@withLock it }
-        val pairing = store.findPersonalInstallation()?.takeIf { it.connId == connId } ?: return@withLock null
+        val pairing = pairing()?.takeIf { it.connId == connId } ?: return@withLock null
         if (pairing.personalMetadata?.signedIn != true || credential(pairing) != Credential.BEARER) return@withLock null
         connectPairedMac(expectedConnId = connId, publishPresence = publishPresence)
         activePairedDeviceTransport(connId)
@@ -400,7 +405,7 @@ class PersonalMacSessionCoordinator(
     private suspend fun connectPairedMac(expectedConnId: String? = null, publishPresence: Boolean = true): ConnectedPhoneSession {
         if (retired) throw CancellationException()
         val generation = pairingGeneration()
-        val personal = store.findPersonalInstallation()
+        val personal = pairing()
             ?: throw IllegalStateException("No paired personal Mac installation")
         if (expectedConnId != null && personal.connId != expectedConnId) throw CancellationException()
         val metadata = personal.personalMetadata
@@ -433,7 +438,7 @@ class PersonalMacSessionCoordinator(
                     if (publishPresence) onRelayConfigReceived(personal.id, personal.connId, generation, notice)
                 },
             )
-            if (generation != pairingGeneration() || store.findPersonalInstallation()?.connId != personal.connId) {
+            if (generation != pairingGeneration() || pairing()?.connId != personal.connId) {
                 session.close()
                 throw CancellationException("Personal Mac pairing changed during reconnect")
             }
@@ -491,7 +496,7 @@ class PersonalMacSessionCoordinator(
             }
             session
         } catch (err: Throwable) {
-            if (generation != pairingGeneration() || store.findPersonalInstallation()?.connId != personal.connId) throw err
+            if (generation != pairingGeneration() || pairing()?.connId != personal.connId) throw err
             if (!publishPresence) throw err
             val code = (err as? NoiseRelayException)?.code ?: "connect_failed"
             // Preserve HostSleeping banner if the Mac was known to have suspended and is still asleep!
@@ -525,9 +530,7 @@ class PersonalMacSessionCoordinator(
      * credential, is forgotten here and the session with it. A server from before the pairing was a
      * sign-in is talked to without a bearer, as before. Null with no session, or nothing to ask with.
      */
-    fun activeApiTransport(): ApiTransport? = activeApiTransport(null)
-
-    private fun activeApiTransport(expectedConnId: String?): ApiTransport? {
+    fun activeApiTransport(expectedConnId: String? = null): ApiTransport? {
         val (connId, session, generation) = activeBinding() ?: return null
         if (expectedConnId != null && expectedConnId != connId) return null
         return when (credential()) {
@@ -563,7 +566,7 @@ class PersonalMacSessionCoordinator(
 
     /** Push registration and notification reads belong to one signed-in pairing, never the legacy relay. */
     fun activePairedDeviceTransport(connId: String): ApiTransport? {
-        val pairing = store.findPersonalInstallation()?.takeIf { it.connId == connId } ?: return null
+        val pairing = pairing()?.takeIf { it.connId == connId } ?: return null
         val session = synchronized(sessionLock) {
             activeSession?.takeIf { activeSessionConnId == connId && !it.mux.isClosed }
         } ?: return null
@@ -588,11 +591,11 @@ class PersonalMacSessionCoordinator(
             val session = activeSession?.takeUnless { it.mux.isClosed } ?: return null
             Binding(activeSessionConnId ?: return null, session, pairingGeneration)
         }
-        return binding.takeIf { store.findPersonalInstallation()?.connId == it.connId }
+        return binding.takeIf { pairing()?.connId == it.connId }
     }
 
     private fun checkPairing(connId: String) {
-        if (store.findPersonalInstallation()?.connId != connId) throw CancellationException()
+        if (pairing()?.connId != connId) throw CancellationException()
     }
 
     private suspend fun refreshOn(session: ConnectedPhoneSession, request: TransportRequest): TransportResponse =
@@ -601,7 +604,7 @@ class PersonalMacSessionCoordinator(
 
     private fun boundTransport(connId: String, session: ConnectedPhoneSession) =
         tokenManager.createBoundTransport(
-            PERSONAL_INSTALLATION_ID,
+            installationId,
             connId,
             refresh = { _, request -> refreshOn(session, request) },
         ) { _, request, headers -> relayRoundTrip(request, headers, session.mux) }
@@ -633,7 +636,7 @@ class PersonalMacSessionCoordinator(
     /** How this Mac is talked to, by what the phone holds for it. */
     private enum class Credential { BEARER, NONE, LOST, UNAVAILABLE }
 
-    private fun credential(personal: InstallationConnection? = store.findPersonalInstallation()): Credential = try {
+    private fun credential(personal: InstallationConnection? = pairing()): Credential = try {
         when {
             personal == null -> Credential.UNAVAILABLE
             store.readRefreshToken(personal.id) != null -> Credential.BEARER
@@ -650,7 +653,7 @@ class PersonalMacSessionCoordinator(
         forceRefresh: Boolean, generation: Int, connId: String, session: ConnectedPhoneSession,
     ): String? {
         checkPairing(connId)
-        val personal = store.findPersonalInstallation() ?: return null
+        val personal = pairing() ?: return null
         return when (credential()) {
             Credential.UNAVAILABLE -> throw java.io.IOException("credential_unavailable")
             Credential.NONE -> null
@@ -695,10 +698,10 @@ class PersonalMacSessionCoordinator(
     private fun onPairingLost(expectedGeneration: Int, connId: String) {
         // A refusal decoded for a pairing that was since unpaired or replaced is not this one's.
         if (expectedGeneration != pairingGeneration()) return
-        val current = store.findPersonalInstallation()
+        val current = pairing()
         if (current != null && current.connId != connId) return
         closeActiveSession()
-        tokenManager.clearMemoryToken(PERSONAL_INSTALLATION_ID)
+        tokenManager.clearMemoryToken(installationId)
         // For a removal the token manager wiped it already; for a lost credential it stands until here.
         if (current != null) {
             store.withCurrentDeviceSession(current.id, connId, current.kind) { store.wipeConnection(current.id) }
@@ -720,7 +723,7 @@ class PersonalMacSessionCoordinator(
 
     /** Saves the latest `Needs you` items into the encrypted offline cache and updates the top-level count. */
     fun cacheInboxItems(items: List<InboxDecisionItem>) {
-        val personal = store.findPersonalInstallation() ?: return
+        val personal = pairing() ?: return
         val offline = store.openOfflineStore(personal.id)
         InboxCache.write(offline, items.map { it.wire })
         store.updateNeedsYouCount(personal.id, items.size)
@@ -728,13 +731,13 @@ class PersonalMacSessionCoordinator(
 
     /** Reads locally cached `Needs you` items while the Mac is asleep or offline (`docs/110 §3.3`). */
     fun readCachedInboxItems(): List<InboxDecisionItem> {
-        val personal = store.findPersonalInstallation() ?: return emptyList()
+        val personal = pairing() ?: return emptyList()
         val offline = runCatching { store.openOfflineStore(personal.id) }.getOrNull() ?: return emptyList()
         return InboxCache.views(offline)
     }
 
     fun pendingOfflineActionCount(): Int {
-        val personal = store.findPersonalInstallation() ?: return 0
+        val personal = pairing() ?: return 0
         val offline = runCatching { store.openOfflineStore(personal.id) }.getOrNull() ?: return 0
         return offline.pendingOutboundCount()
     }
@@ -744,7 +747,7 @@ class PersonalMacSessionCoordinator(
      * or returns the last cached device list when the Mac is asleep/offline.
      */
     suspend fun refreshPairedDevices(): List<PairedDeviceSummary> {
-        val personal = store.findPersonalInstallation() ?: return emptyList()
+        val personal = pairing() ?: return emptyList()
         val currentDeviceId = personal.personalMetadata?.deviceId
         val offline = store.openOfflineStore(personal.id)
         val transport = activeApiTransport()
@@ -777,7 +780,7 @@ class PersonalMacSessionCoordinator(
 
     /** Revokes a paired device on the Mac (`DELETE /api/v1/devices/{deviceId}`). */
     suspend fun revokePairedDevice(targetDeviceId: String): Boolean {
-        val personal = store.findPersonalInstallation() ?: return false
+        val personal = pairing() ?: return false
         val currentDeviceId = personal.personalMetadata?.deviceId
         val transport = activeApiTransport() ?: return false
         val res = transport.send(TransportRequest(method = "DELETE", path = "/api/v1/devices/$targetDeviceId"))
@@ -795,9 +798,9 @@ class PersonalMacSessionCoordinator(
 
     /** Removes the Personal Mac pairing locally, wiping its keystore vault entries and encrypted cache. */
     fun unpairLocalMac() {
-        store.findPersonalInstallation()?.let { retirePairing(it) }
+        pairing()?.let { retirePairing(it) }
         closeActiveSession()
-        tokenManager.clearMemoryToken(PERSONAL_INSTALLATION_ID)
+        tokenManager.clearMemoryToken(installationId)
         synchronized(sessionLock) { pairingGeneration += 1 }
         _state.value = PersonalMacSessionState.Unpaired
     }
@@ -825,7 +828,7 @@ class PersonalMacSessionCoordinator(
             if (session.mode != TransportPathMode.RELAY || session.mux.isClosed) return
             (activeSessionConnId ?: return) to pairingGeneration
         }
-        scheduleDirectUpgrade(PERSONAL_INSTALLATION_ID, connId, generation, emptyList())
+        scheduleDirectUpgrade(installationId, connId, generation, emptyList())
     }
 
     private fun onDirectCandidatesReceived(
@@ -912,7 +915,7 @@ class PersonalMacSessionCoordinator(
             if (activeSessionConnId != connId || s.mode != TransportPathMode.RELAY || s.mux.isClosed) return
             s
         }
-        val personal = store.findPersonalInstallation()?.takeIf { it.id == installationId && it.connId == connId } ?: return
+        val personal = pairing()?.takeIf { it.id == installationId && it.connId == connId } ?: return
         val metadata = personal.personalMetadata ?: return
         val deviceKeypair = store.readPersonalDeviceKeypair(personal.id) ?: return
         val hostPub = b64Decoder.decode(metadata.hostPublicKeyBase64Url)
@@ -939,7 +942,7 @@ class PersonalMacSessionCoordinator(
         val swapped = synchronized(sessionLock) {
             if (retired || generation != pairingGeneration || activeSession !== standing || activeSessionConnId != connId) {
                 false
-            } else if (store.findPersonalInstallation()?.connId != connId) {
+            } else if (pairing()?.connId != connId) {
                 false
             } else {
                 activeSession = directSession

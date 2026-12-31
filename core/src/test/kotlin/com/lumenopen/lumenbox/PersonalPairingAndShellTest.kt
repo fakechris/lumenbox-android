@@ -43,6 +43,8 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -112,7 +114,7 @@ class PersonalPairingAndShellTest {
                 val reloaded = InstallationStore(vault, dir)
                 val coordinator = PersonalMacSessionCoordinator(reloaded, WebSocketRelayConnector(), vault, File(dir, "locks"))
                 assertTrue(coordinator.state.value is PersonalMacSessionState.Disconnected, damage)
-                assertTrue(reloaded.hasPersonalInstallation(), damage)
+                assertTrue(reloaded.findById(PersonalMacSessionCoordinator.PERSONAL_INSTALLATION_ID) != null, damage)
                 assertTrue(reloaded.openOfflineStore(id).rowKeys("hostStatus").isEmpty(), damage)
             }
         } finally {
@@ -375,12 +377,12 @@ class PersonalPairingAndShellTest {
             assertEquals("Alpha Enterprise", projections[1].displayName)
             assertEquals(3, projections[1].needsYouCount)
 
-            // 3. Attempting to pair a second Personal Mac is blocked BEFORE consuming the new QR's pairSecret on the network!
+            // 3. A new offer for the same Mac does not consume another pairing on the network.
             val secondQr = "lumenbox://pair#hostPub=${b64Encoder.encodeToString(hostStatic.publicKey)}" +
                 "&relay=wss%3A%2F%2Frelay.lumenbox.com&route=rt_2&pairSecret=${b64Encoder.encodeToString(pairSecret)}"
             assertThrows(PersonalInstallationAlreadyExistsException::class.java) {
                 kotlinx.coroutines.runBlocking {
-                    coordinator.pairAndConnect(secondQr, "Second Mac", "Pixel 9 Pro")
+                    coordinator.pairAndConnect(secondQr, "Studio MacBook Pro", "Pixel 9 Pro")
                 }
             }
             assertEquals(1, pairHandshakesSeen.get())
@@ -454,14 +456,49 @@ class PersonalPairingAndShellTest {
             val personalCache = File(tmpDir, PersonalMacSessionCoordinator.PERSONAL_INSTALLATION_ID)
             assertTrue(personalCache.isDirectory)
 
-            // 7. Unpair local Mac wipes only Personal Mac, leaving Alpha Enterprise untouched
+            val travelHost = X25519Keypair.generate()
+            val travelId = "mac-travel"
+            val travelRegistrations = linkedMapOf<String, ByteArray>()
+            val travelHandshakes = AtomicInteger()
+            val travel = PersonalMacSessionCoordinator(
+                store = reloadedStore,
+                connector = WebSocketRelayConnector(socketFactory = RelayWebSocketFactory { _, _ ->
+                    InMemoryMacHostWebSocket(
+                        hostStatic = travelHost,
+                        expectedPairSecret = pairSecret,
+                        pairHandshakesSeen = travelHandshakes,
+                        registeredDevices = travelRegistrations,
+                        onHostMuxReady = {},
+                        connId = "conn_mac_travel",
+                    )
+                }),
+                vault = sharedVault,
+                lockDirectory = File(tmpDir, "locks"),
+                installationId = travelId,
+            )
+            val travelQr = "lumenbox://pair#hostPub=${b64Encoder.encodeToString(travelHost.publicKey)}" +
+                "&relay=wss%3A%2F%2Frelay.lumenbox.com&route=rt_travel&pairSecret=${b64Encoder.encodeToString(pairSecret)}"
+            travel.pairAndConnect(travelQr, "Travel Mac")
+            travel.cacheInboxItems(listOf(InboxDecisionItem.from(questionItem(id = "question:inb_mac_2", title = "Travel task"))))
+            assertEquals(travelId, reloadedStore.activeInstallationId.value)
+            reloadedStore.selectActiveInstallation(PersonalMacSessionCoordinator.PERSONAL_INSTALLATION_ID)
+            assertEquals("Target staging or prod?", reloadedCoordinator.readCachedInboxItems().last().summary)
+            reloadedStore.selectActiveInstallation("org-alpha")
+            assertEquals("Travel task", travel.readCachedInboxItems().single().summary)
+            assertNull(travel.activeApiTransport("conn_mac_1"))
+            assertNotNull(travel.activeApiTransport("conn_mac_travel"))
+            assertEquals(1, travelHandshakes.get())
+            assertEquals("org-alpha", InstallationStore(sharedVault, tmpDir).activeInstallationId.value)
+
+            // 7. Unpairing the legacy Mac leaves the second Mac and the organisation intact.
             reloadedCoordinator.unpairLocalMac()
             assertEquals(PersonalMacSessionState.Unpaired, reloadedCoordinator.state.value)
-            assertFalse(reloadedStore.hasPersonalInstallation())
+            assertNull(reloadedStore.findById(PersonalMacSessionCoordinator.PERSONAL_INSTALLATION_ID))
             assertFalse(personalCache.exists())
-            assertFalse(InstallationStore(sharedVault, tmpDir).hasPersonalInstallation())
-            assertEquals(1, reloadedStore.topLevelNeedsYouProjection().size)
-            assertEquals("Alpha Enterprise", reloadedStore.topLevelNeedsYouProjection()[0].displayName)
+            assertNull(InstallationStore(sharedVault, tmpDir).findById(PersonalMacSessionCoordinator.PERSONAL_INSTALLATION_ID))
+            assertEquals(listOf("Travel Mac", "Alpha Enterprise"), reloadedStore.topLevelNeedsYouProjection().map { it.displayName })
+            assertEquals("Travel task", travel.readCachedInboxItems().single().summary)
+            travel.shutdown()
         } finally {
             tmpDir.deleteRecursively()
         }
@@ -477,6 +514,7 @@ class PersonalPairingAndShellTest {
         private val pairHandshakesSeen: AtomicInteger,
         private val registeredDevices: MutableMap<String, ByteArray>,
         private val onHostMuxReady: (RelayMux) -> Unit,
+        private val connId: String = "conn_mac_1",
     ) : RelayWebSocket {
         private val textListeners = CopyOnWriteArrayList<(String) -> Unit>()
         private val binaryListeners = CopyOnWriteArrayList<(ByteArray) -> Unit>()
@@ -513,7 +551,7 @@ class PersonalPairingAndShellTest {
                     sym.mixKey(X25519Curve.diffieHellman(hostEph.privateKey, clientEphPub))
                     val replyJson = buildJsonObject {
                         put("deviceId", deviceId)
-                        put("connId", "conn_mac_1")
+                        put("connId", connId)
                         put("scopes", JsonArray(listOf(JsonPrimitive("work:read"), JsonPrimitive("work:decide"), JsonPrimitive("devices:manage"))))
                     }.toString().toByteArray(StandardCharsets.UTF_8)
                     val encReply = sym.encryptAndHash(replyJson)

@@ -40,7 +40,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.NavigationBar
@@ -72,12 +71,13 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.lumenopen.lumenbox.app.AppPushProvider
 import com.lumenopen.lumenbox.app.LumenBoxMessagingBridge
 import com.lumenopen.lumenbox.app.R
+import com.lumenopen.lumenbox.app.SessionRuntime
 import com.lumenopen.lumenbox.app.reconnectPairedPushTransport
 import com.lumenopen.lumenbox.app.security.ExplicitChallengeUiDialog
 import com.lumenopen.lumenbox.app.security.MeAppLockController
@@ -127,14 +127,12 @@ import com.lumenopen.lumenbox.session.OrganisationOnboardingState
 import com.lumenopen.lumenbox.session.OrganisationSessionCoordinator
 import com.lumenopen.lumenbox.session.handlePendingOAuthCallback
 import com.lumenopen.lumenbox.session.PairedDeviceSummary
-import com.lumenopen.lumenbox.session.PersonalMacSessionCoordinator
 import com.lumenopen.lumenbox.session.PersonalMacSessionState
 import com.lumenopen.lumenbox.storage.InstallationConnection
 import com.lumenopen.lumenbox.storage.InstallationPresence
 import com.lumenopen.lumenbox.storage.InstallationStore
 import com.lumenopen.lumenbox.transport.ApiTransport
 import com.lumenopen.lumenbox.storage.NeedsYouProjection
-import com.lumenopen.lumenbox.storage.PersonalInstallationAlreadyExistsException
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
@@ -218,9 +216,9 @@ sealed interface InstallationContext {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun MultiInstallationShell(
+internal fun MultiInstallationShell(
     store: InstallationStore,
-    personalCoordinator: PersonalMacSessionCoordinator,
+    runtime: SessionRuntime,
     organisationCoordinator: OrganisationSessionCoordinator,
     pushSyncCoordinator: DevicePushSyncCoordinator? = null,
     stepUpGateway: StepUpBiometricGateway? = null,
@@ -242,7 +240,6 @@ fun MultiInstallationShell(
     val decisionLanguageTag by rememberUpdatedState(LocalConfiguration.current.locales[0].toLanguageTag())
     val projections by store.projections.collectAsState()
     val activeId by store.activeInstallationId.collectAsState()
-    val personalState by personalCoordinator.state.collectAsState()
     val orgOnboardingState by organisationCoordinator.onboardingState.collectAsState()
     val scope = rememberCoroutineScope()
 
@@ -281,18 +278,12 @@ fun MultiInstallationShell(
         pairingError = null
         activeModal = ActiveModal.PairPersonalMac
     }
-    var pairedDevices by remember { mutableStateOf<List<PairedDeviceSummary>>(emptyList()) }
     var globalBannerMessage by remember { mutableStateOf<String?>(null) }
     val deepLinkNotSignedInBanner = stringResource(R.string.shell_banner_deep_link_not_signed_in)
     var routedOpenTarget by remember { mutableStateOf<OpenDeepLinkTarget?>(null) }
     // A row of the needs-you box the person tapped (INV-2760), carried to the pane of the installation it waits on.
     var boxRowOpen by remember { mutableStateOf<BoxRowOpen?>(null) }
-    // A personal Mac chosen for removal in the 「我」 tab's installations list (`INV-2763`):
-    // switches to that Mac's pane and opens its own unpair confirmation there.
-    var meUnpairRequest by remember { mutableStateOf<String?>(null) }
-
-    // Track whether an immersive secondary conversation detail page is open so TopBar & BottomBar step aside cleanly
-    var isImmersiveConversationOpen by remember { mutableStateOf(false) }
+    var pendingMacRemoval by remember { mutableStateOf<InstallationConnection?>(null) }
 
     data class PendingExplicitChallenge(
         val title: String,
@@ -310,22 +301,6 @@ fun MultiInstallationShell(
                 deferred.await()
             } finally {
                 pendingExplicitChallenge = null
-            }
-        }
-    }
-
-    val personalStepUpAuthenticator: StepUpChallengeAuthenticator? = remember(stepUpGateway, context, personalCoordinator) {
-        stepUpGateway?.let { gw ->
-            StepUpChallengeAuthenticator { challenge, _ ->
-                gw.signWithStepUp(
-                    context = context,
-                    title = context.getString(R.string.step_up_prompt_title),
-                    subtitle = context.getString(R.string.step_up_prompt_subtitle),
-                    challenge = challenge,
-                    policy = StepUpSecurityPolicy.PERSONAL_DEFAULT,
-                    explicitDialog = explicitChallengeDialog,
-                    registeredKeyId = personalCoordinator.registeredStepUpKeyId(),
-                )
             }
         }
     }
@@ -348,7 +323,6 @@ fun MultiInstallationShell(
         }
     }
 
-    val hasPersonalMac = projections.any { it.kind == InstallationConnection.Kind.PERSONAL_MAC }
     val defaultDeviceName = remember {
         listOfNotNull(Build.MANUFACTURER?.takeIf { it.isNotBlank() }, Build.MODEL?.takeIf { it.isNotBlank() })
             .joinToString(" ")
@@ -357,12 +331,24 @@ fun MultiInstallationShell(
 
     val selectedProjection = projections.firstOrNull { it.installationId == activeId }
         ?: projections.firstOrNull()
+    var isImmersiveConversationOpen by remember(selectedProjection?.installationId) { mutableStateOf(false) }
+    val workspaceStates = rememberSaveableStateHolder()
+    val workspaceDrafts = remember { mutableMapOf<String, ConversationComposerAttachmentDrafts>() }
+    val installationIds = projections.map { it.installationId }.toSet()
+    var previousInstallationIds by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
+    LaunchedEffect(installationIds) {
+        for (removed in previousInstallationIds - installationIds) {
+            workspaceStates.removeState(removed)
+            workspaceDrafts.remove(removed)
+        }
+        previousInstallationIds = ArrayList(installationIds)
+    }
 
-    fun unpairLocalMac() {
-        val connId = store.findPersonalInstallation()?.connId
-        personalCoordinator.unpairLocalMac()
-        if (AppPushProvider.personalWakeSupported && connId != null) {
-            LumenBoxMessagingBridge.cancelConnectionNotifications(context, connId)
+    fun unpairLocalMac(installation: InstallationConnection) {
+        if (store.findById(installation.id)?.connId != installation.connId) return
+        runtime.unpairPersonalMac(installation.id)
+        if (AppPushProvider.personalWakeSupported) {
+            LumenBoxMessagingBridge.cancelConnectionNotifications(context, installation.connId)
         }
     }
 
@@ -394,7 +380,10 @@ fun MultiInstallationShell(
                 val failed = refreshOtherInstallationInboxes(projections, activeId) { projection ->
                     val id = projection.installationId
                     val transport = when (projection.kind) {
-                        InstallationConnection.Kind.PERSONAL_MAC -> personalCoordinator.activeApiTransport()
+                        InstallationConnection.Kind.PERSONAL_MAC ->
+                            store.findById(projection.installationId)?.let { connection ->
+                                runtime.personal(connection.id).activeApiTransport(connection.connId)
+                            }
                         InstallationConnection.Kind.ORGANISATION -> organisationCoordinator.transportForOrganisation(id)
                     }
                     if (transport == null) false else {
@@ -411,10 +400,6 @@ fun MultiInstallationShell(
                 othersCacheRevision += 1
             }
         }
-    }
-
-    LaunchedEffect(selectedProjection?.installationId) {
-        isImmersiveConversationOpen = false
     }
 
     LaunchedEffect(pendingDeepLinkPairUri) {
@@ -480,14 +465,6 @@ fun MultiInstallationShell(
         }
     }
 
-    LaunchedEffect(personalState) {
-        pairedDevices = if (personalState !is PersonalMacSessionState.Unpaired) {
-            runCatching { personalCoordinator.refreshPairedDevices() }.getOrDefault(emptyList())
-        } else {
-            emptyList()
-        }
-    }
-
     Scaffold(
         topBar = {
             if (activeModal != ActiveModal.None || (selectedProjection != null && !isImmersiveConversationOpen)) {
@@ -499,42 +476,29 @@ fun MultiInstallationShell(
                                 organisationCoordinator.resetOnboarding()
                                 activeModal = ActiveModal.AddOrganisation()
                             }
-                            if (!hasPersonalMac) {
-                                var addMenuOpen by remember { mutableStateOf(false) }
-                                val addLabel = stringResource(R.string.pairing_add_installation)
-                                Box {
-                                    IconButton(
-                                        onClick = { addMenuOpen = true },
-                                        modifier = Modifier.semantics { contentDescription = addLabel },
-                                    ) {
-                                        Text("⋮", style = MaterialTheme.typography.titleLarge)
-                                    }
-                                    DropdownMenu(expanded = addMenuOpen, onDismissRequest = { addMenuOpen = false }) {
-                                        DropdownMenuItem(
-                                            text = { Text(stringResource(R.string.pairing_connect_mac)) },
-                                            onClick = {
-                                                addMenuOpen = false
-                                                pairInitialUri = null
-                                                startPairingWithCamera = false
-                                                pairingError = null
-                                                activeModal = ActiveModal.PairPersonalMac
-                                            },
-                                        )
-                                        DropdownMenuItem(
-                                            text = { Text(stringResource(R.string.pairing_add_organisation)) },
-                                            onClick = {
-                                                addMenuOpen = false
-                                                openOrganisation()
-                                            },
-                                        )
-                                    }
+                            var addMenuOpen by remember { mutableStateOf(false) }
+                            Box(modifier = Modifier.padding(end = 8.dp)) {
+                                OutlinedButton(onClick = { addMenuOpen = true }) {
+                                    Text(stringResource(R.string.pairing_add_installation))
                                 }
-                            } else {
-                                OutlinedButton(
-                                    onClick = openOrganisation,
-                                    modifier = Modifier.padding(end = 8.dp),
-                                ) {
-                                    Text(stringResource(R.string.pairing_add_organisation))
+                                DropdownMenu(expanded = addMenuOpen, onDismissRequest = { addMenuOpen = false }) {
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.pairing_connect_mac)) },
+                                        onClick = {
+                                            addMenuOpen = false
+                                            pairInitialUri = null
+                                            startPairingWithCamera = false
+                                            pairingError = null
+                                            activeModal = ActiveModal.PairPersonalMac
+                                        },
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.me_add_organisation)) },
+                                        onClick = {
+                                            addMenuOpen = false
+                                            openOrganisation()
+                                        },
+                                    )
                                 }
                             }
                         }
@@ -554,6 +518,8 @@ fun MultiInstallationShell(
                     CameraQrPairingScreen(
                         initialPairingUri = pairInitialUri,
                         startWithCamera = startPairingWithCamera,
+                        existingMacNames = projections.filter { it.kind == InstallationConnection.Kind.PERSONAL_MAC }
+                            .mapTo(mutableSetOf()) { it.displayName },
                         isBusy = pairingBusy,
                         externalError = pairingError,
                         onPairRequested = { qrUri, macName, devName ->
@@ -562,19 +528,11 @@ fun MultiInstallationShell(
                             pairingError = null
                             scope.launch {
                                 try {
-                                    personalCoordinator.pairAndConnect(
-                                        qrUri = qrUri,
-                                        displayName = macName,
-                                        deviceName = devName,
-                                    )
-                                    val signedIn = store.findPersonalInstallation()?.personalMetadata?.signedIn == true
+                                    val signedIn = runtime.pairPersonalMac(qrUri, macName, devName)
                                     login?.finish(if (signedIn) End.SUCCESS else End.AUTH, attempt)
                                     onPairOfferHandled(qrUri)
                                     activeModal = ActiveModal.None
                                     pairInitialUri = null
-                                } catch (_: PersonalInstallationAlreadyExistsException) {
-                                    login?.finish(End.INVALID, attempt)
-                                    pairingError = context.getString(R.string.pairing_already)
                                 } catch (err: kotlinx.coroutines.CancellationException) {
                                     login?.finish(End.CANCELLED, attempt)
                                     throw err
@@ -645,7 +603,7 @@ fun MultiInstallationShell(
                             }
                         }
 
-                        if (!isImmersiveConversationOpen && projections.size > 1) {
+                        if (projections.size > 1) {
                             TopLevelInstallationSwitcherBar(
                                 projections = projections,
                                 activeInstallationId = activeId,
@@ -683,7 +641,8 @@ fun MultiInstallationShell(
                                 recoveryAction = {
                                     OfflineInstallationRemoval(selectedProjection) {
                                         when (selectedProjection.kind) {
-                                            InstallationConnection.Kind.PERSONAL_MAC -> unpairLocalMac()
+                                            InstallationConnection.Kind.PERSONAL_MAC ->
+                                                store.findById(selectedProjection.installationId)?.let(::unpairLocalMac)
                                             InstallationConnection.Kind.ORGANISATION -> scope.launch {
                                                 organisationCoordinator.signOut(selectedProjection.installationId)
                                             }
@@ -693,35 +652,62 @@ fun MultiInstallationShell(
                                 onRetry = { offlineStoreRetry += 1 },
                             )
                         } else {
+                            val id = selectedProjection.installationId
+                            val personalCoordinator = if (selectedProjection.kind == InstallationConnection.Kind.PERSONAL_MAC) {
+                                remember(runtime, id) { runtime.personal(id) }
+                            } else null
+                            val personalStepUpAuthenticator = remember(stepUpGateway, context, personalCoordinator) {
+                                if (stepUpGateway == null || personalCoordinator == null) null else {
+                                    StepUpChallengeAuthenticator { challenge, _ ->
+                                        stepUpGateway.signWithStepUp(
+                                            context = context,
+                                            title = context.getString(R.string.step_up_prompt_title),
+                                            subtitle = context.getString(R.string.step_up_prompt_subtitle),
+                                            challenge = challenge,
+                                            policy = StepUpSecurityPolicy.PERSONAL_DEFAULT,
+                                            explicitDialog = explicitChallengeDialog,
+                                            registeredKeyId = personalCoordinator.registeredStepUpKeyId(),
+                                        )
+                                    }
+                                }
+                            }
                             val installation: InstallationContext = when (selectedProjection.kind) {
-                                InstallationConnection.Kind.PERSONAL_MAC -> InstallationContext.PersonalMac(
-                                    state = personalState,
-                                    pendingOfflineActions = personalCoordinator.pendingOfflineActionCount(),
-                                    notificationTransport = if (AppPushProvider.personalWakeSupported) {
-                                        { connection -> personalCoordinator.reconnectPairedPushTransport(connection, store) }
-                                    } else null,
-                                    pairedDevices = pairedDevices,
-                                    onReconnect = {
-                                        scope.launch {
-                                            runCatching { personalCoordinator.reconnect() }
-                                        }
-                                    },
-                                    onRefreshDevices = {
-                                        scope.launch {
-                                            pairedDevices = runCatching { personalCoordinator.refreshPairedDevices() }
-                                                .getOrDefault(pairedDevices)
-                                        }
-                                    },
-                                    onRevokeDevice = { deviceId ->
-                                        scope.launch {
-                                            if (runCatching { personalCoordinator.revokePairedDevice(deviceId) }.getOrDefault(false)) {
-                                                pairedDevices = runCatching { personalCoordinator.refreshPairedDevices() }
-                                                    .getOrDefault(emptyList())
+                                InstallationConnection.Kind.PERSONAL_MAC -> {
+                                    val coordinator = checkNotNull(personalCoordinator)
+                                    val personalState by coordinator.state.collectAsState()
+                                    var pairedDevices by remember(coordinator) { mutableStateOf<List<PairedDeviceSummary>>(emptyList()) }
+                                    LaunchedEffect(coordinator, personalState) {
+                                        pairedDevices = runCatching { coordinator.refreshPairedDevices() }.getOrDefault(emptyList())
+                                    }
+                                    InstallationContext.PersonalMac(
+                                        state = personalState,
+                                        pendingOfflineActions = coordinator.pendingOfflineActionCount(),
+                                        notificationTransport = if (AppPushProvider.personalWakeSupported) {
+                                            { connection -> coordinator.reconnectPairedPushTransport(connection, store) }
+                                        } else null,
+                                        pairedDevices = pairedDevices,
+                                        onReconnect = {
+                                            scope.launch {
+                                                runCatching { coordinator.reconnect() }
                                             }
-                                        }
-                                    },
-                                    onUnpairMac = ::unpairLocalMac,
-                                )
+                                        },
+                                        onRefreshDevices = {
+                                            scope.launch {
+                                                pairedDevices = runCatching { coordinator.refreshPairedDevices() }
+                                                    .getOrDefault(pairedDevices)
+                                            }
+                                        },
+                                        onRevokeDevice = { deviceId ->
+                                            scope.launch {
+                                                if (runCatching { coordinator.revokePairedDevice(deviceId) }.getOrDefault(false)) {
+                                                    pairedDevices = runCatching { coordinator.refreshPairedDevices() }
+                                                        .getOrDefault(emptyList())
+                                                }
+                                            }
+                                        },
+                                        onUnpairMac = { store.findById(id)?.let(::unpairLocalMac) },
+                                    )
+                                }
                                 InstallationConnection.Kind.ORGANISATION -> InstallationContext.Organisation(
                                     projection = selectedProjection,
                                     coordinator = organisationCoordinator,
@@ -737,7 +723,7 @@ fun MultiInstallationShell(
                                     NeedsYouInboxCoordinator(
                                         connectionId = selectedProjection.installationId,
                                         store = store,
-                                        transportProvider = { personalCoordinator.activeApiTransport() },
+                                        transportProvider = { personalCoordinator?.activeApiTransport() },
                                         stepUpAuthenticator = personalStepUpAuthenticator,
                                         deviceIdProvider = { store.findById(selectedProjection.installationId)?.personalMetadata?.deviceId },
                                         decisionLanguageTag = { decisionLanguageTag },
@@ -769,9 +755,9 @@ fun MultiInstallationShell(
                                         connectionId = selectedProjection.installationId,
                                         languageTag = { decisionLanguageTag },
                                         store = store,
-                                        transportProvider = { personalCoordinator.activeApiTransport() },
+                                        transportProvider = { personalCoordinator?.activeApiTransport() },
                                         sseConnectorProvider = {
-                                            personalCoordinator.activeRelayMux()?.let { personalCoordinator.sseConnector() }
+                                            personalCoordinator?.activeRelayMux()?.let { personalCoordinator.sseConnector() }
                                         },
                                     )
                                 }
@@ -794,9 +780,9 @@ fun MultiInstallationShell(
                                     ReadOnlyDesktopSessionCoordinator(
                                         connectionId = selectedProjection.installationId,
                                         store = store,
-                                        transportProvider = { personalCoordinator.activeApiTransport() },
+                                        transportProvider = { personalCoordinator?.activeApiTransport() },
                                         streamOpenerProvider = {
-                                            personalCoordinator.activeRelayMux()?.let {
+                                            personalCoordinator?.activeRelayMux()?.let {
                                                 DesktopBinaryStreamOpener.overRelayMux(
                                                     muxProvider = { personalCoordinator.activeRelayMux() },
                                                 )
@@ -822,7 +808,7 @@ fun MultiInstallationShell(
                                     LightManagementCoordinator(
                                         connectionId = selectedProjection.installationId,
                                         store = store,
-                                        transportProvider = { personalCoordinator.activeApiTransport() },
+                                        transportProvider = { personalCoordinator?.activeApiTransport() },
                                     )
                                 }
                                 is InstallationContext.Organisation -> remember(selectedProjection.installationId) {
@@ -836,77 +822,85 @@ fun MultiInstallationShell(
                                 }
                             }
 
-                            InstallationPane(
-                                personalState = personalState,
-                                installationId = selectedProjection.installationId,
-                                installationName = selectedProjection.displayName,
-                                store = store,
-                                projections = projections,
-                                installation = installation,
-                                inboxCoordinator = inboxCoordinator,
-                                conversationCoordinator = conversationCoordinator,
-                                lightManagementCoordinator = lightManagementCoordinator,
-                                desktopCoordinator = desktopCoordinator,
-                                pushSyncCoordinator = pushSyncCoordinator,
-                                routedOpenTarget = routedOpenTarget,
-                                onConsumeRoutedOpenTarget = { routedOpenTarget = null },
-                                onImmersiveConversationChanged = { isImmersiveConversationOpen = it },
-                                // A box row that names another installation switches there first; the open
-                                // is then carried to that installation's pane (BoxRowOpen).
-                                onOpenNeedsYouEntry = { entry ->
-                                    if (entry.installationId != selectedProjection.installationId) {
-                                        store.selectActiveInstallation(entry.installationId)
-                                    }
-                                    boxRowOpen = BoxRowOpen.of(entry)
-                                },
-                                boxRowOpen = boxRowOpen,
-                                onConsumeBoxRowOpen = { boxRowOpen = null },
-                                othersInboxRevision = othersInboxRevision,
-                                othersUnreachable = othersUnreachable,
-                                othersCacheRevision = othersCacheRevision,
-                                // This pane has just read its inbox from the server: it is reached,
-                                // and the others are read now too.
-                                onInboxRead = {
-                                    othersUnreachable = othersUnreachable - selectedProjection.installationId
-                                    othersInboxRevision += 1
-                                },
-                                // This pane's own read did not get through, or did and was refused:
-                                // said the same way of this installation as the round says it of the others.
-                                onInboxReadFailed = { err ->
-                                    val id = selectedProjection.installationId
-                                    othersUnreachable =
-                                        if (OthersInboxRead.unreachableAfter(err)) othersUnreachable + id else othersUnreachable - id
-                                },
-                                // The 「我」 tab (INV-2763): what the activity holds, and the flows
-                                // only the shell can open — pairing, organisation sign-in, removal.
-                                appearanceState = appearanceState,
-                                appLock = appLock,
-                                onMeAddPersonalPairing = { scan ->
-                                    pairInitialUri = null
-                                    pairingError = null
-                                    startPairingWithCamera = scan
-                                    activeModal = ActiveModal.PairPersonalMac
-                                },
-                                onMeAddOrganisation = {
-                                    organisationCoordinator.resetOnboarding()
-                                    activeModal = ActiveModal.AddOrganisation()
-                                },
-                                onMeOrganisationSignInAgain = openOrganisationOffer,
-                                onMeRemoveOrganisation = { id ->
-                                    scope.launch { runCatching { organisationCoordinator.signOut(id) } }
-                                },
-                                onMeRemovePersonalMac = { personalId ->
-                                    store.selectActiveInstallation(personalId)
-                                    meUnpairRequest = personalId
-                                },
-                                unpairRequestInstallationId = meUnpairRequest,
-                                onConsumeUnpairRequest = { meUnpairRequest = null },
-                            )
+                            workspaceStates.SaveableStateProvider(id) {
+                                InstallationPane(
+                                    installationId = id,
+                                    composerAttachmentDrafts = workspaceDrafts.getOrPut(id) { ConversationComposerAttachmentDrafts(id) },
+                                    installationName = selectedProjection.displayName,
+                                    store = store,
+                                    projections = projections,
+                                    installation = installation,
+                                    inboxCoordinator = inboxCoordinator,
+                                    conversationCoordinator = conversationCoordinator,
+                                    lightManagementCoordinator = lightManagementCoordinator,
+                                    desktopCoordinator = desktopCoordinator,
+                                    pushSyncCoordinator = pushSyncCoordinator,
+                                    routedOpenTarget = routedOpenTarget,
+                                    onConsumeRoutedOpenTarget = { routedOpenTarget = null },
+                                    onImmersiveConversationChanged = { isImmersiveConversationOpen = it },
+                                    // A box row that names another installation switches there first; the open
+                                    // is then carried to that installation's pane (BoxRowOpen).
+                                    onOpenNeedsYouEntry = { entry ->
+                                        if (entry.installationId != selectedProjection.installationId) {
+                                            store.selectActiveInstallation(entry.installationId)
+                                        }
+                                        boxRowOpen = BoxRowOpen.of(entry)
+                                    },
+                                    boxRowOpen = boxRowOpen,
+                                    onConsumeBoxRowOpen = { boxRowOpen = null },
+                                    othersInboxRevision = othersInboxRevision,
+                                    othersUnreachable = othersUnreachable,
+                                    othersCacheRevision = othersCacheRevision,
+                                    // This pane has just read its inbox from the server: it is reached,
+                                    // and the others are read now too.
+                                    onInboxRead = {
+                                        othersUnreachable = othersUnreachable - selectedProjection.installationId
+                                        othersInboxRevision += 1
+                                    },
+                                    // This pane's own read did not get through, or did and was refused:
+                                    // said the same way of this installation as the round says it of the others.
+                                    onInboxReadFailed = { err ->
+                                        val id = selectedProjection.installationId
+                                        othersUnreachable =
+                                            if (OthersInboxRead.unreachableAfter(err)) othersUnreachable + id else othersUnreachable - id
+                                    },
+                                    // The 「我」 tab (INV-2763): what the activity holds, and the flows
+                                    // only the shell can open — pairing, organisation sign-in, removal.
+                                    appearanceState = appearanceState,
+                                    appLock = appLock,
+                                    onMeAddPersonalPairing = { scan ->
+                                        pairInitialUri = null
+                                        pairingError = null
+                                        startPairingWithCamera = scan
+                                        activeModal = ActiveModal.PairPersonalMac
+                                    },
+                                    onMeAddOrganisation = {
+                                        organisationCoordinator.resetOnboarding()
+                                        activeModal = ActiveModal.AddOrganisation()
+                                    },
+                                    onMeOrganisationSignInAgain = openOrganisationOffer,
+                                    onMeRemoveOrganisation = { id ->
+                                        scope.launch { runCatching { organisationCoordinator.signOut(id) } }
+                                    },
+                                    onMeRemovePersonalMac = { pendingMacRemoval = store.findById(it) },
+                                )
+                            }
                         }
                     }
                 }
             }
         }
+    }
+
+    pendingMacRemoval?.let { installation ->
+        UnpairMacConfirmation(
+            name = installation.displayName,
+            onDismiss = { pendingMacRemoval = null },
+            onConfirm = {
+                pendingMacRemoval = null
+                unpairLocalMac(installation)
+            },
+        )
     }
 
     pendingOrganisationConfirmation?.let { pending ->
@@ -986,6 +980,14 @@ fun MultiInstallationShell(
     }
 }
 
+internal fun installationLabel(name: String, kind: InstallationConnection.Kind, organisation: String): String {
+    val tag = when (kind) {
+        InstallationConnection.Kind.PERSONAL_MAC -> "Mac"
+        InstallationConnection.Kind.ORGANISATION -> organisation
+    }
+    return if (name.contains(tag, ignoreCase = true)) name else "$name · $tag"
+}
+
 /**
  * The installation switcher at the top (`INV-2760`): the current installation's name with its
  * presence dot, and the others one tap away in a dropdown — instead of the row of chips it was,
@@ -1009,10 +1011,6 @@ fun TopLevelInstallationSwitcherBar(
         modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
     ) {
         val activeDot = presenceDot(active.presence)
-        val activeKindTag = when (active.kind) {
-            InstallationConnection.Kind.PERSONAL_MAC -> "Mac"
-            InstallationConnection.Kind.ORGANISATION -> organisationKindTag
-        }
         Surface(
             shape = MaterialTheme.shapes.small,
             color = MaterialTheme.colorScheme.surfaceVariant,
@@ -1034,26 +1032,20 @@ fun TopLevelInstallationSwitcherBar(
                     color = presenceColor(active.presence),
                 )
                 Text(
-                    text = active.displayName,
+                    text = installationLabel(active.displayName, active.kind, organisationKindTag),
                     style = MaterialTheme.typography.titleSmall,
-                    maxLines = 1,
+                    maxLines = 2,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
-                )
-                Text(
-                    text = activeKindTag,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Text(text = "▾", style = MaterialTheme.typography.titleSmall)
             }
         }
         ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             for (item in projections) {
-                val kindTag = when (item.kind) {
-                    InstallationConnection.Kind.PERSONAL_MAC -> "Mac"
-                    InstallationConnection.Kind.ORGANISATION -> organisationKindTag
-                }
+                val current = item.installationId == active.installationId
                 DropdownMenuItem(
+                    modifier = Modifier.semantics { selected = current },
                     text = {
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1064,7 +1056,10 @@ fun TopLevelInstallationSwitcherBar(
                                 style = MaterialTheme.typography.titleSmall,
                                 color = presenceColor(item.presence),
                             )
-                            Text("${item.displayName} ($kindTag)", maxLines = 1)
+                            Text(
+                                installationLabel(item.displayName, item.kind, organisationKindTag),
+                                modifier = Modifier.weight(1f),
+                            )
                             if (item.needsYouCount > 0 && item.installationId !in unavailableCounts) {
                                 Badge {
                                     Text(item.needsYouCount.toString())
@@ -1072,6 +1067,9 @@ fun TopLevelInstallationSwitcherBar(
                             }
                         }
                     },
+                    trailingIcon = if (current) {
+                        { Text(stringResource(R.string.shell_installation_current)) }
+                    } else null,
                     onClick = {
                         expanded = false
                         onSelectInstallation(item.installationId)
@@ -1080,6 +1078,21 @@ fun TopLevelInstallationSwitcherBar(
             }
         }
     }
+}
+
+@Composable
+private fun UnpairMacConfirmation(name: String, onDismiss: () -> Unit, onConfirm: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.shell_unpair_title, name)) },
+        text = { Text(stringResource(R.string.shell_unpair_message)) },
+        confirmButton = {
+            Button(onClick = onConfirm) { Text(stringResource(R.string.shell_unpair_confirm)) }
+        },
+        dismissButton = {
+            OutlinedButton(onClick = onDismiss) { Text(stringResource(R.string.pairing_cancel)) }
+        },
+    )
 }
 
 /** The switcher's presence dot: full for online, half for a sleeping host, empty for unreachable. */
@@ -1245,8 +1258,8 @@ fun InstallationPane(
     /** Called when this pane's read of its own inbox failed (`INV-2760`): the shell keeps whether the installation is reached. */
     onInboxReadFailed: (Throwable) -> Unit = {},
     onMeRemovePersonalMac: (installationId: String) -> Unit = {},
-    unpairRequestInstallationId: String? = null,
-    onConsumeUnpairRequest: () -> Unit = {},
+    composerAttachmentDrafts: ConversationComposerAttachmentDrafts =
+        remember(installationId) { ConversationComposerAttachmentDrafts(installationId) },
 ) {
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
@@ -1263,7 +1276,6 @@ fun InstallationPane(
     DisposableEffect(firstReply) {
         onDispose { firstReply.finish(End.ABANDONED) }
     }
-    val composerAttachmentDrafts = remember(connectionId) { ConversationComposerAttachmentDrafts(connectionId) }
     val quietHoursSync = remember(connectionId, scope) { QuietHoursSync(scope) }
     var highlightedInboxId by remember(connectionId) { mutableStateOf<String?>(null) }
     var notificationItemUnavailable by remember(connectionId) { mutableStateOf(false) }
@@ -1347,28 +1359,14 @@ fun InstallationPane(
 
     var confirmUnpair by remember(connectionId) { mutableStateOf(false) }
     if (confirmUnpair) {
-        AlertDialog(
-            onDismissRequest = { confirmUnpair = false },
-            title = { Text(stringResource(R.string.shell_unpair_title, installationName)) },
-            text = { Text(stringResource(R.string.shell_unpair_message)) },
-            confirmButton = {
-                Button(onClick = {
-                    confirmUnpair = false
-                    (installation as? InstallationContext.PersonalMac)?.let { it.onUnpairMac() }
-                }) { Text(stringResource(R.string.shell_unpair_confirm)) }
-            },
-            dismissButton = {
-                OutlinedButton(onClick = { confirmUnpair = false }) { Text(stringResource(R.string.pairing_cancel)) }
+        UnpairMacConfirmation(
+            name = installationName,
+            onDismiss = { confirmUnpair = false },
+            onConfirm = {
+                confirmUnpair = false
+                (installation as? InstallationContext.PersonalMac)?.let { it.onUnpairMac() }
             },
         )
-    }
-
-    // Opens this pane's own unpair confirmation when the 「我」 installations list chose this Mac.
-    LaunchedEffect(unpairRequestInstallationId, connectionId) {
-        if (unpairRequestInstallationId == connectionId) {
-            onConsumeUnpairRequest()
-            if (installation is InstallationContext.PersonalMac) confirmUnpair = true
-        }
     }
 
     fun accessRemoved() {

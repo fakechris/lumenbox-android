@@ -156,7 +156,7 @@ internal fun MeScreen(
         emptyMap()
     }
     fun statusOf(projection: NeedsYouProjection): ConnectionStatus =
-        if (projection.kind == InstallationConnection.Kind.PERSONAL_MAC) {
+        if (projection.kind == InstallationConnection.Kind.PERSONAL_MAC && projection.installationId == installationId) {
             liveMacStatus(projection.installationId, personalState)
         } else {
             ConnectionStatuses.of(projection.presence, lastFailures[projection.installationId])

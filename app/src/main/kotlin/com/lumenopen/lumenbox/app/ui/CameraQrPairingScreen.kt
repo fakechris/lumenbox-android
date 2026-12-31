@@ -55,6 +55,11 @@ import com.lumenopen.lumenbox.pairing.QrScanOutcome
 import java.security.MessageDigest
 import java.util.concurrent.Executors
 
+internal fun availableMacName(requested: String, existing: Set<String>): String {
+    if (requested !in existing) return requested
+    return generateSequence(2) { it + 1 }.map { "$requested ($it)" }.first { it !in existing }
+}
+
 internal val QrScanOutcome.Organisation.confirmationMessage: Int
     get() = when (this) {
         is QrScanOutcome.OrganisationOffer -> R.string.organisation_pair_server_confirm_message
@@ -88,6 +93,7 @@ private fun OrganisationAddressAction(problem: Int?, onClick: () -> Unit) {
 fun CameraQrPairingScreen(
     initialPairingUri: String? = null,
     startWithCamera: Boolean = false,
+    existingMacNames: Set<String> = emptySet(),
     isBusy: Boolean,
     externalError: String?,
     onPairRequested: (qrUri: String, macDisplayName: String, deviceName: String) -> Unit,
@@ -175,6 +181,8 @@ fun CameraQrPairingScreen(
     }
 
     confirmation?.let { offer ->
+        val requestedName = macDisplayName.trim().ifBlank { defaultMacName }
+        val pairingName = availableMacName(requestedName, existingMacNames)
         val fingerprint = remember(offer) {
             MessageDigest.getInstance("SHA-256").digest(offer.offer.hostPublicKey)
                 .joinToString("") { "%02X".format(it.toInt() and 0xff) }.chunked(8).joinToString(" ")
@@ -192,6 +200,9 @@ fun CameraQrPairingScreen(
                         value = macDisplayName,
                         onValueChange = { macDisplayName = it },
                         label = { Text(stringResource(R.string.pairing_mac_name)) },
+                        supportingText = if (macDisplayName.isBlank() || pairingName != requestedName) {
+                            { Text(stringResource(R.string.pairing_mac_saved_as, pairingName)) }
+                        } else null,
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
@@ -209,7 +220,7 @@ fun CameraQrPairingScreen(
                 Button(onClick = {
                     confirmation = null
                     attemptedOfferUri = offer.rawUri
-                    onPairRequested(offer.rawUri, macDisplayName.ifBlank { defaultMacName }, deviceName.ifBlank { "Android Phone" })
+                    onPairRequested(offer.rawUri, pairingName, deviceName.ifBlank { "Android Phone" })
                 }) { Text(stringResource(R.string.pairing_connect)) }
             },
             dismissButton = {

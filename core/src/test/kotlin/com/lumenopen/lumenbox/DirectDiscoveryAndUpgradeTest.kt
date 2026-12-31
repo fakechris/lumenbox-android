@@ -358,7 +358,7 @@ class DirectDiscoveryAndUpgradeTest {
                         val hostMux = latestRelayHostMux.get()!!
                         hostMux.notifyRelayConfig("wss://relay.example.com", revision = 1)
                         withTimeout(5_000) {
-                            while (store.findPersonalInstallation()?.serverOriginOrRelayUrl != "wss://relay.example.com") delay(25)
+                            while (store.findById(PersonalMacSessionCoordinator.PERSONAL_INSTALLATION_ID)?.serverOriginOrRelayUrl != "wss://relay.example.com") delay(25)
                         }
                         hostMux.notifyRelayConfig(null, revision = 2)
                         hostMux.notifyRelayConfig("wss://relay.example.com", revision = 1)
@@ -383,10 +383,10 @@ class DirectDiscoveryAndUpgradeTest {
                         assertEquals(directServer.url, upgraded.selectedUrl)
 
                         // Filtered directUrls persisted to InstallationStore (public IP dropped).
-                        val persisted = store.findPersonalInstallation()?.personalMetadata?.directUrls
+                        val persisted = store.findById(PersonalMacSessionCoordinator.PERSONAL_INSTALLATION_ID)?.personalMetadata?.directUrls
                         assertEquals(listOf(directServer.url), persisted)
 
-                        val restored = InstallationStore(vault, File(tmpDir, "inst")).findPersonalInstallation()!!
+                        val restored = InstallationStore(vault, File(tmpDir, "inst")).findById(PersonalMacSessionCoordinator.PERSONAL_INSTALLATION_ID)!!
                         assertEquals("", restored.serverOriginOrRelayUrl)
                         assertEquals(listOf(directServer.url), restored.personalMetadata?.directUrls)
                         coordinator.closeActiveSession()

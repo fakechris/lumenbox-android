@@ -37,7 +37,6 @@ import com.lumenopen.lumenbox.push.DevicePushSyncCoordinator
 import com.lumenopen.lumenbox.push.LumenBoxDeepLinkRouter
 import com.lumenopen.lumenbox.push.OpenDeepLinkTarget
 import com.lumenopen.lumenbox.session.OrganisationSessionCoordinator
-import com.lumenopen.lumenbox.session.PersonalMacSessionCoordinator
 import com.lumenopen.lumenbox.storage.InstallationStore
 import kotlinx.coroutines.launch
 
@@ -62,7 +61,6 @@ class MainActivity : ComponentActivity() {
 
     private lateinit var lease: SessionRuntime.Lease
     private lateinit var installationStore: InstallationStore
-    private lateinit var personalCoordinator: PersonalMacSessionCoordinator
     private lateinit var organisationCoordinator: OrganisationSessionCoordinator
     private lateinit var pushSyncCoordinator: DevicePushSyncCoordinator
     private lateinit var appearanceState: MeAppearanceState
@@ -88,7 +86,6 @@ class MainActivity : ComponentActivity() {
         lease = SessionRuntime.acquire(applicationContext)
         val runtime = lease.runtime
         installationStore = runtime.store
-        personalCoordinator = runtime.personal
         organisationCoordinator = runtime.organisation
         val stepUpGateway = runtime.signer?.let { StepUpBiometricGateway(it, stepUpCredential::askSystemCredential) }
         pushSyncCoordinator = AppPushProvider.coordinator(
@@ -98,8 +95,10 @@ class MainActivity : ComponentActivity() {
                 val conn = installationStore.findById(connId)
                 when (conn?.kind) {
                     com.lumenopen.lumenbox.storage.InstallationConnection.Kind.PERSONAL_MAC ->
-                        if (AppPushProvider.personalWakeSupported) personalCoordinator.activePairedDeviceTransport(conn.connId)
-                        else personalCoordinator.activeApiTransport()
+                        runtime.personal(conn.id).let { session ->
+                            if (AppPushProvider.personalWakeSupported) session.activePairedDeviceTransport(conn.connId)
+                            else session.activeApiTransport(conn.connId)
+                        }
                     com.lumenopen.lumenbox.storage.InstallationConnection.Kind.ORGANISATION ->
                         organisationCoordinator.transportForOrganisation(connId, conn.connId)
                     null -> null
@@ -111,7 +110,7 @@ class MainActivity : ComponentActivity() {
         if (!pairOfferHandled) routeIncomingDeepLink(intent)
 
         lifecycleScope.launch {
-            repeatOnLifecycle(Lifecycle.State.STARTED) { personalCoordinator.maintainConnection() }
+            repeatOnLifecycle(Lifecycle.State.STARTED) { runtime.maintainPersonalConnections() }
         }
 
         // The 「我」 tab's appearance choice (INV-2763): held here so a chip's tap lays the activity
@@ -129,7 +128,7 @@ class MainActivity : ComponentActivity() {
                 Box(modifier = Modifier.fillMaxSize()) {
                     MultiInstallationShell(
                         store = installationStore,
-                        personalCoordinator = personalCoordinator,
+                        runtime = runtime,
                         organisationCoordinator = organisationCoordinator,
                         pushSyncCoordinator = pushSyncCoordinator,
                         stepUpGateway = stepUpGateway,
