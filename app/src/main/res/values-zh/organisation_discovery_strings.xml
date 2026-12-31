@@ -17,7 +17,14 @@
     <string name="organisation_discovery_continue">继续登录</string>
     <string name="organisation_discovery_scan_again">重新扫描</string>
     <string name="organisation_discovery_invalid_qr">请扫描 LumenBox 组织二维码，或输入管理员提供的 HTTPS 地址。</string>
-    <string name="organisation_pair_server_confirm_message">这是组织手机登录码。Android 只读取服务器地址，不使用一次性登录码。请核对地址，再使用组织账号登录。</string>
+    <string name="organisation_code_confirm_title">登录这个组织？</string>
+    <string name="organisation_code_confirm_message">请确认这个码是你自己在电脑上打开的。登录后，这部手机将使用打开这个码的人的账号。</string>
+    <string name="organisation_code_sign_in">登录</string>
+    <string name="organisation_code_not_accepted">这个码已过期、已用过或无效。请在电脑上打开新的码，再扫一次。</string>
+    <string name="organisation_code_access_removed">这个账号已无法访问该组织。请联系组织管理员。</string>
+    <string name="organisation_code_too_many_tries">尝试次数太多。请稍等片刻，再扫描新的码。</string>
+    <string name="organisation_code_network">无法连接服务器。请检查网络，然后重新扫码。</string>
+    <string name="organisation_code_other">无法用这个码登录。请扫描新的码，或在上方查找企业登录渠道。</string>
     <string name="organisation_external_link_invalid">组织链接无效或不安全。请联系管理员分享有效的 HTTPS 服务器链接。</string>
     <string name="organisation_discovery_prefilled">已填入组织服务器地址。请继续使用现有登录流程。</string>
     <string name="organisation_discovery_camera_needed">允许使用相机以扫描组织服务器二维码。</string>

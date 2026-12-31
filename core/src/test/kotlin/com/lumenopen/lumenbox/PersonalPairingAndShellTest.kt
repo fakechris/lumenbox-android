@@ -79,9 +79,9 @@ class PersonalPairingAndShellTest {
             assertEquals(rejected, PairingQrDecoder.evaluateDecodedText("lumenbox://org#server=$origin"))
             assertFalse(rejected.reason.contains("fixture-code"))
         }
-        assertEquals(QrScanOutcome.OrganisationOffer("https://[2001:db8::1]"), scan("https://%5B2001:db8::1%5D"))
+        assertEquals(QrScanOutcome.OrganisationOffer("https://[2001:db8::1]", "fixture-code"), scan("https://%5B2001:db8::1%5D"))
         assertEquals("invalid_organisation_origin", (scan("http://org.example") as QrScanOutcome.RejectedOffer).code)
-        assertEquals(QrScanOutcome.OrganisationOffer("https://org.example"), scan("https://org.example"))
+        assertEquals(QrScanOutcome.OrganisationOffer("https://org.example", "fixture-code"), scan("https://org.example"))
     }
 
     @Test
@@ -163,7 +163,7 @@ class PersonalPairingAndShellTest {
         assertTrue(decoded is QrScanOutcome.ValidOffer)
         val offer = (decoded as QrScanOutcome.ValidOffer).offer
         assertEquals("rt_cam_1", offer.routeId)
-        assertEquals(QrScanOutcome.OrganisationOffer("https://org.example:8443"), PairingQrDecoder.evaluateDecodedText(
+        assertEquals(QrScanOutcome.OrganisationOffer("https://org.example:8443", "fixture-code"), PairingQrDecoder.evaluateDecodedText(
             "lumenbox://pair#server=https%3A%2F%2Forg.example%3A8443&code=fixture-code",
         ))
         assertEquals(
@@ -192,6 +192,8 @@ class PersonalPairingAndShellTest {
             "lumenbox://pair#server=https%3A%2F%2Forg.example%2Fpath&code=fixture-code",
             "lumenbox://pair#server=https%3A%2F%2Forg.example%3Fx%3Dunsafe&code=fixture-code",
             "lumenbox://pair#server=https%3A%2F%2Forg.example&code=",
+            "lumenbox://pair#server=https%3A%2F%2Forg.example&code=fixture%20code",
+            "lumenbox://pair#server=https%3A%2F%2Forg.example&code=${"a".repeat(201)}",
             "lumenbox://pair#server=https%3A%2F%2Forg.example&code=fixture-code&hostPub=personal",
             "lumenbox://pair?code=fixture-code#server=https%3A%2F%2Forg.example&code=fixture-code",
         )) {
@@ -256,6 +258,16 @@ class PersonalPairingAndShellTest {
         gate.offer(serverUrl)
         gate.cancel(serverUrl)
         assertEquals(null, gate.continueToSignIn(serverUrl))
+
+        // A new code of the same server is another QR: the one cancelled before does not hold it back.
+        val shown = QrScanOutcome.OrganisationOffer(serverUrl, "code-1")
+        val shownNext = QrScanOutcome.OrganisationOffer(serverUrl, "code-2")
+        val codes = PairingScanGate()
+        assertTrue(codes.accept(shown.scanKey, fromCamera = true))
+        codes.release(failedOffer = shown.scanKey)
+        assertFalse(codes.accept(shown.scanKey, fromCamera = true))
+        assertTrue(codes.accept(shownNext.scanKey, fromCamera = true))
+        assertFalse("code-1" in shown.toString())
 
         val scanGate = PairingScanGate()
         assertTrue(scanGate.accept(serverUrl, fromCamera = true))

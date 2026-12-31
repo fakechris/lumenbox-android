@@ -8,6 +8,7 @@ import com.lumenopen.lumenbox.auth.AuthProblem
 import com.lumenopen.lumenbox.auth.OAuthProviderDescriptor
 import com.lumenopen.lumenbox.auth.OAuthProviderKind
 import com.lumenopen.lumenbox.contract.OpenEnum
+import com.lumenopen.lumenbox.session.OrganisationPairingError
 
 /**
  * The words for the sign-in problems core names (`INV-2764`): core hands over an [AuthProblem], this
@@ -62,6 +63,20 @@ internal fun AuthProblem.res(argument: String?, httpStatus: Int?): Pair<Int, Arr
     AuthProblem.REFRESH_RESPONSE_MISSING_ACCESS_TOKEN -> R.string.sign_in_refresh_response_missing_access_token to emptyArray()
     AuthProblem.REFRESH_RESPONSE_MISSING_REFRESH_TOKEN -> R.string.sign_in_refresh_response_missing_refresh_token to emptyArray()
     AuthProblem.NO_PENDING_SIGN_IN -> R.string.organisation_sign_in_login_expired to emptyArray()
+}
+
+/** Why a scanned sign-in code did not sign this phone in, and what to do next. */
+@Composable
+fun OrganisationPairingError.text(): String = stringResource(res())
+
+internal fun OrganisationPairingError.res(): Int = when (this) {
+    OrganisationPairingError.CodeNotAccepted -> R.string.organisation_code_not_accepted
+    OrganisationPairingError.AccessRemoved -> R.string.organisation_code_access_removed
+    OrganisationPairingError.TooManyTries -> R.string.organisation_code_too_many_tries
+    OrganisationPairingError.Server -> R.string.organisation_discovery_server
+    OrganisationPairingError.Certificate -> R.string.organisation_discovery_certificate
+    OrganisationPairingError.Network -> R.string.organisation_code_network
+    OrganisationPairingError.Other -> R.string.organisation_code_other
 }
 
 /** The channel's name for a person: the server's word for it, or this app's word for the vendor. */

@@ -61,11 +61,21 @@ internal fun availableMacName(requested: String, existingNames: Set<String>): St
     return generateSequence(2) { it + 1 }.map { "$requested ($it)" }.first { it !in existing }
 }
 
-internal val QrScanOutcome.Organisation.confirmationMessage: Int
-    get() = when (this) {
-        is QrScanOutcome.OrganisationOffer -> R.string.organisation_pair_server_confirm_message
-        is QrScanOutcome.OrganisationDiscoveryOffer -> R.string.organisation_discovery_confirm_message
-    }
+/** What a scanned organisation QR does when the person continues: a sign-in code signs in, an address opens sign-in. */
+private class OrganisationConfirmationWords(val title: Int, val message: Int, val action: Int)
+
+private fun QrScanOutcome.Organisation.confirmationWords() = when (this) {
+    is QrScanOutcome.OrganisationOffer -> OrganisationConfirmationWords(
+        R.string.organisation_code_confirm_title,
+        R.string.organisation_code_confirm_message,
+        R.string.organisation_code_sign_in,
+    )
+    is QrScanOutcome.OrganisationDiscoveryOffer -> OrganisationConfirmationWords(
+        R.string.organisation_discovery_confirm_title,
+        R.string.organisation_discovery_confirm_message,
+        R.string.organisation_discovery_continue,
+    )
+}
 
 internal fun scanProblem(code: String, fallback: Int): Int = when {
     code == "invalid_organisation_loopback" -> R.string.organisation_scan_loopback
@@ -99,7 +109,7 @@ fun CameraQrPairingScreen(
     isBusy: Boolean,
     externalError: String?,
     onPairRequested: (qrUri: String, macDisplayName: String, deviceName: String) -> Unit,
-    onOrganisationConfirmed: (String) -> Unit,
+    onOrganisationConfirmed: (QrScanOutcome.Organisation) -> Unit,
     onEnterOrganisationAddress: () -> Unit,
     onCancel: () -> Unit,
 ) {
@@ -158,8 +168,8 @@ fun CameraQrPairingScreen(
                 confirmation = outcome
             }
             is QrScanOutcome.Organisation -> {
-                if (!scanGate.accept(outcome.serverUrl, fromCamera)) return
-                organisationDiscoveryConfirmationGate.offer(outcome.serverUrl)
+                if (!scanGate.accept(outcome.scanKey, fromCamera)) return
+                organisationDiscoveryConfirmationGate.offer(outcome.scanKey)
                 organisation = outcome
             }
             else -> {
@@ -332,21 +342,19 @@ fun CameraQrPairingScreen(
         }
     }
     organisation?.let { offer ->
-        val serverUrl = offer.serverUrl
         OrganisationDiscoveryConfirmationDialog(
-            serverUrl = serverUrl,
-            messageResourceId = offer.confirmationMessage,
+            offer = offer,
             onCancel = {
                 login?.finish(End.CANCELLED)
-                organisationDiscoveryConfirmationGate.cancel(serverUrl)
+                organisationDiscoveryConfirmationGate.cancel(offer.scanKey)
                 organisation = null
-                scanGate.release(serverUrl)
+                scanGate.release(offer.scanKey)
             },
-            onContinue = { confirmedServerUrl ->
-                organisationDiscoveryConfirmationGate.continueToSignIn(confirmedServerUrl)?.let { confirmed ->
+            onContinue = {
+                organisationDiscoveryConfirmationGate.continueToSignIn(offer.scanKey)?.let {
                     organisation = null
                     scanGate.release()
-                    onOrganisationConfirmed(confirmed)
+                    onOrganisationConfirmed(offer)
                 }
             },
         )
@@ -431,7 +439,7 @@ private fun CameraPreviewBox(
 }
 
 @Composable
-private fun OrganisationCamera(onOutcome: (QrScanOutcome) -> Unit) {
+internal fun OrganisationCamera(onOutcome: (QrScanOutcome) -> Unit) {
     val context = LocalContext.current
     val login = loginJourney()
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -457,7 +465,7 @@ private fun OrganisationCamera(onOutcome: (QrScanOutcome) -> Unit) {
 @Composable
 fun OrganisationDiscoveryQrScannerDialog(
     onCancel: () -> Unit,
-    onContinue: (String) -> Unit,
+    onContinue: (QrScanOutcome.Organisation) -> Unit,
     camera: @Composable ((QrScanOutcome) -> Unit) -> Unit = { OrganisationCamera(it) },
 ) {
     val login = loginJourney()
@@ -466,7 +474,7 @@ fun OrganisationDiscoveryQrScannerDialog(
     val scanGate = remember { PairingScanGate() }
     val confirmationGate = remember { OrganisationDiscoveryConfirmationGate() }
     fun cancelScan() {
-        pending?.serverUrl?.let(confirmationGate::cancel)
+        pending?.scanKey?.let(confirmationGate::cancel)
         onCancel()
     }
 
@@ -491,9 +499,9 @@ fun OrganisationDiscoveryQrScannerDialog(
                         if (pending != null) return@camera
                         when (outcome) {
                             is QrScanOutcome.Organisation -> {
-                                if (scanGate.accept(outcome.serverUrl, fromCamera = true)) {
+                                if (scanGate.accept(outcome.scanKey, fromCamera = true)) {
                                     login?.begin()
-                                    confirmationGate.offer(outcome.serverUrl)
+                                    confirmationGate.offer(outcome.scanKey)
                                     pending = outcome
                                     scanError = null
                                 }
@@ -513,16 +521,14 @@ fun OrganisationDiscoveryQrScannerDialog(
                         Text(stringResource(R.string.pairing_cancel))
                     }
                 } else {
-                    val pendingServerUrl = offer.serverUrl
                     OrganisationDiscoveryConfirmationContent(
-                        serverUrl = pendingServerUrl,
-                        messageResourceId = offer.confirmationMessage,
+                        offer = offer,
                         onContinue = {
-                            confirmationGate.continueToSignIn(pendingServerUrl)?.let(onContinue)
+                            confirmationGate.continueToSignIn(offer.scanKey)?.let { onContinue(offer) }
                         },
                         onCancel = ::cancelScan,
                         onScanAgain = {
-                            confirmationGate.cancel(pendingServerUrl)
+                            confirmationGate.cancel(offer.scanKey)
                             scanGate.release()
                             pending = null
                             scanError = null
@@ -536,10 +542,9 @@ fun OrganisationDiscoveryQrScannerDialog(
 
 @Composable
 fun OrganisationDiscoveryConfirmationDialog(
-    serverUrl: String,
+    offer: QrScanOutcome.Organisation,
     onCancel: () -> Unit,
-    onContinue: (String) -> Unit,
-    messageResourceId: Int = R.string.organisation_discovery_confirm_message,
+    onContinue: () -> Unit,
 ) {
     Dialog(onDismissRequest = onCancel) {
         Card(modifier = Modifier.fillMaxWidth()) {
@@ -551,10 +556,9 @@ fun OrganisationDiscoveryConfirmationDialog(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 OrganisationDiscoveryConfirmationContent(
-                    serverUrl = serverUrl,
+                    offer = offer,
                     onCancel = onCancel,
-                    onContinue = { onContinue(serverUrl) },
-                    messageResourceId = messageResourceId,
+                    onContinue = onContinue,
                 )
             }
         }
@@ -563,20 +567,20 @@ fun OrganisationDiscoveryConfirmationDialog(
 
 @Composable
 private fun OrganisationDiscoveryConfirmationContent(
-    serverUrl: String,
+    offer: QrScanOutcome.Organisation,
     onCancel: () -> Unit,
     onContinue: () -> Unit,
     onScanAgain: (() -> Unit)? = null,
-    messageResourceId: Int = R.string.organisation_discovery_confirm_message,
 ) {
-    Text(stringResource(R.string.organisation_discovery_confirm_title), style = MaterialTheme.typography.titleMedium)
-    Text(stringResource(messageResourceId), style = MaterialTheme.typography.bodyMedium)
-    Text(serverUrl, style = MaterialTheme.typography.bodyLarge)
+    val words = offer.confirmationWords()
+    Text(stringResource(words.title), style = MaterialTheme.typography.titleMedium)
+    Text(stringResource(words.message), style = MaterialTheme.typography.bodyMedium)
+    Text(offer.serverUrl, style = MaterialTheme.typography.bodyLarge)
     Button(
         onClick = onContinue,
         modifier = Modifier.fillMaxWidth().testTag("organisation-discovery-continue"),
     ) {
-        Text(stringResource(R.string.organisation_discovery_continue))
+        Text(stringResource(words.action))
     }
     onScanAgain?.let { scanAgain ->
         OutlinedButton(onClick = scanAgain, modifier = Modifier.fillMaxWidth()) {
