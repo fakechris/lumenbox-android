@@ -518,6 +518,7 @@ internal fun MultiInstallationShell(
                     CameraQrPairingScreen(
                         initialPairingUri = pairInitialUri,
                         startWithCamera = startPairingWithCamera,
+                        pairedMacName = { runtime.pairedMac(it)?.displayName },
                         existingMacNames = projections.filter { it.kind == InstallationConnection.Kind.PERSONAL_MAC }
                             .mapTo(mutableSetOf()) { it.displayName },
                         isBusy = pairingBusy,
@@ -824,6 +825,7 @@ internal fun MultiInstallationShell(
 
                             workspaceStates.SaveableStateProvider(id) {
                                 InstallationPane(
+                                    macStateFor = { runtime.personal(it).state.collectAsState().value },
                                     installationId = id,
                                     composerAttachmentDrafts = workspaceDrafts.getOrPut(id) { ConversationComposerAttachmentDrafts(id) },
                                     installationName = selectedProjection.displayName,
@@ -1236,6 +1238,7 @@ fun InstallationPane(
     onImmersiveConversationChanged: (Boolean) -> Unit,
     onOpenNeedsYouEntry: (NeedsYouEntry) -> Unit,
     personalState: PersonalMacSessionState? = (installation as? InstallationContext.PersonalMac)?.state,
+    macStateFor: @Composable (String) -> PersonalMacSessionState? = { personalState },
     // A row of the needs-you box opened at the shell, for the installation whose pane this is (INV-2760).
     boxRowOpen: BoxRowOpen? = null,
     onConsumeBoxRowOpen: () -> Unit = {},
@@ -2391,7 +2394,7 @@ fun InstallationPane(
                         projections = projections,
                         installation = installation,
                         pushSyncCoordinator = pushSyncCoordinator,
-                        personalState = personalState,
+                        macStateFor = macStateFor,
                         appearance = appearanceState,
                         appLock = appLock,
                         connectionFailure = orgConnectionFailure,

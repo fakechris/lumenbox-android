@@ -55,7 +55,8 @@ import com.lumenopen.lumenbox.pairing.QrScanOutcome
 import java.security.MessageDigest
 import java.util.concurrent.Executors
 
-internal fun availableMacName(requested: String, existing: Set<String>): String {
+internal fun availableMacName(requested: String, existingNames: Set<String>): String {
+    val existing = existingNames.mapTo(mutableSetOf()) { it.trim() }
     if (requested !in existing) return requested
     return generateSequence(2) { it + 1 }.map { "$requested ($it)" }.first { it !in existing }
 }
@@ -94,6 +95,7 @@ fun CameraQrPairingScreen(
     initialPairingUri: String? = null,
     startWithCamera: Boolean = false,
     existingMacNames: Set<String> = emptySet(),
+    pairedMacName: (ByteArray) -> String? = { null },
     isBusy: Boolean,
     externalError: String?,
     onPairRequested: (qrUri: String, macDisplayName: String, deviceName: String) -> Unit,
@@ -182,7 +184,8 @@ fun CameraQrPairingScreen(
 
     confirmation?.let { offer ->
         val requestedName = macDisplayName.trim().ifBlank { defaultMacName }
-        val pairingName = availableMacName(requestedName, existingMacNames)
+        val retainedName = pairedMacName(offer.offer.hostPublicKey)
+        val pairingName = retainedName ?: availableMacName(requestedName, existingMacNames)
         val fingerprint = remember(offer) {
             MessageDigest.getInstance("SHA-256").digest(offer.offer.hostPublicKey)
                 .joinToString("") { "%02X".format(it.toInt() and 0xff) }.chunked(8).joinToString(" ")
@@ -197,10 +200,11 @@ fun CameraQrPairingScreen(
                 ) {
                     Text(stringResource(R.string.pairing_fingerprint, fingerprint))
                     OutlinedTextField(
-                        value = macDisplayName,
+                        value = retainedName ?: macDisplayName,
+                        readOnly = retainedName != null,
                         onValueChange = { macDisplayName = it },
                         label = { Text(stringResource(R.string.pairing_mac_name)) },
-                        supportingText = if (macDisplayName.isBlank() || pairingName != requestedName) {
+                        supportingText = if (retainedName == null && (macDisplayName.isBlank() || pairingName != requestedName)) {
                             { Text(stringResource(R.string.pairing_mac_saved_as, pairingName)) }
                         } else null,
                         singleLine = true,

@@ -54,11 +54,14 @@ internal class SessionRuntime private constructor(private val app: Context) {
             )
         }
 
+    fun pairedMac(hostPublicKey: ByteArray): InstallationConnection? {
+        val hostKey = Base64.getUrlEncoder().withoutPadding().encodeToString(hostPublicKey)
+        return store.listConnections().firstOrNull { it.personalMetadata?.hostPublicKeyBase64Url == hostKey }
+    }
+
     suspend fun pairPersonalMac(uri: String, displayName: String, deviceName: String): Boolean = pairingMutex.withLock {
         val offer = ParsedPairingOffer.parse(uri)
-        val hostKey = Base64.getUrlEncoder().withoutPadding().encodeToString(offer.hostPublicKey)
-        // Reuse an existing pairing's ID (including the legacy ID) only for the same Mac.
-        val previous = store.listConnections().firstOrNull { it.personalMetadata?.hostPublicKeyBase64Url == hostKey }
+        val previous = pairedMac(offer.hostPublicKey)
         val id = previous?.id ?: "mac-${UUID.randomUUID()}"
         try {
             personal(id).pairAndConnect(uri, displayName, deviceName)

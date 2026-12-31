@@ -15,7 +15,7 @@ class PairingNameTest {
 
     @Test
     fun `default and repeated nicknames remain distinct in the switcher`() {
-        val names = setOf("Personal Mac", "Personal Mac (2)", "Studio")
+        val names = setOf("Personal Mac", "Personal Mac (2)", "Studio ")
         assertEquals("Personal Mac (3)", availableMacName("Personal Mac", names))
         assertEquals("Studio (2)", availableMacName("Studio", names))
         assertEquals("Travel", availableMacName("Travel", names))
