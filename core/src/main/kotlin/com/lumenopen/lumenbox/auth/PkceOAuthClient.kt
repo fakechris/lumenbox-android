@@ -7,6 +7,7 @@ import com.lumenopen.lumenbox.contract.LumenBoxJson
 import com.lumenopen.lumenbox.contract.OpenEnum
 import com.lumenopen.lumenbox.contract.installationMode
 import com.lumenopen.lumenbox.generated.models.AuthProviderList
+import com.lumenopen.lumenbox.generated.models.DevicePairing
 import com.lumenopen.lumenbox.generated.models.DeviceSignIn
 import com.lumenopen.lumenbox.generated.models.Meta
 import com.lumenopen.lumenbox.generated.models.OAuthExchange
@@ -290,23 +291,7 @@ class PkceOAuthClient(
      */
     suspend fun discoverServer(rawServerUrl: String): OrganisationServerDiscovery {
         val origin = normalizeOrganisationOrigin(rawServerUrl)
-        val metaRes = unauthenticatedRoundTrip(
-            origin,
-            TransportRequest(
-                method = "GET",
-                path = "/api/v1/meta",
-                headers = mapOf("Accept" to "application/json"),
-            ),
-        )
-        throwIfErrorResponse(metaRes)
-        val meta = LumenBoxJson.default.decodeFromString(
-            Meta.serializer(),
-            String(metaRes.body, StandardCharsets.UTF_8),
-        )
-        val mode = meta.installationMode
-        if (mode is OpenEnum.Known && mode.value != InstallationMode.ORGANISATION) {
-            throw OrganisationAuthException(AuthProblem.NOT_ORGANISATION_SERVER, argument = mode.rawValue)
-        }
+        val meta = readOrganisationMeta(origin)
 
         val providersRes = unauthenticatedRoundTrip(
             origin,
@@ -484,7 +469,72 @@ class PkceOAuthClient(
             ),
         )
         throwIfErrorResponse(res)
+        return signInOutcome(res, pending.organisationDisplayName)
+    }
 
+    /** Checks that [origin] answers as an organisation's server (`GET /api/v1/meta`). Spends nothing. */
+    suspend fun readOrganisationMeta(origin: String): Meta {
+        val metaRes = unauthenticatedRoundTrip(
+            origin,
+            TransportRequest(
+                method = "GET",
+                path = "/api/v1/meta",
+                headers = mapOf("Accept" to "application/json"),
+            ),
+        )
+        throwIfErrorResponse(metaRes)
+        val meta = LumenBoxJson.default.decodeFromString(
+            Meta.serializer(),
+            String(metaRes.body, StandardCharsets.UTF_8),
+        )
+        val mode = meta.installationMode
+        if (mode is OpenEnum.Known && mode.value != InstallationMode.ORGANISATION) {
+            throw OrganisationAuthException(AuthProblem.NOT_ORGANISATION_SERVER, argument = mode.rawValue)
+        }
+        return meta
+    }
+
+    /**
+     * Signs this phone in with the one-time code a signed-in page showed (`POST /api/v1/auth/pair`): no
+     * browser and no channel. The server alone says whether the code still works. [idempotencyKey] makes
+     * a repeat after a lost answer the same request, not a second use of the code.
+     */
+    suspend fun completePairing(
+        origin: String,
+        organisationName: String,
+        code: String,
+        deviceName: String,
+        stepUpKeyId: String? = null,
+        stepUpPublicKeySpki: ByteArray? = null,
+        idempotencyKey: String,
+    ): OAuthExchangeOutcome {
+        val bodyBytes = LumenBoxJson.default.encodeToString(
+            DevicePairing.serializer(),
+            DevicePairing(
+                code = code,
+                deviceName = deviceName,
+                platform = "android",
+                stepUpKeyId = stepUpKeyId,
+                stepUpPublicKey = stepUpPublicKeySpki?.let { b64UrlEncoder.encodeToString(it) },
+            ),
+        ).toByteArray(StandardCharsets.UTF_8)
+        val res = unauthenticatedRoundTrip(
+            origin,
+            TransportRequest(
+                method = "POST",
+                path = "/api/v1/auth/pair",
+                headers = mapOf("Content-Type" to "application/json", "Accept" to "application/json"),
+                body = bodyBytes,
+                idempotencyKey = idempotencyKey,
+                // The server repeats a lost answer for 30 seconds: give up early enough to ask for it again.
+                readTimeoutMillis = 10_000,
+            ),
+        )
+        throwIfErrorResponse(res)
+        return signInOutcome(res, organisationName)
+    }
+
+    private fun signInOutcome(res: TransportResponse, organisationName: String): OAuthExchangeOutcome {
         // `DeviceSignIn`: `authenticated` carries `tokens` and `me`; `asked_to_join` carries `message` and no credential.
         val signIn = LumenBoxJson.default.decodeFromString(
             DeviceSignIn.serializer(),
@@ -492,7 +542,7 @@ class PkceOAuthClient(
         )
         when (signIn.status) {
             "asked_to_join" -> return OAuthExchangeOutcome.AskedToJoin(
-                organisationName = pending.organisationDisplayName,
+                organisationName = organisationName,
                 message = signIn.message,
             )
             "authenticated" -> Unit

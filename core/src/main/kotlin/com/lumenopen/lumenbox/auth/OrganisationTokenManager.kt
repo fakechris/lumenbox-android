@@ -10,7 +10,10 @@ import com.lumenopen.lumenbox.transport.ApiTransport
 import com.lumenopen.lumenbox.transport.CrossProcessFileLock
 import com.lumenopen.lumenbox.transport.TransportRequest
 import com.lumenopen.lumenbox.transport.TransportResponse
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -40,6 +43,8 @@ private data class InMemoryAccessToken(
     val value: String,
     val expiresAtEpochMillis: Long,
     val issuedForRefreshTokenSha256Hex: String,
+    /** The device session ([InstallationConnection.connId]) it was issued to. Another sign-in's is never sent. */
+    val sessionId: String?,
 )
 
 typealias RefreshRoundTrip = suspend (String, TransportRequest) -> TransportResponse
@@ -59,6 +64,8 @@ typealias RefreshRoundTrip = suspend (String, TransportRequest) -> TransportResp
  *    server replays the rotated token pair inside its 30s grace window instead of revoking the family.
  * 4. **Immediate remote wipe**: any `401` with `code == "access-removed"` wipes that organisation's
  *    vault namespace, in-memory token, and encrypted offline cache directory immediately.
+ * 5. **One sign-in's credentials at a time**: another manager of this phone may have signed the same
+ *    connection in again, so a held access token counts only for the device session it was issued to.
  */
 class OrganisationTokenManager(
     private val store: InstallationStore,
@@ -94,14 +101,20 @@ class OrganisationTokenManager(
             value = accessToken,
             expiresAtEpochMillis = clockMillis() + expiresInSeconds.coerceAtLeast(1L) * 1_000L,
             issuedForRefreshTokenSha256Hex = rtHash,
+            sessionId = currentSession(connectionId),
         )
     }
 
-    fun peekAccessTokenInMemory(connectionId: String): String? {
-        val entry = memoryTokens[connectionId] ?: return null
-        if (clockMillis() + proactiveRefreshSkewMillis >= entry.expiresAtEpochMillis) return null
-        return entry.value
-    }
+    fun peekAccessTokenInMemory(connectionId: String): String? =
+        heldToken(connectionId, currentSession(connectionId))?.value
+
+    private fun currentSession(connectionId: String): String? = store.findById(connectionId)?.connId
+
+    /** The unexpired access token held for this device session. */
+    private fun heldToken(connectionId: String, sessionId: String?): InMemoryAccessToken? =
+        memoryTokens[connectionId]?.takeIf {
+            it.sessionId == sessionId && clockMillis() + proactiveRefreshSkewMillis < it.expiresAtEpochMillis
+        }
 
     fun clearMemoryToken(connectionId: String) {
         memoryTokens.remove(connectionId)
@@ -109,10 +122,22 @@ class OrganisationTokenManager(
 
     /**
      * Returns a valid in-memory access token, rotating the stored refresh token under
-     * [CrossProcessFileLock] if expired, missing, or [forceRefresh] is true.
+     * [CrossProcessFileLock] if expired, missing, or [forceRefresh] is true. When the connection is
+     * signed in again meanwhile, the answer is the new session's token.
      */
-    suspend fun validAccessToken(connectionId: String, forceRefresh: Boolean = false): String =
-        validAccessToken(connectionId, forceRefresh, sessionId = null)
+    suspend fun validAccessToken(connectionId: String, forceRefresh: Boolean = false): String {
+        var force = forceRefresh
+        while (true) {
+            val sessionId = currentSession(connectionId)
+            try {
+                return validAccessToken(connectionId, force, sessionId)
+            } catch (err: CancellationException) {
+                currentCoroutineContext().ensureActive()
+                if (currentSession(connectionId) == sessionId) throw err
+                force = false
+            }
+        }
+    }
 
     internal suspend fun validAccessToken(
         connectionId: String,
@@ -120,23 +145,19 @@ class OrganisationTokenManager(
         sessionId: String?,
         refresh: RefreshRoundTrip = refreshRoundTrip,
     ): String {
+        val session = sessionId ?: currentSession(connectionId)
         if (!forceRefresh) {
-            peekAccessTokenInMemory(connectionId)?.let { return it }
+            heldToken(connectionId, session)?.let { return it.value }
         }
         val previousToken = memoryTokens[connectionId]?.value
         val mutex = mutexes.computeIfAbsent(connectionId) { Mutex() }
         return mutex.withLock {
             if (!forceRefresh) {
-                peekAccessTokenInMemory(connectionId)?.let { return@withLock it }
+                heldToken(connectionId, session)?.let { return@withLock it.value }
             } else {
                 // Another coroutine may have already rotated while we waited on the mutex!
-                val current = memoryTokens[connectionId]
-                if (current != null &&
-                    current.value != previousToken &&
-                    clockMillis() + proactiveRefreshSkewMillis < current.expiresAtEpochMillis
-                ) {
-                    return@withLock current.value
-                }
+                val current = heldToken(connectionId, session)
+                if (current != null && current.value != previousToken) return@withLock current.value
             }
 
             withContext(Dispatchers.IO) {
@@ -194,8 +215,8 @@ class OrganisationTokenManager(
         val storedRtHash = sha256Hex(storedRefreshToken)
         // Below this point `presentedToken` is the token the request carries, which a `409` may change.
 
-        val currentMem = memoryTokens[connectionId]
-        if (currentMem != null && clockMillis() + proactiveRefreshSkewMillis < currentMem.expiresAtEpochMillis) {
+        val currentMem = heldToken(connectionId, sessionId ?: connection.connId)
+        if (currentMem != null) {
             // On a forced refresh the bearer held is reused only if it is another one than was refused,
             // and was issued for the refresh token this device holds now: after another coordinator of
             // this phone rotated the pair, the stored token is the one to spend, not the refused bearer.
@@ -300,6 +321,7 @@ class OrganisationTokenManager(
                     value = nextAccessToken,
                     expiresAtEpochMillis = clockMillis() + expiresIn.coerceAtLeast(1L) * 1_000L,
                     issuedForRefreshTokenSha256Hex = sha256Hex(nextRefreshToken),
+                    sessionId = sessionId ?: connection.connId,
                 )
             }
             return nextAccessToken

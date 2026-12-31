@@ -18,8 +18,22 @@ import java.nio.charset.StandardCharsets
 
 sealed interface QrScanOutcome {
     data class ValidOffer(val rawUri: String, val offer: ParsedPairingOffer) : QrScanOutcome
-    sealed interface Organisation : QrScanOutcome { val serverUrl: String }
-    data class OrganisationOffer(override val serverUrl: String) : Organisation
+    sealed interface Organisation : QrScanOutcome {
+        val serverUrl: String
+
+        /** What tells one scanned QR from another: a server shows a new sign-in code each time. */
+        val scanKey: String get() = serverUrl
+    }
+
+    /** The one-time code a signed-in page shows: it signs this phone in as the person who showed it. */
+    data class OrganisationOffer(override val serverUrl: String, val code: String) : Organisation {
+        override val scanKey: String get() = "$serverUrl#$code"
+
+        // The code is a credential for as long as it works: it stays out of logs.
+        override fun toString(): String = "OrganisationOffer(serverUrl=$serverUrl, code=<redacted>)"
+    }
+
+    /** The server's address and nothing else: signing in is still to be done. */
     data class OrganisationDiscoveryOffer(override val serverUrl: String) : Organisation
     data class RejectedOffer(val code: String, val reason: String) : QrScanOutcome
     data class IgnoredNonLumenBox(val rawText: String) : QrScanOutcome
@@ -37,7 +51,8 @@ sealed interface QrScanOutcome {
  *   area. ZXing's single-candidate detector stops scanning once it has three consistent candidates and
  *   picks that block instead of the real bottom-left finder. `QRCodeMultiReader` tries every candidate
  *   triple, so it is the second tier; it works on camera frames, unlike `PURE_BARCODE` (INV-2302).
- * - Keeps `lumenbox://pair#...` personal pairing separate from HTTPS-only `lumenbox://org#server=...` discovery links.
+ * - Keeps `lumenbox://pair#...` personal pairing separate from the HTTPS-only organisation links: the sign-in code
+ *   `lumenbox://pair#server=...&code=...` and the address `lumenbox://org#server=...`.
  */
 object PairingQrDecoder {
     private val hints: Map<DecodeHintType, Any> = mapOf(
@@ -45,6 +60,9 @@ object PairingQrDecoder {
         DecodeHintType.CHARACTER_SET to "UTF-8",
         DecodeHintType.TRY_HARDER to true,
     )
+
+    /** A sign-in code as the server writes it: URL-safe characters, at most the contract's 200. */
+    private val organisationCode = Regex("[A-Za-z0-9._~-]{1,200}")
 
     private fun URI.isLocalServer(): Boolean {
         val name = host?.lowercase()?.removeSuffix(".") ?: return false
@@ -96,7 +114,8 @@ object PairingQrDecoder {
                 val server = serverFields.singleOrNull()?.substringAfter('=')
                 val code = codeFields.singleOrNull()?.substringAfter('=')
                 if (uri.rawUserInfo != null || uri.port != -1 || !uri.rawPath.isNullOrEmpty() ||
-                    uri.rawQuery != null || fields.size != 2 || server.isNullOrBlank() || code.isNullOrBlank()
+                    uri.rawQuery != null || fields.size != 2 || server.isNullOrBlank() ||
+                    code == null || !organisationCode.matches(code)
                 ) {
                     return QrScanOutcome.RejectedOffer("invalid_organisation_offer", "Invalid organisation pairing link")
                 }
@@ -106,7 +125,7 @@ object PairingQrDecoder {
                     origin.rawUserInfo == null && origin.rawQuery == null && origin.rawFragment == null &&
                     origin.rawPath in listOf("", "/") && (origin.port == -1 || origin.port in 1..65535)
                 ) {
-                    return QrScanOutcome.OrganisationOffer(origin.toASCIIString())
+                    return QrScanOutcome.OrganisationOffer(origin.toASCIIString().removeSuffix("/"), code)
                 }
                 return QrScanOutcome.RejectedOffer("invalid_organisation_origin", "Invalid organisation server address")
             }

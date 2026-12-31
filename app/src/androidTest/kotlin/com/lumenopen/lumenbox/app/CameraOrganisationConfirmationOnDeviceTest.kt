@@ -26,7 +26,7 @@ class CameraOrganisationConfirmationOnDeviceTest {
     private val serverUrl = "https://org.example.test"
     private val phone = "lumenbox://pair#server=https%3A%2F%2Forg.example.test&code=fixture-code"
     private var enteringAddress = false
-    private val confirmed = mutableListOf<String>()
+    private val confirmed = mutableListOf<QrScanOutcome.Organisation>()
 
     private fun showPersonal(uri: String? = null) {
         composeRule.runOnUiThread {
@@ -45,15 +45,24 @@ class CameraOrganisationConfirmationOnDeviceTest {
         composeRule.waitForIdle()
     }
 
-    private fun confirmServer(message: Int) {
-        composeRule.onNodeWithText(composeRule.activity.getString(message)).assertIsDisplayed()
+    private fun confirm(title: Int, message: Int, action: Int, expected: QrScanOutcome.Organisation) {
+        for (id in listOf(title, message, action)) {
+            composeRule.onNodeWithText(composeRule.activity.getString(id)).assertIsDisplayed()
+        }
         composeRule.onNodeWithText(serverUrl).assertIsDisplayed()
         composeRule.onNodeWithText("fixture-code", substring = true).assertDoesNotExist()
         assertTrue(confirmed.isEmpty())
         composeRule.onNodeWithTag("organisation-discovery-continue").performClick()
         composeRule.waitForIdle()
-        assertEquals(listOf(serverUrl), confirmed)
+        assertEquals(listOf(expected), confirmed)
     }
+
+    private fun confirmCode() = confirm(
+        R.string.organisation_code_confirm_title,
+        R.string.organisation_code_confirm_message,
+        R.string.organisation_code_sign_in,
+        QrScanOutcome.OrganisationOffer(serverUrl, "fixture-code"),
+    )
 
     @Test
     fun noNamesBeforeScanning() {
@@ -66,13 +75,18 @@ class CameraOrganisationConfirmationOnDeviceTest {
     @Test
     fun discoveryConfirmationContinuesDirectlyAfterItsSingleConfirmation() {
         showPersonal("lumenbox://org#server=https%3A%2F%2Forg.example.test")
-        confirmServer(R.string.organisation_discovery_confirm_message)
+        confirm(
+            R.string.organisation_discovery_confirm_title,
+            R.string.organisation_discovery_confirm_message,
+            R.string.organisation_discovery_continue,
+            QrScanOutcome.OrganisationDiscoveryOffer(serverUrl),
+        )
     }
 
     @Test
-    fun personalScannerConfirmsOnlyTheOrganisationServer() {
+    fun personalScannerConfirmsAnOrganisationSignInCodeOnce() {
         showPersonal(phone)
-        confirmServer(R.string.organisation_pair_server_confirm_message)
+        confirmCode()
     }
 
     @Test
@@ -99,6 +113,6 @@ class CameraOrganisationConfirmationOnDeviceTest {
         composeRule.runOnIdle { scan(PairingQrDecoder.evaluateDecodedText(local)) }
         composeRule.onNodeWithText(composeRule.activity.getString(R.string.organisation_scan_loopback)).assertIsDisplayed()
         composeRule.runOnIdle { scan(PairingQrDecoder.evaluateDecodedText(phone)) }
-        confirmServer(R.string.organisation_pair_server_confirm_message)
+        confirmCode()
     }
 }

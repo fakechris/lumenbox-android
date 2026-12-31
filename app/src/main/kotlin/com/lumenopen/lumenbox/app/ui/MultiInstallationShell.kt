@@ -145,7 +145,7 @@ import kotlinx.coroutines.launch
 private sealed interface ActiveModal {
     data object None : ActiveModal
     data object PairPersonalMac : ActiveModal
-    class AddOrganisation(val offerServerUrl: String? = null) : ActiveModal
+    class AddOrganisation(val offer: QrScanOutcome.Organisation? = null) : ActiveModal
 }
 
 /**
@@ -248,29 +248,39 @@ internal fun MultiInstallationShell(
     var startPairingWithCamera by remember { mutableStateOf(false) }
     var pairingBusy by remember { mutableStateOf(false) }
     var pairingError by remember { mutableStateOf<String?>(null) }
-    val openOrganisationOffer: (String) -> Unit = { serverUrl ->
+    val openOrganisationOffer: (QrScanOutcome.Organisation) -> Unit = { offer ->
         if (orgOnboardingState !is OrganisationOnboardingState.ExchangingCode) {
             organisationCoordinator.resetOnboarding()
         }
-        activeModal = ActiveModal.AddOrganisation(serverUrl)
+        activeModal = ActiveModal.AddOrganisation(offer)
     }
     var pendingOrganisationConfirmation by remember {
         mutableStateOf<QrScanOutcome.Organisation?>(null)
     }
+    // The link that asked, so that a recreated activity does not ask again for a code already answered.
+    var pendingOrganisationLink by remember { mutableStateOf<String?>(null) }
     var externalOrganisationErrorMessage by remember { mutableStateOf<Int?>(null) }
     val externalOrganisationConfirmationGate = remember { OrganisationDiscoveryConfirmationGate() }
-    fun requestOrganisationDestinationConfirmation(offer: QrScanOutcome.Organisation) {
+    fun requestOrganisationDestinationConfirmation(offer: QrScanOutcome.Organisation, link: String) {
         login?.begin()
         externalOrganisationErrorMessage = null
-        externalOrganisationConfirmationGate.offer(offer.serverUrl)
+        externalOrganisationConfirmationGate.offer(offer.scanKey)
         pendingOrganisationConfirmation = offer
+        pendingOrganisationLink = link
     }
     fun rejectExternalOrganisationLink(messageResourceId: Int) {
-        pendingOrganisationConfirmation?.let { externalOrganisationConfirmationGate.cancel(it.serverUrl) }
+        pendingOrganisationConfirmation?.let { externalOrganisationConfirmationGate.cancel(it.scanKey) }
         pendingOrganisationConfirmation = null
+        pendingOrganisationLink = null
         login?.begin()
         login?.finish(End.INVALID)
         externalOrganisationErrorMessage = messageResourceId
+    }
+    fun closeOrganisationConfirmation(offer: QrScanOutcome.Organisation) {
+        if (pendingOrganisationConfirmation?.scanKey != offer.scanKey) return
+        pendingOrganisationLink?.let(onPairOfferHandled)
+        pendingOrganisationConfirmation = null
+        pendingOrganisationLink = null
     }
     fun openPersonalPairing(uri: String) {
         pairInitialUri = uri
@@ -412,7 +422,7 @@ internal fun MultiInstallationShell(
     LaunchedEffect(pendingDeepLinkPairUri) {
         val uri = pendingDeepLinkPairUri ?: return@LaunchedEffect
         when (val outcome = PairingQrDecoder.evaluateDecodedText(uri)) {
-            is QrScanOutcome.Organisation -> requestOrganisationDestinationConfirmation(outcome)
+            is QrScanOutcome.Organisation -> requestOrganisationDestinationConfirmation(outcome, uri)
             is QrScanOutcome.RejectedOffer -> {
                 if (outcome.code.startsWith("invalid_organisation_")) {
                     rejectExternalOrganisationLink(scanProblem(outcome.code, R.string.organisation_external_link_invalid))
@@ -428,7 +438,7 @@ internal fun MultiInstallationShell(
     LaunchedEffect(pendingExternalOrganisationUri) {
         val uri = pendingExternalOrganisationUri ?: return@LaunchedEffect
         when (val outcome = PairingQrDecoder.evaluateDecodedText(uri)) {
-            is QrScanOutcome.Organisation -> requestOrganisationDestinationConfirmation(outcome)
+            is QrScanOutcome.Organisation -> requestOrganisationDestinationConfirmation(outcome, uri)
             is QrScanOutcome.RejectedOffer -> rejectExternalOrganisationLink(scanProblem(outcome.code, R.string.organisation_external_link_invalid))
             else -> rejectExternalOrganisationLink(R.string.organisation_external_link_invalid)
         }
@@ -577,7 +587,10 @@ internal fun MultiInstallationShell(
                                 login?.finish(End.CANCELLED)
                                 activeModal = ActiveModal.None
                             },
-                            initialServerUrl = modal.offerServerUrl,
+                            initialServerUrl = modal.offer?.serverUrl,
+                            confirmedCode = modal.offer as? QrScanOutcome.OrganisationOffer,
+                            deviceName = defaultDeviceName,
+                            onSignedIn = { activeModal = ActiveModal.None },
                         )
                     }
                 }
@@ -891,7 +904,9 @@ internal fun MultiInstallationShell(
                                         organisationCoordinator.resetOnboarding()
                                         activeModal = ActiveModal.AddOrganisation()
                                     },
-                                    onMeOrganisationSignInAgain = openOrganisationOffer,
+                                    onMeOrganisationSignInAgain = { origin ->
+                                        openOrganisationOffer(QrScanOutcome.OrganisationDiscoveryOffer(origin))
+                                    },
                                     onMeRemoveOrganisation = { id ->
                                         scope.launch { runCatching { organisationCoordinator.signOut(id) } }
                                     },
@@ -918,21 +933,16 @@ internal fun MultiInstallationShell(
 
     pendingOrganisationConfirmation?.let { pending ->
         OrganisationDiscoveryConfirmationDialog(
-            serverUrl = pending.serverUrl,
-            messageResourceId = pending.confirmationMessage,
+            offer = pending,
             onCancel = {
                 login?.finish(End.CANCELLED)
-                externalOrganisationConfirmationGate.cancel(pending.serverUrl)
-                if (pendingOrganisationConfirmation?.serverUrl == pending.serverUrl) {
-                    pendingOrganisationConfirmation = null
-                }
+                externalOrganisationConfirmationGate.cancel(pending.scanKey)
+                closeOrganisationConfirmation(pending)
             },
-            onContinue = { serverUrl ->
-                val confirmedServerUrl = externalOrganisationConfirmationGate.continueToSignIn(serverUrl)
-                if (pendingOrganisationConfirmation?.serverUrl == serverUrl) {
-                    pendingOrganisationConfirmation = null
-                }
-                confirmedServerUrl?.let(openOrganisationOffer)
+            onContinue = {
+                val confirmed = externalOrganisationConfirmationGate.continueToSignIn(pending.scanKey)
+                closeOrganisationConfirmation(pending)
+                if (confirmed != null) openOrganisationOffer(pending)
             },
         )
     }

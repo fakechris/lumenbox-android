@@ -11,6 +11,7 @@ import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.core.view.descendants
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -32,7 +33,7 @@ class ExternalOrganisationLinkOnDeviceTest {
     val composeRule = createEmptyComposeRule()
 
     private val discoveryUri = "lumenbox://org#server=https%3A%2F%2Forg.example%3A8443"
-    private val legacyPairUri = "lumenbox://pair#server=https%3A%2F%2Forg.example%3A8443&code=fixture-code"
+    private val signInCodeUri = "lumenbox://pair#server=https%3A%2F%2Forg.example%3A8443&code=fixture-code"
     private val serverUrl = "https://org.example:8443"
 
     @Test
@@ -65,22 +66,33 @@ class ExternalOrganisationLinkOnDeviceTest {
     }
 
     @Test
-    fun coldStartLegacyPairLinkShowsCodeIsNotExchangedAndContinueOpensSignIn() {
+    fun coldStartSignInCodeLinkSignsInOnlyOnceConfirmed() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         assertNoPersistedInstallationData(context)
-        launchDeepLink(legacyPairUri).use {
-            assertTextVisible(context.getString(R.string.organisation_discovery_confirm_title))
-            assertTextVisible(context.getString(R.string.organisation_pair_server_confirm_message))
+        launchDeepLink(signInCodeUri).use { scenario ->
+            val confirmTitle = context.getString(R.string.organisation_code_confirm_title)
+            assertTextVisible(confirmTitle)
+            assertTextVisible(context.getString(R.string.organisation_code_confirm_message))
             assertTextVisible(serverUrl)
             assertTextNotVisible(context.getString(R.string.pairing_confirm))
 
-            clickText(context.getString(R.string.organisation_discovery_continue))
+            clickText(context.getString(R.string.organisation_code_sign_in))
 
-            assertTextVisible(context.getString(R.string.organisation_sign_in_title))
-            assertTextVisible(serverUrl)
-            assertTextVisible(context.getString(R.string.organisation_discovery_prefilled))
-            assertTextNotVisible(context.getString(R.string.organisation_discovery_confirm_title))
+            // No such server: the code never leaves the phone, and scanning again is one tap away.
+            val failure = context.getString(R.string.organisation_code_network)
+            composeRule.waitUntil(timeoutMillis = 30_000L) {
+                composeRule.onAllNodesWithText(failure).fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithText(context.getString(R.string.organisation_discovery_scan_again))
+                .performScrollTo().assertIsDisplayed()
+            assertTextNotVisible(confirmTitle)
+            assertTextNotVisible(context.getString(R.string.organisation_discovery_prefilled))
             assertNoPersistedInstallationData(context)
+
+            // The link was answered: turning the phone does not ask about the same code again.
+            scenario.recreate()
+            assertHomeScreen(context)
+            assertTextNotVisible(confirmTitle)
         }
     }
 
@@ -116,31 +128,31 @@ class ExternalOrganisationLinkOnDeviceTest {
     }
 
     @Test
-    fun warmStartLegacyPairIntentCanBeCancelledAndRetriedOnTheSameActivity() {
+    fun warmStartSignInCodeIntentCanBeCancelledAndRetriedOnTheSameActivity() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         assertNoPersistedInstallationData(context)
-        launchDeepLink(legacyPairUri).use { scenario ->
+        launchDeepLink(signInCodeUri).use { scenario ->
             var originalActivity: MainActivity? = null
             scenario.onActivity { originalActivity = it }
 
-            assertTextVisible(context.getString(R.string.organisation_discovery_confirm_title))
-            assertTextVisible(context.getString(R.string.organisation_pair_server_confirm_message))
+            assertTextVisible(context.getString(R.string.organisation_code_confirm_title))
+            assertTextVisible(context.getString(R.string.organisation_code_confirm_message))
             assertTextVisible(serverUrl)
             assertTextNotVisible(context.getString(R.string.pairing_confirm))
             clickText(context.getString(R.string.pairing_cancel))
-            assertTextNotVisible(context.getString(R.string.organisation_discovery_confirm_title))
+            assertTextNotVisible(context.getString(R.string.organisation_code_confirm_title))
             assertTextNotVisible(context.getString(R.string.organisation_sign_in_title))
             assertHomeScreen(context)
             assertNoPersistedInstallationData(context)
             scenario.onActivity { assertSame(originalActivity, it) }
 
-            dispatchWarmIntent(scenario, legacyPairUri)
-            assertTextVisible(context.getString(R.string.organisation_discovery_confirm_title))
-            assertTextVisible(context.getString(R.string.organisation_pair_server_confirm_message))
+            dispatchWarmIntent(scenario, signInCodeUri)
+            assertTextVisible(context.getString(R.string.organisation_code_confirm_title))
+            assertTextVisible(context.getString(R.string.organisation_code_confirm_message))
             assertTextVisible(serverUrl)
             assertTextNotVisible(context.getString(R.string.pairing_confirm))
             clickText(context.getString(R.string.pairing_cancel))
-            assertTextNotVisible(context.getString(R.string.organisation_discovery_confirm_title))
+            assertTextNotVisible(context.getString(R.string.organisation_code_confirm_title))
             assertTextNotVisible(context.getString(R.string.organisation_sign_in_title))
             assertHomeScreen(context)
             assertNoPersistedInstallationData(context)
@@ -162,6 +174,7 @@ class ExternalOrganisationLinkOnDeviceTest {
             launchDeepLink(uri).use {
                 assertTextVisible(context.getString(R.string.organisation_external_link_invalid))
                 assertTextNotVisible(context.getString(R.string.organisation_discovery_confirm_title))
+                assertTextNotVisible(context.getString(R.string.organisation_code_confirm_title))
                 assertTextNotVisible(context.getString(R.string.pairing_confirm))
                 assertTextNotVisible(context.getString(R.string.organisation_sign_in_title))
 

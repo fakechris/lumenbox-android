@@ -21,6 +21,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -36,9 +37,13 @@ import com.lumenopen.lumenbox.app.R
 import com.lumenopen.lumenbox.app.organisationOAuthLinkIsVerified
 import com.lumenopen.lumenbox.app.words.label
 import com.lumenopen.lumenbox.app.words.text
+import com.lumenopen.lumenbox.auth.OAuthExchangeOutcome
+import com.lumenopen.lumenbox.pairing.QrScanOutcome
 import com.lumenopen.lumenbox.session.OrganisationDiscoveryError
 import com.lumenopen.lumenbox.session.OrganisationOnboardingState
 import com.lumenopen.lumenbox.session.OrganisationSessionCoordinator
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /**
@@ -50,7 +55,13 @@ fun OrganisationSignInScreen(
     state: OrganisationOnboardingState,
     coordinator: OrganisationSessionCoordinator,
     onClose: () -> Unit,
+    /** What this phone is called where the person sees their signed-in devices. */
+    deviceName: String,
     initialServerUrl: String? = null,
+    /** A sign-in code the person already confirmed: signing in starts with the screen. */
+    confirmedCode: QrScanOutcome.OrganisationOffer? = null,
+    onSignedIn: () -> Unit = onClose,
+    scannerCamera: @Composable ((QrScanOutcome) -> Unit) -> Unit = { OrganisationCamera(it) },
 ) {
     val context = LocalContext.current
     val login = loginJourney()
@@ -58,7 +69,7 @@ fun OrganisationSignInScreen(
     var serverUrlInput by remember { mutableStateOf(initialServerUrl.orEmpty()) }
     var launchError by remember { mutableStateOf<String?>(null) }
     var showDiscoveryScanner by remember { mutableStateOf(false) }
-    var serverAddressConfirmed by remember(initialServerUrl) { mutableStateOf(initialServerUrl != null) }
+    var serverAddressConfirmed by remember(initialServerUrl) { mutableStateOf(initialServerUrl != null && confirmedCode == null) }
     val browserLaunchError = stringResource(R.string.organisation_sign_in_browser_error)
     val unverifiedLinkError = stringResource(R.string.sign_in_oauth_link_unverified)
     val browserRetryError = stringResource(R.string.organisation_sign_in_browser_retry_error)
@@ -66,19 +77,49 @@ fun OrganisationSignInScreen(
     val isBusy = state is OrganisationOnboardingState.Discovering ||
         state is OrganisationOnboardingState.ExchangingCode
 
+    fun scan() {
+        login?.begin()
+        showDiscoveryScanner = true
+    }
+
+    fun signInWithCode(offer: QrScanOutcome.OrganisationOffer) {
+        scope.launch {
+            val attempt = login?.begin()
+            try {
+                val outcome = coordinator.signInWithCode(offer, deviceName)
+                if (outcome is OAuthExchangeOutcome.Authenticated) {
+                    login?.finish(End.SUCCESS, attempt)
+                    // Finished after this screen was left: what shows now is not this sign-in's to close.
+                    if (isActive) onSignedIn()
+                } else {
+                    login?.finish(End.AUTH, attempt)
+                }
+            } catch (err: CancellationException) {
+                login?.finish(End.CANCELLED, attempt)
+                throw err
+            } catch (err: Exception) {
+                // The state says why; the words are below.
+                login?.finish(err.journeyEnd(), attempt)
+            }
+        }
+    }
+    LaunchedEffect(confirmedCode) { confirmedCode?.let(::signInWithCode) }
+
     if (showDiscoveryScanner) {
         OrganisationDiscoveryQrScannerDialog(
             onCancel = {
                 login?.finish(End.CANCELLED)
                 showDiscoveryScanner = false
             },
-            onContinue = { serverUrl ->
+            onContinue = { offer ->
                 coordinator.resetOnboarding()
-                serverUrlInput = serverUrl
+                serverUrlInput = offer.serverUrl
                 launchError = null
-                serverAddressConfirmed = true
+                serverAddressConfirmed = offer is QrScanOutcome.OrganisationDiscoveryOffer
                 showDiscoveryScanner = false
+                if (offer is QrScanOutcome.OrganisationOffer) signInWithCode(offer)
             },
+            camera = scannerCamera,
         )
     }
 
@@ -122,10 +163,7 @@ fun OrganisationSignInScreen(
         )
 
         OutlinedButton(
-            onClick = {
-                login?.begin()
-                showDiscoveryScanner = true
-            },
+            onClick = ::scan,
             enabled = !isBusy,
             modifier = Modifier.fillMaxWidth(),
         ) {
@@ -161,6 +199,7 @@ fun OrganisationSignInScreen(
                 OrganisationDiscoveryError.Network -> R.string.organisation_discovery_network
                 OrganisationDiscoveryError.Other -> R.string.organisation_discovery_other
             })
+            is OrganisationOnboardingState.PairingFailed -> state.error.text()
             OrganisationOnboardingState.LoginRequestExpired ->
                 stringResource(R.string.organisation_sign_in_login_expired)
             is OrganisationOnboardingState.Failed -> launchError
@@ -362,6 +401,13 @@ fun OrganisationSignInScreen(
                         }
                     }
                 }
+            }
+
+            is OrganisationOnboardingState.PairingFailed -> Button(
+                onClick = ::scan,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(stringResource(R.string.organisation_discovery_scan_again))
             }
 
             is OrganisationOnboardingState.Failed, is OrganisationOnboardingState.DiscoveryFailed -> Unit

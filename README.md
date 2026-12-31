@@ -64,8 +64,14 @@ the file is what `ParsedPairingOffer.parse` has to follow.
 ## Organisation sign-in for Android release candidates
 
 Standard builds use `lumenbox://oauth/callback` for DingTalk and Feishu sign-in. No public
-callback domain or build flag is required. The QR code identifies the HTTPS organisation
-server, not the app callback. The browser returns a one-time code and state, not credentials.
+callback domain or build flag is required. The administrator's QR code identifies the HTTPS
+organisation server, not the app callback. The QR code a signed-in page shows (Settings → Mine →
+Phones and devices) also carries a one-time sign-in code: after one confirmation the phone signs in
+with it (`POST /api/v1/auth/pair`) and opens no browser. The server alone decides whether that code
+still works.
+
+With the administrator's QR code or a typed address, sign-in goes through the browser, which
+returns a one-time code and state, not credentials.
 The app checks the pending sign-in and exchanges the code with its PKCE verifier only at the
 original server. Use an organisation server that supports the `lumenbox:` app redirect;
 DingTalk and Feishu still return to that server over HTTPS. Other apps can register the same

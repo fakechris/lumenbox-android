@@ -22,6 +22,8 @@ data class TransportRequest(
     val body: ByteArray? = null,
     val idempotencyKey: String? = if (method.equals("POST", ignoreCase = true)) UUID.randomUUID().toString() else null,
     internal val sendTrace: (() -> String?)? = null,
+    /** How long to wait for the answer over direct HTTPS. */
+    val readTimeoutMillis: Int = 30_000,
 ) {
     internal fun authenticatedHeaders(): Map<String, String> =
         sendTrace?.invoke()?.let { headers + ("X-LumenBox-Send-Trace" to it) } ?: headers
@@ -100,7 +102,7 @@ class DirectHttpsTransport(
                     val conn = (URI.create("$trimmedBase${req.path}").toURL().openConnection() as HttpURLConnection).apply {
                         requestMethod = req.method.uppercase()
                         connectTimeout = 10_000
-                        readTimeout = 30_000
+                        readTimeout = req.readTimeoutMillis
                         useCaches = false
                         instanceFollowRedirects = false
                         headers

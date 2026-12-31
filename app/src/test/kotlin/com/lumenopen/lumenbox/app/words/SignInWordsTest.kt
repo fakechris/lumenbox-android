@@ -5,6 +5,7 @@ import com.lumenopen.lumenbox.app.i18n.RepoRoot
 import com.lumenopen.lumenbox.app.i18n.ResourceEntry
 import com.lumenopen.lumenbox.app.i18n.StringResources
 import com.lumenopen.lumenbox.auth.AuthProblem
+import com.lumenopen.lumenbox.session.OrganisationPairingError
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Test
@@ -29,6 +30,15 @@ class SignInWordsTest {
         for (problem in AuthProblem.entries) {
             val (id, _) = problem.res(argument = null, httpStatus = null)
             val name = nameById[id] ?: error("${problem.name} maps to no resource this app declares")
+            assertNotNull(english[name], "${problem.name} has no English sentence ($name)")
+            assertNotNull(chinese[name], "${problem.name} has no Chinese sentence ($name)")
+        }
+    }
+
+    @Test
+    fun `every reason a scanned sign-in code fails has a sentence in both languages`() {
+        for (problem in OrganisationPairingError.entries) {
+            val name = nameById[problem.res()] ?: error("${problem.name} maps to no resource this app declares")
             assertNotNull(english[name], "${problem.name} has no English sentence ($name)")
             assertNotNull(chinese[name], "${problem.name} has no Chinese sentence ($name)")
         }

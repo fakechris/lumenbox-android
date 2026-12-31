@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import java.io.File
@@ -156,6 +157,12 @@ class InstallationStore(
 
     fun observeOrganisationSession(id: String) =
         organisationSessions.map { it[id] }.distinctUntilChanged()
+
+    /** One sign-in with a scanned code at a time on this phone, whichever screen each was started from. */
+    internal val codeSignIn = Mutex()
+
+    /** Replaces a connection's device session as one step: nobody sees the new session with the old one's credentials. */
+    internal fun <T> replacingDeviceSession(action: () -> T): T = synchronized(lock, action)
 
     internal fun <T> withCurrentDeviceSession(
         id: String,

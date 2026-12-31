@@ -1,19 +1,20 @@
 package com.lumenopen.lumenbox.pairing
 
+/** Holds the scanned organisation QR ([QrScanOutcome.Organisation.scanKey]) until the person confirms it, once. */
 class OrganisationDiscoveryConfirmationGate {
-    private var pendingServerUrl: String? = null
+    private var pendingKey: String? = null
 
-    fun offer(serverUrl: String) {
-        pendingServerUrl = serverUrl
+    fun offer(scanKey: String) {
+        pendingKey = scanKey
     }
 
-    fun continueToSignIn(serverUrl: String): String? {
-        if (pendingServerUrl != serverUrl) return null
-        pendingServerUrl = null
-        return serverUrl
+    fun continueToSignIn(scanKey: String): String? {
+        if (pendingKey != scanKey) return null
+        pendingKey = null
+        return scanKey
     }
 
-    fun cancel(serverUrl: String) {
-        if (pendingServerUrl == serverUrl) pendingServerUrl = null
+    fun cancel(scanKey: String) {
+        if (pendingKey == scanKey) pendingKey = null
     }
 }

@@ -11,12 +11,16 @@ import com.lumenopen.lumenbox.auth.PkceOAuthClient
 import com.lumenopen.lumenbox.auth.organisationDeviceConnectionId
 import com.lumenopen.lumenbox.contract.ApiEnvelopeException
 import com.lumenopen.lumenbox.contract.InboxDecisionItem
+import com.lumenopen.lumenbox.contract.InstallationMode
 import com.lumenopen.lumenbox.contract.LumenBoxJson
+import com.lumenopen.lumenbox.contract.OpenEnum
+import com.lumenopen.lumenbox.contract.installationMode
 import com.lumenopen.lumenbox.conversation.isoInstant
 import com.lumenopen.lumenbox.generated.models.DevicePage
 import com.lumenopen.lumenbox.generated.models.InboxPage
 import com.lumenopen.lumenbox.generated.models.Me
 import com.lumenopen.lumenbox.inbox.InboxCache
+import com.lumenopen.lumenbox.pairing.QrScanOutcome
 import com.lumenopen.lumenbox.security.StepUpSecurityPolicy
 import com.lumenopen.lumenbox.security.StepUpSigner
 import com.lumenopen.lumenbox.storage.InstallationConnection
@@ -35,6 +39,7 @@ import java.util.UUID
 import javax.net.ssl.SSLException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -77,6 +82,23 @@ internal fun organisationDiscoveryError(error: Throwable): OrganisationDiscovery
     else -> OrganisationDiscoveryError.Other
 }
 
+/** Why a scanned sign-in code did not sign this phone in, one case for each thing the person can do next. */
+enum class OrganisationPairingError { CodeNotAccepted, AccessRemoved, TooManyTries, Server, Certificate, Network, Other }
+
+/** The server decides about the code; this only names its answer. Expired, used and unknown are one answer there. */
+internal fun organisationPairingError(error: Throwable): OrganisationPairingError =
+    when ((error as? ApiEnvelopeException)?.envelope?.code) {
+        "pairing-code-invalid" -> OrganisationPairingError.CodeNotAccepted
+        "access-removed" -> OrganisationPairingError.AccessRemoved
+        "sign-in-limited" -> OrganisationPairingError.TooManyTries
+        else -> when (organisationDiscoveryError(error)) {
+            OrganisationDiscoveryError.Server -> OrganisationPairingError.Server
+            OrganisationDiscoveryError.Certificate -> OrganisationPairingError.Certificate
+            OrganisationDiscoveryError.Network -> OrganisationPairingError.Network
+            else -> OrganisationPairingError.Other
+        }
+    }
+
 sealed interface OrganisationOnboardingState {
     data object Idle : OrganisationOnboardingState
     data class Discovering(val serverUrl: String) : OrganisationOnboardingState
@@ -108,6 +130,7 @@ sealed interface OrganisationOnboardingState {
         val httpStatus: Int? = null,
     ) : OrganisationOnboardingState
     data class DiscoveryFailed(val error: OrganisationDiscoveryError) : OrganisationOnboardingState
+    data class PairingFailed(val error: OrganisationPairingError) : OrganisationOnboardingState
     data object LoginRequestExpired : OrganisationOnboardingState
 }
 
@@ -137,6 +160,8 @@ class OrganisationSessionCoordinator(
         private const val STEP_UP_KEY_ID_ROW = "stepUpKeyId"
         private const val DEVICES_TABLE = "orgDevices"
         private const val DEVICES_ROW = "items"
+        /** `DevicePairing.deviceName`, as the contract bounds it. */
+        private const val DEVICE_NAME_MAX = 60
 
         suspend fun defaultHttpsRoundTrip(
             baseOrigin: String,
@@ -147,7 +172,7 @@ class OrganisationSessionCoordinator(
             val conn = (URI.create("$trimmed${request.path}").toURL().openConnection() as HttpURLConnection).apply {
                 requestMethod = request.method.uppercase()
                 connectTimeout = 10_000
-                readTimeout = 30_000
+                readTimeout = request.readTimeoutMillis
                 useCaches = false
                 instanceFollowRedirects = false
                 headers
@@ -281,25 +306,120 @@ class OrganisationSessionCoordinator(
         }
 
         clearPendingPkce()
+        adopt(
+            outcome = outcome,
+            origin = pending.normalizedOrigin,
+            organisationName = pending.organisationDisplayName,
+            redactLockScreenNotifications = pending.redactLockScreenNotifications,
+            stepUpKeyId = registeredStepUp?.keyId,
+        )
+        return outcome
+    }
+
+    /**
+     * Signs in with the one-time code a signed-in page showed ([QrScanOutcome.OrganisationOffer]), once the
+     * person confirmed the server. The code is spent by the server's answer, so from the request on the
+     * sign-in is finished whatever happens to the screen that asked for it. One at a time on this phone,
+     * also when turning it gave the next screen a coordinator of its own: another code the person confirms
+     * meanwhile waits for this one, and the code confirmed last is the one that stays signed in.
+     */
+    suspend fun signInWithCode(
+        offer: QrScanOutcome.OrganisationOffer,
+        deviceName: String,
+    ): OAuthExchangeOutcome {
+        val exchanging = OrganisationOnboardingState.ExchangingCode(hostOf(offer.serverUrl))
+        val shown = _onboardingState.value !is OrganisationOnboardingState.ExchangingCode
+        if (shown) _onboardingState.value = exchanging
+        try {
+            store.codeSignIn.lock()
+        } catch (err: CancellationException) {
+            if (shown) _onboardingState.value = OrganisationOnboardingState.Idle
+            throw err
+        }
+        return try {
+            _onboardingState.value = exchanging
+            exchangeCode(offer, deviceName)
+        } finally {
+            store.codeSignIn.unlock()
+        }
+    }
+
+    private suspend fun exchangeCode(offer: QrScanOutcome.OrganisationOffer, deviceName: String): OAuthExchangeOutcome {
+        // A browser sign-in left open before this one; a newer one is not this sign-in's to end.
+        val superseded = loadPendingPkce()
+        return try {
+            val origin = oauthClient.normalizeOrganisationOrigin(offer.serverUrl)
+            // Before the code leaves the phone: a server that cannot be reached, or is no organisation's, spends nothing.
+            // A mode this app does not know is not sent a code either: only discovery is that lenient.
+            val mode = oauthClient.readOrganisationMeta(origin).installationMode
+            if (mode !is OpenEnum.Known || mode.value != InstallationMode.ORGANISATION) {
+                throw OrganisationAuthException(AuthProblem.NOT_ORGANISATION_SERVER, argument = mode.rawValue)
+            }
+            withContext(NonCancellable) {
+                val stepUp = runCatching {
+                    stepUpSigner?.registrationKey(StepUpSecurityPolicy.ORGANISATION_DEFAULT)
+                }.getOrNull()
+                val idempotencyKey = UUID.randomUUID().toString()
+                suspend fun pair() = oauthClient.completePairing(
+                    origin = origin,
+                    organisationName = hostOf(origin),
+                    code = offer.code,
+                    deviceName = deviceName.take(DEVICE_NAME_MAX),
+                    stepUpKeyId = stepUp?.keyId,
+                    stepUpPublicKeySpki = stepUp?.publicKeySpki,
+                    idempotencyKey = idempotencyKey,
+                )
+                // An answer lost on the way: the same key is answered the same sign-in, for 30 seconds.
+                val outcome = try { pair() } catch (_: IOException) { pair() }
+                if (superseded != null && loadPendingPkce() == superseded) clearPendingPkce()
+                adopt(
+                    outcome = outcome,
+                    origin = origin,
+                    organisationName = hostOf(origin),
+                    redactLockScreenNotifications = false,
+                    stepUpKeyId = stepUp?.keyId,
+                )
+                outcome
+            }
+        } catch (err: CancellationException) {
+            _onboardingState.value = OrganisationOnboardingState.Idle
+            throw err
+        } catch (err: Exception) {
+            _onboardingState.value = OrganisationOnboardingState.PairingFailed(organisationPairingError(err))
+            throw err
+        }
+    }
+
+    // The contract's `Installation` names the mode and nothing else; the origin's host is the name.
+    private fun hostOf(origin: String): String = runCatching { URI(origin).host }.getOrNull() ?: origin
+
+    private fun adopt(
+        outcome: OAuthExchangeOutcome,
+        origin: String,
+        organisationName: String,
+        redactLockScreenNotifications: Boolean,
+        stepUpKeyId: String?,
+    ) {
         when (outcome) {
             is OAuthExchangeOutcome.AskedToJoin -> {
                 _onboardingState.value = OrganisationOnboardingState.AskedToJoin(
                     organisationName = outcome.organisationName,
-                    serverOrigin = pending.normalizedOrigin,
+                    serverOrigin = origin,
                     message = outcome.message,
                     requestId = outcome.requestId,
                 )
             }
-            is OAuthExchangeOutcome.Authenticated -> {
-                val connectionId = deriveOrganisationConnectionId(pending.normalizedOrigin)
+            // One step: another sign-in to this organisation is replaced by all of this one, or replaces all of it.
+            is OAuthExchangeOutcome.Authenticated -> store.replacingDeviceSession {
+                val connectionId = deriveOrganisationConnectionId(origin)
                 val connection = InstallationConnection(
                     id = connectionId,
                     connId = outcome.connId,
                     kind = InstallationConnection.Kind.ORGANISATION,
-                    displayName = pending.organisationDisplayName,
-                    serverOriginOrRelayUrl = pending.normalizedOrigin,
+                    displayName = organisationName,
+                    serverOriginOrRelayUrl = origin,
                     needsYouCount = store.findById(connectionId)?.needsYouCount ?: 0,
-                    redactLockScreenNotifications = pending.redactLockScreenNotifications,
+                    redactLockScreenNotifications = redactLockScreenNotifications,
                     presence = InstallationPresence.OnlineDirect,
                 )
                 store.addConnection(connection)
@@ -311,8 +431,8 @@ class OrganisationSessionCoordinator(
                 )
                 val offline = store.openOfflineStore(connectionId)
                 offline.putText(META_TABLE, DEVICE_ID_ROW, outcome.deviceId)
-                if (registeredStepUp != null) {
-                    offline.putText(META_TABLE, STEP_UP_KEY_ID_ROW, registeredStepUp.keyId)
+                if (stepUpKeyId != null) {
+                    offline.putText(META_TABLE, STEP_UP_KEY_ID_ROW, stepUpKeyId)
                 } else {
                     offline.deleteRow(META_TABLE, STEP_UP_KEY_ID_ROW)
                 }
@@ -320,7 +440,6 @@ class OrganisationSessionCoordinator(
                 _onboardingState.value = OrganisationOnboardingState.Idle
             }
         }
-        return outcome
     }
 
     fun registeredStepUpKeyId(connectionId: String): String? =
