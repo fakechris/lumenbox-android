@@ -154,6 +154,8 @@ fun OrganisationSignInScreen(
             is OrganisationOnboardingState.DiscoveryFailed -> stringResource(when (state.error) {
                 OrganisationDiscoveryError.Address -> R.string.organisation_discovery_address
                 OrganisationDiscoveryError.Server -> R.string.organisation_discovery_server
+                OrganisationDiscoveryError.AccessDenied -> R.string.organisation_discovery_denied
+                OrganisationDiscoveryError.MissingEndpoint -> R.string.organisation_discovery_missing
                 OrganisationDiscoveryError.Providers -> R.string.organisation_discovery_providers
                 OrganisationDiscoveryError.Certificate -> R.string.organisation_discovery_certificate
                 OrganisationDiscoveryError.Network -> R.string.organisation_discovery_network

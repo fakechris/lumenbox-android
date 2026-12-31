@@ -49,7 +49,13 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
-enum class OrganisationDiscoveryError { Address, Server, Providers, Certificate, Network, Other }
+enum class OrganisationDiscoveryError { Address, Server, AccessDenied, MissingEndpoint, Providers, Certificate, Network, Other }
+
+private fun discoveryHttpError(status: Int?) = when (status) {
+    401, 403 -> OrganisationDiscoveryError.AccessDenied
+    404, 405 -> OrganisationDiscoveryError.MissingEndpoint
+    else -> OrganisationDiscoveryError.Other
+}
 
 internal fun organisationDiscoveryError(error: Throwable): OrganisationDiscoveryError = when (error) {
     is OrganisationAuthException -> when (error.problem) {
@@ -61,16 +67,13 @@ internal fun organisationDiscoveryError(error: Throwable): OrganisationDiscovery
         AuthProblem.HTTPS_REQUIRED -> OrganisationDiscoveryError.Address
         AuthProblem.NOT_ORGANISATION_SERVER -> OrganisationDiscoveryError.Server
         AuthProblem.NO_OAUTH_PROVIDERS -> OrganisationDiscoveryError.Providers
+        AuthProblem.REQUEST_FAILED_HTTP -> discoveryHttpError(error.httpStatus)
         else -> OrganisationDiscoveryError.Other
     }
     is SSLException -> OrganisationDiscoveryError.Certificate
     is IOException -> OrganisationDiscoveryError.Network
     is SerializationException -> OrganisationDiscoveryError.Server
-    is ApiEnvelopeException -> if (error.statusCode == 404 || error.statusCode == 405) {
-        OrganisationDiscoveryError.Server
-    } else {
-        OrganisationDiscoveryError.Other
-    }
+    is ApiEnvelopeException -> discoveryHttpError(error.statusCode)
     else -> OrganisationDiscoveryError.Other
 }
 

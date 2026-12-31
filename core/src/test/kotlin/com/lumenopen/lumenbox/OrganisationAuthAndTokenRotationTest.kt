@@ -166,6 +166,27 @@ class OrganisationAuthAndTokenRotationTest {
     """.trimIndent().toByteArray())
 
     @Test
+    fun `discovery classifies HTTP errors with or without an API envelope`() = runTest {
+        for ((status, expected) in listOf(
+            401 to OrganisationDiscoveryError.AccessDenied,
+            403 to OrganisationDiscoveryError.AccessDenied,
+            404 to OrganisationDiscoveryError.MissingEndpoint,
+            405 to OrganisationDiscoveryError.MissingEndpoint,
+            503 to OrganisationDiscoveryError.Other,
+        )) {
+            for (body in listOf("<html>Forbidden</html>", """{"code":"access-removed","error":"Denied"}""")) {
+                val client = PkceOAuthClient(unauthenticatedRoundTrip = { _, request ->
+                    assertEquals("/api/v1/meta", request.path)
+                    TransportResponse(status, body = body.toByteArray())
+                })
+                val failure = runCatching { client.discoverServer("https://corp.lumenbox.example") }.exceptionOrNull()
+                assertEquals(body.startsWith("{"), failure is ApiEnvelopeException)
+                assertEquals(expected, organisationDiscoveryError(checkNotNull(failure)))
+            }
+        }
+    }
+
+    @Test
     fun `organisation discovery distinguishes address connectivity certificate and server errors`() {
         val errors = listOf(
             OrganisationAuthException(AuthProblem.MALFORMED_SERVER_ADDRESS, argument = "raw detail") to OrganisationDiscoveryError.Address,
