@@ -20,7 +20,6 @@ import com.lumenopen.lumenbox.relay.X25519Keypair
 import com.lumenopen.lumenbox.storage.InMemoryKeyStoreVault
 import com.lumenopen.lumenbox.storage.InstallationConnection
 import com.lumenopen.lumenbox.storage.InstallationStore
-import com.lumenopen.lumenbox.storage.PersonalInstallationAlreadyExistsException
 import com.lumenopen.lumenbox.transport.DirectHttpsTransport
 import com.lumenopen.lumenbox.transport.TransportRequest
 import com.lumenopen.lumenbox.transport.TransportResponse
@@ -194,17 +193,15 @@ class LumenBoxCoreTest {
                     needsYouCount = 1,
                 )
             )
-            assertThrows(PersonalInstallationAlreadyExistsException::class.java) {
-                store.addConnection(
-                    InstallationConnection(
-                        id = "mac-2",
-                        connId = "c_mac2",
-                        kind = InstallationConnection.Kind.PERSONAL_MAC,
-                        displayName = "Second Mac",
-                        serverOriginOrRelayUrl = "wss://relay.lumenbox.com",
-                    )
+            store.addConnection(
+                InstallationConnection(
+                    id = "mac-2",
+                    connId = "c_mac2",
+                    kind = InstallationConnection.Kind.PERSONAL_MAC,
+                    displayName = "Second Mac",
+                    serverOriginOrRelayUrl = "wss://relay.lumenbox.com",
                 )
-            }
+            )
 
             store.addConnection(
                 InstallationConnection(
@@ -218,7 +215,7 @@ class LumenBoxCoreTest {
                 )
             )
             store.saveRefreshToken("org-acme", "rt_acme_secret")
-            assertEquals(2, store.topLevelNeedsYouProjection().size)
+            assertEquals(3, store.topLevelNeedsYouProjection().size)
             assertTrue(LumenPushToken.isValid("LumenPushToken[AbCdEfGhIjKlMnOpQrSt12]"))
 
             // Two-phase Android wake coordinator posts generic fallback BEFORE network fetch, then updates!

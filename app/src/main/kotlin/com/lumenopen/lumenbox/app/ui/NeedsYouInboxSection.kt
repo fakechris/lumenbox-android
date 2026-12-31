@@ -724,6 +724,7 @@ private fun InboxGroupRow(
             ReviewHandoff(item, reviewOrganisationOrigin, landing, onOpenLanding)
         }
         InboxRowActions(
+            installationName = installationName,
             drafts = drafts,
             item = item,
             busy = busy,
@@ -788,6 +789,7 @@ internal fun formatMomentOrRaw(raw: String?): String? {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun InboxRowActions(
+    installationName: String?,
     drafts: InboxRowDrafts,
     item: InboxDecisionItem,
     busy: Boolean,
@@ -825,7 +827,7 @@ private fun InboxRowActions(
                         }
                     }
                     if (ApprovalGrantScope.SESSION.wireName in item.scopes) {
-                        RepeatApprovalButton(item, enabled = !busy, onDecision = onToolApproval)
+                        RepeatApprovalButton(item, installationName, enabled = !busy, onDecision = onToolApproval)
                     }
                 }
 
@@ -967,18 +969,16 @@ internal fun ToolApprovalCard(
     installationName: String? = null,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(approvalSubject(item) ?: stringResource(R.string.inbox_tool_approval_title, item.toolName), style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f, fill = false))
-            if (item.stepUpRequired) {
-                AssistChip(
-                    onClick = {},
-                    enabled = false,
-                    label = { Text(stringResource(R.string.inbox_step_up_chip)) },
-                )
-            }
+        Text(
+            approvalSubject(item) ?: stringResource(R.string.inbox_tool_approval_title, item.toolName),
+            style = MaterialTheme.typography.titleSmall,
+        )
+        if (item.stepUpRequired) {
+            Text(
+                stringResource(R.string.inbox_step_up_chip),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
         // `approval.description`: the action exactly as it will run — what consent is given to.
         if (approvalSubject(item) == null) Text(item.description, style = MaterialTheme.typography.bodyMedium)
@@ -997,7 +997,7 @@ internal fun ToolApprovalCard(
                 }
             }
             if (item.may("allow") && ApprovalGrantScope.SESSION.wireName in item.scopes) {
-                RepeatApprovalButton(item, enabled = !busy, onDecision = onDecision)
+                RepeatApprovalButton(item, installationName, enabled = !busy, onDecision = onDecision)
             }
             if (item.may("deny")) {
                 OutlinedButton(
@@ -1017,6 +1017,7 @@ internal fun ToolApprovalCard(
 @Composable
 private fun RepeatApprovalButton(
     item: InboxDecisionItem.ToolApproval,
+    installationName: String?,
     enabled: Boolean,
     onDecision: (ToolApprovalDecision) -> Unit,
 ) {
@@ -1033,6 +1034,7 @@ private fun RepeatApprovalButton(
                     modifier = Modifier.verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
+                    installationName?.let { Text(it, style = MaterialTheme.typography.titleSmall) }
                     Text(stringResource(R.string.inbox_allow_repeats_body))
                     Text(stringResource(R.string.inbox_allow_repeats_lifetime))
                 }

@@ -8,6 +8,7 @@
     <string name="pairing_connecting">Connecting to your Mac…</string>
     <string name="pairing_back">Back</string>
     <string name="pairing_mac_default">Personal Mac</string>
+    <string name="pairing_mac_saved_as">Will appear as %1$s</string>
     <string name="pairing_confirm">Confirm Mac connection</string>
     <string name="pairing_fingerprint">Public key fingerprint (SHA-256):\n%1$s</string>
     <string name="pairing_connect">Connect</string>
@@ -17,10 +18,8 @@
     <string name="pairing_camera_needed">Allow camera access to scan the pairing QR code on your Mac.</string>
     <string name="pairing_camera_allow">Allow camera access</string>
     <string name="pairing_verify">Review pairing link</string>
-    <string name="pairing_already">Unpair your current Mac before connecting another one.</string>
     <string name="pairing_failed">Could not connect to your Mac. Check that LumenBox is running on your Mac and try again with a new code.</string>
     <string name="pairing_signed_out">Connect your Mac</string>
     <string name="pairing_organisation">Sign in with your organisation</string>
-    <string name="pairing_add_organisation">+ Organisation</string>
-    <string name="pairing_add_installation">Add installation</string>
+    <string name="pairing_add_installation">+ Add</string>
 </resources>

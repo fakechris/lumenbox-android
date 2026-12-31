@@ -2,7 +2,7 @@
 
 Native Android client (Kotlin / Jetpack Compose) for **LumenBox** (`fakechris/lumenbox`, `docs/106` & `docs/110`).
 
-Supports both **Personal mode** (one paired Mac over direct LAN/tailnet or untrusted E2EE relay using `Noise_NK` + `Noise_IK`) and **Organisation mode** (any number of enterprise servers using DingTalk / Feishu OAuth + PKCE, rotating hardware-backed Keystore device tokens, and automatic remote wipe) inside a single multi-installation app.
+Supports **Personal mode** (multiple paired Macs over direct LAN/tailnet or untrusted E2EE relay using `Noise_NK` + `Noise_IK`) and **Organisation mode** (enterprise servers using DingTalk / Feishu OAuth + PKCE, rotating hardware-backed Keystore device tokens, and automatic remote wipe) in one app. Use **+ Add** to connect a Mac or sign in to an organisation, then tap the installation name to switch without unpairing or signing out.
 
 ## Modules
 

@@ -85,7 +85,7 @@ import kotlinx.coroutines.launch
 
 /**
  * The 「我」 tab, one screen for both installation kinds (`INV-2763`): what differs between a
- * personal Mac and an organisation is read from [installation], [personalState] and the pane's own
+ * personal Mac and an organisation is read from [installation], [macStateFor] and the pane's own
  * [connectionFailure]; the seven sections — 安装 · 通知 · 排障 · 外观 · 安全 · 设备 · 账号 — are
  * written once here. Every sentence comes from the resources; there is no 「连接失败」: each
  * connection status says what is the case, and the next thing to do stands beside it.
@@ -99,7 +99,7 @@ internal fun MeScreen(
     projections: List<NeedsYouProjection>,
     installation: InstallationContext,
     pushSyncCoordinator: DevicePushSyncCoordinator?,
-    personalState: PersonalMacSessionState?,
+    macStateFor: @Composable (String) -> PersonalMacSessionState?,
     appearance: MeAppearanceState?,
     appLock: MeAppLockController?,
     connectionFailure: ConnectionFailure?,
@@ -155,9 +155,11 @@ internal fun MeScreen(
     } else {
         emptyMap()
     }
+    val macStates = projections.filter { it.kind == InstallationConnection.Kind.PERSONAL_MAC }
+        .associate { it.installationId to macStateFor(it.installationId) }
     fun statusOf(projection: NeedsYouProjection): ConnectionStatus =
         if (projection.kind == InstallationConnection.Kind.PERSONAL_MAC) {
-            liveMacStatus(projection.installationId, personalState)
+            liveMacStatus(projection.installationId, macStates[projection.installationId])
         } else {
             ConnectionStatuses.of(projection.presence, lastFailures[projection.installationId])
         }
