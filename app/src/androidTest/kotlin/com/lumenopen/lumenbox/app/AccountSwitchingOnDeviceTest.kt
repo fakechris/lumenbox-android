@@ -34,14 +34,15 @@ class AccountSwitchingOnDeviceTest {
 
     private var foundEmpty = false
 
+    private fun stored(): List<File> = listOf("installations", "lumenbox_vault")
+        .flatMap { File(instrumentation.targetContext.noBackupFilesDir, it).listFiles().orEmpty().toList() }
+
     /** The app's own store is used, so once its activity is gone it is left as empty as it was found, and never otherwise. */
     @get:Rule val rules: RuleChain = RuleChain.outerRule(object : ExternalResource() {
         override fun after() {
             if (!foundEmpty) return
             accounts.forEach { (id, _) -> if (store.findById(id) != null) store.wipeConnection(id) }
-            for (folder in listOf("installations", "lumenbox_vault")) {
-                File(instrumentation.targetContext.noBackupFilesDir, folder).listFiles().orEmpty().forEach { it.deleteRecursively() }
-            }
+            stored().forEach { it.deleteRecursively() }
         }
     }).around(compose)
 
@@ -52,6 +53,8 @@ class AccountSwitchingOnDeviceTest {
     @Before
     fun signIn() {
         assertEquals("this phone already has an account", 0, store.listConnections().size)
+        // A list the store could not read looks empty too: what is on the disk says whether it is.
+        assertEquals("this phone already has an account's files", emptyList<File>(), stored())
         foundEmpty = true
         for ((id, name) in accounts) {
             store.addConnection(InstallationConnection(id, "conn-$id", InstallationConnection.Kind.ORGANISATION, name, "https://127.0.0.1:9"))
