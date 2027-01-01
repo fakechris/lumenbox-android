@@ -35,7 +35,8 @@ class AccountSwitchingOnDeviceTest {
     private var foundEmpty = false
 
     private fun stored(): List<File> = listOf("installations", "lumenbox_vault")
-        .flatMap { File(instrumentation.targetContext.noBackupFilesDir, it).listFiles().orEmpty().toList() }
+        .map { File(instrumentation.targetContext.noBackupFilesDir, it) }.filter(File::exists)
+        .flatMap { folder -> checkNotNull(folder.listFiles()) { "$folder cannot be read, so it is not known to be empty" }.toList() }
 
     /** The app's own store is used, so once its activity is gone it is left as empty as it was found, and never otherwise. */
     @get:Rule val rules: RuleChain = RuleChain.outerRule(object : ExternalResource() {
