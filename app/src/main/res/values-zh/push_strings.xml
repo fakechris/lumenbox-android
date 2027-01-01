@@ -10,7 +10,7 @@
     <string name="push_quiet_failed">没能应用免打扰时段。请连上这个账号后再试。</string>
     <string name="push_item_pending">有一条事项需要你处理</string>
     <!-- 系统通知渠道（名称与描述显示在系统通知设置里）。 -->
-    <string name="push_channel_name">需要你的和任务完成</string>
+    <string name="push_channel_name">需要你和任务完成</string>
     <string name="push_channel_description">需要你处理的事项和任务完成的提醒。</string>
     <string name="notification_action_later">稍后</string>
     <string name="notification_decision_not_carried">决定已保存，下次同步时发送。</string>

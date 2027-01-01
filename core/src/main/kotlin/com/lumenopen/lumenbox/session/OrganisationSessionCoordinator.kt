@@ -205,7 +205,7 @@ class OrganisationSessionCoordinator(
     val onboardingState: StateFlow<OrganisationOnboardingState> = _onboardingState.asStateFlow()
 
     /** The sign-in that waits for an Admin, if one does. */
-    val joining = JoinWaiting(vault, store.joinCheck) { wait, key -> askWhetherLetIn(wait, key) }
+    val joining = JoinWaiting(vault, store.joinCheck, { store.findById(it) != null }) { wait, key -> askWhetherLetIn(wait, key) }
 
     /** Lookups of sign-in options begun so far: the last one is the one the state speaks of. */
     private val lookups = AtomicInteger()
@@ -417,6 +417,7 @@ class OrganisationSessionCoordinator(
      * waiting page, once opened, does.
      */
     suspend fun checkJoiningInBackground() {
+        joining.catchUp()
         val wait = (joining.state.value as? JoinState.Waiting)?.wait ?: return
         if (store.findById(deriveOrganisationConnectionId(wait.origin)) == null) joining.check()
     }
@@ -425,6 +426,8 @@ class OrganisationSessionCoordinator(
         val stepUp = runCatching {
             stepUpSigner?.registrationKey(StepUpSecurityPolicy.ORGANISATION_DEFAULT)
         }.getOrNull()
+        val connectionId = deriveOrganisationConnectionId(wait.origin)
+        val sessionBefore = store.findById(connectionId)?.connId
         val outcome = oauthClient.checkJoin(
             origin = wait.origin,
             organisationName = wait.organisationName,
@@ -435,16 +438,22 @@ class OrganisationSessionCoordinator(
             idempotencyKey = idempotencyKey,
         )
         if (outcome !is OAuthExchangeOutcome.Authenticated) return null
-        adopt(
-            outcome = outcome,
-            origin = wait.origin,
-            organisationName = wait.organisationName,
-            redactLockScreenNotifications = false,
-            stepUpKeyId = stepUp?.keyId,
-            // The person may be in the middle of something in another account.
-            select = false,
-        )
-        return JoinState.LetIn(wait.organisationName, deriveOrganisationConnectionId(wait.origin))
+        return store.replacingDeviceSession {
+            // The person signed in here themselves while the question was out: the later sign-in stays. Only this
+            // phone knows which came last on it; to the server both are good.
+            val session = store.findById(connectionId)?.connId
+            if ((session != null && session != sessionBefore) || joining.askedAgainSince(wait)) return@replacingDeviceSession null
+            adopt(
+                outcome = outcome,
+                origin = wait.origin,
+                organisationName = wait.organisationName,
+                redactLockScreenNotifications = false,
+                stepUpKeyId = stepUp?.keyId,
+                // The person may be in the middle of something in another account.
+                select = false,
+            )
+            JoinState.LetIn(wait.organisationName, connectionId)
+        }
     }
 
     private fun adopt(

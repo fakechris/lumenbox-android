@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
 
 /** A sign-in that waits for an Admin to let its person in. It lets nobody in by itself: the server says so, when asked. */
@@ -48,18 +49,35 @@ sealed interface JoinState {
  * being closed. Who is let in is the server's to say; this asks, and holds the answer for the pages.
  *
  * @param turn one question at a time on this phone, also from a screen with a coordinator of its own.
- * @param ask the server's answer: the account signed in to, or null while the request still waits.
+ * @param onPhone whether the account with this id is on this phone.
+ * @param ask the server's answer: the account signed in to, or null while the request still waits, and where
+ *   this phone has a newer sign-in of its own by now.
  */
 class JoinWaiting internal constructor(
     private val vault: KeyStoreVault,
     private val turn: Mutex,
+    private val onPhone: (connectionId: String) -> Boolean,
     private val ask: suspend (wait: JoinWait, idempotencyKey: String) -> JoinState.LetIn?,
 ) {
-    private val _state = MutableStateFlow<JoinState?>(load()?.let { JoinState.Waiting(it) })
+    private val _state = MutableStateFlow<JoinState?>(kept())
     val state: StateFlow<JoinState?> = _state.asStateFlow()
 
     /** The key a question went out with whose answer was not heard: the same question is answered the same. */
     private var unansweredKey: String? = null
+
+    /** What became of the wait on another screen, one that was rebuilt since: its question may still have been out. */
+    internal suspend fun catchUp() {
+        if (_state.value !is JoinState.Waiting) return
+        turn.withLock { takeKept() }
+    }
+
+    /** True when the wait shown here is still the one kept. */
+    private fun takeKept(): Boolean {
+        val shown = _state.value as? JoinState.Waiting ?: return false
+        if (load() == shown.wait) return true
+        _state.value = kept()
+        return false
+    }
 
     /** Asks again and again, for as long as the page that waits is in front. */
     suspend fun whileShown() {
@@ -73,12 +91,9 @@ class JoinWaiting internal constructor(
     suspend fun check() {
         if (_state.value !is JoinState.Waiting) return
         turn.withLock {
-            val wait = (_state.value as? JoinState.Waiting)?.wait ?: return
             // Answered, or given up, from another screen meanwhile.
-            if (load() != wait) {
-                _state.value = load()?.let { JoinState.Waiting(it) }
-                return
-            }
+            if (!takeKept()) return
+            val wait = (_state.value as? JoinState.Waiting)?.wait ?: return
             withContext(NonCancellable) { question(wait) }
         }
     }
@@ -105,11 +120,19 @@ class JoinWaiting internal constructor(
         // Told also to a person who gave the wait up while it was asked: the account is here. Another wait begun
         // meanwhile goes on, and this account is only in the list.
         val now = _state.value
-        if (now !is JoinState.Waiting || now.wait == wait) _state.value = letIn
+        if (now !is JoinState.Waiting || now.wait == wait) {
+            // Kept until the person has said which account to show: this screen can be gone before they see it.
+            val record = LetInRecord(letIn.organisationName, letIn.connectionId)
+            runCatching {
+                vault.write(LET_IN_NAMESPACE, KEY, LumenBoxJson.default.encodeToString(LetInRecord.serializer(), record).encodeToByteArray())
+            }
+            _state.value = letIn
+        }
     }
 
     internal fun begin(wait: JoinWait) {
         vault.write(NAMESPACE, KEY, LumenBoxJson.default.encodeToString(JoinWait.serializer(), wait).encodeToByteArray())
+        vault.deleteNamespace(LET_IN_NAMESPACE)
         unansweredKey = null
         _state.value = JoinState.Waiting(wait)
     }
@@ -117,6 +140,7 @@ class JoinWaiting internal constructor(
     /** The person gives the wait up, or has read that it is over or that they are in. Their request stays with the Admins. */
     fun end() {
         (_state.value as? JoinState.Waiting)?.let { forget(it.wait) }
+        vault.deleteNamespace(LET_IN_NAMESPACE)
         unansweredKey = null
         _state.value = null
     }
@@ -127,6 +151,9 @@ class JoinWaiting internal constructor(
         val now = _state.value
         if ((now as? JoinState.Waiting)?.wait?.origin == origin || (now as? JoinState.Over)?.origin == origin) _state.value = null
     }
+
+    /** The server at [wait]'s address was asked to let somebody in again since: [wait] has nothing more to say. */
+    internal fun askedAgainSince(wait: JoinWait): Boolean = load()?.let { it.origin == wait.origin && it != wait } == true
 
     private fun end(wait: JoinWait, next: JoinState) {
         forget(wait)
@@ -142,12 +169,22 @@ class JoinWaiting internal constructor(
         if (load() == wait) vault.deleteNamespace(NAMESPACE)
     }
 
-    private fun load(): JoinWait? = runCatching {
-        vault.read(NAMESPACE, KEY)?.takeIf { it.isNotEmpty() }
-            ?.let { LumenBoxJson.default.decodeFromString(JoinWait.serializer(), it.decodeToString()) }
+    private fun load(): JoinWait? = read(NAMESPACE, JoinWait.serializer())
+
+    private fun <T> read(namespace: String, serializer: KSerializer<T>): T? = runCatching {
+        vault.read(namespace, KEY)?.takeIf { it.isNotEmpty() }
+            ?.let { LumenBoxJson.default.decodeFromString(serializer, it.decodeToString()) }
     }.getOrNull()
 
+    private fun kept(): JoinState? = load()?.let { JoinState.Waiting(it) }
+        ?: read(LET_IN_NAMESPACE, LetInRecord.serializer())
+            ?.takeIf { onPhone(it.connectionId) }?.let { JoinState.LetIn(it.organisationName, it.connectionId) }
+
+    @Serializable
+    private data class LetInRecord(val organisationName: String, val connectionId: String)
+
     private companion object {
+        const val LET_IN_NAMESPACE = "join-let-in"
         const val NAMESPACE = "join-wait"
         const val KEY = "current"
     }

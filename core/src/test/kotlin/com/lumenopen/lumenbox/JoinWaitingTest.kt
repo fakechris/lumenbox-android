@@ -50,19 +50,21 @@ class JoinWaitingTest {
 
     private class Server {
         var offersWait = true
+        var token = "lbxw_1"
+        var pair: () -> TransportResponse = { asked() }
         var check: suspend () -> TransportResponse = { asked() }
         val checks = mutableListOf<TransportRequest>()
 
         fun asked() = answer(
             200,
-            """{"status":"asked_to_join","message":"Asked."${if (offersWait) ""","wait":{"token":"lbxw_1","checkAgainInSeconds":5}""" else ""}}""",
+            """{"status":"asked_to_join","message":"Asked."${if (offersWait) ""","wait":{"token":"$token","checkAgainInSeconds":5}""" else ""}}""",
         )
 
         suspend fun send(origin: String, request: TransportRequest): TransportResponse {
             assertEquals("https://box.example.com", origin)
             return when (request.path) {
                 "/api/v1/meta" -> answer(200, """{"api":"1.37","server":"1","installation":{"mode":"organisation"},"capabilities":[],"preview":[]}""")
-                "/api/v1/auth/pair" -> asked()
+                "/api/v1/auth/pair" -> pair()
                 "/api/v1/auth/join/check" -> {
                     checks += request
                     check()
@@ -134,7 +136,81 @@ class JoinWaitingTest {
         val asked = server.checks.size
         phone.joining.check()
         assertEquals(asked, server.checks.size)
-        assertNull(phone.joining.state.value)
+        assertEquals(later.joining.state.value, phone.joining.state.value)
+    }
+
+    /** The screen was rebuilt, as on a rotation, while its question was out. */
+    @Test
+    fun `an approval the screen before it heard is told on the rebuilt one, until the person has answered`() = runTest {
+        store.addConnection(InstallationConnection("mac", "c", InstallationConnection.Kind.PERSONAL_MAC, "Mac", "wss://relay.example"))
+        phone.signInWithCode(offer, "Pixel 9")
+        val answer = CompletableDeferred<TransportResponse>()
+        server.check = { answer.await() }
+        val before = launch { phone.joining.check() }
+        runCurrent()
+        val rebuilt = coordinator()
+        val resumed = launch { rebuilt.checkJoiningInBackground() }
+        runCurrent()
+        answer.complete(LET_IN)
+        runCurrent()
+        assertTrue(before.isCompleted && resumed.isCompleted)
+        val letIn = rebuilt.joining.state.value as JoinState.LetIn
+        assertEquals(1, server.checks.size, "its answer is the one there is")
+        assertEquals("mac", store.activeInstallationId.value)
+        assertEquals(letIn, coordinator().joining.state.value, "asked until it is answered")
+        rebuilt.joining.end()
+        assertNull(coordinator().joining.state.value)
+    }
+
+    @Test
+    fun `an approval answered before the rebuilt screen looked is told too, unless the account is gone`() = runTest {
+        phone.signInWithCode(offer, "Pixel 9")
+        val rebuilt = coordinator()
+        server.check = { LET_IN }
+        phone.joining.check()
+        rebuilt.checkJoiningInBackground()
+        val letIn = rebuilt.joining.state.value as JoinState.LetIn
+        assertEquals(1, server.checks.size)
+        phone.signOutLocally(letIn.connectionId)
+        assertNull(coordinator().joining.state.value)
+    }
+
+    @Test
+    fun `a late approval never takes the place of a sign-in made since`() = runTest {
+        phone.signInWithCode(offer, "Pixel 9")
+        val answer = CompletableDeferred<TransportResponse>()
+        server.check = { answer.await() }
+        val check = launch { phone.checkJoiningInBackground() }
+        runCurrent()
+        server.pair = { LATER_SIGN_IN }
+        phone.signInWithCode(offer, "Pixel 9")
+        answer.complete(LET_IN)
+        runCurrent()
+        assertTrue(check.isCompleted)
+        val connection = store.listConnections().single()
+        assertEquals("conn_dev_8", connection.connId)
+        assertEquals("refresh-2", store.readRefreshToken(connection.id))
+        assertNull(phone.joining.state.value, "and nobody is asked whether to switch")
+        assertNull(coordinator().joining.state.value)
+    }
+
+    @Test
+    fun `a late approval of an earlier request leaves the newer one waiting`() = runTest {
+        phone.signInWithCode(offer, "Pixel 9")
+        val answer = CompletableDeferred<TransportResponse>()
+        server.check = { answer.await() }
+        val check = launch { phone.joining.check() }
+        runCurrent()
+        server.token = "lbxw_2"
+        phone.signInWithCode(offer, "Pixel 9")
+        answer.complete(LET_IN)
+        runCurrent()
+        assertTrue(check.isCompleted)
+        assertTrue(store.listConnections().isEmpty())
+        assertEquals("lbxw_2", waiting.wait.token)
+        server.check = { LET_IN }
+        phone.joining.check()
+        assertTrue(phone.joining.state.value is JoinState.LetIn)
     }
 
     @Test
@@ -238,13 +314,16 @@ class JoinWaitingTest {
     private companion object {
         fun answer(status: Int, body: String) = TransportResponse(status, body = body.encodeToByteArray())
 
-        val LET_IN = answer(
+        val LET_IN = signedIn("dev_7", "1")
+        val LATER_SIGN_IN = signedIn("dev_8", "2")
+
+        private fun signedIn(device: String, pair: String) = answer(
             200,
             """
             {"status":"authenticated",
-             "tokens":{"deviceId":"dev_7","tokenType":"Bearer","accessToken":"access-1","expiresInSeconds":900,
-              "accessTokenExpiresAt":"2026-12-31T10:15:00Z","refreshToken":"refresh-1","refreshTokenExpiresAt":"2027-01-31T10:00:00Z","scopes":["work:read"]},
-             "me":{"id":"p_dee","name":"Dee","role":"driver","credential":{"id":"dev_7","kind":"device","label":"Pixel 9","scopes":["work:read"],
+             "tokens":{"deviceId":"$device","tokenType":"Bearer","accessToken":"access-$pair","expiresInSeconds":900,
+              "accessTokenExpiresAt":"2026-12-31T10:15:00Z","refreshToken":"refresh-$pair","refreshTokenExpiresAt":"2027-01-31T10:00:00Z","scopes":["work:read"]},
+             "me":{"id":"p_dee","name":"Dee","role":"driver","credential":{"id":"$device","kind":"device","label":"Pixel 9","scopes":["work:read"],
               "createdAt":"2026-12-31T10:00:00Z","expiresAt":"2027-12-31T10:00:00Z"}}}
             """.trimIndent(),
         )
