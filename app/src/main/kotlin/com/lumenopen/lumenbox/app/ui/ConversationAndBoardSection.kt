@@ -228,7 +228,17 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
 
-class ConversationComposerAttachmentDrafts(private val installationId: String) {
+class ConversationComposerAttachmentDrafts(
+    private val installationId: String,
+    /** The conversations whose composer holds something, kept apart so that it outlives the activity as their text does. */
+    private val written: MutableSet<String> = hashSetOf(),
+) {
+    val count: Int get() = written.size
+
+    fun keep(conversationId: String, holdsSomething: Boolean) {
+        if (holdsSomething) written += conversationId else written -= conversationId
+    }
+
     val editingRefusals = mutableMapOf<String, String>()
     private val attachmentsByConversation =
         mutableMapOf<Pair<String, String>, MutableState<List<LocalUploadAttachment>>>()
@@ -1332,6 +1342,9 @@ internal fun ImmersiveStreamingConversationScreen(
     fun wordIsFinished() = editor.composition == null || composedTextIsAsMeant(keyboardLanguage(context))
     fun hasSomethingToSend() = editor.text.isNotBlank() || stagedAttachments.isNotEmpty()
     val wordFinished = remember(editor.text, editor.composition, context) { wordIsFinished() }
+    // A refused message opened for editing is still in the outbox, and is counted there.
+    val writtenHere = hasSomethingToSend() && conversationId !in composerAttachmentDrafts.editingRefusals
+    SideEffect { composerAttachmentDrafts.keep(conversationId, writtenHere) }
 
     var localPickerError by remember(conversationId) { mutableStateOf<String?>(null) }
     fun editRefused(message: CommittedMessage): (() -> Unit)? {

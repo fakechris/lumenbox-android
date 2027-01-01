@@ -229,7 +229,6 @@ class MattersOnDeviceTest {
                             onReconnect = {},
                             onRefreshDevices = {},
                             onRevokeDevice = {},
-                            onUnpairMac = {},
                             notificationTransport = if (wakeTarget == null) null else { conn ->
                                 transport.takeIf { conn.connId == "c_matters" }
                             },

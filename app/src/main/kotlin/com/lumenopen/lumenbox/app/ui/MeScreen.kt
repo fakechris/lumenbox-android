@@ -14,6 +14,7 @@ import androidx.compose.foundation.border
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.heightIn
@@ -29,7 +30,14 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
@@ -68,6 +76,7 @@ import com.lumenopen.lumenbox.app.words.nameRes
 import com.lumenopen.lumenbox.app.words.sentence
 import com.lumenopen.lumenbox.app.words.sentenceRes
 import com.lumenopen.lumenbox.contract.ApiEnvelopeException
+import com.lumenopen.lumenbox.conversation.UnsentWords
 import com.lumenopen.lumenbox.me.ConnectionFailure
 import com.lumenopen.lumenbox.me.ConnectionStatus
 import com.lumenopen.lumenbox.me.ConnectionStatuses
@@ -86,7 +95,9 @@ import com.lumenopen.lumenbox.storage.InstallationConnection
 import com.lumenopen.lumenbox.storage.InstallationStore
 import com.lumenopen.lumenbox.storage.NeedsYouProjection
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * The 「我」 tab, one screen for both installation kinds (`INV-2763`): what differs between a
@@ -111,9 +122,9 @@ internal fun MeScreen(
     onScan: () -> Unit = {},
     onAddOrganisation: () -> Unit = {},
     onOrganisationSignInAgain: (serverOrigin: String) -> Unit = {},
-    onRemoveOrganisation: (connectionId: String) -> Unit = {},
-    // Installations list asks to forget a specific personal Mac — even while another pane is active (`INV-2763`).
-    onRemovePersonalMac: (installationId: String) -> Unit = {},
+    // Leaves an account, the one shown or another, once the person said yes (`INV-2763`).
+    onLeave: (installationId: String) -> Unit = {},
+    draftsIn: (installationId: String) -> Int = { 0 },
     onSwitch: (String) -> Unit,
     onReconnect: () -> Unit = {},
     // Re-syncs the active organisation and refreshes its device list.
@@ -150,8 +161,14 @@ internal fun MeScreen(
         }
     }
 
-    // An organisation installation chosen to be signed out of, waiting for its confirmation.
-    var pendingOrganisationRemoval by remember(installationId) { mutableStateOf<NeedsYouProjection?>(null) }
+    // The account the person asked to leave, and what was never sent in it, counted before it is asked.
+    var leaving by remember(installationId) { mutableStateOf<AccountLeaving?>(null) }
+    fun askToLeave(account: NeedsYouProjection) {
+        scope.launch {
+            val unsent = withContext(Dispatchers.IO) { UnsentWords.count(store, account.installationId) }
+            leaving = AccountLeaving(account, unsent + draftsIn(account.installationId))
+        }
+    }
     // A device whose sign-in the person asked to end: asked about once, whichever list it is in.
     var pendingDeviceRemoval by remember(installationId) { mutableStateOf<PairedDeviceSummary?>(null) }
 
@@ -225,14 +242,6 @@ internal fun MeScreen(
         MeSectionCard(
             tag = "me-section-installations",
             title = R.string.me_section_account_title,
-            action = {
-                TextButton(
-                    onClick = { managing = !managing },
-                    modifier = Modifier.testTag("me-manage"),
-                ) {
-                    Text(stringResource(if (managing) R.string.me_done else R.string.me_manage))
-                }
-            },
         ) {
             for ((index, projection) in projections.sortedByDescending { it.installationId == installationId }.withIndex()) {
                 if (index > 0) HorizontalDivider()
@@ -242,7 +251,6 @@ internal fun MeScreen(
                     projection = projection,
                     status = status,
                     ownInstallation = own,
-                    managing = managing,
                     onSwitch = { onSwitch(projection.installationId) },
                     onAction = {
                         when (status) {
@@ -258,13 +266,7 @@ internal fun MeScreen(
                             else -> Unit
                         }
                     },
-                    onRemove = {
-                        if (projection.kind == InstallationConnection.Kind.ORGANISATION) {
-                            pendingOrganisationRemoval = projection
-                        } else {
-                            onRemovePersonalMac(projection.installationId)
-                        }
-                    },
+                    onLeave = { askToLeave(projection) },
                 )
                 if (own && installation is InstallationContext.Organisation) {
                     MeOrganisationMember(installation, store, onOrganisationSignInAgain)
@@ -508,6 +510,15 @@ internal fun MeScreen(
                 )
             }
         }
+
+        // 7 · the last thing on the page: leaving the account it is about.
+        projections.firstOrNull { it.installationId == installationId }?.let { account ->
+            OutlinedButton(
+                onClick = { askToLeave(account) },
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                modifier = Modifier.fillMaxWidth().testTag("me-sign-out"),
+            ) { Text(leaveButton(account)) }
+        }
     }
 
     pendingDeviceRemoval?.let { device ->
@@ -517,14 +528,14 @@ internal fun MeScreen(
             title = {
                 Text(
                     if (thisPhone) {
-                        stringResource(R.string.me_org_sign_out_confirm_title, projections.firstOrNull { it.installationId == installationId }?.displayName.orEmpty())
+                        stringResource(R.string.me_leave_org_title, projections.firstOrNull { it.installationId == installationId }?.displayName.orEmpty())
                     } else {
                         stringResource(R.string.me_device_remove_confirm_title, device.name)
                     },
                 )
             },
             text = {
-                Text(stringResource(if (thisPhone) R.string.me_device_sign_out_this_phone_message else R.string.me_device_remove_confirm_message))
+                Text(stringResource(if (thisPhone) R.string.me_leave_org_message else R.string.me_device_remove_confirm_message))
             },
             confirmButton = {
                 Button(
@@ -536,7 +547,7 @@ internal fun MeScreen(
                         }
                     },
                     modifier = Modifier.testTag("me-device-remove-confirm"),
-                ) { Text(stringResource(if (thisPhone) R.string.me_org_sign_out_confirm_yes else R.string.shell_remove)) }
+                ) { Text(stringResource(if (thisPhone) R.string.me_leave_org_yes else R.string.shell_remove)) }
             },
             dismissButton = {
                 OutlinedButton(onClick = { pendingDeviceRemoval = null }) { Text(stringResource(R.string.pairing_cancel)) }
@@ -544,23 +555,11 @@ internal fun MeScreen(
         )
     }
 
-    pendingOrganisationRemoval?.let { leaving ->
-        AlertDialog(
-            onDismissRequest = { pendingOrganisationRemoval = null },
-            title = { Text(stringResource(R.string.me_org_sign_out_confirm_title, leaving.displayName)) },
-            text = { Text(stringResource(R.string.me_org_sign_out_confirm_message)) },
-            confirmButton = {
-                Button(onClick = {
-                    pendingOrganisationRemoval = null
-                    scope.launch { onRemoveOrganisation(leaving.installationId) }
-                }) { Text(stringResource(R.string.me_org_sign_out_confirm_yes)) }
-            },
-            dismissButton = {
-                OutlinedButton(onClick = { pendingOrganisationRemoval = null }) {
-                    Text(stringResource(R.string.pairing_cancel))
-                }
-            },
-        )
+    leaving?.let { asked ->
+        LeaveAccountQuestion(asked, onDismiss = { leaving = null }) {
+            leaving = null
+            onLeave(asked.account.installationId)
+        }
     }
 }
 
@@ -662,21 +661,19 @@ private fun MeInstallationRow(
     projection: NeedsYouProjection,
     status: ConnectionStatus,
     ownInstallation: Boolean,
-    managing: Boolean,
     onSwitch: () -> Unit,
     onAction: () -> Unit,
-    onRemove: () -> Unit,
+    onLeave: () -> Unit,
 ) {
     val context = LocalContext.current
     val lastSeenText = LocalFormats.relative(context, lastSeenOf(status))
     val switchLabel = stringResource(R.string.shell_switch)
-    val switchable = !ownInstallation && !managing
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier.fillMaxWidth()
                 .testTag("me-installation-row-${projection.installationId}")
                 .semantics { selected = ownInstallation }
-                .then(if (switchable) Modifier.clickable(onClickLabel = switchLabel, role = Role.Button, onClick = onSwitch) else Modifier)
+                .then(if (!ownInstallation) Modifier.clickable(onClickLabel = switchLabel, role = Role.Button, onClick = onSwitch) else Modifier)
                 .heightIn(min = 56.dp)
                 .padding(vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -694,24 +691,34 @@ private fun MeInstallationRow(
                     modifier = Modifier.testTag("me-installation-status-${projection.installationId}"),
                 )
             }
-            if (managing) {
-                TextButton(onClick = onRemove, modifier = Modifier.testTag("me-remove-${projection.installationId}")) {
-                    Text(
-                        stringResource(if (projection.kind == InstallationConnection.Kind.ORGANISATION) R.string.me_org_sign_out else R.string.shell_remove),
-                        color = MaterialTheme.colorScheme.error,
-                    )
+            Text(
+                if (ownInstallation) stringResource(R.string.shell_installation_current) else switchLabel,
+                style = MaterialTheme.typography.labelLarge,
+                color = if (ownInstallation) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary,
+            )
+            // The account shown is left at the foot of the page; any other, here.
+            if (!ownInstallation) {
+                var menuOpen by remember { mutableStateOf(false) }
+                Box {
+                    IconButton(onClick = { menuOpen = true }, modifier = Modifier.testTag("me-more-${projection.installationId}")) {
+                        Icon(Icons.Filled.MoreVert, contentDescription = stringResource(R.string.me_account_more, projection.displayName))
+                    }
+                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                        DropdownMenuItem(
+                            text = { Text(leaveWord(projection.kind), color = MaterialTheme.colorScheme.error) },
+                            onClick = {
+                                menuOpen = false
+                                onLeave()
+                            },
+                            modifier = Modifier.testTag("me-remove-${projection.installationId}"),
+                        )
+                    }
                 }
-            } else {
-                Text(
-                    if (ownInstallation) stringResource(R.string.shell_installation_current) else switchLabel,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = if (ownInstallation) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary,
-                )
             }
         }
         // The next thing is the pane's own installation's to do: another installation's row keeps
         // its sentence, and the pane is switched to first.
-        if (ownInstallation && !managing) {
+        if (ownInstallation) {
             actionFor(status, projection.kind)?.let { res ->
                 OutlinedButton(
                     onClick = onAction,

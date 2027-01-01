@@ -9,6 +9,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextClearance
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.lumenopen.lumenbox.app.ui.ConversationComposerAttachmentDrafts
 import com.lumenopen.lumenbox.app.ui.ImmersiveStreamingConversationScreen
@@ -207,6 +208,10 @@ class PendingMessageOnDeviceTest {
             compose.waitUntil(5_000) { messages.value.none { it.pendingSend } }
             text(R.string.conversation_message_refused).assertDoesNotExist()
             compose.onNodeWithText("Revise").assertIsDisplayed()
+            // What stands in the composer is counted before the account is left, and only while it stands there.
+            compose.runOnIdle { assertEquals(1, drafts.count) }
+            compose.onNodeWithText("Revise").performTextClearance()
+            compose.runOnIdle { assertEquals(0, drafts.count) }
             assertEquals(3, posts)
             assertEquals(0, chat.pendingPromptCount())
         } finally {

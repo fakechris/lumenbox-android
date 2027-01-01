@@ -185,7 +185,6 @@ sealed interface InstallationContext {
         val onReconnect: () -> Unit,
         val onRefreshDevices: () -> Unit,
         val onRevokeDevice: (String) -> Unit,
-        val onUnpairMac: () -> Unit,
         val notificationTransport: (suspend (InstallationConnection) -> ApiTransport?)? = null,
     ) : InstallationContext {
         override val online: Boolean get() = state is PersonalMacSessionState.Online
@@ -248,7 +247,6 @@ internal fun MultiInstallationShell(
     var routedOpenTarget by remember { mutableStateOf<OpenDeepLinkTarget?>(null) }
     // A row of the needs-you box the person tapped (INV-2760), carried to the pane of the installation it waits on.
     var boxRowOpen by remember { mutableStateOf<BoxRowOpen?>(null) }
-    var pendingMacRemoval by remember { mutableStateOf<InstallationConnection?>(null) }
 
     data class PendingExplicitChallenge(
         val title: String,
@@ -300,12 +298,14 @@ internal fun MultiInstallationShell(
 
     val workspaceStates = rememberSaveableStateHolder()
     val workspaceDrafts = remember { mutableMapOf<String, ConversationComposerAttachmentDrafts>() }
+    val writtenIn = rememberSaveable { hashMapOf<String, HashSet<String>>() }
     val installationIds = projections.map { it.installationId }.toSet()
     var previousInstallationIds by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
     LaunchedEffect(installationIds) {
         for (removed in previousInstallationIds - installationIds) {
             workspaceStates.removeState(removed)
             workspaceDrafts.remove(removed)
+            writtenIn.remove(removed)
         }
         previousInstallationIds = ArrayList(installationIds)
     }
@@ -315,6 +315,17 @@ internal fun MultiInstallationShell(
         runtime.unpairPersonalMac(installation.id)
         if (AppPushProvider.personalWakeSupported) {
             LumenBoxMessagingBridge.cancelConnectionNotifications(context, installation.connId)
+        }
+    }
+
+    fun leaveAccount(id: String) {
+        // The next account is shown at once, on the same page: signing out waits for a server that
+        // may not answer.
+        if (id == activeId) projections.firstOrNull { it.installationId != id }?.let { switchInstallation(it.installationId, keepMe = true) }
+        val connection = store.findById(id) ?: return
+        when (connection.kind) {
+            InstallationConnection.Kind.PERSONAL_MAC -> unpairLocalMac(connection)
+            InstallationConnection.Kind.ORGANISATION -> scope.launch { runCatching { organisationCoordinator.signOut(id) } }
         }
     }
 
@@ -491,15 +502,10 @@ internal fun MultiInstallationShell(
                             InstallationReadFailure(
                                 stringResource(R.string.shell_offline_store_failed, selectedProjection.displayName),
                                 recoveryAction = {
-                                    OfflineInstallationRemoval(selectedProjection) {
-                                        when (selectedProjection.kind) {
-                                            InstallationConnection.Kind.PERSONAL_MAC ->
-                                                store.findById(selectedProjection.installationId)?.let(::unpairLocalMac)
-                                            InstallationConnection.Kind.ORGANISATION -> scope.launch {
-                                                organisationCoordinator.signOut(selectedProjection.installationId)
-                                            }
-                                        }
-                                    }
+                                    OfflineInstallationRemoval(
+                                        selectedProjection,
+                                        unsent = writtenIn[selectedProjection.installationId]?.size ?: 0,
+                                    ) { leaveAccount(selectedProjection.installationId) }
                                 },
                                 onRetry = { offlineStoreRetry += 1 },
                             )
@@ -557,7 +563,6 @@ internal fun MultiInstallationShell(
                                                 }
                                             }
                                         },
-                                        onUnpairMac = { store.findById(id)?.let(::unpairLocalMac) },
                                     )
                                 }
                                 InstallationConnection.Kind.ORGANISATION -> InstallationContext.Organisation(
@@ -678,7 +683,9 @@ internal fun MultiInstallationShell(
                                 InstallationPane(
                                     macStateFor = { runtime.personal(it).state.collectAsState().value },
                                     installationId = id,
-                                    composerAttachmentDrafts = workspaceDrafts.getOrPut(id) { ConversationComposerAttachmentDrafts(id) },
+                                    composerAttachmentDrafts = workspaceDrafts.getOrPut(id) {
+                                        ConversationComposerAttachmentDrafts(id, writtenIn.getOrPut(id) { hashSetOf() })
+                                    },
                                     installationName = selectedProjection.displayName,
                                     store = store,
                                     projections = projections,
@@ -728,10 +735,8 @@ internal fun MultiInstallationShell(
                                     onMeScan = scan::start,
                                     onMeAddOrganisation = ::openOrganisationSignIn,
                                     onMeOrganisationSignInAgain = ::openOrganisationSignIn,
-                                    onMeRemoveOrganisation = { id ->
-                                        scope.launch { runCatching { organisationCoordinator.signOut(id) } }
-                                    },
-                                    onMeRemovePersonalMac = { pendingMacRemoval = store.findById(it) },
+                                    onMeLeave = ::leaveAccount,
+                                    draftsIn = { writtenIn[it]?.size ?: 0 },
                                 )
                             }
                         }
@@ -753,17 +758,6 @@ internal fun MultiInstallationShell(
                 }
             }
         }
-    }
-
-    pendingMacRemoval?.let { installation ->
-        UnpairMacConfirmation(
-            name = installation.displayName,
-            onDismiss = { pendingMacRemoval = null },
-            onConfirm = {
-                pendingMacRemoval = null
-                unpairLocalMac(installation)
-            },
-        )
     }
 
     ScanScreen(
@@ -922,21 +916,6 @@ fun TopLevelInstallationSwitcherBar(
             }
         }
     }
-}
-
-@Composable
-private fun UnpairMacConfirmation(name: String, onDismiss: () -> Unit, onConfirm: () -> Unit) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.shell_unpair_title, name)) },
-        text = { Text(stringResource(R.string.shell_unpair_message)) },
-        confirmButton = {
-            Button(onClick = onConfirm) { Text(stringResource(R.string.shell_unpair_confirm)) }
-        },
-        dismissButton = {
-            OutlinedButton(onClick = onDismiss) { Text(stringResource(R.string.pairing_cancel)) }
-        },
-    )
 }
 
 /** The switcher's presence dot: full for online, half for a sleeping host, empty for unreachable. */
@@ -1129,12 +1108,13 @@ fun InstallationPane(
     onMeScan: () -> Unit = {},
     onMeAddOrganisation: () -> Unit = {},
     onMeOrganisationSignInAgain: (serverOrigin: String) -> Unit = {},
-    onMeRemoveOrganisation: (connectionId: String) -> Unit = {},
+    onMeLeave: (installationId: String) -> Unit = {},
     /** Called when this pane's read of its own inbox failed (`INV-2760`): the shell keeps whether the installation is reached. */
     onInboxReadFailed: (Throwable) -> Unit = {},
-    onMeRemovePersonalMac: (installationId: String) -> Unit = {},
     composerAttachmentDrafts: ConversationComposerAttachmentDrafts =
         remember(installationId) { ConversationComposerAttachmentDrafts(installationId) },
+    // How many conversations of an installation hold something typed and not sent.
+    draftsIn: (installationId: String) -> Int = { if (it == installationId) composerAttachmentDrafts.count else 0 },
 ) {
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
@@ -1237,18 +1217,6 @@ fun InstallationPane(
 
     val isOnline = installation.online
     val isPersonalMac = installation is InstallationContext.PersonalMac
-
-    var confirmUnpair by remember(connectionId) { mutableStateOf(false) }
-    if (confirmUnpair) {
-        UnpairMacConfirmation(
-            name = installationName,
-            onDismiss = { confirmUnpair = false },
-            onConfirm = {
-                confirmUnpair = false
-                (installation as? InstallationContext.PersonalMac)?.let { it.onUnpairMac() }
-            },
-        )
-    }
 
     fun accessRemoved() {
         (installation as? InstallationContext.Organisation)?.let { org ->
@@ -2264,8 +2232,8 @@ fun InstallationPane(
                 }
 
                 WorkspacePrimaryDestination.ME -> {
-                    // The 「我」 tab, one screen for both installation kinds (INV-2763); the
-                    // unpairing's confirmation stays the pane's own dialog.
+                    // The 「我」 tab, one screen for both installation kinds (INV-2763); with
+                    // the question asked before an account is left.
                     MeScreen(
                         serverCheck = { ServerPushCheck(inboxCoordinator.workspace, onPaneAccessRemoved) },
                         installationId = connectionId,
@@ -2281,14 +2249,8 @@ fun InstallationPane(
                         onScan = onMeScan,
                         onAddOrganisation = onMeAddOrganisation,
                         onOrganisationSignInAgain = onMeOrganisationSignInAgain,
-                        onRemoveOrganisation = onMeRemoveOrganisation,
-                        onRemovePersonalMac = { personalId ->
-                            if (personalId == connectionId) {
-                                confirmUnpair = true
-                            } else {
-                                onMeRemovePersonalMac(personalId)
-                            }
-                        },
+                        onLeave = onMeLeave,
+                        draftsIn = draftsIn,
                         onSwitch = onMeSwitch,
                         onReconnect = onPaneReconnect,
                         onSyncOrganisation = { scope.launch { refreshOrganisation() } },

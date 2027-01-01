@@ -323,7 +323,7 @@ class LightManagementCoordinator(
         private const val CONVERSATIONS_TABLE = "conversationsSnapshot"
         private const val CONVERSATIONS_ROW = "items"
         private const val MESSAGES_TABLE = "conversationMessages"
-        private const val PENDING_CREATE_CONV_TABLE = "pendingCreateConversations"
+        internal const val PENDING_CREATE_CONV_TABLE = "pendingCreateConversations"
         private const val CREATE_SUPPORT_TABLE = "conversationCreationSupport"
         private const val CREATE_SUPPORT_ROW = "supported"
         private const val SIDECHAT_SUPPORT_ROW = "startSidechat"
