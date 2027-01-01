@@ -29,9 +29,6 @@
     <string name="me_action_sign_in_again">Sign in again</string>
     <string name="me_action_sign_in">Sign in</string>
     <string name="me_action_pair">Pair</string>
-    <string name="me_org_sign_out_confirm_title">Sign out of %1$s?</string>
-    <string name="me_org_sign_out_confirm_message">The tokens and the encrypted local cache on this phone are erased; nothing on the server changes.</string>
-    <string name="me_org_sign_out_confirm_yes">Sign out</string>
 
     <!-- Section 2 · notifications: one switch for every installation, and why no notification arrives. -->
     <string name="me_push_all_label">Reminder preferences across accounts</string>
@@ -91,15 +88,23 @@
     <string name="me_app_lock_unlock">Unlock</string>
     <string name="me_security_details">The credentials live in the system\'s Android Keystore, one seat per installation. The connection is encrypted end to end: a personal Mac over Noise, an organisation over HTTPS with a short-lived token.</string>
 
-    <!-- Section 7 · account: signing out of an organisation (the personal Mac\'s is the unpairing\'s). -->
-    <string name="me_org_sign_out">Sign out</string>
+    <!-- Leaving an account: an organisation is signed out of, a Mac is disconnected. -->
+    <string name="me_leave_org">Sign out of %1$s</string>
+    <string name="me_leave_org_title">Sign out of %1$s?</string>
+    <string name="me_leave_org_message">This phone no longer gets its messages, and what it kept here is deleted. Nothing in the organisation changes.</string>
+    <string name="me_leave_org_yes">Sign out</string>
+    <string name="me_leave_mac">Disconnect %1$s</string>
+    <string name="me_leave_mac_title">Disconnect %1$s?</string>
+    <string name="me_leave_mac_message">This phone no longer reaches it, and what it kept here is deleted. The Mac itself stays as it is.</string>
+    <string name="me_leave_mac_yes">Disconnect</string>
+    <string name="me_leave_unsent">Unsent messages and drafts you will lose: %1$d</string>
+    <string name="me_account_more">More actions for %1$s</string>
     <string name="me_org_member">Signed in as %1$s</string>
     <string name="me_org_member_loading">Checking who is signed in…</string>
     <string name="me_org_member_unavailable">Couldn’t load the account name.</string>
     <!-- Section 6 · devices: asked before a device\'s sign-in is ended. -->
     <string name="me_device_remove_confirm_title">Remove %1$s?</string>
     <string name="me_device_remove_confirm_message">It has to sign in or pair again before it can get anything new.</string>
-    <string name="me_device_sign_out_this_phone_message">The server takes this phone off its device list, and the tokens and the encrypted local cache on this phone are erased.</string>
     <string name="me_show_preferences">View saved reminder preferences</string>
     <string name="me_hide_preferences">Hide reminder preferences</string>
 </resources>

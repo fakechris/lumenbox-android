@@ -4,8 +4,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -21,7 +19,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.lumenopen.lumenbox.app.R
 import com.lumenopen.lumenbox.roster.OthersInboxRead
-import com.lumenopen.lumenbox.storage.InstallationConnection
 import com.lumenopen.lumenbox.storage.InstallationPresence
 import com.lumenopen.lumenbox.storage.InstallationStore
 import com.lumenopen.lumenbox.storage.NeedsYouProjection
@@ -84,34 +81,15 @@ internal fun InstallationReadFailure(
 }
 
 @Composable
-internal fun OfflineInstallationRemoval(installation: NeedsYouProjection, onRemove: () -> Unit) {
-    val personal = installation.kind == InstallationConnection.Kind.PERSONAL_MAC
+internal fun OfflineInstallationRemoval(installation: NeedsYouProjection, unsent: Int = 0, onRemove: () -> Unit) {
     var confirm by remember(installation.installationId) { mutableStateOf(false) }
     OutlinedButton(onClick = { confirm = true }, modifier = Modifier.testTag("offline-installation-remove")) {
-        Text(stringResource(if (personal) R.string.shell_unpair_personal_mac_button else R.string.me_org_sign_out))
+        Text(leaveButton(installation))
     }
     if (confirm) {
-        AlertDialog(
-            onDismissRequest = { confirm = false },
-            title = {
-                Text(stringResource(
-                    if (personal) R.string.shell_unpair_title else R.string.me_org_sign_out_confirm_title,
-                    installation.displayName,
-                ))
-            },
-            text = { Text(stringResource(if (personal) R.string.shell_unpair_message else R.string.me_org_sign_out_confirm_message)) },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        confirm = false
-                        onRemove()
-                    },
-                    modifier = Modifier.testTag("offline-installation-remove-confirm"),
-                ) { Text(stringResource(if (personal) R.string.shell_unpair_confirm else R.string.me_org_sign_out_confirm_yes)) }
-            },
-            dismissButton = {
-                OutlinedButton(onClick = { confirm = false }) { Text(stringResource(R.string.pairing_cancel)) }
-            },
-        )
+        LeaveAccountQuestion(AccountLeaving(installation, unsent), onDismiss = { confirm = false }) {
+            confirm = false
+            onRemove()
+        }
     }
 }

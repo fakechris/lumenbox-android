@@ -19,12 +19,12 @@ class OfflineInstallationRemovalOnDeviceTest {
 
     @Test
     fun aBrokenStoreDoesNotPreventOrganisationSignOut() {
-        assertRemoval(InstallationConnection.Kind.ORGANISATION, R.string.me_org_sign_out, R.string.me_org_sign_out_confirm_yes)
+        assertRemoval(InstallationConnection.Kind.ORGANISATION, R.string.me_leave_org, R.string.me_leave_org_yes)
     }
 
     @Test
-    fun aBrokenStoreDoesNotPreventMacUnpairing() {
-        assertRemoval(InstallationConnection.Kind.PERSONAL_MAC, R.string.shell_unpair_personal_mac_button, R.string.shell_unpair_confirm)
+    fun aBrokenStoreDoesNotPreventDisconnectingAMac() {
+        assertRemoval(InstallationConnection.Kind.PERSONAL_MAC, R.string.me_leave_mac, R.string.me_leave_mac_yes)
     }
 
     private fun assertRemoval(kind: InstallationConnection.Kind, action: Int, confirm: Int) {
@@ -41,12 +41,12 @@ class OfflineInstallationRemovalOnDeviceTest {
             }
         }
         val remove = compose.onNodeWithTag("offline-installation-remove")
-        remove.assertTextEquals(activity.getString(action)).performClick()
+        remove.assertTextEquals(activity.getString(action, "Broken")).performClick()
         assertEquals(0, removals)
         compose.onNodeWithText(activity.getString(R.string.pairing_cancel)).performClick()
         assertEquals(0, removals)
         remove.performClick()
-        compose.onNodeWithTag("offline-installation-remove-confirm").assertTextEquals(activity.getString(confirm)).performClick()
+        compose.onNodeWithTag("leave-account-confirm").assertTextEquals(activity.getString(confirm)).performClick()
         assertEquals(1, removals)
     }
 }

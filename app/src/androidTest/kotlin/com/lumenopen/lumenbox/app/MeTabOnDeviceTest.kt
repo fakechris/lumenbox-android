@@ -56,6 +56,9 @@ import com.lumenopen.lumenbox.transport.TransportResponse
 import java.io.File
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
+import com.lumenopen.lumenbox.app.ui.ConversationComposerAttachmentDrafts
+import kotlinx.coroutines.runBlocking
+import androidx.compose.ui.test.assertTextEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
@@ -146,6 +149,8 @@ class MeTabOnDeviceTest {
         connectionId: String,
         installation: InstallationContext,
         pushSyncCoordinator: DevicePushSyncCoordinator?,
+        onLeave: (String) -> Unit = {},
+        drafts: ConversationComposerAttachmentDrafts = ConversationComposerAttachmentDrafts(connectionId),
     ) {
         val appContext = targetContext()
         val inboxCoordinator = NeedsYouInboxCoordinator(
@@ -188,6 +193,8 @@ class MeTabOnDeviceTest {
                         onConsumeRoutedOpenTarget = {},
                         onImmersiveConversationChanged = {},
                         onOpenNeedsYouEntry = {},
+                        onMeLeave = onLeave,
+                        composerAttachmentDrafts = drafts,
                         appearanceState = MeAppearanceState(appContext),
                         appLock = MeAppLockController(appContext),
                     )
@@ -196,6 +203,10 @@ class MeTabOnDeviceTest {
         }
         // The tab stands at the bottom bar on any screen; 我 opens the screen the sections fill.
         composeRule.onNodeWithTag("shell-tab-me").performClick()
+    }
+
+    private fun awaitTag(tag: String) = composeRule.waitUntil(5_000) {
+        composeRule.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()
     }
 
     private fun orgInstallation(store: InstallationStore, coordinator: OrganisationSessionCoordinator) =
@@ -215,7 +226,7 @@ class MeTabOnDeviceTest {
     }
 
     @Test
-    fun accountRowsSwitchWithoutRemovingAndManagementNeverSwitches() {
+    fun aTapOnAnAccountSwitchesAndLeavingAnyIsAskedFirst() {
         val tmpDir = Files.createTempDirectory("lumenbox-me-switch").toFile()
         val store = seedOrgStore(tmpDir, "org-me", "Me Corp", "me-host")
         val org = orgInstallation(store, orgCoordinator(targetContext(), store))
@@ -229,20 +240,43 @@ class MeTabOnDeviceTest {
             ),
         )
         store.selectActiveInstallation("org-me")
-        composeMePane(store, "org-me", org, null)
+        // One message waits to go, and a conversation holds half a sentence.
+        runBlocking {
+            ConversationAndBoardCoordinator("org-me", store, { null }).sendMessageWithAttachments("chat", "Waiting")
+        }
+        val drafts = ConversationComposerAttachmentDrafts("org-me").apply { keep("chat", words = true, files = false) }
+        val left = mutableListOf<String>()
+        composeMePane(store, "org-me", org, null, onLeave = { left += it }, drafts = drafts)
+        fun words(id: Int, vararg of: Any) = composeRule.activity.getString(id, *of)
         val current = composeRule.onNodeWithTag("me-installation-row-org-me")
         val other = composeRule.onNodeWithTag("me-installation-row-mac-me")
-        val manage = composeRule.onNodeWithTag("me-manage")
         current.assertIsSelected().assertHasNoClickAction()
         other.assertHasClickAction()
-        composeRule.onNodeWithTag("me-remove-org-me").assertDoesNotExist()
-        manage.performClick()
-        other.assertHasNoClickAction()
-        composeRule.onNodeWithTag("me-remove-org-me").assertHasClickAction()
-        composeRule.onNodeWithTag("me-remove-mac-me").assertHasClickAction()
-        manage.performClick()
-        composeRule.onNodeWithTag("me-remove-mac-me").assertDoesNotExist()
-        composeRule.runOnIdle { assertEquals("org-me", store.activeInstallationId.value) }
+
+        // Another account is left from its own row, a Mac by its own word; nothing was written there.
+        composeRule.onNodeWithTag("me-more-org-me").assertDoesNotExist()
+        composeRule.onNodeWithTag("me-more-mac-me").performScrollTo().performClick()
+        composeRule.onNodeWithTag("me-remove-mac-me").performClick()
+        awaitTag("leave-account")
+        composeRule.onNodeWithText(words(R.string.me_leave_mac_title, "Me Mac")).assertIsDisplayed()
+        composeRule.onNodeWithText(words(R.string.me_leave_mac_message)).assertIsDisplayed()
+        composeRule.onNodeWithTag("leave-account-unsent").assertDoesNotExist()
+        composeRule.onNodeWithText(words(R.string.pairing_cancel)).performClick()
+        composeRule.runOnIdle { assertEquals(emptyList<String>(), left) }
+
+        // The account shown is left at the foot of the page, and both unsent things are counted.
+        composeRule.onNodeWithTag("me-sign-out").performScrollTo()
+            .assertTextEquals(words(R.string.me_leave_org, "Me Corp")).performClick()
+        awaitTag("leave-account")
+        composeRule.onNodeWithText(words(R.string.me_leave_org_title, "Me Corp")).assertIsDisplayed()
+        composeRule.onNodeWithTag("leave-account-unsent").assertTextEquals(words(R.string.me_leave_unsent, 2))
+        composeRule.runOnIdle { assertEquals(emptyList<String>(), left) }
+        composeRule.onNodeWithTag("leave-account-confirm").performClick()
+        composeRule.onNodeWithTag("leave-account").assertDoesNotExist()
+        composeRule.runOnIdle {
+            assertEquals(listOf("org-me"), left)
+            assertEquals("org-me", store.activeInstallationId.value)
+        }
         other.performScrollTo().performClick()
         composeRule.runOnIdle {
             assertEquals("mac-me", store.activeInstallationId.value)
@@ -300,7 +334,6 @@ class MeTabOnDeviceTest {
                 onReconnect = {},
                 onRefreshDevices = {},
                 onRevokeDevice = { revoked += it },
-                onUnpairMac = {},
             ),
             pushSyncCoordinator = null,
         )

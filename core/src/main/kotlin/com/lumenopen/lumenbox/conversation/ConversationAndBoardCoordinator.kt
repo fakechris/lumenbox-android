@@ -259,7 +259,7 @@ class ConversationAndBoardCoordinator(
         private const val DELIVERABLES_ROW = "items"
         private const val EVENTS_META_TABLE = "eventsCursor"
         private const val LAST_EVENT_ID_ROW = "lastEventId"
-        private const val STAGED_BUNDLES_TABLE = "stagedPromptBundles"
+        internal const val STAGED_BUNDLES_TABLE = "stagedPromptBundles"
         private const val STAGED_BLOBS_TABLE = "stagedUploadBlobs"
         private const val MAX_CHANGES_PAGES_PER_SYNC = 32
         private const val STREAM_RECONNECT_BASE_DELAY_MILLIS = 1_000L

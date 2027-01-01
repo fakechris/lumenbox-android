@@ -28,9 +28,6 @@
     <string name="me_action_sign_in_again">重新登录</string>
     <string name="me_action_sign_in">登录</string>
     <string name="me_action_pair">配对</string>
-    <string name="me_org_sign_out_confirm_title">退出登录「%1$s」？</string>
-    <string name="me_org_sign_out_confirm_message">这台手机上的令牌和加密的本地缓存会被删掉，服务器上的东西不受影响。</string>
-    <string name="me_org_sign_out_confirm_yes">退出登录</string>
 
     <!-- 第二部分 · 通知：一次开关全部安装，以及为什么没收到通知。 -->
     <string name="me_push_all_label">所有账号的提醒偏好</string>
@@ -89,15 +86,23 @@
     <string name="me_app_lock_unlock">解锁</string>
     <string name="me_security_details">凭据放在系统的 Android Keystore 里，每个安装一个位置。连接是端到端加密的：个人 Mac 走 Noise，组织走 HTTPS 加短时令牌。</string>
 
-    <!-- 第七部分 · 账号：退出组织的登录（个人 Mac 的那一步是解除配对）。 -->
-    <string name="me_org_sign_out">退出登录</string>
+    <!-- 离开一个账号：组织是退出登录，Mac 是断开。 -->
+    <string name="me_leave_org">退出登录「%1$s」</string>
+    <string name="me_leave_org_title">退出登录「%1$s」？</string>
+    <string name="me_leave_org_message">这台手机不再收到它的消息，留在这里的内容会删除。组织里的内容不受影响。</string>
+    <string name="me_leave_org_yes">退出登录</string>
+    <string name="me_leave_mac">断开「%1$s」</string>
+    <string name="me_leave_mac_title">断开「%1$s」？</string>
+    <string name="me_leave_mac_message">这台手机不再连接它，留在这里的内容会删除。Mac 本身不受影响。</string>
+    <string name="me_leave_mac_yes">断开</string>
+    <string name="me_leave_unsent">会丢失没发出的消息和草稿：%1$d 条</string>
+    <string name="me_account_more">「%1$s」的更多操作</string>
     <string name="me_org_member">当前登录：%1$s</string>
     <string name="me_org_member_loading">正在确认当前登录的账号…</string>
     <string name="me_org_member_unavailable">暂时无法获取账号名称。</string>
     <!-- 第六部分 · 设备：结束一台设备的登录之前先问一次。 -->
     <string name="me_device_remove_confirm_title">移除 %1$s？</string>
     <string name="me_device_remove_confirm_message">它要重新登录或配对，才能再收到新内容。</string>
-    <string name="me_device_sign_out_this_phone_message">服务器会把这台手机从设备列表里移除，这台手机上的令牌和加密的本地缓存会被删掉。</string>
     <string name="me_show_preferences">查看已保存的提醒偏好</string>
     <string name="me_hide_preferences">收起提醒偏好</string>
 </resources>
