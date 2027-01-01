@@ -7,8 +7,10 @@ import android.view.ViewGroup
 import android.widget.Button
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.core.view.descendants
@@ -110,7 +112,8 @@ class ExternalOrganisationLinkOnDeviceTest {
         for ((uri, message) in unsafeLinks) {
             assertNoPersistedInstallationData(context)
             launchDeepLink(uri).use {
-                assertTextVisible(context.getString(message))
+                waitForText(context.getString(R.string.pairing_cancel))
+                composeRule.onNodeWithTag("scan-message").assertIsDisplayed().assertTextEquals(context.getString(message))
                 assertTextNotVisible(context.getString(R.string.organisation_sign_in_title))
                 clickText(context.getString(R.string.pairing_cancel))
                 assertHomeScreen(context)

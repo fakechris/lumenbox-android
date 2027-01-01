@@ -142,12 +142,13 @@ class OrganisationSignInCodeOnDeviceTest {
     fun scanningAndConfirmingOnceSignsIn() {
         for (server in listOf(false, true)) {
             describes = server
+            codesSent.clear()
             scanAndConfirm("good")
             waitForArrival()
+            assertEquals(listOf("good"), codesSent.toList())
             assertEquals("https://org.example", store.listConnections().single().serverOriginOrRelayUrl)
             compose.runOnUiThread { flow.close() }
         }
-        assertEquals(listOf("good", "good"), codesSent.toList())
     }
 
     @Test

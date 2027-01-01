@@ -8,6 +8,7 @@ import android.os.SystemClock
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -176,7 +177,7 @@ class ScanOnDeviceTest {
                             title = { Text(words(R.string.app_name)) },
                             actions = { ShellSignInActions({ scans += 1 }, { addresses += 1 }) },
                         )
-                    }) { Box(Modifier.fillMaxSize()) }
+                    }) { padding -> Box(Modifier.fillMaxSize().padding(padding)) }
                 }
             }
         }
