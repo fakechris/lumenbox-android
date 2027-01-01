@@ -690,7 +690,7 @@ class WebSocketRelayConnector(
     /**
      * Asks the Mac what its QR code is, inside the same authenticated channel a pairing uses: the code is not
      * spent, and nothing of this phone is sent. Null from a Mac that does not say: one from before codes were
-     * described refuses the question as it refuses any pairing with no key of the phone's.
+     * described refuses the question as it refuses any pairing with no key of the phone's, before it looks at the code.
      */
     suspend fun describeOffer(offer: ParsedPairingOffer): PairingCodeDescription? {
         val request = buildJsonObject {

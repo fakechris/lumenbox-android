@@ -195,6 +195,9 @@ class PairingCodeDescriptionTest {
             if (x in 0 until 240 && y in 0 until 240 && code[x, y]) 0xFF202020.toInt() else 0xFFF0EEE8.toInt()
         }
         assertEquals(QrScanOutcome.OrganisationOffer("https://box.example.com", "abc"), PairingQrDecoder.decodePixels(photo, width, height))
+        // Saved with no background: a clear pixel is black underneath.
+        val clear = photo.map { if (it == 0xFF202020.toInt()) it else 0 }.toIntArray()
+        assertEquals(QrScanOutcome.OrganisationOffer("https://box.example.com", "abc"), PairingQrDecoder.decodePixels(clear, width, height))
         assertEquals(QrScanOutcome.NoQrFound, PairingQrDecoder.decodePixels(IntArray(100 * 100) { -1 }, 100, 100))
         assertFalse(PairingQrDecoder.decodePixels(photo, 1_000, 1_000) is QrScanOutcome.OrganisationOffer)
     }

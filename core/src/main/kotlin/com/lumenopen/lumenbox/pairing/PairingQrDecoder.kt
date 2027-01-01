@@ -167,7 +167,16 @@ object PairingQrDecoder {
         nowEpochMillis: Long = System.currentTimeMillis(),
     ): QrScanOutcome {
         if (width <= 0 || height <= 0 || argb.size < width * height) return QrScanOutcome.NoQrFound
-        return decode(RGBLuminanceSource(width, height, argb), nowEpochMillis)
+        // A picture with no background is read as it is seen on a white page: the reader ignores how clear a pixel is.
+        val seen = IntArray(width * height) { onWhite(argb[it]) }
+        return decode(RGBLuminanceSource(width, height, seen), nowEpochMillis)
+    }
+
+    private fun onWhite(argb: Int): Int {
+        val alpha = argb ushr 24
+        if (alpha == 255) return argb
+        fun channel(shift: Int) = (((argb ushr shift and 0xFF) * alpha + 255 * (255 - alpha)) / 255) shl shift
+        return (0xFF shl 24) or channel(16) or channel(8) or channel(0)
     }
 
     private fun decode(source: LuminanceSource, nowEpochMillis: Long): QrScanOutcome {

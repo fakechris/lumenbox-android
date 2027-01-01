@@ -13,6 +13,9 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -33,6 +36,7 @@ import com.lumenopen.lumenbox.app.ui.MacNames
 import com.lumenopen.lumenbox.app.ui.MeAppearanceState
 import com.lumenopen.lumenbox.app.ui.MeTheme
 import com.lumenopen.lumenbox.app.ui.ScanScreen
+import com.lumenopen.lumenbox.app.ui.ScanSteps
 import com.lumenopen.lumenbox.app.ui.ShellSignInActions
 import com.lumenopen.lumenbox.app.ui.codeIn
 import com.lumenopen.lumenbox.auth.OAuthExchangeOutcome
@@ -112,11 +116,17 @@ class ScanOnDeviceTest {
     @After
     fun stop() = scope.cancel()
 
+    /** What the camera does when it reads a code. */
+    private lateinit var camera: (QrScanOutcome) -> Unit
+    private var link by mutableStateOf<String?>(null)
+    private var covered by mutableStateOf(false)
+    private val after = CopyOnWriteArrayList<String>()
+
     private fun show(names: MacNames = MacNames()) {
         compose.runOnUiThread {
             compose.activity.setContent {
                 MeTheme(MeAppearanceState(compose.activity)) {
-                    ScanScreen(flow, names, camera = { _, _ -> Box(Modifier.fillMaxSize()) })
+                    ScanScreen(flow, names, covered, camera = { onRead, _ -> camera = onRead })
                 }
             }
         }
@@ -313,6 +323,55 @@ class ScanOnDeviceTest {
         compose.runOnIdle { assertEquals(ScanFlow.Phase.AtAddress("box.example.com"), flow.phase.value) }
         open(address)
         compose.runOnIdle { assertEquals(ScanFlow.Phase.AtAddress("https://box.example.com"), flow.phase.value) }
+    }
+
+    @Test
+    fun aCodeInTheCamerasSightDoesNotTakeThePageAwayWhileTyping() {
+        compose.runOnUiThread { flow.start() }
+        show()
+        compose.onNodeWithTag("scan-enter").performClick()
+        compose.onNodeWithTag("scan-text").performTextInput("box.exam")
+        compose.runOnUiThread { camera(signInCode) }
+        compose.onNodeWithTag("scan-text").assertIsDisplayed()
+        compose.onNodeWithText(words(R.string.pairing_cancel)).performClick()
+        compose.runOnUiThread { camera(signInCode) }
+        assertTitle(R.string.scan_sign_in_to, "Acme Studio")
+    }
+
+    @Test
+    fun nothingOfAScanIsShownWhileTheAppIsLocked() {
+        covered = true
+        show()
+        open(signInCode)
+        compose.onNodeWithTag("scan").assertDoesNotExist()
+        assertNowhere("Acme Studio")
+        compose.runOnUiThread { covered = false }
+        assertTitle(R.string.scan_sign_in_to, "Acme Studio")
+    }
+
+    @Test
+    fun aLinkThatComesDuringASignInIsReadOnceThatHasEnded() {
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                ScanSteps(flow, link, { link = null; after += "link" }, { after += "arrived" }, { after += it })
+            }
+        }
+        open(signInCode)
+        compose.runOnUiThread { flow.confirm() }
+        compose.runOnUiThread { link = "lumenbox://pair#server=https%3A%2F%2Fother.example.com&code=two" }
+        compose.waitForIdle()
+        assertEquals(emptyList<String>(), after.toList())
+        outcome.complete(
+            OAuthExchangeOutcome.Authenticated(
+                connId = "conn_1", deviceId = "dev_1", accessToken = "a", expiresInSeconds = 900, refreshToken = "r",
+                scopes = emptyList(), principalName = "Lin Xia",
+            ),
+        )
+        compose.waitUntil(timeoutMillis = 5_000L) { after.size == 2 && flow.phase.value is ScanFlow.Phase.Confirming }
+        assertEquals(listOf("arrived", "link"), after.toList())
+        compose.runOnUiThread { link = "lumenbox://org#server=https%3A%2F%2Fbox.example.com" }
+        compose.waitUntil(timeoutMillis = 5_000L) { flow.phase.value == ScanFlow.Phase.Closed }
+        assertEquals(listOf("arrived", "link", "link", "https://box.example.com"), after.toList())
     }
 
     @Test

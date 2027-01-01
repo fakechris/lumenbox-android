@@ -26,6 +26,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -40,6 +41,7 @@ import com.lumenopen.lumenbox.app.words.text
 import com.lumenopen.lumenbox.session.OrganisationDiscoveryError
 import com.lumenopen.lumenbox.session.OrganisationOnboardingState
 import com.lumenopen.lumenbox.session.OrganisationSessionCoordinator
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 /**
@@ -57,7 +59,9 @@ fun OrganisationSignInScreen(
     val context = LocalContext.current
     val login = loginJourney()
     val scope = rememberCoroutineScope()
-    var serverUrlInput by remember { mutableStateOf(initialServerUrl.orEmpty()) }
+    var serverUrlInput by rememberSaveable { mutableStateOf(initialServerUrl.orEmpty()) }
+    // Once: the same page on a turned phone does not start over a sign-in that is under way in the browser.
+    var lookedUp by rememberSaveable { mutableStateOf(false) }
     var launchError by remember { mutableStateOf<String?>(null) }
     val browserLaunchError = stringResource(R.string.organisation_sign_in_browser_error)
     val unverifiedLinkError = stringResource(R.string.sign_in_oauth_link_unverified)
@@ -66,9 +70,9 @@ fun OrganisationSignInScreen(
     val isBusy = state is OrganisationOnboardingState.Discovering ||
         state is OrganisationOnboardingState.ExchangingCode
 
-    fun discover(serverUrl: String) {
+    fun discover(serverUrl: String): Job {
         launchError = null
-        scope.launch {
+        return scope.launch {
             val attempt = login?.begin()
             runCatching { coordinator.discoverProviders(serverUrl) }
                 .onFailure { login?.finish(it.journeyEnd(), attempt) }
@@ -76,9 +80,10 @@ fun OrganisationSignInScreen(
     }
     LaunchedEffect(initialServerUrl) {
         // The coordinator's own state: the one this screen was given can be a step behind.
-        if (initialServerUrl != null && coordinator.onboardingState.value == OrganisationOnboardingState.Idle) {
-            discover(initialServerUrl)
+        if (initialServerUrl != null && !lookedUp && coordinator.onboardingState.value == OrganisationOnboardingState.Idle) {
+            discover(initialServerUrl).join()
         }
+        lookedUp = true
     }
 
     Column(

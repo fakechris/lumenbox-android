@@ -103,8 +103,6 @@ import com.lumenopen.lumenbox.inbox.NeedsYouOrdering
 import com.lumenopen.lumenbox.inbox.StepUpChallengeAuthenticator
 import com.lumenopen.lumenbox.me.ConnectionFailure
 import com.lumenopen.lumenbox.me.ConnectionStatuses
-import com.lumenopen.lumenbox.pairing.PairingQrDecoder
-import com.lumenopen.lumenbox.pairing.ScanFlow
 import com.lumenopen.lumenbox.push.DevicePushSyncCoordinator
 import com.lumenopen.lumenbox.push.LumenBoxDeepLinkRouter
 import com.lumenopen.lumenbox.push.OpenDeepLinkTarget
@@ -141,12 +139,6 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
-
-private sealed interface ActiveModal {
-    data object None : ActiveModal
-    /** With [serverUrl], the sign-in is at that address already. */
-    class AddOrganisation(val serverUrl: String? = null) : ActiveModal
-}
 
 /**
  * The shell's bottom navigation tabs, as the Mac and the iPhone name them (`INV-2764`, three since
@@ -241,12 +233,15 @@ internal fun MultiInstallationShell(
     val orgOnboardingState by organisationCoordinator.onboardingState.collectAsState()
     val scope = rememberCoroutineScope()
 
-    var activeModal by remember { mutableStateOf<ActiveModal>(ActiveModal.None) }
+    // The organisation's sign-in page, over the home screen: the address it was opened with, empty for none, and
+    // null while it is closed. It is kept while the phone is turned, as a link that opened it is read only once.
+    var signInAt by rememberSaveable { mutableStateOf<String?>(null) }
+    var signInsOpened by rememberSaveable { mutableIntStateOf(0) }
     val scan = scanModel().flow
-    val scanPhase by scan.phase.collectAsState()
     fun openOrganisationSignIn(serverUrl: String? = null) {
         if (orgOnboardingState !is OrganisationOnboardingState.ExchangingCode) organisationCoordinator.resetOnboarding()
-        activeModal = ActiveModal.AddOrganisation(serverUrl)
+        signInAt = serverUrl.orEmpty()
+        signInsOpened += 1
     }
     var globalBannerMessage by remember { mutableStateOf<String?>(null) }
     val deepLinkNotSignedInBanner = stringResource(R.string.shell_banner_deep_link_not_signed_in)
@@ -373,33 +368,18 @@ internal fun MultiInstallationShell(
         }
     }
 
-    // A link the app was opened with goes the way a scanned code goes. One that arrives while a confirmed code
-    // is under way waits for its end.
-    val connecting = scanPhase == ScanFlow.Phase.Connecting
-    LaunchedEffect(pendingScanLink, connecting) {
-        if (pendingScanLink == null || connecting) return@LaunchedEffect
-        scan.open(PairingQrDecoder.evaluateDecodedText(pendingScanLink))
-        onScanLinkTaken(pendingScanLink)
-    }
-
-    LaunchedEffect(scanPhase) {
-        when (val now = scanPhase) {
-            ScanFlow.Phase.Arrived -> {
-                activeModal = ActiveModal.None
-                scan.close()
-            }
-            is ScanFlow.Phase.AtAddress -> {
-                openOrganisationSignIn(now.serverUrl)
-                scan.close()
-            }
-            else -> Unit
-        }
-    }
+    ScanSteps(
+        flow = scan,
+        link = pendingScanLink,
+        onLinkTaken = onScanLinkTaken,
+        onArrived = { signInAt = null },
+        onAddress = ::openOrganisationSignIn,
+    )
 
     LaunchedEffect(pendingOAuthCallbackUri) {
         val callbackUri = pendingOAuthCallbackUri
         if (!callbackUri.isNullOrBlank()) {
-            if (activeModal !is ActiveModal.AddOrganisation) activeModal = ActiveModal.AddOrganisation()
+            if (signInAt == null) signInAt = ""
             val attempt = login?.current
             handlePendingOAuthCallback(
                 callbackUri = callbackUri,
@@ -412,7 +392,7 @@ internal fun MultiInstallationShell(
             }.onFailure { login?.finish(it.journeyEnd(), attempt) }.onSuccess { outcome ->
                 if (outcome is OAuthExchangeOutcome.Authenticated) {
                     login?.finish(End.SUCCESS, attempt)
-                    activeModal = ActiveModal.None
+                    signInAt = null
                 } else {
                     login?.finish(End.AUTH, attempt)
                 }
@@ -423,7 +403,7 @@ internal fun MultiInstallationShell(
     LaunchedEffect(pendingOpenDeepLinkTarget, projections) {
         val openTarget = pendingOpenDeepLinkTarget ?: return@LaunchedEffect
         onConsumeOpenDeepLinkTarget()
-        activeModal = ActiveModal.None
+        signInAt = null
         val matched = LumenBoxDeepLinkRouter.resolveTargetConnection(store, openTarget)
         if (matched != null) {
             switchInstallation(matched.id)
@@ -435,11 +415,11 @@ internal fun MultiInstallationShell(
 
     Scaffold(
         topBar = {
-            if (activeModal != ActiveModal.None || (selectedProjection != null && !isImmersiveConversationOpen)) {
+            if (signInAt != null || (selectedProjection != null && !isImmersiveConversationOpen)) {
                 TopAppBar(
                     title = { Text(stringResource(R.string.app_name)) },
                     actions = {
-                        if (activeModal == ActiveModal.None && selectedProjection != null) {
+                        if (signInAt == null && selectedProjection != null) {
                             ShellSignInActions(onScan = scan::start, onUseAddress = ::openOrganisationSignIn)
                         }
                     },
@@ -453,22 +433,8 @@ internal fun MultiInstallationShell(
                 .padding(innerPadding)
                 .consumeWindowInsets(innerPadding),
         ) {
-            when (val modal = activeModal) {
-                is ActiveModal.AddOrganisation -> {
-                    key(modal) {
-                        OrganisationSignInScreen(
-                            state = orgOnboardingState,
-                            coordinator = organisationCoordinator,
-                            onClose = {
-                                login?.finish(End.CANCELLED)
-                                activeModal = ActiveModal.None
-                            },
-                            initialServerUrl = modal.serverUrl,
-                        )
-                    }
-                }
-
-                ActiveModal.None -> {
+            when (val address = signInAt) {
+                null -> {
                     Column(modifier = Modifier.fillMaxSize()) {
                         globalBannerMessage?.let { notice ->
                             Card(
@@ -771,6 +737,20 @@ internal fun MultiInstallationShell(
                         }
                     }
                 }
+
+                else -> {
+                    key(signInsOpened) {
+                        OrganisationSignInScreen(
+                            state = orgOnboardingState,
+                            coordinator = organisationCoordinator,
+                            onClose = {
+                                login?.finish(End.CANCELLED)
+                                signInAt = null
+                            },
+                            initialServerUrl = address.ifEmpty { null },
+                        )
+                    }
+                }
             }
         }
     }
@@ -786,16 +766,14 @@ internal fun MultiInstallationShell(
         )
     }
 
-    // A window over everything the app has open, so the app lock comes first: nothing of a scan stands above its cover.
-    if (appLock?.snapshot?.covered != true) {
-        ScanScreen(
-            flow = scan,
-            macNames = MacNames(
-                taken = projections.filter { it.kind == InstallationConnection.Kind.PERSONAL_MAC }.map { it.displayName }.toSet(),
-                paired = { runtime.pairedMac(it)?.displayName },
-            ),
-        )
-    }
+    ScanScreen(
+        flow = scan,
+        macNames = MacNames(
+            taken = projections.filter { it.kind == InstallationConnection.Kind.PERSONAL_MAC }.map { it.displayName }.toSet(),
+            paired = { runtime.pairedMac(it)?.displayName },
+        ),
+        covered = appLock?.snapshot?.covered == true,
+    )
 
     pendingExplicitChallenge?.let { prompt ->
         var typedCode by remember(prompt.expectedCode) { mutableStateOf("") }

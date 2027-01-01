@@ -116,17 +116,26 @@ internal class MacNames(val taken: Set<String> = emptySet(), val paired: (ByteAr
  * The one way in by QR code: the scanner, and the page the code it read leads to. Everything it shows is the
  * flow's phase.
  *
- * It is a window of its own, over whatever the app had open. The app lock's cover has to stay above it, so the
- * caller does not show it while the app is covered.
+ * It is a window of its own, over whatever the app had open. The app lock's cover has to stay above it, so nothing
+ * of it is shown while the app is [covered]; a photo chosen meanwhile is still read.
  */
 @Composable
 internal fun ScanScreen(
     flow: ScanFlow,
     macNames: MacNames = MacNames(),
+    covered: Boolean = false,
     camera: ScanCamera = { onRead, onUnavailable -> ScanCameraPreview(onRead, onUnavailable) },
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val photos = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { photo ->
+        if (photo != null) scope.launch {
+            val read = withContext(Dispatchers.Default) { codeIn(context.contentResolver, photo) }
+            if (flow.phase.value == ScanFlow.Phase.Scanning) flow.open(read)
+        }
+    }
     val phase by flow.phase.collectAsState()
-    if (phase == ScanFlow.Phase.Closed) return
+    if (phase == ScanFlow.Phase.Closed || covered) return
     // A timer does not run while the phone sleeps: what ran out meanwhile goes as the app comes back.
     LifecycleEventEffect(Lifecycle.Event.ON_START) { flow.checkTime() }
     val names = phase is ScanFlow.Phase.Confirming
@@ -144,7 +153,10 @@ internal fun ScanScreen(
         Surface(modifier = Modifier.fillMaxSize().testTag("scan")) {
             when (val now = phase) {
                 ScanFlow.Phase.Closed -> Unit
-                ScanFlow.Phase.Scanning -> Scanner(flow, camera)
+                ScanFlow.Phase.Scanning -> Scanner(flow, camera) {
+                    // A phone can have nothing to choose a photo with; the other ways are still there.
+                    runCatching { photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+                }
                 ScanFlow.Phase.Checking -> ScanWaiting(R.string.scan_checking, onCancel = flow::close)
                 is ScanFlow.Phase.Confirming -> when (val confirmation = now.confirmation) {
                     is ScanConfirmation.Organisation -> ConfirmOrganisation(confirmation, flow::confirm, flow::close)
@@ -154,6 +166,39 @@ internal fun ScanScreen(
                 ScanFlow.Phase.Connecting, ScanFlow.Phase.Arrived, is ScanFlow.Phase.AtAddress ->
                     ScanWaiting(R.string.scan_connecting, onCancel = null)
                 is ScanFlow.Phase.Problem -> ScanProblemPage(now.problem, flow::scanAgain, flow::close)
+            }
+        }
+    }
+}
+
+/**
+ * What follows from a scan outside its own pages: signed in, or at an organisation's address — and the next [link]
+ * the app was opened with, which goes the way a scanned code goes. One after the other, so that a link that came
+ * while a confirmed code was under way is read once that one has ended, and is not closed with it.
+ */
+@Composable
+internal fun ScanSteps(
+    flow: ScanFlow,
+    link: String?,
+    onLinkTaken: (String) -> Unit,
+    onArrived: () -> Unit,
+    onAddress: (String) -> Unit,
+) {
+    val phase by flow.phase.collectAsState()
+    LaunchedEffect(phase, link) {
+        when (val now = phase) {
+            ScanFlow.Phase.Connecting -> Unit
+            ScanFlow.Phase.Arrived -> {
+                onArrived()
+                flow.close()
+            }
+            is ScanFlow.Phase.AtAddress -> {
+                onAddress(now.serverUrl)
+                flow.close()
+            }
+            else -> if (link != null) {
+                flow.open(PairingQrDecoder.evaluateDecodedText(link))
+                onLinkTaken(link)
             }
         }
     }
@@ -178,17 +223,9 @@ private fun KeepOutOfRecents() {
 private enum class CameraState { LOOKING, DENIED, UNAVAILABLE }
 
 @Composable
-private fun Scanner(flow: ScanFlow, camera: ScanCamera) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
+private fun Scanner(flow: ScanFlow, camera: ScanCamera, onChoosePhoto: () -> Unit) {
     var unavailable by remember { mutableStateOf(false) }
     var typing by remember { mutableStateOf(false) }
-    val photos = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { photo ->
-        if (photo != null) scope.launch {
-            val read = withContext(Dispatchers.Default) { codeIn(context.contentResolver, photo) }
-            if (flow.phase.value == ScanFlow.Phase.Scanning) flow.open(read)
-        }
-    }
     val allowed = cameraAllowed()
     val state = when {
         unavailable -> CameraState.UNAVAILABLE
@@ -200,7 +237,8 @@ private fun Scanner(flow: ScanFlow, camera: ScanCamera) {
         if (state == CameraState.LOOKING) {
             // What it shows is for the eye only; the hint below says what to do.
             Box(Modifier.fillMaxSize().clearAndSetSemantics { }) {
-                if (allowed == true) camera(flow::seen) { unavailable = true }
+                // While the person types, a code in the camera's sight does not take the page away from them.
+                if (allowed == true) camera({ if (!typing) flow.seen(it) }) { unavailable = true }
                 ScannerFrame(Modifier.align(Alignment.Center).size(250.dp))
             }
         }
@@ -240,10 +278,7 @@ private fun Scanner(flow: ScanFlow, camera: ScanCamera) {
             }
             Spacer(Modifier.height(28.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                ScannerAction(R.string.scan_photo, R.drawable.ic_scan_photo, "scan-photo") {
-                    // A phone can have nothing to choose a photo with; the other ways are still there.
-                    runCatching { photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
-                }
+                ScannerAction(R.string.scan_photo, R.drawable.ic_scan_photo, "scan-photo", onChoosePhoto)
                 ScannerAction(R.string.scan_enter, R.drawable.ic_scan_keyboard, "scan-enter") { typing = true }
             }
         }
