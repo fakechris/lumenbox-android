@@ -121,6 +121,7 @@ import com.lumenopen.lumenbox.roster.RosterInput
 import com.lumenopen.lumenbox.roster.RosterRow
 import com.lumenopen.lumenbox.security.StepUpCancelledException
 import com.lumenopen.lumenbox.security.StepUpSecurityPolicy
+import com.lumenopen.lumenbox.session.JoinState
 import com.lumenopen.lumenbox.session.OrganisationOnboardingState
 import com.lumenopen.lumenbox.session.OrganisationSessionCoordinator
 import com.lumenopen.lumenbox.session.handlePendingOAuthCallback
@@ -236,6 +237,9 @@ internal fun MultiInstallationShell(
     // null while it is closed. It is kept while the phone is turned, as a link that opened it is read only once.
     var signInAt by rememberSaveable { mutableStateOf<String?>(null) }
     var signInsOpened by rememberSaveable { mutableIntStateOf(0) }
+    // The sign-in that waits for an Admin, and whether its page was asked for.
+    val joining by organisationCoordinator.joining.state.collectAsState()
+    var joinOpen by rememberSaveable { mutableStateOf(false) }
     val scan = scanModel().flow
     fun openOrganisationSignIn(serverUrl: String? = null) {
         if (orgOnboardingState !is OrganisationOnboardingState.ExchangingCode) organisationCoordinator.resetOnboarding()
@@ -387,7 +391,28 @@ internal fun MultiInstallationShell(
         onLinkTaken = onScanLinkTaken,
         onArrived = { signInAt = null },
         onAddress = ::openOrganisationSignIn,
+        onWaiting = {
+            signInAt = null
+            joinOpen = true
+        },
     )
+
+    // On a phone with nothing else, the wait is what the app opens on.
+    val joinShown = joining?.takeIf { signInAt == null && (joinOpen || projections.isEmpty()) }
+    LaunchedEffect(organisationCoordinator) {
+        // An Admin may have let the person in while the app was away.
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { organisationCoordinator.joining.check() }
+    }
+    LaunchedEffect(joining, joinOpen, activeId) {
+        // The state itself: what was drawn last can be a step behind.
+        val letIn = organisationCoordinator.joining.state.value
+        if (letIn == null) joinOpen = false
+        if (letIn is JoinState.LetIn && (joinOpen || activeId == letIn.connectionId)) {
+            joinOpen = false
+            switchInstallation(letIn.connectionId)
+            organisationCoordinator.joining.end()
+        }
+    }
 
     LaunchedEffect(pendingOAuthCallbackUri) {
         val callbackUri = pendingOAuthCallbackUri
@@ -408,6 +433,10 @@ internal fun MultiInstallationShell(
                     signInAt = null
                 } else {
                     login?.finish(End.AUTH, attempt)
+                    if (outcome is OAuthExchangeOutcome.AskedToJoin && outcome.wait != null) {
+                        signInAt = null
+                        joinOpen = true
+                    }
                 }
             }
         }
@@ -428,11 +457,11 @@ internal fun MultiInstallationShell(
 
     Scaffold(
         topBar = {
-            if (signInAt != null || (selectedProjection != null && !isImmersiveConversationOpen)) {
+            if (signInAt != null || joinShown != null || (selectedProjection != null && !isImmersiveConversationOpen)) {
                 TopAppBar(
                     title = { Text(stringResource(R.string.app_name)) },
                     actions = {
-                        if (signInAt == null && selectedProjection != null) {
+                        if (signInAt == null && joinShown == null && selectedProjection != null) {
                             ShellSignInActions(onScan = scan::start, onUseAddress = ::openOrganisationSignIn)
                         }
                     },
@@ -446,8 +475,16 @@ internal fun MultiInstallationShell(
                 .padding(innerPadding)
                 .consumeWindowInsets(innerPadding),
         ) {
-            when (val address = signInAt) {
-                null -> {
+            val address = signInAt
+            when {
+                joinShown != null -> JoinWaitScreen(
+                    state = joinShown,
+                    joining = organisationCoordinator.joining,
+                    onClose = { joinOpen = false }.takeIf { projections.isNotEmpty() },
+                    onSignInAgain = ::openOrganisationSignIn,
+                )
+
+                address == null -> {
                     Column(modifier = Modifier.fillMaxSize()) {
                         globalBannerMessage?.let { notice ->
                             Card(
@@ -738,6 +775,8 @@ internal fun MultiInstallationShell(
                                     onMeAddOrganisation = ::openOrganisationSignIn,
                                     onMeOrganisationSignInAgain = ::openOrganisationSignIn,
                                     onMeLeave = ::leaveAccount,
+                                    joining = joining,
+                                    onOpenJoining = { joinOpen = true },
                                     draftsIn = ::draftsIn,
                                 )
                             }
@@ -770,6 +809,18 @@ internal fun MultiInstallationShell(
         ),
         covered = appLock?.snapshot?.covered == true,
     )
+
+    (joining as? JoinState.LetIn)
+        ?.takeIf { !joinOpen && it.connectionId != activeId && appLock?.snapshot?.covered != true }?.let { letIn ->
+        LetInQuestion(
+            letIn.organisationName,
+            onSwitch = {
+                switchInstallation(letIn.connectionId)
+                organisationCoordinator.joining.end()
+            },
+            onStay = { organisationCoordinator.joining.end() },
+        )
+    }
 
     pendingExplicitChallenge?.let { prompt ->
         var typedCode by remember(prompt.expectedCode) { mutableStateOf("") }
@@ -1111,6 +1162,8 @@ fun InstallationPane(
     onMeAddOrganisation: () -> Unit = {},
     onMeOrganisationSignInAgain: (serverOrigin: String) -> Unit = {},
     onMeLeave: (installationId: String) -> Unit = {},
+    joining: JoinState? = null,
+    onOpenJoining: () -> Unit = {},
     /** Called when this pane's read of its own inbox failed (`INV-2760`): the shell keeps whether the installation is reached. */
     onInboxReadFailed: (Throwable) -> Unit = {},
     composerAttachmentDrafts: ConversationComposerAttachmentDrafts =
@@ -2252,6 +2305,8 @@ fun InstallationPane(
                         onAddOrganisation = onMeAddOrganisation,
                         onOrganisationSignInAgain = onMeOrganisationSignInAgain,
                         onLeave = onMeLeave,
+                        joining = joining,
+                        onOpenJoining = onOpenJoining,
                         draftsIn = draftsIn,
                         onSwitch = onMeSwitch,
                         onReconnect = onPaneReconnect,

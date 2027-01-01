@@ -6,6 +6,7 @@ import android.net.Network
 import com.lumenopen.lumenbox.app.security.AndroidKeyStoreVault
 import com.lumenopen.lumenbox.app.security.AndroidKeystoreStepUpSigner
 import com.lumenopen.lumenbox.app.security.DeviceAuthCapabilityProbe
+import com.lumenopen.lumenbox.app.ui.defaultDeviceName
 import com.lumenopen.lumenbox.auth.OrganisationTokenManager
 import com.lumenopen.lumenbox.auth.PkceOAuthClient
 import com.lumenopen.lumenbox.pairing.PairingCodeAnswer
@@ -133,6 +134,7 @@ internal class SessionRuntime private constructor(private val app: Context) {
             refreshRoundTrip = ::https,
         ),
         stepUpSigner = signer,
+        waitingDeviceName = defaultDeviceName,
     )
 
     private suspend fun https(origin: String, request: TransportRequest) =

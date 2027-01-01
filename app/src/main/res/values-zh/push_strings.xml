@@ -7,17 +7,17 @@
     <string name="push_quiet_invalid">请选择不同的开始和结束时间。</string>
     <string name="push_quiet_saving">正在保存免打扰时段…</string>
     <string name="push_quiet_saved">免打扰时段已保存。</string>
-    <string name="push_quiet_failed">无法应用免打扰时段。请在此安装上线后重试。</string>
+    <string name="push_quiet_failed">没能应用免打扰时段。请连上这个账号后再试。</string>
     <string name="push_item_pending">有一条事项需要你处理</string>
     <!-- 系统通知渠道（名称与描述显示在系统通知设置里）。 -->
-    <string name="push_channel_name">LumenBox 需要你与任务唤醒</string>
-    <string name="push_channel_description">零明文唤醒后由手机直连服务器拉取的需要你确认与完成提醒</string>
+    <string name="push_channel_name">需要你的和任务完成</string>
+    <string name="push_channel_description">需要你处理的事项和任务完成的提醒。</string>
     <string name="notification_action_later">稍后</string>
     <string name="notification_decision_not_carried">决定已保存，下次同步时发送。</string>
 
     <!-- 零明文唤醒推送设置区。 -->
     <string name="push_wake_only_title">当前账号的通知</string>
-    <string name="push_wake_only_description">选择要接收的提醒。通知内容由手机直接从服务器获取。</string>
+    <string name="push_wake_only_description">选择要接收的提醒。</string>
     <string name="push_background_unavailable">此版本不支持后台通知</string>
     <string name="push_background_check_app">请打开 LumenBox，在「需要你」查看待审批事项。修改提醒偏好不会开启后台通知。</string>
     <string name="push_preferences_saved_on_phone">偏好已保存在此手机上。</string>
@@ -25,14 +25,14 @@
     <string name="push_level_needs_you_only">仅需要你</string>
     <string name="push_level_off">不提醒</string>
     <string name="push_synced_api">推送设置已同步。</string>
-    <string name="push_saved_local">偏好已本地保存（待原生推送令牌就绪后自动上报）</string>
-    <string name="push_sync_success">已成功同步 LumenPushToken 能力令牌与偏好</string>
-    <string name="push_sync_no_token">当前环境未返回原生推送码，钉钉/飞书卡片 lumenbox://open/... 深链仍可直接唤起</string>
+    <string name="push_saved_local">已保存在这台手机上，等它登记好接收通知后自动发送。</string>
+    <string name="push_sync_success">通知设置已同步。</string>
+    <string name="push_sync_no_token">这台手机收不到后台通知。钉钉和飞书里的链接仍能打开 App。</string>
     <string name="push_sync_now">立即同步推送配置</string>
 
     <!-- 锁屏通知脱敏。 -->
-    <string name="push_redact_title">锁屏通知脱敏</string>
-    <string name="push_redact_description">锁屏仅显示连接名称与通用提示，隐藏具体确认与任务标题</string>
+    <string name="push_redact_title">锁屏隐藏通知内容</string>
+    <string name="push_redact_description">锁屏只显示账号名称和一句通用提示，不显示确认和任务的标题。</string>
     <string name="push_current_preferences">当前账号的提醒偏好</string>
     <string name="push_saved_only">这些设置会保存在手机上，此版本不会发送后台通知。</string>
 </resources>

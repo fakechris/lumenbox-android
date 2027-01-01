@@ -33,7 +33,7 @@
     <string name="desktop_clipboard_empty">The desktop clipboard is empty.</string>
     <string name="desktop_clipboard_label">Desktop clipboard</string>
     <string name="desktop_copied">Copied</string>
-    <string name="desktop_clipboard_scope_refused">This device does not include the desktop clipboard. Ask your admin to update the server, then pair your phone again.</string>
+    <string name="desktop_clipboard_scope_refused">This sign-in does not include the desktop clipboard. Ask your admin to update LumenBox, then sign in again.</string>
     <string name="desktop_clipboard_role_refused">Ask your admin for a driver role to use the desktop clipboard.</string>
     <string name="desktop_clipboard_unavailable">The desktop is unavailable. Start the sandbox or reconnect, then try again.</string>
     <string name="desktop_clipboard_not_found">This desktop can no longer be reached. Choose another, or ask your admin for access.</string>

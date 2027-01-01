@@ -1,0 +1,13 @@
+<resources>
+    <!-- 等管理员批准加入的登录。 -->
+    <string name="join_waiting_title">等待管理员批准</string>
+    <string name="join_waiting_message">加入「%1$s」的申请已经发出。批准后这里会自动登录；先关掉 App，回来时也一样。</string>
+    <string name="join_unreached">暂时连不上这个组织，正在重试…</string>
+    <string name="join_stop">不再等待</string>
+    <string name="join_over_title">这次等待已经结束</string>
+    <string name="join_over_message">请重新登录。已经批准的话会直接进入，否则会再次提交申请。</string>
+    <string name="join_let_in_title">可以使用「%1$s」了</string>
+    <string name="join_let_in_message">管理员已批准你的申请。</string>
+    <string name="join_switch">切换过去</string>
+    <string name="join_not_now">以后再说</string>
+</resources>

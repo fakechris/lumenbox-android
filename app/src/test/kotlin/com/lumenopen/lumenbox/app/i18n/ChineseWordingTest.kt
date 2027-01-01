@@ -25,7 +25,7 @@ class ChineseWordingTest {
     /** A word with one right use, and every sentence it may be in. */
     private val oneRightUse = mapOf(
         "成员" to listOf("成员身份", "成员资格"),
-        "批准" to listOf("等你批准", "等待管理员批准"),
+        "批准" to listOf("等你批准", "等待管理员批准", "管理员已批准", "批准后", "已经批准"),
         "会话" to listOf("会话内"),
     )
 

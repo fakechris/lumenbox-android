@@ -3,7 +3,7 @@
     <string name="desktop_read_only_viewing">只读桌面观看 (RFB 3.8)</string>
     <string name="desktop_ticket_note">60 秒单次观看票据 · 不发送触控或键盘输入</string>
     <string name="desktop_view_only">仅观看</string>
-    <string name="desktop_no_agents">当前安装暂无可用桌面的智能体。</string>
+    <string name="desktop_no_agents">这里还没有带桌面的智能体。</string>
     <string name="desktop_offline">当前离线，连接恢复后可选择智能体观看实时桌面。</string>
 
     <!-- 开始、停止观看，以及画面流结束的原因。 -->
@@ -33,7 +33,7 @@
     <string name="desktop_clipboard_empty">桌面剪贴板为空。</string>
     <string name="desktop_clipboard_label">桌面剪贴板</string>
     <string name="desktop_copied">已复制</string>
-    <string name="desktop_clipboard_scope_refused">此设备没有剪贴板权限。请管理员更新服务器，然后重新配对手机。</string>
+    <string name="desktop_clipboard_scope_refused">这次登录不含桌面剪贴板。请管理员更新 LumenBox，然后重新登录。</string>
     <string name="desktop_clipboard_role_refused">请管理员授予可操作角色，以使用桌面剪贴板。</string>
     <string name="desktop_clipboard_unavailable">桌面不可用。请启动沙盒或重新连接，然后重试。</string>
     <string name="desktop_clipboard_not_found">你已无法访问此桌面。请选择其他桌面，或请管理员授予访问权限。</string>

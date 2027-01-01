@@ -58,7 +58,7 @@ sealed interface ScanProblem {
     /** An organisation's link that points at the phone itself. */
     data object LocalAddress : ScanProblem
 
-    /** The Admins have to let the person in first; the message is the server's. */
+    /** The Admins have to let the person in first, and the server gave nothing to wait with; the message is its own. */
     data class WaitingForAdmins(val message: String?) : ScanProblem
 
     /** The organisation's server did not take the code, or did not answer. */
@@ -115,6 +115,9 @@ class ScanFlow(
 
         /** An organisation's address with no code: the person signs in there. */
         data class AtAddress(val serverUrl: String) : Phase
+
+        /** An Admin has to let the person in, and this phone waits for it: the app goes to the waiting page. */
+        data object WaitingForAdmins : Phase
         data class Problem(val problem: ScanProblem) : Phase
 
         /** Done: the app goes to its home screen. */
@@ -214,7 +217,8 @@ class ScanFlow(
     /** "Cancel", or the scanner's cross. */
     fun close() {
         if (isBusy || _phase.value == Phase.Closed) return
-        val arrived = _phase.value == Phase.Arrived || _phase.value is Phase.AtAddress
+        val now = _phase.value
+        val arrived = now == Phase.Arrived || now == Phase.WaitingForAdmins || now is Phase.AtAddress
         letGo()
         _phase.value = Phase.Closed
         if (!arrived) onEnded(ScanEnd.Cancelled)
@@ -253,7 +257,7 @@ class ScanFlow(
             }
             is OAuthExchangeOutcome.AskedToJoin -> {
                 onEnded(ScanEnd.NotLetIn)
-                Phase.Problem(ScanProblem.WaitingForAdmins(outcome.message))
+                if (outcome.wait != null) Phase.WaitingForAdmins else Phase.Problem(ScanProblem.WaitingForAdmins(outcome.message))
             }
         }
     } catch (err: Exception) {

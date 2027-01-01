@@ -92,6 +92,7 @@ import com.lumenopen.lumenbox.security.DeviceAuthCapability
 import com.lumenopen.lumenbox.session.PairedDeviceSummary
 import com.lumenopen.lumenbox.session.PersonalMacSessionState
 import com.lumenopen.lumenbox.storage.InstallationConnection
+import com.lumenopen.lumenbox.session.JoinState
 import com.lumenopen.lumenbox.storage.InstallationStore
 import com.lumenopen.lumenbox.storage.NeedsYouProjection
 import kotlinx.coroutines.CancellationException
@@ -124,6 +125,9 @@ internal fun MeScreen(
     onOrganisationSignInAgain: (serverOrigin: String) -> Unit = {},
     // Leaves an account, the one shown or another, once the person said yes (`INV-2763`).
     onLeave: (installationId: String) -> Unit = {},
+    // An account asked for and not approved yet, and the way to its page.
+    joining: JoinState? = null,
+    onOpenJoining: () -> Unit = {},
     draftsIn: (installationId: String) -> Int = { 0 },
     onSwitch: (String) -> Unit,
     onReconnect: () -> Unit = {},
@@ -271,6 +275,10 @@ internal fun MeScreen(
                 if (own && installation is InstallationContext.Organisation) {
                     MeOrganisationMember(installation, store, onOrganisationSignInAgain)
                 }
+            }
+            if (joining != null && joining !is JoinState.LetIn) {
+                HorizontalDivider()
+                JoinWaitRow(joining, onOpenJoining)
             }
         }
 

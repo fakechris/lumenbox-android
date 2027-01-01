@@ -2,7 +2,10 @@ package com.lumenopen.lumenbox.auth
 
 import com.lumenopen.lumenbox.contract.ApiEnvelopeException
 import com.lumenopen.lumenbox.contract.ApiErrorEnvelope
+import com.lumenopen.lumenbox.contract.DeviceSignInWait
 import com.lumenopen.lumenbox.contract.InstallationMode
+import com.lumenopen.lumenbox.contract.JoinCheckRequest
+import com.lumenopen.lumenbox.contract.JoinWaitOffer
 import com.lumenopen.lumenbox.contract.LumenBoxJson
 import com.lumenopen.lumenbox.contract.OpenEnum
 import com.lumenopen.lumenbox.contract.PairingCodeDescription
@@ -183,7 +186,8 @@ sealed interface OAuthExchangeOutcome {
         val organisationName: String,
         /** The server's own sentence, when it sent one; when it did not, the app has the words (`INV-2764`). */
         val message: String? = null,
-        val requestId: String? = null,
+        /** What this phone asks with while the person waits; null from a server of before client API 1.37. */
+        val wait: JoinWaitOffer? = null,
     ) : OAuthExchangeOutcome
 }
 
@@ -574,16 +578,50 @@ class PkceOAuthClient(
         return signInOutcome(res, organisationName)
     }
 
+    /**
+     * Whether the person this phone waits for was let in (`POST /api/v1/auth/join/check`): still asked, or
+     * signed in, which spends the wait. [idempotencyKey] makes a repeat after a lost answer the same question.
+     */
+    suspend fun checkJoin(
+        origin: String,
+        organisationName: String,
+        waitToken: String,
+        deviceName: String,
+        stepUpKeyId: String? = null,
+        stepUpPublicKeySpki: ByteArray? = null,
+        idempotencyKey: String,
+    ): OAuthExchangeOutcome {
+        val body = JoinCheckRequest(
+            waitToken = waitToken,
+            deviceName = deviceName,
+            platform = "android",
+            stepUpKeyId = stepUpKeyId,
+            stepUpPublicKey = stepUpPublicKeySpki?.let { b64UrlEncoder.encodeToString(it) },
+        )
+        val res = unauthenticatedRoundTrip(
+            origin,
+            TransportRequest(
+                method = "POST",
+                path = "/api/v1/auth/join/check",
+                headers = mapOf("Content-Type" to "application/json", "Accept" to "application/json"),
+                body = LumenBoxJson.default.encodeToString(JoinCheckRequest.serializer(), body).toByteArray(StandardCharsets.UTF_8),
+                idempotencyKey = idempotencyKey,
+                readTimeoutMillis = 10_000,
+            ),
+        )
+        throwIfErrorResponse(res)
+        return signInOutcome(res, organisationName)
+    }
+
     private fun signInOutcome(res: TransportResponse, organisationName: String): OAuthExchangeOutcome {
         // `DeviceSignIn`: `authenticated` carries `tokens` and `me`; `asked_to_join` carries `message` and no credential.
-        val signIn = LumenBoxJson.default.decodeFromString(
-            DeviceSignIn.serializer(),
-            String(res.body, StandardCharsets.UTF_8),
-        )
+        val body = String(res.body, StandardCharsets.UTF_8)
+        val signIn = LumenBoxJson.default.decodeFromString(DeviceSignIn.serializer(), body)
         when (signIn.status) {
             "asked_to_join" -> return OAuthExchangeOutcome.AskedToJoin(
                 organisationName = organisationName,
                 message = signIn.message,
+                wait = LumenBoxJson.default.decodeFromString(DeviceSignInWait.serializer(), body).wait,
             )
             "authenticated" -> Unit
             else -> throw OrganisationAuthException(

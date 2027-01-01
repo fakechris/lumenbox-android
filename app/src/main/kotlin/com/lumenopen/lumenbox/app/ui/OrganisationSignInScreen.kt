@@ -327,13 +327,6 @@ fun OrganisationSignInScreen(
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSecondaryContainer,
                         )
-                        state.requestId?.let { reqId ->
-                            Text(
-                                stringResource(R.string.organisation_sign_in_request_id, reqId),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                            )
-                        }
                         OutlinedButton(
                             onClick = {
                                 serverUrlInput = state.serverOrigin

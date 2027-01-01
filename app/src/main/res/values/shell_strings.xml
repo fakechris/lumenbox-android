@@ -1,6 +1,6 @@
 <resources>
     <string name="shell_mac_asleep">The Mac is asleep</string>
-    <string name="shell_offline_store_failed">Could not open offline data for %1$s. Retry to load this installation’s data.</string>
+    <string name="shell_offline_store_failed">Could not open what this phone kept for %1$s. Try again.</string>
     <string name="shell_other_inboxes_failed">Could not refresh Needs You for %1$s. Their counts are not included until they can be refreshed.</string>
     <!-- The shell's three bottom navigation tabs (INV-2760): Conversations / Matters / Me. -->
     <string name="shell_tab_conversations">Conversations</string>
@@ -19,8 +19,8 @@
     <string name="shell_installation_kind_organisation">Organisation</string>
 
     <!-- Banners across the whole shell. -->
-    <string name="shell_banner_deep_link_not_signed_in">This link belongs to an installation that is not connected on this phone.</string>
-    <string name="shell_banner_access_removed">Your access to %1$s changed or the device was removed. The organisation\'s credentials and offline cache on this phone were erased automatically.</string>
+    <string name="shell_banner_deep_link_not_signed_in">This link is for an account that is not on this phone.</string>
+    <string name="shell_banner_access_removed">You can no longer use %1$s on this phone, so what was kept here for it was deleted.</string>
     <string name="shell_close">Close</string>
 
     <!-- The explicit step-up challenge shown on a phone without a system screen lock. -->
@@ -30,14 +30,14 @@
 
     <!-- An organisation installation: sync, transport and its signed-in devices. -->
     <string name="shell_sync_failed">Sync failed (%1$s): %2$s</string>
-    <string name="shell_offline_cache_banner">%1$s is unreachable right now. Showing this phone\'s encrypted cache.</string>
+    <string name="shell_offline_cache_banner">%1$s can\'t be reached right now. Showing what this phone kept.</string>
     <string name="shell_sync">Sync</string>
     <string name="shell_org_transport_summary">HTTPS + 15-minute in-memory token · /changes durable incremental sync</string>
     <string name="shell_my_devices">My devices</string>
     <string name="shell_no_registered_devices">No devices registered yet.</string>
     <string name="shell_device_this_phone">(this phone)</string>
     <string name="shell_device_sign_out_this_phone">Sign out</string>
-    <string name="shell_device_revoke">Revoke</string>
+    <string name="shell_device_revoke">Remove</string>
 
     <!-- A personal Mac: connection state. -->
     <string name="shell_installation_current">In use</string>
@@ -45,18 +45,18 @@
     <string name="shell_mac_offline">%1$s is offline</string>
     <string name="shell_last_online">Last online: %1$s</string>
     <string name="shell_reconnect">Reconnect</string>
-    <string name="shell_mac_reconnecting">Reconnecting to %1$s (Noise_IK)…</string>
-    <string name="shell_mac_pairing">Pairing with %1$s…</string>
+    <string name="shell_mac_reconnecting">Reconnecting to %1$s…</string>
+    <string name="shell_mac_pairing">Connecting to %1$s…</string>
     <string name="shell_transport_direct">LAN / Tailnet direct (Noise_IK)</string>
     <string name="shell_transport_relay">End-to-end encrypted relay (Noise_IK)</string>
     <string name="shell_mac_online">%1$s is online</string>
     <string name="shell_encrypted_path">Encrypted transport path: %1$s</string>
-    <string name="shell_paired_devices">Paired devices</string>
+    <string name="shell_paired_devices">Connected devices</string>
     <string name="shell_refresh">Refresh</string>
     <string name="shell_remove">Remove</string>
 
     <!-- The Mac is asleep; the phone reads its own encrypted cache meanwhile. -->
     <string name="shell_mac_asleep_title">The Mac is asleep (last online: %1$s)</string>
-    <string name="shell_mac_asleep_body">The Mac went to sleep (%1$s). Showing this phone\'s 256-bit encrypted offline cache; syncing resumes over Noise_IK when the Mac wakes.</string>
+    <string name="shell_mac_asleep_body">The Mac went to sleep (%1$s). Showing what this phone kept. It syncs again when the Mac wakes.</string>
     <string name="shell_check_wake">Check if it is awake</string>
 </resources>

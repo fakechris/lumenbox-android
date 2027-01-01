@@ -161,6 +161,9 @@ class InstallationStore(
     /** One sign-in with a scanned code at a time on this phone, whichever screen each was started from. */
     internal val codeSignIn = Mutex()
 
+    /** One question at a time about a sign-in that waits for an Admin (`JoinWaiting`). */
+    internal val joinCheck = Mutex()
+
     /** Replaces a connection's device session as one step: nobody sees the new session with the old one's credentials. */
     internal fun <T> replacingDeviceSession(action: () -> T): T = synchronized(lock, action)
 

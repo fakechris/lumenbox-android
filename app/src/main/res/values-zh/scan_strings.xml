@@ -6,7 +6,7 @@
     <string name="scan_hint">对准 Mac 或网页上 LumenBox 显示的二维码</string>
     <string name="scan_photo">相册</string>
     <string name="scan_enter">手动输入</string>
-    <string name="scan_enter_hint">LumenBox 给你的链接，或组织的服务器地址。</string>
+    <string name="scan_enter_hint">LumenBox 给你的链接，或组织地址。</string>
     <string name="scan_continue">继续</string>
     <string name="scan_camera_off">LumenBox 的相机权限已关闭</string>
     <string name="scan_camera_off_message">请在「设置」中允许，或用下面的其他方式。</string>

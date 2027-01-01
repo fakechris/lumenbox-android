@@ -165,8 +165,8 @@ internal fun ScanScreen(
                     is ScanConfirmation.Organisation -> ConfirmOrganisation(confirmation, flow::confirm, flow::close)
                     is ScanConfirmation.Mac -> ConfirmMac(confirmation, macNames, flow::confirm, flow::close)
                 }
-                // The caller leaves the last two at once.
-                ScanFlow.Phase.Connecting, ScanFlow.Phase.Arrived, is ScanFlow.Phase.AtAddress ->
+                // The caller leaves the last three at once.
+                ScanFlow.Phase.Connecting, ScanFlow.Phase.Arrived, ScanFlow.Phase.WaitingForAdmins, is ScanFlow.Phase.AtAddress ->
                     ScanWaiting(R.string.scan_connecting, onCancel = null)
                 is ScanFlow.Phase.Problem -> ScanProblemPage(now.problem, flow::scanAgain, flow::close)
             }
@@ -186,6 +186,7 @@ internal fun ScanSteps(
     onLinkTaken: (String) -> Unit,
     onArrived: () -> Unit,
     onAddress: (String) -> Unit,
+    onWaiting: () -> Unit,
 ) {
     val phase by flow.phase.collectAsState()
     LaunchedEffect(phase, link) {
@@ -197,6 +198,10 @@ internal fun ScanSteps(
             }
             is ScanFlow.Phase.AtAddress -> {
                 onAddress(now.serverUrl)
+                flow.close()
+            }
+            ScanFlow.Phase.WaitingForAdmins -> {
+                onWaiting()
                 flow.close()
             }
             else -> if (link != null) {

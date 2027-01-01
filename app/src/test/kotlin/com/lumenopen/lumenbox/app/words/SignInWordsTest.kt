@@ -68,14 +68,14 @@ class SignInWordsTest {
     @Test
     fun `the details a sentence is given are the reason's own`() {
         val given = { problem: AuthProblem -> problem.res("the-address", 599).second.toList() }
-        // The address someone typed and the mode the server is in, never the callback.
+        // The address someone typed, never the callback.
         assertEquals(
-            setOf(AuthProblem.MALFORMED_SERVER_ADDRESS, AuthProblem.NOT_ORGANISATION_SERVER),
+            setOf(AuthProblem.MALFORMED_SERVER_ADDRESS),
             AuthProblem.entries.filter { "the-address" in given(it) }.toSet(),
         )
         // The status the server answered.
         assertEquals(
-            setOf(AuthProblem.REQUEST_FAILED_HTTP, AuthProblem.REFRESH_DENIED_HTTP, AuthProblem.REFRESH_FAILED_HTTP),
+            setOf(AuthProblem.REQUEST_FAILED_HTTP),
             AuthProblem.entries.filter { 599 in given(it) }.toSet(),
         )
     }
