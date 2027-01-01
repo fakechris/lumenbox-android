@@ -19,17 +19,28 @@ import com.lumenopen.lumenbox.conversation.ConversationAndBoardCoordinator
 import com.lumenopen.lumenbox.storage.InstallationConnection
 import java.io.File
 import kotlinx.coroutines.runBlocking
-import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.ExternalResource
+import org.junit.rules.RuleChain
 import org.junit.runner.RunWith
 
 /** The whole app with two accounts whose servers do not answer: switching, and signing out of the one shown. */
 @RunWith(AndroidJUnit4::class)
 class AccountSwitchingOnDeviceTest {
-    @get:Rule val compose = createAndroidComposeRule<MainActivity>()
+    private val compose = createAndroidComposeRule<MainActivity>()
+
+    /** The app's own store is used, so once its activity is gone it is left as empty as it was found. */
+    @get:Rule val rules: RuleChain = RuleChain.outerRule(object : ExternalResource() {
+        override fun after() {
+            accounts.forEach { (id, _) -> if (store.findById(id) != null) store.wipeConnection(id) }
+            for (folder in listOf("installations", "lumenbox_vault")) {
+                File(instrumentation.targetContext.noBackupFilesDir, folder).listFiles().orEmpty().forEach { it.deleteRecursively() }
+            }
+        }
+    }).around(compose)
 
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val store = AppInstallationStore.get(instrumentation.targetContext)
@@ -46,9 +57,6 @@ class AccountSwitchingOnDeviceTest {
             ConversationAndBoardCoordinator(accounts[0].first, store, { null }).sendMessageWithAttachments("chat", "Never sent")
         }
     }
-
-    @After
-    fun clear() = accounts.forEach { (id, _) -> if (store.findById(id) != null) store.wipeConnection(id) }
 
     private fun words(id: Int, vararg of: Any) = compose.activity.getString(id, *of)
 
