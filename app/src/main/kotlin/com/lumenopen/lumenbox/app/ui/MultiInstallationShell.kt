@@ -1,12 +1,11 @@
 package com.lumenopen.lumenbox.app.ui
 
+import androidx.compose.material3.IconButton
 import androidx.compose.runtime.DisposableEffect
 import com.lumenopen.lumenbox.app.health.FirstReply
 import com.lumenopen.lumenbox.app.health.End
 import com.lumenopen.lumenbox.app.health.journeyEnd
 import com.lumenopen.lumenbox.app.health.loginJourney
-import android.os.Build
-import android.util.Log
 import androidx.annotation.StringRes
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -70,9 +69,11 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.lumenopen.lumenbox.app.AppPushProvider
 import com.lumenopen.lumenbox.app.LumenBoxMessagingBridge
@@ -102,9 +103,8 @@ import com.lumenopen.lumenbox.inbox.NeedsYouOrdering
 import com.lumenopen.lumenbox.inbox.StepUpChallengeAuthenticator
 import com.lumenopen.lumenbox.me.ConnectionFailure
 import com.lumenopen.lumenbox.me.ConnectionStatuses
-import com.lumenopen.lumenbox.pairing.OrganisationDiscoveryConfirmationGate
 import com.lumenopen.lumenbox.pairing.PairingQrDecoder
-import com.lumenopen.lumenbox.pairing.QrScanOutcome
+import com.lumenopen.lumenbox.pairing.ScanFlow
 import com.lumenopen.lumenbox.push.DevicePushSyncCoordinator
 import com.lumenopen.lumenbox.push.LumenBoxDeepLinkRouter
 import com.lumenopen.lumenbox.push.OpenDeepLinkTarget
@@ -144,8 +144,8 @@ import kotlinx.coroutines.launch
 
 private sealed interface ActiveModal {
     data object None : ActiveModal
-    data object PairPersonalMac : ActiveModal
-    class AddOrganisation(val offer: QrScanOutcome.Organisation? = null) : ActiveModal
+    /** With [serverUrl], the sign-in is at that address already. */
+    class AddOrganisation(val serverUrl: String? = null) : ActiveModal
 }
 
 /**
@@ -225,15 +225,13 @@ internal fun MultiInstallationShell(
     // The 「我」 tab's appearance and app lock, held by the activity (INV-2763).
     appearanceState: MeAppearanceState? = null,
     appLock: MeAppLockController? = null,
-    pendingDeepLinkPairUri: String?,
-    onConsumeDeepLinkPairUri: () -> Unit,
-    onPairOfferHandled: (String) -> Unit = {},
+    /** A `lumenbox://pair` or `lumenbox://org` link the app was opened with, until the scan has taken it. */
+    pendingScanLink: String?,
+    onScanLinkTaken: (String) -> Unit,
     pendingOAuthCallbackUri: String?,
     onConsumeOAuthCallbackUri: () -> Unit,
     pendingOpenDeepLinkTarget: OpenDeepLinkTarget? = null,
     onConsumeOpenDeepLinkTarget: () -> Unit = {},
-    pendingExternalOrganisationUri: String? = null,
-    onConsumeExternalOrganisationUri: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val login = loginJourney()
@@ -244,49 +242,11 @@ internal fun MultiInstallationShell(
     val scope = rememberCoroutineScope()
 
     var activeModal by remember { mutableStateOf<ActiveModal>(ActiveModal.None) }
-    var pairInitialUri by remember { mutableStateOf<String?>(null) }
-    var startPairingWithCamera by remember { mutableStateOf(false) }
-    var pairingBusy by remember { mutableStateOf(false) }
-    var pairingError by remember { mutableStateOf<String?>(null) }
-    val openOrganisationOffer: (QrScanOutcome.Organisation) -> Unit = { offer ->
-        if (orgOnboardingState !is OrganisationOnboardingState.ExchangingCode) {
-            organisationCoordinator.resetOnboarding()
-        }
-        activeModal = ActiveModal.AddOrganisation(offer)
-    }
-    var pendingOrganisationConfirmation by remember {
-        mutableStateOf<QrScanOutcome.Organisation?>(null)
-    }
-    // The link that asked, so that a recreated activity does not ask again for a code already answered.
-    var pendingOrganisationLink by remember { mutableStateOf<String?>(null) }
-    var externalOrganisationErrorMessage by remember { mutableStateOf<Int?>(null) }
-    val externalOrganisationConfirmationGate = remember { OrganisationDiscoveryConfirmationGate() }
-    fun requestOrganisationDestinationConfirmation(offer: QrScanOutcome.Organisation, link: String) {
-        login?.begin()
-        externalOrganisationErrorMessage = null
-        externalOrganisationConfirmationGate.offer(offer.scanKey)
-        pendingOrganisationConfirmation = offer
-        pendingOrganisationLink = link
-    }
-    fun rejectExternalOrganisationLink(messageResourceId: Int) {
-        pendingOrganisationConfirmation?.let { externalOrganisationConfirmationGate.cancel(it.scanKey) }
-        pendingOrganisationConfirmation = null
-        pendingOrganisationLink = null
-        login?.begin()
-        login?.finish(End.INVALID)
-        externalOrganisationErrorMessage = messageResourceId
-    }
-    fun closeOrganisationConfirmation(offer: QrScanOutcome.Organisation) {
-        if (pendingOrganisationConfirmation?.scanKey != offer.scanKey) return
-        pendingOrganisationLink?.let(onPairOfferHandled)
-        pendingOrganisationConfirmation = null
-        pendingOrganisationLink = null
-    }
-    fun openPersonalPairing(uri: String) {
-        pairInitialUri = uri
-        startPairingWithCamera = false
-        pairingError = null
-        activeModal = ActiveModal.PairPersonalMac
+    val scan = scanModel().flow
+    val scanPhase by scan.phase.collectAsState()
+    fun openOrganisationSignIn(serverUrl: String? = null) {
+        if (orgOnboardingState !is OrganisationOnboardingState.ExchangingCode) organisationCoordinator.resetOnboarding()
+        activeModal = ActiveModal.AddOrganisation(serverUrl)
     }
     var globalBannerMessage by remember { mutableStateOf<String?>(null) }
     val deepLinkNotSignedInBanner = stringResource(R.string.shell_banner_deep_link_not_signed_in)
@@ -331,12 +291,6 @@ internal fun MultiInstallationShell(
                 }
             }
         }
-    }
-
-    val defaultDeviceName = remember {
-        listOfNotNull(Build.MANUFACTURER?.takeIf { it.isNotBlank() }, Build.MODEL?.takeIf { it.isNotBlank() })
-            .joinToString(" ")
-            .ifBlank { "Android Phone" }
     }
 
     val selectedProjection = projections.firstOrNull { it.installationId == activeId }
@@ -419,30 +373,27 @@ internal fun MultiInstallationShell(
         }
     }
 
-    LaunchedEffect(pendingDeepLinkPairUri) {
-        val uri = pendingDeepLinkPairUri ?: return@LaunchedEffect
-        when (val outcome = PairingQrDecoder.evaluateDecodedText(uri)) {
-            is QrScanOutcome.Organisation -> requestOrganisationDestinationConfirmation(outcome, uri)
-            is QrScanOutcome.RejectedOffer -> {
-                if (outcome.code.startsWith("invalid_organisation_")) {
-                    rejectExternalOrganisationLink(scanProblem(outcome.code, R.string.organisation_external_link_invalid))
-                } else {
-                    openPersonalPairing(uri)
-                }
-            }
-            else -> openPersonalPairing(uri)
-        }
-        onConsumeDeepLinkPairUri()
+    // A link the app was opened with goes the way a scanned code goes. One that arrives while a confirmed code
+    // is under way waits for its end.
+    val connecting = scanPhase == ScanFlow.Phase.Connecting
+    LaunchedEffect(pendingScanLink, connecting) {
+        if (pendingScanLink == null || connecting) return@LaunchedEffect
+        scan.open(PairingQrDecoder.evaluateDecodedText(pendingScanLink))
+        onScanLinkTaken(pendingScanLink)
     }
 
-    LaunchedEffect(pendingExternalOrganisationUri) {
-        val uri = pendingExternalOrganisationUri ?: return@LaunchedEffect
-        when (val outcome = PairingQrDecoder.evaluateDecodedText(uri)) {
-            is QrScanOutcome.Organisation -> requestOrganisationDestinationConfirmation(outcome, uri)
-            is QrScanOutcome.RejectedOffer -> rejectExternalOrganisationLink(scanProblem(outcome.code, R.string.organisation_external_link_invalid))
-            else -> rejectExternalOrganisationLink(R.string.organisation_external_link_invalid)
+    LaunchedEffect(scanPhase) {
+        when (val now = scanPhase) {
+            ScanFlow.Phase.Arrived -> {
+                activeModal = ActiveModal.None
+                scan.close()
+            }
+            is ScanFlow.Phase.AtAddress -> {
+                openOrganisationSignIn(now.serverUrl)
+                scan.close()
+            }
+            else -> Unit
         }
-        onConsumeExternalOrganisationUri()
     }
 
     LaunchedEffect(pendingOAuthCallbackUri) {
@@ -489,35 +440,7 @@ internal fun MultiInstallationShell(
                     title = { Text(stringResource(R.string.app_name)) },
                     actions = {
                         if (activeModal == ActiveModal.None && selectedProjection != null) {
-                            val openOrganisation = {
-                                organisationCoordinator.resetOnboarding()
-                                activeModal = ActiveModal.AddOrganisation()
-                            }
-                            var addMenuOpen by remember { mutableStateOf(false) }
-                            Box(modifier = Modifier.padding(end = 8.dp)) {
-                                OutlinedButton(onClick = { addMenuOpen = true }) {
-                                    Text(stringResource(R.string.pairing_add_installation))
-                                }
-                                DropdownMenu(expanded = addMenuOpen, onDismissRequest = { addMenuOpen = false }) {
-                                    DropdownMenuItem(
-                                        text = { Text(stringResource(R.string.pairing_connect_mac)) },
-                                        onClick = {
-                                            addMenuOpen = false
-                                            pairInitialUri = null
-                                            startPairingWithCamera = false
-                                            pairingError = null
-                                            activeModal = ActiveModal.PairPersonalMac
-                                        },
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text(stringResource(R.string.me_add_organisation)) },
-                                        onClick = {
-                                            addMenuOpen = false
-                                            openOrganisation()
-                                        },
-                                    )
-                                }
-                            }
+                            ShellSignInActions(onScan = scan::start, onUseAddress = ::openOrganisationSignIn)
                         }
                     },
                 )
@@ -531,53 +454,6 @@ internal fun MultiInstallationShell(
                 .consumeWindowInsets(innerPadding),
         ) {
             when (val modal = activeModal) {
-                ActiveModal.PairPersonalMac -> {
-                    CameraQrPairingScreen(
-                        initialPairingUri = pairInitialUri,
-                        startWithCamera = startPairingWithCamera,
-                        pairedMacName = { runtime.pairedMac(it)?.displayName },
-                        existingMacNames = projections.filter { it.kind == InstallationConnection.Kind.PERSONAL_MAC }
-                            .mapTo(mutableSetOf()) { it.displayName },
-                        isBusy = pairingBusy,
-                        externalError = pairingError,
-                        onPairRequested = { qrUri, macName, devName ->
-                            val attempt = login?.begin()
-                            pairingBusy = true
-                            pairingError = null
-                            scope.launch {
-                                try {
-                                    val signedIn = runtime.pairPersonalMac(qrUri, macName, devName)
-                                    login?.finish(if (signedIn) End.SUCCESS else End.AUTH, attempt)
-                                    onPairOfferHandled(qrUri)
-                                    activeModal = ActiveModal.None
-                                    pairInitialUri = null
-                                } catch (err: kotlinx.coroutines.CancellationException) {
-                                    login?.finish(End.CANCELLED, attempt)
-                                    throw err
-                                } catch (err: Exception) {
-                                    login?.finish(err.journeyEnd(), attempt)
-                                    Log.w("PersonalPairing", "pairAndConnect: " + failureName(err))
-                                    pairingError = context.getString(R.string.pairing_failed)
-                                } finally {
-                                    pairingBusy = false
-                                }
-                            }
-                        },
-                        onCancel = {
-                            login?.finish(End.CANCELLED)
-                            pairInitialUri?.let(onPairOfferHandled)
-                            activeModal = ActiveModal.None
-                            pairInitialUri = null
-                            pairingError = null
-                        },
-                        onOrganisationConfirmed = openOrganisationOffer,
-                        onEnterOrganisationAddress = {
-                            organisationCoordinator.resetOnboarding()
-                            activeModal = ActiveModal.AddOrganisation()
-                        },
-                    )
-                }
-
                 is ActiveModal.AddOrganisation -> {
                     key(modal) {
                         OrganisationSignInScreen(
@@ -587,10 +463,7 @@ internal fun MultiInstallationShell(
                                 login?.finish(End.CANCELLED)
                                 activeModal = ActiveModal.None
                             },
-                            initialServerUrl = modal.offer?.serverUrl,
-                            confirmedCode = modal.offer as? QrScanOutcome.OrganisationOffer,
-                            deviceName = defaultDeviceName,
-                            onSignedIn = { activeModal = ActiveModal.None },
+                            initialServerUrl = modal.serverUrl,
                         )
                     }
                 }
@@ -645,16 +518,8 @@ internal fun MultiInstallationShell(
 
                         if (selectedProjection == null) {
                             EmptyInstallationsPane(
-                                onStartPersonalPairing = { scan ->
-                                    pairInitialUri = null
-                                    pairingError = null
-                                    startPairingWithCamera = scan
-                                    activeModal = ActiveModal.PairPersonalMac
-                                },
-                                onStartOrganisationSignIn = {
-                                    organisationCoordinator.resetOnboarding()
-                                    activeModal = ActiveModal.AddOrganisation()
-                                },
+                                onScan = scan::start,
+                                onUseAddress = ::openOrganisationSignIn,
                             )
                         } else if (!offlineStoreReady) {
                             InstallationReadFailure(
@@ -894,19 +759,9 @@ internal fun MultiInstallationShell(
                                     openMe = openMeFor == id,
                                     onMeOpened = { if (openMeFor == id) openMeFor = null },
                                     onMeSwitch = { target -> switchInstallation(target, keepMe = true) },
-                                    onMeAddPersonalPairing = { scan ->
-                                        pairInitialUri = null
-                                        pairingError = null
-                                        startPairingWithCamera = scan
-                                        activeModal = ActiveModal.PairPersonalMac
-                                    },
-                                    onMeAddOrganisation = {
-                                        organisationCoordinator.resetOnboarding()
-                                        activeModal = ActiveModal.AddOrganisation()
-                                    },
-                                    onMeOrganisationSignInAgain = { origin ->
-                                        openOrganisationOffer(QrScanOutcome.OrganisationDiscoveryOffer(origin))
-                                    },
+                                    onMeScan = scan::start,
+                                    onMeAddOrganisation = ::openOrganisationSignIn,
+                                    onMeOrganisationSignInAgain = ::openOrganisationSignIn,
                                     onMeRemoveOrganisation = { id ->
                                         scope.launch { runCatching { organisationCoordinator.signOut(id) } }
                                     },
@@ -931,31 +786,14 @@ internal fun MultiInstallationShell(
         )
     }
 
-    pendingOrganisationConfirmation?.let { pending ->
-        OrganisationDiscoveryConfirmationDialog(
-            offer = pending,
-            onCancel = {
-                login?.finish(End.CANCELLED)
-                externalOrganisationConfirmationGate.cancel(pending.scanKey)
-                closeOrganisationConfirmation(pending)
-            },
-            onContinue = {
-                val confirmed = externalOrganisationConfirmationGate.continueToSignIn(pending.scanKey)
-                closeOrganisationConfirmation(pending)
-                if (confirmed != null) openOrganisationOffer(pending)
-            },
-        )
-    }
-
-    externalOrganisationErrorMessage?.let { messageResourceId ->
-        AlertDialog(
-            onDismissRequest = { externalOrganisationErrorMessage = null },
-            text = { Text(stringResource(messageResourceId)) },
-            confirmButton = {
-                Button(onClick = { externalOrganisationErrorMessage = null }) {
-                    Text(stringResource(R.string.pairing_cancel))
-                }
-            },
+    // A window over everything the app has open, so the app lock comes first: nothing of a scan stands above its cover.
+    if (appLock?.snapshot?.covered != true) {
+        ScanScreen(
+            flow = scan,
+            macNames = MacNames(
+                taken = projections.filter { it.kind == InstallationConnection.Kind.PERSONAL_MAC }.map { it.displayName }.toSet(),
+                paired = { runtime.pairedMac(it)?.displayName },
+            ),
         )
     }
 
@@ -1176,10 +1014,40 @@ private fun WorkspaceBottomNavigationBar(
     }
 }
 
+/** The way in to another organisation or Mac, on every screen with the app's own bar: the scanner is one tap away. */
+@Composable
+internal fun ShellSignInActions(onScan: () -> Unit, onUseAddress: () -> Unit) {
+    IconButton(onClick = onScan, modifier = Modifier.testTag("shell-scan")) {
+        Icon(painterResource(R.drawable.ic_scan), contentDescription = stringResource(R.string.scan_title))
+    }
+    var addMenuOpen by remember { mutableStateOf(false) }
+    Box(modifier = Modifier.padding(end = 8.dp)) {
+        OutlinedButton(onClick = { addMenuOpen = true }) {
+            Text(stringResource(R.string.pairing_add_installation))
+        }
+        DropdownMenu(expanded = addMenuOpen, onDismissRequest = { addMenuOpen = false }) {
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.scan_title)) },
+                onClick = {
+                    addMenuOpen = false
+                    onScan()
+                },
+            )
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.scan_use_address)) },
+                onClick = {
+                    addMenuOpen = false
+                    onUseAddress()
+                },
+            )
+        }
+    }
+}
+
 @Composable
 private fun EmptyInstallationsPane(
-    onStartPersonalPairing: (scan: Boolean) -> Unit,
-    onStartOrganisationSignIn: () -> Unit,
+    onScan: () -> Unit,
+    onUseAddress: () -> Unit,
 ) {
     var showDiagnostics by rememberSaveable { mutableStateOf(false) }
     if (showDiagnostics) {
@@ -1209,25 +1077,21 @@ private fun EmptyInstallationsPane(
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text(stringResource(R.string.pairing_signed_out), style = MaterialTheme.typography.headlineSmall)
+        Text(stringResource(R.string.scan_start_title), style = MaterialTheme.typography.headlineSmall)
         Text(
-            stringResource(R.string.pairing_instructions),
+            stringResource(R.string.scan_where),
             style = MaterialTheme.typography.bodyMedium,
+            textAlign = TextAlign.Center,
             modifier = Modifier.padding(top = 8.dp, bottom = 20.dp),
         )
-        Button(onClick = { onStartPersonalPairing(true) }, modifier = Modifier.fillMaxWidth()) {
-            Text(stringResource(R.string.pairing_scan))
+        Button(onClick = onScan, modifier = Modifier.fillMaxWidth()) {
+            Icon(painterResource(R.drawable.ic_scan), contentDescription = null)
+            Spacer(Modifier.width(8.dp))
+            Text(stringResource(R.string.scan_title))
         }
         Spacer(Modifier.height(8.dp))
-        OutlinedButton(onClick = { onStartPersonalPairing(false) }, modifier = Modifier.fillMaxWidth()) {
-            Text(stringResource(R.string.pairing_paste))
-        }
-        Spacer(Modifier.height(8.dp))
-        OutlinedButton(
-            onClick = onStartOrganisationSignIn,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Text(stringResource(R.string.pairing_organisation))
+        OutlinedButton(onClick = onUseAddress, modifier = Modifier.fillMaxWidth()) {
+            Text(stringResource(R.string.scan_use_address))
         }
         TextButton(onClick = { showDiagnostics = true }) {
             Text(stringResource(R.string.health_title))
@@ -1284,7 +1148,7 @@ fun InstallationPane(
     openMe: Boolean = false,
     onMeOpened: () -> Unit = {},
     onMeSwitch: (String) -> Unit = store::selectActiveInstallation,
-    onMeAddPersonalPairing: (scan: Boolean) -> Unit = {},
+    onMeScan: () -> Unit = {},
     onMeAddOrganisation: () -> Unit = {},
     onMeOrganisationSignInAgain: (serverOrigin: String) -> Unit = {},
     onMeRemoveOrganisation: (connectionId: String) -> Unit = {},
@@ -1739,7 +1603,7 @@ fun InstallationPane(
         is InstallationContext.Organisation -> store.findById(connectionId)?.serverOriginOrRelayUrl?.let { origin ->
             ApprovalRecovery(R.string.me_action_sign_in_again) { onMeOrganisationSignInAgain(origin) }
         }
-        is InstallationContext.PersonalMac -> ApprovalRecovery(R.string.me_add_pair_scan) { onMeAddPersonalPairing(true) }
+        is InstallationContext.PersonalMac -> ApprovalRecovery(R.string.scan_title, onMeScan)
     }
     val remoteRevision by conversationCoordinator.remoteWorkRevision.collectAsState()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -2436,7 +2300,7 @@ fun InstallationPane(
                         appLock = appLock,
                         connectionFailure = orgConnectionFailure,
                         quietHoursSync = quietHoursSync,
-                        onAddPersonalPairing = onMeAddPersonalPairing,
+                        onScan = onMeScan,
                         onAddOrganisation = onMeAddOrganisation,
                         onOrganisationSignInAgain = onMeOrganisationSignInAgain,
                         onRemoveOrganisation = onMeRemoveOrganisation,

@@ -8,6 +8,7 @@ import com.lumenopen.lumenbox.app.security.AndroidKeystoreStepUpSigner
 import com.lumenopen.lumenbox.app.security.DeviceAuthCapabilityProbe
 import com.lumenopen.lumenbox.auth.OrganisationTokenManager
 import com.lumenopen.lumenbox.auth.PkceOAuthClient
+import com.lumenopen.lumenbox.pairing.PairingCodeAnswer
 import com.lumenopen.lumenbox.relay.ParsedPairingOffer
 import com.lumenopen.lumenbox.relay.WebSocketRelayConnector
 import com.lumenopen.lumenbox.session.OrganisationSessionCoordinator
@@ -58,6 +59,11 @@ internal class SessionRuntime private constructor(private val app: Context) {
         val hostKey = Base64.getUrlEncoder().withoutPadding().encodeToString(hostPublicKey)
         return store.listConnections().firstOrNull { it.personalMetadata?.hostPublicKeyBase64Url == hostKey }
     }
+
+    /** What a scanned Mac's code is, asked of the Mac itself. One from before it could say is only not named. */
+    suspend fun describePersonalMac(offer: ParsedPairingOffer): PairingCodeAnswer =
+        WebSocketRelayConnector(lanDiscovery = NsdLanDiscoveryProvider(app)).describeOffer(offer)
+            ?.let(PairingCodeAnswer::of) ?: PairingCodeAnswer.NOT_SAID
 
     suspend fun pairPersonalMac(uri: String, displayName: String, deviceName: String): Boolean = pairingMutex.withLock {
         val offer = ParsedPairingOffer.parse(uri)

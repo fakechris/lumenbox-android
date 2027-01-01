@@ -11,7 +11,6 @@ import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.core.view.descendants
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -49,137 +48,71 @@ class ExternalOrganisationLinkOnDeviceTest {
     }
 
     @Test
-    fun coldStartDiscoveryLinkShowsDestinationAndCancelKeepsThePriorScreen() {
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
-        assertNoPersistedInstallationData(context)
-        launchDeepLink(discoveryUri).use {
-            assertTextVisible(context.getString(R.string.organisation_discovery_confirm_title))
-            assertTextVisible(serverUrl)
-            clickText(context.getString(R.string.pairing_cancel))
-
-            assertTextNotVisible(context.getString(R.string.organisation_discovery_confirm_title))
-            assertTextNotVisible(context.getString(R.string.organisation_sign_in_title))
-            assertTextNotVisible(context.getString(R.string.pairing_confirm))
-            assertHomeScreen(context)
-            assertNoPersistedInstallationData(context)
-        }
-    }
-
-    @Test
-    fun coldStartSignInCodeLinkSignsInOnlyOnceConfirmed() {
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
-        assertNoPersistedInstallationData(context)
-        launchDeepLink(signInCodeUri).use { scenario ->
-            val confirmTitle = context.getString(R.string.organisation_code_confirm_title)
-            assertTextVisible(confirmTitle)
-            assertTextVisible(context.getString(R.string.organisation_code_confirm_message))
-            assertTextVisible(serverUrl)
-            assertTextNotVisible(context.getString(R.string.pairing_confirm))
-
-            clickText(context.getString(R.string.organisation_code_sign_in))
-
-            // No such server: the code never leaves the phone, and scanning again is one tap away.
-            val failure = context.getString(R.string.organisation_code_network)
-            composeRule.waitUntil(timeoutMillis = 30_000L) {
-                composeRule.onAllNodesWithText(failure).fetchSemanticsNodes().isNotEmpty()
-            }
-            composeRule.onNodeWithText(context.getString(R.string.organisation_discovery_scan_again))
-                .performScrollTo().assertIsDisplayed()
-            assertTextNotVisible(confirmTitle)
-            assertTextNotVisible(context.getString(R.string.organisation_discovery_prefilled))
-            assertNoPersistedInstallationData(context)
-
-            // The link was answered: turning the phone does not ask about the same code again.
-            scenario.recreate()
-            assertHomeScreen(context)
-            assertTextNotVisible(confirmTitle)
-        }
-    }
-
-    @Test
-    fun warmStartDiscoveryIntentCanBeCancelledAndRetriedOnTheSameActivity() {
+    fun anAddressLinkGoesToItsSignInWithTheAddressFilledIn() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         assertNoPersistedInstallationData(context)
         launchDeepLink(discoveryUri).use { scenario ->
-            var originalActivity: MainActivity? = null
-            scenario.onActivity { originalActivity = it }
-
-            assertTextVisible(context.getString(R.string.organisation_discovery_confirm_title))
-            assertTextVisible(context.getString(R.string.organisation_discovery_confirm_message))
-            assertTextVisible(serverUrl)
-            clickText(context.getString(R.string.pairing_cancel))
-            assertTextNotVisible(context.getString(R.string.organisation_discovery_confirm_title))
-            assertTextNotVisible(context.getString(R.string.organisation_sign_in_title))
-            assertHomeScreen(context)
-            assertNoPersistedInstallationData(context)
-            scenario.onActivity { assertSame(originalActivity, it) }
-
-            dispatchWarmIntent(scenario, discoveryUri)
-            assertTextVisible(context.getString(R.string.organisation_discovery_confirm_title))
-            assertTextVisible(context.getString(R.string.organisation_discovery_confirm_message))
-            assertTextVisible(serverUrl)
-            clickText(context.getString(R.string.pairing_cancel))
-            assertTextNotVisible(context.getString(R.string.organisation_discovery_confirm_title))
-            assertTextNotVisible(context.getString(R.string.organisation_sign_in_title))
-            assertHomeScreen(context)
-            assertNoPersistedInstallationData(context)
-            scenario.onActivity { assertSame(originalActivity, it) }
+            for (again in listOf(false, true)) {
+                if (again) dispatchWarmIntent(scenario, discoveryUri)
+                assertTextVisible(context.getString(R.string.organisation_sign_in_title))
+                assertTextVisible(serverUrl)
+                // No such server: its sign-in options were looked up with no tap, and the page says it was not reached.
+                waitForText(context.getString(R.string.organisation_discovery_network))
+                clickText(context.getString(R.string.pairing_back))
+                assertHomeScreen(context)
+                assertTextNotVisible(context.getString(R.string.organisation_sign_in_title))
+                assertNoPersistedInstallationData(context)
+            }
         }
     }
 
     @Test
-    fun warmStartSignInCodeIntentCanBeCancelledAndRetriedOnTheSameActivity() {
+    fun aSignInCodeLinkGoesTheWayAScannedCodeGoes() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         assertNoPersistedInstallationData(context)
         launchDeepLink(signInCodeUri).use { scenario ->
             var originalActivity: MainActivity? = null
             scenario.onActivity { originalActivity = it }
+            val title = context.getString(R.string.scan_sign_in_failed)
+            // No such server: it cannot say what the code is, and the code stays on the phone.
+            waitForText(context.getString(R.string.organisation_code_network))
+            assertTextVisible(title)
+            assertTextNotVisible(serverUrl)
 
-            assertTextVisible(context.getString(R.string.organisation_code_confirm_title))
-            assertTextVisible(context.getString(R.string.organisation_code_confirm_message))
-            assertTextVisible(serverUrl)
-            assertTextNotVisible(context.getString(R.string.pairing_confirm))
+            // Turning the phone keeps the page, and does not ask about the same code again.
+            scenario.recreate()
+            assertTextVisible(title)
             clickText(context.getString(R.string.pairing_cancel))
-            assertTextNotVisible(context.getString(R.string.organisation_code_confirm_title))
-            assertTextNotVisible(context.getString(R.string.organisation_sign_in_title))
+            assertTextNotVisible(title)
             assertHomeScreen(context)
-            assertNoPersistedInstallationData(context)
-            scenario.onActivity { assertSame(originalActivity, it) }
+            scenario.recreate()
+            assertHomeScreen(context)
+            assertTextNotVisible(title)
 
+            scenario.onActivity { originalActivity = it }
             dispatchWarmIntent(scenario, signInCodeUri)
-            assertTextVisible(context.getString(R.string.organisation_code_confirm_title))
-            assertTextVisible(context.getString(R.string.organisation_code_confirm_message))
-            assertTextVisible(serverUrl)
-            assertTextNotVisible(context.getString(R.string.pairing_confirm))
-            clickText(context.getString(R.string.pairing_cancel))
-            assertTextNotVisible(context.getString(R.string.organisation_code_confirm_title))
-            assertTextNotVisible(context.getString(R.string.organisation_sign_in_title))
-            assertHomeScreen(context)
-            assertNoPersistedInstallationData(context)
+            waitForText(title)
             scenario.onActivity { assertSame(originalActivity, it) }
+            assertNoPersistedInstallationData(context)
         }
     }
 
     @Test
-    fun unsafeOrganisationDestinationIsRejectedWithoutOpeningPersonalPairing() {
+    fun unsafeOrganisationDestinationIsRejected() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val unsafeLinks = listOf(
-            "lumenbox://org#server=http%3A%2F%2Forg.example",
-            "lumenbox://pair#server=http%3A%2F%2Forg.example&code=fixture-code",
-            "lumenbox://pair#server=https%3A%2F%2Forg.example&code=fixture-code&hostPub=personal",
-            "lumenbox://pair#%73erver=https%3A%2F%2Forg.example&%63ode=fixture-code",
+            "lumenbox://org#server=http%3A%2F%2Forg.example" to R.string.organisation_external_link_invalid,
+            "lumenbox://pair#server=http%3A%2F%2Forg.example&code=fixture-code" to R.string.organisation_external_link_invalid,
+            "lumenbox://pair#server=https%3A%2F%2Forg.example&code=fixture-code&hostPub=personal" to
+                R.string.organisation_external_link_invalid,
+            "lumenbox://pair#%73erver=https%3A%2F%2Forg.example&%63ode=fixture-code" to R.string.scan_where,
         )
-        for (uri in unsafeLinks) {
+        for ((uri, message) in unsafeLinks) {
             assertNoPersistedInstallationData(context)
             launchDeepLink(uri).use {
-                assertTextVisible(context.getString(R.string.organisation_external_link_invalid))
-                assertTextNotVisible(context.getString(R.string.organisation_discovery_confirm_title))
-                assertTextNotVisible(context.getString(R.string.organisation_code_confirm_title))
-                assertTextNotVisible(context.getString(R.string.pairing_confirm))
+                assertTextVisible(context.getString(message))
                 assertTextNotVisible(context.getString(R.string.organisation_sign_in_title))
-
                 clickText(context.getString(R.string.pairing_cancel))
-                assertTextNotVisible(context.getString(R.string.organisation_external_link_invalid))
                 assertHomeScreen(context)
                 assertNoPersistedInstallationData(context)
             }
@@ -187,21 +120,10 @@ class ExternalOrganisationLinkOnDeviceTest {
     }
 
     @Test
-    fun personalPairingLinkStillOpensItsExistingConfirmation() {
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
-        assertNoPersistedInstallationData(context)
-        launchDeepLink(personalPairingUri()).use {
-            assertTextVisible(context.getString(R.string.pairing_confirm))
-            assertTextNotVisible(context.getString(R.string.organisation_discovery_confirm_title))
-            assertNoPersistedInstallationData(context)
-        }
-    }
-
-    @Test
     fun cancelledPairingStaysClosedAfterRecreationButANewIntentCanOpenIt() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val uri = personalPairingUri()
-        val title = context.getString(R.string.pairing_confirm)
+        val title = context.getString(R.string.scan_connect_failed)
         launchDeepLink(uri).use { scenario ->
             assertTextVisible(title)
             clickText(context.getString(R.string.pairing_cancel))
@@ -219,7 +141,7 @@ class ExternalOrganisationLinkOnDeviceTest {
     fun recoverySkipsCancelledOfferButKeepsNewLinkUntilRetry() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val health = (context.applicationContext as HealthApplication).health
-        val title = context.getString(R.string.pairing_confirm)
+        val title = context.getString(R.string.scan_connect_failed)
         val uri = personalPairingUri()
         launchDeepLink(uri).use { scenario ->
             assertTextVisible(title)
@@ -297,9 +219,7 @@ class ExternalOrganisationLinkOnDeviceTest {
     }
 
     private fun assertTextVisible(text: String) {
-        composeRule.waitUntil(timeoutMillis = 5_000L) {
-            composeRule.onAllNodesWithText(text, substring = false).fetchSemanticsNodes().isNotEmpty()
-        }
+        waitForText(text)
         composeRule.onNodeWithText(text, substring = false).assertIsDisplayed()
     }
 
@@ -309,8 +229,13 @@ class ExternalOrganisationLinkOnDeviceTest {
         }
     }
 
+    /** Long enough for a server or a Mac that is not there to be given up on. */
+    private fun waitForText(text: String) = composeRule.waitUntil(timeoutMillis = 30_000L) {
+        composeRule.onAllNodesWithText(text, substring = false).fetchSemanticsNodes().isNotEmpty()
+    }
+
     private fun assertHomeScreen(context: Context) {
-        val scanButtonText = context.getString(R.string.pairing_scan)
+        val scanButtonText = context.getString(R.string.scan_title)
         assertTextVisible(scanButtonText)
         composeRule.onNodeWithText(scanButtonText, substring = false).assertIsEnabled()
     }

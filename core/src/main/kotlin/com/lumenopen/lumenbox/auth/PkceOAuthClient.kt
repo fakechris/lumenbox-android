@@ -5,6 +5,8 @@ import com.lumenopen.lumenbox.contract.ApiErrorEnvelope
 import com.lumenopen.lumenbox.contract.InstallationMode
 import com.lumenopen.lumenbox.contract.LumenBoxJson
 import com.lumenopen.lumenbox.contract.OpenEnum
+import com.lumenopen.lumenbox.contract.PairingCodeDescription
+import com.lumenopen.lumenbox.contract.PairingCodeDescriptionRequest
 import com.lumenopen.lumenbox.contract.installationMode
 import com.lumenopen.lumenbox.generated.models.AuthProviderList
 import com.lumenopen.lumenbox.generated.models.DevicePairing
@@ -13,6 +15,7 @@ import com.lumenopen.lumenbox.generated.models.Meta
 import com.lumenopen.lumenbox.generated.models.OAuthExchange
 import com.lumenopen.lumenbox.generated.models.OAuthStart
 import com.lumenopen.lumenbox.generated.models.OAuthStarted
+import com.lumenopen.lumenbox.pairing.PairingCodeAnswer
 import com.lumenopen.lumenbox.transport.TransportRequest
 import com.lumenopen.lumenbox.transport.TransportResponse
 import kotlinx.serialization.KSerializer
@@ -251,6 +254,9 @@ class PkceOAuthClient(
 ) {
     companion object {
         const val PKCE_SESSION_TTL_MILLIS = 10L * 60L * 1_000L
+
+        /** `Meta.capabilities`: the server answers `POST /auth/pair/describe`. */
+        private const val DESCRIBES_CODES = "describePairingCode"
     }
 
     private val b64UrlEncoder = Base64.getUrlEncoder().withoutPadding()
@@ -492,6 +498,40 @@ class PkceOAuthClient(
             throw OrganisationAuthException(AuthProblem.NOT_ORGANISATION_SERVER, argument = mode.rawValue)
         }
         return meta
+    }
+
+    /**
+     * What a sign-in code this server showed is, without spending it (`POST /api/v1/auth/pair/describe`). A
+     * server from before API 1.36 is not asked, and its code is confirmed without the account's name.
+     */
+    suspend fun describePairingCode(rawServerUrl: String, code: String): PairingCodeAnswer {
+        val origin = normalizeOrganisationOrigin(rawServerUrl)
+        val meta = readOrganisationMeta(origin)
+        if (meta.installationMode !is OpenEnum.Known) {
+            throw OrganisationAuthException(AuthProblem.NOT_ORGANISATION_SERVER, argument = meta.installation.mode)
+        }
+        if (DESCRIBES_CODES !in meta.capabilities) {
+            return PairingCodeAnswer.NOT_SAID.copy(installation = meta.installation.name?.takeIf { it.isNotBlank() })
+        }
+        val res = unauthenticatedRoundTrip(
+            origin,
+            TransportRequest(
+                method = "POST",
+                path = "/api/v1/auth/pair/describe",
+                headers = mapOf("Content-Type" to "application/json", "Accept" to "application/json"),
+                body = LumenBoxJson.default.encodeToString(
+                    PairingCodeDescriptionRequest.serializer(), PairingCodeDescriptionRequest(code),
+                ).toByteArray(StandardCharsets.UTF_8),
+                idempotencyKey = null,
+                readTimeoutMillis = 10_000,
+            ),
+        )
+        throwIfErrorResponse(res)
+        return PairingCodeAnswer.of(
+            LumenBoxJson.default.decodeFromString(
+                PairingCodeDescription.serializer(), String(res.body, StandardCharsets.UTF_8),
+            ),
+        )
     }
 
     /**

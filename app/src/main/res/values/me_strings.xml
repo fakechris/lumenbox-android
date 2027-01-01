@@ -12,8 +12,6 @@
     <string name="me_done">Done</string>
 
     <!-- Section 1 · installations: adding, one row per installation, its sentence, its next thing. -->
-    <string name="me_add_pair_scan">Scan to pair</string>
-    <string name="me_add_organisation">Sign in to an organisation</string>
     <string name="me_status_direct">Connection: Direct</string>
     <string name="me_status_relay">Connection: Relay</string>
     <string name="me_status_connected_org">Connected · HTTPS</string>

@@ -3,7 +3,9 @@ package com.lumenopen.lumenbox.pairing
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.BinaryBitmap
 import com.google.zxing.DecodeHintType
+import com.google.zxing.LuminanceSource
 import com.google.zxing.PlanarYUVLuminanceSource
+import com.google.zxing.RGBLuminanceSource
 import com.google.zxing.ReaderException
 import com.google.zxing.common.GlobalHistogramBinarizer
 import com.google.zxing.common.HybridBinarizer
@@ -20,15 +22,10 @@ sealed interface QrScanOutcome {
     data class ValidOffer(val rawUri: String, val offer: ParsedPairingOffer) : QrScanOutcome
     sealed interface Organisation : QrScanOutcome {
         val serverUrl: String
-
-        /** What tells one scanned QR from another: a server shows a new sign-in code each time. */
-        val scanKey: String get() = serverUrl
     }
 
     /** The one-time code a signed-in page shows: it signs this phone in as the person who showed it. */
     data class OrganisationOffer(override val serverUrl: String, val code: String) : Organisation {
-        override val scanKey: String get() = "$serverUrl#$code"
-
         // The code is a credential for as long as it works: it stays out of logs.
         override fun toString(): String = "OrganisationOffer(serverUrl=$serverUrl, code=<redacted>)"
     }
@@ -159,16 +156,21 @@ object PairingQrDecoder {
             }
         }
 
-        val source = PlanarYUVLuminanceSource(
-            compactY,
-            width,
-            height,
-            0,
-            0,
-            width,
-            height,
-            false,
-        )
+        return decode(PlanarYUVLuminanceSource(compactY, width, height, 0, 0, width, height, false), nowEpochMillis)
+    }
+
+    /** A photo's pixels, `0xAARRGGBB` row by row. */
+    fun decodePixels(
+        argb: IntArray,
+        width: Int,
+        height: Int,
+        nowEpochMillis: Long = System.currentTimeMillis(),
+    ): QrScanOutcome {
+        if (width <= 0 || height <= 0 || argb.size < width * height) return QrScanOutcome.NoQrFound
+        return decode(RGBLuminanceSource(width, height, argb), nowEpochMillis)
+    }
+
+    private fun decode(source: LuminanceSource, nowEpochMillis: Long): QrScanOutcome {
         val reader = QRCodeReader()
         val hybrid = BinaryBitmap(HybridBinarizer(source))
         val decodedText = tryDecodeBitmap(reader, hybrid, hints)

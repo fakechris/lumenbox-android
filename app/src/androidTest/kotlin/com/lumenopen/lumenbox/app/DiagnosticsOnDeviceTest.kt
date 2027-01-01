@@ -49,7 +49,7 @@ class DiagnosticsOnDeviceTest {
             assertFalse(choices.contains("share"))
             node(R.string.health_trace_off).performScrollTo().assertIsDisplayed()
             node(R.string.health_back).performClick()
-            node(R.string.pairing_scan).assertIsDisplayed()
+            node(R.string.scan_title).assertIsDisplayed()
         } finally {
             ui.runOnIdle { app.health.refresh(enabled = true, tracing = false) }
         }

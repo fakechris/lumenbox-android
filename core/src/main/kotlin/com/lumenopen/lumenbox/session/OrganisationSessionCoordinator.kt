@@ -20,6 +20,7 @@ import com.lumenopen.lumenbox.generated.models.DevicePage
 import com.lumenopen.lumenbox.generated.models.InboxPage
 import com.lumenopen.lumenbox.generated.models.Me
 import com.lumenopen.lumenbox.inbox.InboxCache
+import com.lumenopen.lumenbox.pairing.PairingCodeAnswer
 import com.lumenopen.lumenbox.pairing.QrScanOutcome
 import com.lumenopen.lumenbox.security.StepUpSecurityPolicy
 import com.lumenopen.lumenbox.security.StepUpSigner
@@ -315,6 +316,10 @@ class OrganisationSessionCoordinator(
         )
         return outcome
     }
+
+    /** What a scanned sign-in code is, as its server says it: nothing is spent, kept, or shown as under way. */
+    suspend fun describeCode(offer: QrScanOutcome.OrganisationOffer): PairingCodeAnswer =
+        oauthClient.describePairingCode(offer.serverUrl, offer.code)
 
     /**
      * Signs in with the one-time code a signed-in page showed ([QrScanOutcome.OrganisationOffer]), once the
