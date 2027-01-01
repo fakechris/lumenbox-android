@@ -1,7 +1,6 @@
 package com.lumenopen.lumenbox.app
 
 import android.content.Intent
-import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import com.lumenopen.lumenbox.app.health.showRecovery
@@ -70,8 +69,7 @@ class MainActivity : ComponentActivity() {
     private var appLockHasStartedOnce = false
     // Whether the activity is started: a late credential success after onStop uncovers nothing.
     private var activityStarted = false
-    private var pendingPairUri by mutableStateOf<String?>(null)
-    private var pendingOrganisationUri by mutableStateOf<String?>(null)
+    private var pendingScanLink by mutableStateOf<String?>(null)
     private var pendingOAuthCallbackUri by mutableStateOf<String?>(null)
     private var pendingOpenTarget by mutableStateOf<OpenDeepLinkTarget?>(null)
 
@@ -134,17 +132,16 @@ class MainActivity : ComponentActivity() {
                         stepUpGateway = stepUpGateway,
                         appearanceState = appearanceState,
                         appLock = appLock,
-                        pendingDeepLinkPairUri = pendingPairUri,
-                        onConsumeDeepLinkPairUri = { pendingPairUri = null },
-                        onPairOfferHandled = { uri ->
-                            if (intent?.dataString == uri) pairOfferHandled = true
+                        pendingScanLink = pendingScanLink,
+                        onScanLinkTaken = { link ->
+                            // The scan outlives this activity's turning: the link is not to be read again with it.
+                            if (intent?.dataString == link) pairOfferHandled = true
+                            pendingScanLink = null
                         },
                         pendingOAuthCallbackUri = pendingOAuthCallbackUri,
                         onConsumeOAuthCallbackUri = { pendingOAuthCallbackUri = null },
                         pendingOpenDeepLinkTarget = pendingOpenTarget,
                         onConsumeOpenDeepLinkTarget = { pendingOpenTarget = null },
-                        pendingExternalOrganisationUri = pendingOrganisationUri,
-                        onConsumeExternalOrganisationUri = { pendingOrganisationUri = null },
                     )
                     // The cover stands over the shell while the lock holds it; unlocking asks the
                     // credential and uncovers only on a success.
@@ -241,16 +238,7 @@ class MainActivity : ComponentActivity() {
         }
         if (!data.scheme.equals("lumenbox", ignoreCase = true)) return
         when (data.host?.lowercase()) {
-            "pair" -> {
-                val fragmentKeys = data.encodedFragment.orEmpty().split('&')
-                    .map { Uri.decode(it.substringBefore('=')).lowercase() }
-                if (fragmentKeys.any { it == "server" || it == "code" }) {
-                    pendingOrganisationUri = data.toString()
-                } else {
-                    pendingPairUri = data.toString()
-                }
-            }
-            "org" -> pendingOrganisationUri = data.toString()
+            "pair", "org" -> pendingScanLink = data.toString()
             "open" -> {
                 LumenBoxDeepLinkRouter.parseOpenUri(data.toString())?.let { target ->
                     pendingOpenTarget = target

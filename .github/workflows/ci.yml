@@ -130,3 +130,12 @@ jobs:
           emulator-options: -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect
           # One line: the action joins a script's lines, so the steps are a script of the repository's.
           script: bash scripts/device-tests.sh "${{ matrix.locale }}" "${{ matrix.language }}"
+      # What the tests photographed on the way (ScanOnDeviceTest), for whoever reviews a screen.
+      - name: Pictures of the screens
+        if: always() && matrix.api-level == 33
+        uses: actions/upload-artifact@v4
+        with:
+          name: screens-${{ matrix.language }}
+          path: app/build/outputs/connected_android_test_additional_output/**/*.png
+          if-no-files-found: ignore
+          retention-days: 14

@@ -82,7 +82,7 @@ class OrganisationOAuthLinkOnDeviceTest {
             compose.activity.setContent {
                 MaterialTheme {
                     val state by coordinator.onboardingState.collectAsState()
-                    OrganisationSignInScreen(state, coordinator, onClose = {}, deviceName = "Test phone", initialServerUrl = "https://organisation.example")
+                    OrganisationSignInScreen(state, coordinator, onClose = {}, initialServerUrl = "https://organisation.example")
                 }
             }
         }

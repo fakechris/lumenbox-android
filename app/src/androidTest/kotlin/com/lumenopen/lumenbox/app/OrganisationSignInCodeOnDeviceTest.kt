@@ -1,13 +1,9 @@
 package com.lumenopen.lumenbox.app
 
 import androidx.activity.compose.setContent
+import android.os.SystemClock
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.hasAnyAncestor
-import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
@@ -15,23 +11,32 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import com.lumenopen.lumenbox.app.ui.OrganisationSignInScreen
+import com.lumenopen.lumenbox.app.ui.ScanScreen
 import com.lumenopen.lumenbox.auth.OrganisationTokenManager
 import com.lumenopen.lumenbox.auth.PkceOAuthClient
 import com.lumenopen.lumenbox.contract.LumenBoxJson
+import com.lumenopen.lumenbox.pairing.PairingCodeAnswer
 import com.lumenopen.lumenbox.pairing.PairingQrDecoder
 import com.lumenopen.lumenbox.pairing.QrScanOutcome
+import com.lumenopen.lumenbox.pairing.ScanDoors
+import com.lumenopen.lumenbox.pairing.ScanFlow
 import com.lumenopen.lumenbox.session.OrganisationSessionCoordinator
 import com.lumenopen.lumenbox.storage.InMemoryKeyStoreVault
 import com.lumenopen.lumenbox.storage.InstallationStore
 import com.lumenopen.lumenbox.transport.TransportResponse
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -44,8 +49,9 @@ class OrganisationSignInCodeOnDeviceTest {
     @get:Rule val files = TemporaryFolder()
 
     private val codesSent = CopyOnWriteArrayList<String>()
-    @Volatile private var signedIn = false
-    private lateinit var scan: (QrScanOutcome) -> Unit
+
+    /** Whether the server says what its codes are, as one from API 1.36 does. */
+    @Volatile private var describes = false
 
     /** Answers `slow` once this is completed. */
     private val slowAnswer = CompletableDeferred<Unit>()
@@ -61,7 +67,9 @@ class OrganisationSignInCodeOnDeviceTest {
     /** A server that takes `good` once, and refuses the other codes as the real one does. */
     private suspend fun answer(path: String, body: ByteArray?): TransportResponse = when (path) {
         "/api/v1/meta" ->
-            TransportResponse(200, body = """{"api":"1.7","server":"0.5.32","installation":{"mode":"organisation"},"capabilities":[],"preview":[]}""".encodeToByteArray())
+            TransportResponse(200, body = """{"api":"1.7","server":"0.5.32","installation":{"mode":"organisation"},"capabilities":[${if (describes) "\"describePairingCode\"" else ""}],"preview":[]}""".encodeToByteArray())
+        "/api/v1/auth/pair/describe" ->
+            TransportResponse(200, body = """{"status":"ready","installation":{"mode":"organisation","name":"Acme Studio"},"account":{"name":"Dee"},"expiresInSeconds":97}""".encodeToByteArray())
         "/api/v1/auth/pair" -> {
             val code = LumenBoxJson.default.parseToJsonElement(body!!.decodeToString()).jsonObject.getValue("code").jsonPrimitive.content
             codesSent += code
@@ -80,111 +88,101 @@ class OrganisationSignInCodeOnDeviceTest {
     }
 
     private val vault = InMemoryKeyStoreVault()
+    private val scope = CoroutineScope(Dispatchers.Main.immediate + Job())
+    private lateinit var store: InstallationStore
+    private lateinit var flow: ScanFlow
 
-    private fun show(
-        confirmedCode: QrScanOutcome.OrganisationOffer? = null,
-        store: InstallationStore = InstallationStore(vault, files.newFolder()),
-    ): InstallationStore {
+    @Before
+    fun startAtTheServer() {
+        store = InstallationStore(vault, files.newFolder())
         val coordinator = OrganisationSessionCoordinator(
             store = store,
             vault = vault,
             oauthClient = PkceOAuthClient(unauthenticatedRoundTrip = { _, request -> answer(request.path, request.body) }),
             tokenManager = OrganisationTokenManager(store, vault, files.newFolder(), refreshRoundTrip = { _, _ -> error("No refresh") }),
         )
-        compose.runOnUiThread {
-            compose.activity.setContent {
-                MaterialTheme {
-                    val state by coordinator.onboardingState.collectAsState()
-                    OrganisationSignInScreen(
-                        state = state,
-                        coordinator = coordinator,
-                        onClose = {},
-                        deviceName = "Test phone",
-                        initialServerUrl = confirmedCode?.serverUrl,
-                        confirmedCode = confirmedCode,
-                        onSignedIn = { signedIn = true },
-                        scannerCamera = { scan = it },
-                    )
-                }
-            }
-        }
-        compose.waitForIdle()
-        return store
+        flow = ScanFlow(
+            object : ScanDoors {
+                override suspend fun describe(offer: QrScanOutcome.OrganisationOffer) = coordinator.describeCode(offer)
+                override suspend fun signIn(offer: QrScanOutcome.OrganisationOffer) = coordinator.signInWithCode(offer, "Test phone")
+                override suspend fun describe(offer: QrScanOutcome.ValidOffer): PairingCodeAnswer = error("No Mac here")
+                override suspend fun pair(offer: QrScanOutcome.ValidOffer, macName: String): Boolean = error("No Mac here")
+            },
+            scope,
+            SystemClock::elapsedRealtime,
+        )
+        show()
     }
 
-    private fun words(id: Int) = compose.activity.getString(id)
+    @After
+    fun stop() = scope.cancel()
+
+    private fun show() {
+        compose.runOnUiThread { compose.activity.setContent { MaterialTheme { ScanScreen(flow, camera = { _, _ -> }) } } }
+        compose.waitForIdle()
+    }
+
+    private fun words(id: Int, vararg of: Any) = compose.activity.getString(id, *of)
 
     private fun scanAndConfirm(code: String) {
         val offer = PairingQrDecoder.evaluateDecodedText("lumenbox://pair#server=https%3A%2F%2Forg.example&code=$code")
-        compose.runOnIdle { scan(offer) }
-        compose.onNodeWithText(words(R.string.organisation_code_confirm_title)).assertIsDisplayed()
-        // In the question itself: after a refusal the address is also in the field behind it.
-        compose.onNode(hasText("https://org.example") and hasAnyAncestor(isDialog())).assertIsDisplayed()
+        compose.runOnUiThread { flow.open(offer) }
+        waitForText(words(R.string.scan_sign_in_to, if (describes) "Acme Studio" else "org.example"))
         assertFalse("The code was sent before the person confirmed", code in codesSent)
-        compose.onNodeWithTag("organisation-discovery-continue").performClick()
+        compose.onNodeWithTag("scan-confirm").performClick()
     }
 
     private fun waitForText(text: String) = compose.waitUntil(timeoutMillis = 10_000L) {
         compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
     }
 
+    private fun waitForArrival() = compose.waitUntil(timeoutMillis = 10_000L) { flow.phase.value == ScanFlow.Phase.Arrived }
+
     @Test
     fun scanningAndConfirmingOnceSignsIn() {
-        val store = show()
-        compose.onNodeWithText(words(R.string.organisation_discovery_scan_qr)).performScrollTo().performClick()
-        scanAndConfirm("good")
-        compose.waitUntil(timeoutMillis = 10_000L) { signedIn }
-        assertEquals(listOf("good"), codesSent.toList())
-        assertEquals("https://org.example", store.listConnections().single().serverOriginOrRelayUrl)
+        for (server in listOf(false, true)) {
+            describes = server
+            codesSent.clear()
+            scanAndConfirm("good")
+            waitForArrival()
+            assertEquals(listOf("good"), codesSent.toList())
+            assertEquals("https://org.example", store.listConnections().single().serverOriginOrRelayUrl)
+            compose.runOnUiThread { flow.close() }
+        }
     }
 
     @Test
     fun eachRefusalSaysWhyAndTheNextCodeSignsIn() {
-        val store = show()
-        compose.onNodeWithText(words(R.string.organisation_discovery_scan_qr)).performScrollTo().performClick()
         for ((code, message) in listOf(
-            "expired" to R.string.organisation_code_not_accepted, // and a used one: the server says one thing for both
+            "expired" to R.string.organisation_code_not_accepted, // and a used one: an older server says one thing for both
             "removed" to R.string.organisation_code_access_removed,
             "limited" to R.string.organisation_code_too_many_tries,
         )) {
             scanAndConfirm(code)
             waitForText(words(message))
             compose.onNodeWithText(words(message)).performScrollTo().assertIsDisplayed()
-            assertFalse(signedIn)
             assertTrue(store.listConnections().isEmpty())
-            compose.onNodeWithText(words(R.string.organisation_discovery_scan_again)).performScrollTo().performClick()
+            compose.onNodeWithTag("scan-again").performClick()
         }
         scanAndConfirm("good")
-        compose.waitUntil(timeoutMillis = 10_000L) { signedIn }
+        waitForArrival()
         assertEquals(1, store.listConnections().size)
     }
 
     @Test
-    fun turningThePhoneAndScanningAnotherCodeKeepsOnlyTheSecondSignIn() {
-        val store = show()
-        compose.onNodeWithText(words(R.string.organisation_discovery_scan_qr)).performScrollTo().performClick()
+    fun turningThePhoneDoesNotCutOffASignInUnderWay() {
         scanAndConfirm("slow")
         compose.waitUntil(timeoutMillis = 10_000L) { codesSent.toList() == listOf("slow") }
 
         compose.activityRule.scenario.recreate()
-        show(store = store) // as the app does: the same installations, a coordinator of its own
-        compose.onNodeWithText(words(R.string.organisation_discovery_scan_qr)).performScrollTo().performClick()
-        scanAndConfirm("good")
-        assertEquals("The second code waits for the first", listOf("slow"), codesSent.toList())
+        show() // as the app does: the same scan, on a screen made anew
+        compose.onNodeWithText(words(R.string.scan_connecting)).assertIsDisplayed()
         slowAnswer.complete(Unit)
 
-        compose.waitUntil(timeoutMillis = 10_000L) { signedIn }
-        assertEquals(listOf("slow", "good"), codesSent.toList())
+        waitForArrival()
+        assertEquals(listOf("slow"), codesSent.toList())
         val connection = store.listConnections().single()
-        assertEquals("conn_dev_7", connection.connId)
-        assertEquals("refresh-1", store.readRefreshToken(connection.id))
-    }
-
-    @Test
-    fun aCodeConfirmedElsewhereSignsInWithTheScreen() {
-        val store = show(QrScanOutcome.OrganisationOffer("https://org.example", "good"))
-        compose.waitUntil(timeoutMillis = 10_000L) { signedIn }
-        assertEquals(listOf("good"), codesSent.toList())
-        assertEquals(1, store.listConnections().size)
+        assertEquals("conn_dev_6", connection.connId)
+        assertEquals("refresh-0", store.readRefreshToken(connection.id))
     }
 }

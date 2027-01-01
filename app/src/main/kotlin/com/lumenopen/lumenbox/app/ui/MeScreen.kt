@@ -108,7 +108,7 @@ internal fun MeScreen(
     appLock: MeAppLockController?,
     connectionFailure: ConnectionFailure?,
     quietHoursSync: QuietHoursSync,
-    onAddPersonalPairing: (scan: Boolean) -> Unit = {},
+    onScan: () -> Unit = {},
     onAddOrganisation: () -> Unit = {},
     onOrganisationSignInAgain: (serverOrigin: String) -> Unit = {},
     onRemoveOrganisation: (connectionId: String) -> Unit = {},
@@ -251,7 +251,7 @@ internal fun MeScreen(
                             ConnectionStatus.Reconnecting, is ConnectionStatus.Away -> onReconnect()
                             ConnectionStatus.NotSetUp ->
                                 if (projection.kind == InstallationConnection.Kind.PERSONAL_MAC) {
-                                    onAddPersonalPairing(true)
+                                    onScan()
                                 } else {
                                     onAddOrganisation()
                                 }

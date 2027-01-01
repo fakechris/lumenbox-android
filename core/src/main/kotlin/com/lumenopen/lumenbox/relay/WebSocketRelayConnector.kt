@@ -1,6 +1,7 @@
 package com.lumenopen.lumenbox.relay
 
 import com.lumenopen.lumenbox.contract.LumenBoxJson
+import com.lumenopen.lumenbox.contract.PairingCodeDescription
 import com.lumenopen.lumenbox.generated.models.DeviceTokens
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -582,6 +583,11 @@ class WebSocketRelayConnector(
     private val directProbeTimeoutMillis: Long = 1_200L,
     private val relayConnectTimeoutMillis: Long = 5_000L,
 ) {
+    private companion object {
+        /** The Mac closed the pairing socket with its refusal (`4003`): the code, or the question, was not taken. */
+        const val HOST_REFUSED = "pair_refused"
+    }
+
     private val b64Encoder = Base64.getUrlEncoder().withoutPadding()
     private val b64Decoder = Base64.getUrlDecoder()
 
@@ -657,6 +663,55 @@ class WebSocketRelayConnector(
         if ((stepUpKeyId == null) != (stepUpPublicKey == null)) {
             throw NoiseRelayException("invalid_pair_request", "stepUpKeyId and stepUpPublicKey go together")
         }
+        val request = buildJsonObject {
+            put("pairSecret", b64Encoder.encodeToString(offer.pairSecret))
+            put("deviceStaticPub", b64Encoder.encodeToString(deviceKeypair.publicKey))
+            put("deviceName", deviceName)
+            put("platform", platform)
+            stepUpKeyId?.let { put("stepUpKeyId", it) }
+            stepUpPublicKey?.let { put("stepUpPublicKey", it) }
+        }
+        val answer = askHost(offer, request)
+        val deviceId = answer.reply["deviceId"]?.jsonPrimitive?.contentOrNull
+            ?: throw NoiseRelayException("invalid_pair_reply", "Missing deviceId")
+        val connId = answer.reply["connId"]?.jsonPrimitive?.contentOrNull
+            ?: throw NoiseRelayException("invalid_pair_reply", "Missing connId")
+        val scopes = (answer.reply["scopes"] as? JsonArray)
+            ?.mapNotNull { it.jsonPrimitive.contentOrNull }
+            ?: emptyList()
+        // The pairing answer is where the device's first token pair comes from; a malformed
+        // one is a failed pairing, never a device signed in with no tokens to show.
+        val tokens = answer.reply["tokens"]?.let { element ->
+            LumenBoxJson.default.decodeFromJsonElement(DeviceTokens.serializer(), element.jsonObject)
+        }
+        return PairingResult(deviceId, connId, scopes, answer.mode, answer.url, tokens)
+    }
+
+    /**
+     * Asks the Mac what its QR code is, inside the same authenticated channel a pairing uses: the code is not
+     * spent, and nothing of this phone is sent. Null from a Mac that does not say: one from before codes were
+     * described refuses the question as it refuses any pairing with no key of the phone's, before it looks at the code.
+     */
+    suspend fun describeOffer(offer: ParsedPairingOffer): PairingCodeDescription? {
+        val request = buildJsonObject {
+            put("describe", true)
+            put("pairSecret", b64Encoder.encodeToString(offer.pairSecret))
+        }
+        val answer = try {
+            askHost(offer, request)
+        } catch (err: NoiseRelayException) {
+            // Over the direct path the refusal is not authenticated, and it does not have to be: all it does
+            // is leave the Mac unnamed until it is paired.
+            if (err.code == HOST_REFUSED) return null
+            throw err
+        }
+        return LumenBoxJson.default.decodeFromJsonElement(PairingCodeDescription.serializer(), answer.reply)
+    }
+
+    private class HostAnswer(val reply: JsonObject, val mode: TransportPathMode, val url: String)
+
+    /** One `pair_hello` with [request] inside (`Noise_NK`), and what the Mac said in `pair_ready`. */
+    private suspend fun askHost(offer: ParsedPairingOffer, request: JsonObject): HostAnswer {
         var ws: RelayWebSocket? = null
         var selectedMode = TransportPathMode.RELAY
         var selectedUrl = offer.relayUrl
@@ -680,24 +735,15 @@ class WebSocketRelayConnector(
 
         val activeWs = ws
         try {
-            val reqJson = LumenBoxJson.default.encodeToString(
-                JsonObject.serializer(),
-                buildJsonObject {
-                    put("pairSecret", b64Encoder.encodeToString(offer.pairSecret))
-                    put("deviceStaticPub", b64Encoder.encodeToString(deviceKeypair.publicKey))
-                    put("deviceName", deviceName)
-                    put("platform", platform)
-                    stepUpKeyId?.let { put("stepUpKeyId", it) }
-                    stepUpPublicKey?.let { put("stepUpPublicKey", it) }
-                }
-            ).toByteArray(StandardCharsets.UTF_8)
+            val reqJson = LumenBoxJson.default.encodeToString(JsonObject.serializer(), request)
+                .toByteArray(StandardCharsets.UTF_8)
 
             val (msg1, state) = NoiseHandshakes.startNkInitiator(
                 responderStaticPublicKey = offer.hostPublicKey,
                 payload = reqJson,
             )
 
-            val replyDeferred = CompletableDeferred<PairingResult>()
+            val replyDeferred = CompletableDeferred<HostAnswer>()
             activeWs.onText { text ->
                 if (replyDeferred.isCompleted) return@onText
                 val env = parseJsonObjectOrNull(text) ?: return@onText
@@ -707,19 +753,7 @@ class WebSocketRelayConnector(
                     val (plain, _) = state.completeMessage2(b64Decoder.decode(msg2B64))
                     val replyObj = parseJsonObjectOrNull(String(plain, StandardCharsets.UTF_8))
                         ?: throw NoiseRelayException("invalid_pair_reply", "Malformed pairing reply JSON")
-                    val deviceId = replyObj["deviceId"]?.jsonPrimitive?.contentOrNull
-                        ?: throw NoiseRelayException("invalid_pair_reply", "Missing deviceId")
-                    val connId = replyObj["connId"]?.jsonPrimitive?.contentOrNull
-                        ?: throw NoiseRelayException("invalid_pair_reply", "Missing connId")
-                    val scopes = (replyObj["scopes"] as? JsonArray)
-                        ?.mapNotNull { it.jsonPrimitive.contentOrNull }
-                        ?: emptyList()
-                    // The pairing answer is where the device's first token pair comes from; a malformed
-                    // one is a failed pairing, never a device signed in with no tokens to show.
-                    val tokens = replyObj["tokens"]?.let { element ->
-                        LumenBoxJson.default.decodeFromJsonElement(DeviceTokens.serializer(), element.jsonObject)
-                    }
-                    replyDeferred.complete(PairingResult(deviceId, connId, scopes, selectedMode, selectedUrl, tokens))
+                    replyDeferred.complete(HostAnswer(replyObj, selectedMode, selectedUrl))
                 } catch (err: Throwable) {
                     replyDeferred.completeExceptionally(err)
                 }
@@ -727,7 +761,7 @@ class WebSocketRelayConnector(
             activeWs.onClose { code, reason ->
                 if (!replyDeferred.isCompleted) {
                     replyDeferred.completeExceptionally(
-                        NoiseRelayException("pair_closed", "Pairing socket closed ($code: $reason)")
+                        NoiseRelayException(if (code == 4003) HOST_REFUSED else "pair_closed", "Pairing socket closed ($code: $reason)")
                     )
                 }
             }

@@ -5,9 +5,7 @@ import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
 import com.lumenopen.lumenbox.contract.InboxDecisionItem
 import com.lumenopen.lumenbox.contract.LumenBoxJson
-import com.lumenopen.lumenbox.pairing.OrganisationDiscoveryConfirmationGate
 import com.lumenopen.lumenbox.pairing.PairingQrDecoder
-import com.lumenopen.lumenbox.pairing.PairingScanGate
 import com.lumenopen.lumenbox.pairing.QrScanOutcome
 import com.lumenopen.lumenbox.relay.HostMuxHandlers
 import com.lumenopen.lumenbox.relay.HostSleepingInfo
@@ -82,17 +80,6 @@ class PersonalPairingAndShellTest {
         assertEquals(QrScanOutcome.OrganisationOffer("https://[2001:db8::1]", "fixture-code"), scan("https://%5B2001:db8::1%5D"))
         assertEquals("invalid_organisation_origin", (scan("http://org.example") as QrScanOutcome.RejectedOffer).code)
         assertEquals(QrScanOutcome.OrganisationOffer("https://org.example", "fixture-code"), scan("https://org.example"))
-    }
-
-    @Test
-    fun `scanner releases after pairing fails without reopening the camera screen`() {
-        val scans = PairingScanGate()
-        assertTrue(scans.accept("first", fromCamera = true))
-        assertFalse(scans.accept("second", fromCamera = true))
-        scans.release(failedOffer = "first")
-        assertFalse(scans.accept("first", fromCamera = true))
-        assertTrue(scans.accept("second", fromCamera = true))
-        assertFalse(scans.accept("second", fromCamera = true))
     }
 
     @Test
@@ -247,38 +234,7 @@ class PersonalPairingAndShellTest {
     }
 
     @Test
-    fun `organisation discovery cancellation clears route and explicit rescan accepts the same QR`() {
-        val serverUrl = "https://org.example:8443"
-        val gate = OrganisationDiscoveryConfirmationGate()
-
-        gate.offer(serverUrl)
-        assertEquals(serverUrl, gate.continueToSignIn(serverUrl))
-        assertEquals(null, gate.continueToSignIn(serverUrl))
-
-        gate.offer(serverUrl)
-        gate.cancel(serverUrl)
-        assertEquals(null, gate.continueToSignIn(serverUrl))
-
-        // A new code of the same server is another QR: the one cancelled before does not hold it back.
-        val shown = QrScanOutcome.OrganisationOffer(serverUrl, "code-1")
-        val shownNext = QrScanOutcome.OrganisationOffer(serverUrl, "code-2")
-        val codes = PairingScanGate()
-        assertTrue(codes.accept(shown.scanKey, fromCamera = true))
-        codes.release(failedOffer = shown.scanKey)
-        assertFalse(codes.accept(shown.scanKey, fromCamera = true))
-        assertTrue(codes.accept(shownNext.scanKey, fromCamera = true))
-        assertFalse("code-1" in shown.toString())
-
-        val scanGate = PairingScanGate()
-        assertTrue(scanGate.accept(serverUrl, fromCamera = true))
-        scanGate.release(failedOffer = serverUrl)
-        assertFalse(scanGate.accept(serverUrl, fromCamera = true))
-        scanGate.release()
-        assertTrue(scanGate.accept(serverUrl, fromCamera = true))
-    }
-
-    @Test
-    fun `new and legacy external organisation links require the same explicit confirmation`() {
+    fun `an organisation's address and its sign-in code name the same server`() {
         val links = listOf(
             "lumenbox://org#server=https%3A%2F%2Forg.example%3A8443" to "https://org.example:8443",
             "lumenbox://pair#server=https%3A%2F%2Forg.example%3A8443&code=fixture-code" to "https://org.example:8443",
@@ -292,15 +248,7 @@ class PersonalPairingAndShellTest {
                 else -> error("Expected an organisation link for $uri, got $outcome")
             }
             assertEquals(expectedServerUrl, serverUrl)
-
-            val gate = OrganisationDiscoveryConfirmationGate()
-            gate.offer(serverUrl)
-            gate.cancel(serverUrl)
-            assertEquals(null, gate.continueToSignIn(serverUrl), "Cancel must not route $uri to sign-in")
-
-            gate.offer(serverUrl)
-            assertEquals(serverUrl, gate.continueToSignIn(serverUrl), "Continue should route only the confirmed destination")
-            assertEquals(null, gate.continueToSignIn(serverUrl), "Confirmation should be consumed once")
+            assertFalse("fixture-code" in outcome.toString(), "A code stays out of logs")
         }
     }
 

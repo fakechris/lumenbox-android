@@ -239,11 +239,12 @@ object NoiseConformance {
      * vector gives one, then the transport messages alternate (even: we encrypt and compare; odd:
      * we decrypt and compare the payload). For `noise-cacophony.json` (the specification's own,
      * prologue "John Galt") and `noise-relay.json` (this relay's pairing and reconnect from fixed
-     * keys, prologue `lumenbox-relay/1`). Returns vectors compared per protocol.
+     * keys, prologue `lumenbox-relay/1`). Returns vectors compared per protocol, and fails where the file
+     * has none for one of [protocols].
      */
-    fun packageHandshakes(json: String): Map<String, Int> {
+    fun packageHandshakes(json: String, protocols: Set<String> = setOf(NK, IK)): Map<String, Int> {
         val root = Json.parseToJsonElement(json).jsonObject
-        val counts = linkedMapOf(NK to 0, IK to 0)
+        val counts = protocols.associateWith { 0 }.toMutableMap()
         for (element in root.getValue("vectors").jsonArray) {
             val v = element.jsonObject
             val name = v.str("protocol")

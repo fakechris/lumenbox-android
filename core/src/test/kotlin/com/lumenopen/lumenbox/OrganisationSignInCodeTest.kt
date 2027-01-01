@@ -20,7 +20,11 @@ import java.net.UnknownHostException
 import java.nio.file.Files
 import javax.net.ssl.SSLHandshakeException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
@@ -34,12 +38,14 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 /** The code a signed-in page shows signs the phone in, with no browser (`POST /api/v1/auth/pair`). */
+@OptIn(ExperimentalCoroutinesApi::class)
 class OrganisationSignInCodeTest {
     private val root = Files.createTempDirectory("lumenbox-sign-in-code").toFile()
     private val vault = InMemoryKeyStoreVault()
     private val store = InstallationStore(vault, File(root, "store"))
     private val requests = mutableListOf<TransportRequest>()
     private var mode = "organisation"
+    private var beforeMeta: suspend () -> Unit = {}
     private var pairAnswer: suspend (attempt: Int) -> TransportResponse = { signedIn }
     private val pairs get() = requests.filter { it.path == "/api/v1/auth/pair" }
 
@@ -60,7 +66,10 @@ class OrganisationSignInCodeTest {
             assertEquals("https://org.example:8443", origin)
             requests += request
             when (request.path) {
-                "/api/v1/meta" -> meta()
+                "/api/v1/meta" -> {
+                    beforeMeta()
+                    meta()
+                }
                 "/api/v1/auth/pair" -> pairAnswer(pairs.size)
                 else -> error("Signing in with a code asks nothing else: ${request.path}")
             }
@@ -256,5 +265,25 @@ class OrganisationSignInCodeTest {
         screen.join()
         assertNotNull(store.findById(connectionId), "the code is spent: the tokens it was answered are kept")
         assertEquals(OrganisationOnboardingState.Idle, coordinator.onboardingState.value)
+    }
+
+    @Test
+    fun `a lookup that ended with its screen leaves no page waiting, and does not end the next one`() = runTest {
+        val gates = List(3) { CompletableDeferred<Unit>() }
+        var asked = 0
+        beforeMeta = { gates[asked++].await() }
+        val alone = launch { coordinator.discoverProviders("https://org.example:8443") }
+        runCurrent()
+        assertTrue(coordinator.onboardingState.value is OrganisationOnboardingState.Discovering)
+        alone.cancelAndJoin()
+        assertEquals(OrganisationOnboardingState.Idle, coordinator.onboardingState.value)
+
+        val first = launch { coordinator.discoverProviders("https://org.example:8443") }
+        runCurrent()
+        val next = launch { coordinator.discoverProviders("https://org.example:8443") }
+        runCurrent()
+        first.cancelAndJoin()
+        assertTrue(coordinator.onboardingState.value is OrganisationOnboardingState.Discovering)
+        next.cancelAndJoin()
     }
 }

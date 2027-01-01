@@ -11,8 +11,6 @@
     <string name="me_done">完成</string>
 
     <!-- 第一部分 · 安装：添加、每个安装一行、一句状态、下一步的按钮。 -->
-    <string name="me_add_pair_scan">扫码配对</string>
-    <string name="me_add_organisation">组织登录</string>
     <string name="me_status_direct">连接方式：直连</string>
     <string name="me_status_relay">连接方式：中继（Relay）</string>
     <string name="me_status_connected_org">已连接 · HTTPS</string>
