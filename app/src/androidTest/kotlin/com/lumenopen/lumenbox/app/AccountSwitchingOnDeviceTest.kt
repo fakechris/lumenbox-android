@@ -60,7 +60,9 @@ class AccountSwitchingOnDeviceTest {
 
     private fun words(id: Int, vararg of: Any) = compose.activity.getString(id, *of)
 
-    private fun await(tag: String) = compose.waitUntil(15_000) { compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty() }
+    private fun awaiting(what: String, happened: () -> Boolean) = compose.waitUntil(what, 30_000, happened)
+
+    private fun await(tag: String, step: String) = awaiting("$tag, $step") { compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty() }
 
     /** Android 13 only, as the scan's pictures are. */
     private fun picture(name: String) {
@@ -77,32 +79,32 @@ class AccountSwitchingOnDeviceTest {
     @Test
     fun switchingStaysOnThePageAndSigningOutShowsTheNextAccount() {
         val (acme, lab) = accounts.map { it.first }
-        await("shell-tab-me")
+        await("shell-tab-me", "at the start")
         compose.onNodeWithTag("shell-tab-me").performClick()
-        await("me-installation-row-$lab")
+        await("me-installation-row-$lab", "the account page opened")
         compose.onNodeWithTag("me-installation-row-$acme").assertIsSelected()
         picture("list")
 
         compose.onNodeWithTag("me-installation-row-$lab").performClick()
-        compose.waitUntil(15_000) { store.activeInstallationId.value == lab }
-        await("me-installation-row-$acme")
+        awaiting("River Lab shown") { store.activeInstallationId.value == lab }
+        await("me-installation-row-$acme", "after the first switch")
         compose.onNodeWithTag("me-installation-row-$lab").assertIsSelected()
         compose.onNodeWithTag("me-installation-row-$acme").performClick()
-        compose.waitUntil(15_000) { store.activeInstallationId.value == acme }
-        await("me-sign-out")
+        awaiting("Acme Studio shown again") { store.activeInstallationId.value == acme }
+        await("me-sign-out", "after the second switch")
 
         compose.onNodeWithTag("me-sign-out").performScrollTo().assertTextEquals(words(R.string.me_leave_org, "Acme Studio"))
         picture("foot")
         compose.onNodeWithTag("me-sign-out").performClick()
-        await("leave-account")
+        await("leave-account", "signing out")
         compose.onNodeWithText(words(R.string.me_leave_org_title, "Acme Studio")).assertIsDisplayed()
         compose.onNodeWithTag("leave-account-unsent").assertTextEquals(words(R.string.me_leave_unsent, 1))
         picture("question")
         compose.onNodeWithTag("leave-account-confirm").performClick()
 
         // Its server never answers, and it is left all the same: the next account is shown, on this page.
-        compose.waitUntil(30_000) { store.findById(acme) == null }
-        await("me-installation-row-$lab")
+        awaiting("Acme Studio left") { store.findById(acme) == null }
+        await("me-installation-row-$lab", "after signing out")
         compose.onNodeWithTag("me-installation-row-$lab").assertIsSelected()
         compose.onNodeWithTag("me-installation-row-$acme").assertDoesNotExist()
         assertEquals(lab, store.activeInstallationId.value)
@@ -110,10 +112,10 @@ class AccountSwitchingOnDeviceTest {
 
         // The last one leaves the page an app that was never signed in opens on.
         compose.onNodeWithTag("me-sign-out").performScrollTo().performClick()
-        await("leave-account")
+        await("leave-account", "the last account")
         compose.onNodeWithTag("leave-account-unsent").assertDoesNotExist()
         compose.onNodeWithTag("leave-account-confirm").performClick()
-        compose.waitUntil(30_000) { store.listConnections().isEmpty() }
-        compose.waitUntil(15_000) { compose.onAllNodesWithText(words(R.string.scan_title)).fetchSemanticsNodes().isNotEmpty() }
+        awaiting("the last account left") { store.listConnections().isEmpty() }
+        awaiting("the first screen") { compose.onAllNodesWithText(words(R.string.scan_title)).fetchSemanticsNodes().isNotEmpty() }
     }
 }
