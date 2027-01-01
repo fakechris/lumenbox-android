@@ -171,6 +171,23 @@ class JoinWaitOnDeviceTest {
     }
 
     @Test
+    fun anAccountThatEndedIsNotOfferedAnyMore() {
+        store.addConnection(
+            InstallationConnection("org-other", "conn-other", InstallationConnection.Kind.ORGANISATION, "River Lab", "https://river.example.com"),
+        )
+        show()
+        await("shell-tab-me")
+        says = LET_IN
+        runBlocking { coordinator.joining.check() }
+        await("join-let-in")
+
+        store.wipeConnection(store.listConnections().single { it.id != "org-other" }.id)
+        compose.waitUntil("the question gone", 20_000) { compose.onAllNodesWithTag("join-let-in").fetchSemanticsNodes().isEmpty() }
+        assertEquals(null, coordinator.joining.state.value)
+        assertEquals("org-other", store.activeInstallationId.value)
+    }
+
+    @Test
     fun aWaitGivenUpLeavesTheFirstPage() {
         show()
         await("join-waiting")

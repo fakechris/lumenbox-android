@@ -244,6 +244,7 @@ internal fun MultiInstallationShell(
     fun openOrganisationSignIn(serverUrl: String? = null) {
         if (orgOnboardingState !is OrganisationOnboardingState.ExchangingCode) organisationCoordinator.resetOnboarding()
         signInAt = serverUrl.orEmpty()
+        joinOpen = false
         signInsOpened += 1
     }
     var globalBannerMessage by remember { mutableStateOf<String?>(null) }
@@ -389,7 +390,10 @@ internal fun MultiInstallationShell(
         flow = scan,
         link = pendingScanLink,
         onLinkTaken = onScanLinkTaken,
-        onArrived = { signInAt = null },
+        onArrived = {
+            signInAt = null
+            joinOpen = false
+        },
         onAddress = ::openOrganisationSignIn,
         onWaiting = {
             signInAt = null
@@ -403,11 +407,15 @@ internal fun MultiInstallationShell(
         // An Admin may have let the person in while the app was away.
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { organisationCoordinator.checkJoiningInBackground() }
     }
-    LaunchedEffect(joining, joinOpen, activeId) {
+    LaunchedEffect(joining, joinOpen, activeId, installationIds) {
         // The state itself: what was drawn last can be a step behind.
         val letIn = organisationCoordinator.joining.state.value
         if (letIn == null) joinOpen = false
-        if (letIn is JoinState.LetIn && (joinOpen || activeId == letIn.connectionId)) {
+        if (letIn is JoinState.LetIn && store.findById(letIn.connectionId) == null) {
+            // Their access ended before they answered: there is nothing to switch to.
+            joinOpen = false
+            organisationCoordinator.joining.end()
+        } else if (letIn is JoinState.LetIn && (joinOpen || activeId == letIn.connectionId)) {
             joinOpen = false
             switchInstallation(letIn.connectionId)
             organisationCoordinator.joining.end()
@@ -431,6 +439,7 @@ internal fun MultiInstallationShell(
                 if (outcome is OAuthExchangeOutcome.Authenticated) {
                     login?.finish(End.SUCCESS, attempt)
                     signInAt = null
+                    joinOpen = false
                 } else {
                     login?.finish(End.AUTH, attempt)
                     if (outcome is OAuthExchangeOutcome.AskedToJoin && outcome.wait != null) {
@@ -816,7 +825,7 @@ internal fun MultiInstallationShell(
         LetInQuestion(
             letIn.organisationName,
             onSwitch = {
-                switchInstallation(letIn.connectionId)
+                if (store.findById(letIn.connectionId) != null) switchInstallation(letIn.connectionId)
                 organisationCoordinator.joining.end()
             },
             onStay = { organisationCoordinator.joining.end() },
