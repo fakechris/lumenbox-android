@@ -37,6 +37,7 @@ import java.net.URI
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicInteger
 import javax.net.ssl.SSLException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -202,6 +203,9 @@ class OrganisationSessionCoordinator(
     private val _onboardingState = MutableStateFlow<OrganisationOnboardingState>(OrganisationOnboardingState.Idle)
     val onboardingState: StateFlow<OrganisationOnboardingState> = _onboardingState.asStateFlow()
 
+    /** Lookups of sign-in options begun so far: the last one is the one the state speaks of. */
+    private val lookups = AtomicInteger()
+
     init {
         loadPendingPkce()?.let { saved ->
             if (clockMillis() <= saved.expiresAtEpochMillis) {
@@ -217,12 +221,17 @@ class OrganisationSessionCoordinator(
     }
 
     suspend fun discoverProviders(serverUrl: String): List<OAuthProviderDescriptor> {
+        val lookup = lookups.incrementAndGet()
         _onboardingState.value = OrganisationOnboardingState.Discovering(serverUrl)
         return try {
             val discovery = oauthClient.discoverServer(serverUrl)
             _onboardingState.value = OrganisationOnboardingState.ProvidersReady(discovery)
             discovery.providers
         } catch (err: CancellationException) {
+            // The screen that asked is gone: nobody is looking any more, unless another has begun since.
+            if (lookup == lookups.get() && _onboardingState.value is OrganisationOnboardingState.Discovering) {
+                _onboardingState.value = OrganisationOnboardingState.Idle
+            }
             throw err
         } catch (err: Exception) {
             _onboardingState.value = OrganisationOnboardingState.DiscoveryFailed(organisationDiscoveryError(err))

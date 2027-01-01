@@ -80,9 +80,10 @@ fun OrganisationSignInScreen(
     }
     LaunchedEffect(initialServerUrl) {
         // The coordinator's own state: the one this screen was given can be a step behind. A turned phone may have a
-        // new one, which looks the same address up again.
-        val idle = coordinator.onboardingState.value == OrganisationOnboardingState.Idle
-        if (initialServerUrl != null && serverUrlInput == initialServerUrl && !inBrowser && idle) discover(initialServerUrl)
+        // new one, or the old one with a lookup that ended with the screen that asked: the address is looked up again.
+        val before = coordinator.onboardingState.value
+        val open = before == OrganisationOnboardingState.Idle || before is OrganisationOnboardingState.Discovering
+        if (initialServerUrl != null && serverUrlInput == initialServerUrl && !inBrowser && open) discover(initialServerUrl)
     }
 
     Column(
