@@ -100,10 +100,12 @@ class JoinWaiting internal constructor(
             return
         }
         unansweredKey = null
-        // Let in, though the person may have given the wait up while it was asked: the account is here.
         if (letIn == null) return show(wait, JoinState.Waiting(wait))
         forget(wait)
-        _state.value = letIn
+        // Told also to a person who gave the wait up while it was asked: the account is here. Another wait begun
+        // meanwhile goes on, and this account is only in the list.
+        val now = _state.value
+        if (now !is JoinState.Waiting || now.wait == wait) _state.value = letIn
     }
 
     internal fun begin(wait: JoinWait) {

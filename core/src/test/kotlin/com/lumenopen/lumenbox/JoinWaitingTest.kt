@@ -6,6 +6,7 @@ import com.lumenopen.lumenbox.auth.PkceOAuthClient
 import com.lumenopen.lumenbox.contract.LumenBoxJson
 import com.lumenopen.lumenbox.pairing.QrScanOutcome
 import com.lumenopen.lumenbox.session.JoinState
+import com.lumenopen.lumenbox.session.JoinWait
 import com.lumenopen.lumenbox.session.OrganisationOnboardingState
 import com.lumenopen.lumenbox.session.OrganisationSessionCoordinator
 import com.lumenopen.lumenbox.storage.InMemoryKeyStoreVault
@@ -178,6 +179,36 @@ class JoinWaitingTest {
         assertNull(coordinator().joining.state.value)
         phone.joining.check()
         assertEquals(1, server.checks.size)
+    }
+
+    @Test
+    fun `another wait begun while one was asked goes on`() = runTest {
+        phone.signInWithCode(offer, "Pixel 9")
+        val answer = CompletableDeferred<TransportResponse>()
+        server.check = { answer.await() }
+        val page = launch { phone.joining.check() }
+        runCurrent()
+        val other = JoinWait("https://lab.example.com", "lab.example.com", null, "lbxw_2", 5)
+        phone.joining.begin(other)
+        answer.complete(LET_IN)
+        runCurrent()
+        assertTrue(page.isCompleted)
+        assertEquals(1, store.listConnections().size)
+        assertEquals(other, waiting.wait)
+        assertEquals(JoinState.Waiting(other), coordinator().joining.state.value)
+    }
+
+    @Test
+    fun `signed in to the same organisation as somebody else, only the open page takes their place`() = runTest {
+        phone.signInWithCode(offer, "Pixel 9")
+        val id = phone.deriveOrganisationConnectionId("https://box.example.com")
+        store.addConnection(InstallationConnection(id, "conn_old", InstallationConnection.Kind.ORGANISATION, "box", "https://box.example.com"))
+        server.check = { LET_IN }
+        phone.checkJoiningInBackground()
+        assertTrue(server.checks.isEmpty())
+        assertEquals("conn_old", store.findById(id)?.connId)
+        phone.joining.whileShown()
+        assertEquals("conn_dev_7", store.findById(id)?.connId)
     }
 
     @Test

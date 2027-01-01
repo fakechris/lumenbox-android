@@ -14,7 +14,7 @@
     <string name="organisation_sign_in_provider_prompt">Choose how to sign in</string>
     <string name="organisation_sign_in_provider_button">Sign in with %1$s</string>
     <string name="organisation_sign_in_waiting_callback">Waiting for you to sign in to %1$s…</string>
-    <string name="organisation_sign_in_callback_instructions">Finish signing in in the browser. You will come back to LumenBox by yourself.</string>
+    <string name="organisation_sign_in_callback_instructions">Finish signing in in the browser. LumenBox then opens again by itself.</string>
     <string name="organisation_sign_in_reopen_authorization">Reopen sign-in page</string>
     <string name="organisation_sign_in_exchanging">Finishing sign-in with %1$s…</string>
     <string name="organisation_sign_in_join_pending">Your request to join is waiting for administrator approval.</string>

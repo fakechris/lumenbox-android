@@ -11,8 +11,8 @@
     <string name="me_done">完成</string>
 
     <!-- 第一部分 · 安装：添加、每个安装一行、一句状态、下一步的按钮。 -->
-    <string name="me_status_direct">连接方式：同一 Wi-Fi</string>
-    <string name="me_status_relay">连接方式：不在同一 Wi-Fi</string>
+    <string name="me_status_direct">已连接 · 直接连接</string>
+    <string name="me_status_relay">已连接 · 通过互联网</string>
     <string name="me_status_connected_org">已连接</string>
     <string name="me_status_reconnecting">正在重新连接…</string>
     <string name="me_status_mac_asleep">「%1$s」睡着了</string>

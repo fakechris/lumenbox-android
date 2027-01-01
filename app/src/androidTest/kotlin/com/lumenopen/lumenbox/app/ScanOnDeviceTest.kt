@@ -353,7 +353,7 @@ class ScanOnDeviceTest {
     fun aLinkThatComesDuringASignInIsReadOnceThatHasEnded() {
         compose.runOnUiThread {
             compose.activity.setContent {
-                ScanSteps(flow, link, { link = null; after += "link" }, { after += "arrived" }, { after += it })
+                ScanSteps(flow, link, { link = null; after += "link" }, { after += "arrived" }, { after += it }, { after += "waiting" })
             }
         }
         open(signInCode)

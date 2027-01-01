@@ -12,8 +12,8 @@
     <string name="me_done">Done</string>
 
     <!-- Section 1 · installations: adding, one row per installation, its sentence, its next thing. -->
-    <string name="me_status_direct">Connection: Same Wi-Fi</string>
-    <string name="me_status_relay">Connection: Away from your Wi-Fi</string>
+    <string name="me_status_direct">Connected directly</string>
+    <string name="me_status_relay">Connected over the internet</string>
     <string name="me_status_connected_org">Connected</string>
     <string name="me_status_reconnecting">Reconnecting…</string>
     <string name="me_status_mac_asleep">%1$s is asleep</string>

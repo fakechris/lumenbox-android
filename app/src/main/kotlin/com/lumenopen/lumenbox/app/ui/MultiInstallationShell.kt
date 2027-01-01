@@ -401,7 +401,7 @@ internal fun MultiInstallationShell(
     val joinShown = joining?.takeIf { signInAt == null && (joinOpen || projections.isEmpty()) }
     LaunchedEffect(organisationCoordinator) {
         // An Admin may have let the person in while the app was away.
-        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { organisationCoordinator.joining.check() }
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { organisationCoordinator.checkJoiningInBackground() }
     }
     LaunchedEffect(joining, joinOpen, activeId) {
         // The state itself: what was drawn last can be a step behind.
@@ -446,6 +446,7 @@ internal fun MultiInstallationShell(
         val openTarget = pendingOpenDeepLinkTarget ?: return@LaunchedEffect
         onConsumeOpenDeepLinkTarget()
         signInAt = null
+        joinOpen = false
         val matched = LumenBoxDeepLinkRouter.resolveTargetConnection(store, openTarget)
         if (matched != null) {
             switchInstallation(matched.id)

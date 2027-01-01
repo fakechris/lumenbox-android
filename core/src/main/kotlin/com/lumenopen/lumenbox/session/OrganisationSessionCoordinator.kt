@@ -411,6 +411,16 @@ class OrganisationSessionCoordinator(
     // The contract's `Installation` names the mode and nothing else; the origin's host is the name.
     private fun hostOf(origin: String): String = runCatching { URI(origin).host }.getOrNull() ?: origin
 
+    /**
+     * Asks about the wait with no page of it open, as the app comes to the front. Not while this phone is signed in
+     * to the same organisation as somebody else: the sign-in would take that account's place with nobody asked. The
+     * waiting page, once opened, does.
+     */
+    suspend fun checkJoiningInBackground() {
+        val wait = (joining.state.value as? JoinState.Waiting)?.wait ?: return
+        if (store.findById(deriveOrganisationConnectionId(wait.origin)) == null) joining.check()
+    }
+
     private suspend fun askWhetherLetIn(wait: JoinWait, idempotencyKey: String): JoinState.LetIn? {
         val stepUp = runCatching {
             stepUpSigner?.registrationKey(StepUpSecurityPolicy.ORGANISATION_DEFAULT)
