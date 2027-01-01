@@ -318,6 +318,8 @@ internal fun MultiInstallationShell(
         }
     }
 
+    fun draftsIn(id: String) = workspaceDrafts[id]?.count ?: writtenIn[id]?.size ?: 0
+
     fun leaveAccount(id: String) {
         // The next account is shown at once, on the same page: signing out waits for a server that
         // may not answer.
@@ -504,7 +506,7 @@ internal fun MultiInstallationShell(
                                 recoveryAction = {
                                     OfflineInstallationRemoval(
                                         selectedProjection,
-                                        unsent = writtenIn[selectedProjection.installationId]?.size ?: 0,
+                                        unsent = draftsIn(selectedProjection.installationId),
                                     ) { leaveAccount(selectedProjection.installationId) }
                                 },
                                 onRetry = { offlineStoreRetry += 1 },
@@ -736,7 +738,7 @@ internal fun MultiInstallationShell(
                                     onMeAddOrganisation = ::openOrganisationSignIn,
                                     onMeOrganisationSignInAgain = ::openOrganisationSignIn,
                                     onMeLeave = ::leaveAccount,
-                                    draftsIn = { writtenIn[it]?.size ?: 0 },
+                                    draftsIn = ::draftsIn,
                                 )
                             }
                         }

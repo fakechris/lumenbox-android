@@ -23,6 +23,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.lumenopen.lumenbox.app.ui.ConversationComposerAttachmentDrafts
 import com.lumenopen.lumenbox.app.ui.conversationComposerSaveableStateKey
 import com.lumenopen.lumenbox.conversation.LocalUploadAttachment
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -33,6 +34,23 @@ import org.junit.runner.RunWith
 class ConversationComposerDraftOnDeviceTest {
     @get:Rule
     val composeRule = createAndroidComposeRule<MainActivity>()
+
+    @Test
+    fun wordsAreCountedAfterTheActivityIsMadeAgainAndFilesAreNot() {
+        val saved = hashSetOf<String>()
+        ConversationComposerAttachmentDrafts("installation-a", saved).run {
+            keep("words", words = true, files = false)
+            keep("files", words = false, files = true)
+            keep("both", words = true, files = true)
+            assertEquals(3, count)
+            keep("both", words = true, files = false)
+            assertEquals(3, count)
+        }
+        val again = ConversationComposerAttachmentDrafts("installation-a", saved)
+        assertEquals("the files went with the activity", 2, again.count)
+        again.keep("words", words = false, files = false)
+        assertEquals(1, again.count)
+    }
 
     @Test
     fun questionShortcutRetainsDraftAndAttachmentsWithoutCrossConversationLeak() {

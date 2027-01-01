@@ -32,9 +32,12 @@ import org.junit.runner.RunWith
 class AccountSwitchingOnDeviceTest {
     private val compose = createAndroidComposeRule<MainActivity>()
 
-    /** The app's own store is used, so once its activity is gone it is left as empty as it was found. */
+    private var foundEmpty = false
+
+    /** The app's own store is used, so once its activity is gone it is left as empty as it was found, and never otherwise. */
     @get:Rule val rules: RuleChain = RuleChain.outerRule(object : ExternalResource() {
         override fun after() {
+            if (!foundEmpty) return
             accounts.forEach { (id, _) -> if (store.findById(id) != null) store.wipeConnection(id) }
             for (folder in listOf("installations", "lumenbox_vault")) {
                 File(instrumentation.targetContext.noBackupFilesDir, folder).listFiles().orEmpty().forEach { it.deleteRecursively() }
@@ -48,7 +51,8 @@ class AccountSwitchingOnDeviceTest {
 
     @Before
     fun signIn() {
-        assertEquals("another test left an account behind", 0, store.listConnections().size)
+        assertEquals("this phone already has an account", 0, store.listConnections().size)
+        foundEmpty = true
         for ((id, name) in accounts) {
             store.addConnection(InstallationConnection(id, "conn-$id", InstallationConnection.Kind.ORGANISATION, name, "https://127.0.0.1:9"))
         }

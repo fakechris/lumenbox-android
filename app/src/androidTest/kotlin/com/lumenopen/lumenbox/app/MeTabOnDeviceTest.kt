@@ -244,7 +244,7 @@ class MeTabOnDeviceTest {
         runBlocking {
             ConversationAndBoardCoordinator("org-me", store, { null }).sendMessageWithAttachments("chat", "Waiting")
         }
-        val drafts = ConversationComposerAttachmentDrafts("org-me").apply { keep("chat", true) }
+        val drafts = ConversationComposerAttachmentDrafts("org-me").apply { keep("chat", words = true, files = false) }
         val left = mutableListOf<String>()
         composeMePane(store, "org-me", org, null, onLeave = { left += it }, drafts = drafts)
         fun words(id: Int, vararg of: Any) = composeRule.activity.getString(id, *of)
