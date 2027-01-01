@@ -255,7 +255,7 @@ class MeTabOnDeviceTest {
 
         // Another account is left from its own row, a Mac by its own word; nothing was written there.
         composeRule.onNodeWithTag("me-more-org-me").assertDoesNotExist()
-        composeRule.onNodeWithTag("me-more-mac-me").performClick()
+        composeRule.onNodeWithTag("me-more-mac-me").performScrollTo().performClick()
         composeRule.onNodeWithTag("me-remove-mac-me").performClick()
         awaitTag("leave-account")
         composeRule.onNodeWithText(words(R.string.me_leave_mac_title, "Me Mac")).assertIsDisplayed()

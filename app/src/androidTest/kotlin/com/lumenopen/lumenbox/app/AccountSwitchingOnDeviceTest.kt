@@ -85,11 +85,11 @@ class AccountSwitchingOnDeviceTest {
         compose.onNodeWithTag("me-installation-row-$acme").assertIsSelected()
         picture("list")
 
-        compose.onNodeWithTag("me-installation-row-$lab").performClick()
+        compose.onNodeWithTag("me-installation-row-$lab").performScrollTo().performClick()
         awaiting("River Lab shown") { store.activeInstallationId.value == lab }
         await("me-installation-row-$acme", "after the first switch")
         compose.onNodeWithTag("me-installation-row-$lab").assertIsSelected()
-        compose.onNodeWithTag("me-installation-row-$acme").performClick()
+        compose.onNodeWithTag("me-installation-row-$acme").performScrollTo().performClick()
         awaiting("Acme Studio shown again") { store.activeInstallationId.value == acme }
         await("me-sign-out", "after the second switch")
 
