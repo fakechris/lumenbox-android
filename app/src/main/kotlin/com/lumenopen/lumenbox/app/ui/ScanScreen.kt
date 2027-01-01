@@ -103,6 +103,7 @@ import com.lumenopen.lumenbox.pairing.ScanFlow
 import com.lumenopen.lumenbox.pairing.ScanProblem
 import kotlin.math.max
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -128,13 +129,15 @@ internal fun ScanScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val phase by flow.phase.collectAsState()
+    var reading by remember { mutableStateOf<Job?>(null) }
     val photos = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { photo ->
-        if (photo != null) scope.launch {
-            val read = withContext(Dispatchers.Default) { codeIn(context.contentResolver, photo) }
-            if (flow.phase.value == ScanFlow.Phase.Scanning) flow.open(read)
+        if (photo != null && flow.phase.value == ScanFlow.Phase.Scanning) reading = scope.launch {
+            flow.open(withContext(Dispatchers.Default) { codeIn(context.contentResolver, photo) })
         }
     }
-    val phase by flow.phase.collectAsState()
+    // A photo belongs to the scanner it was chosen in: once that one is left, nothing comes of it any more.
+    DisposableEffect(phase == ScanFlow.Phase.Scanning) { onDispose { reading?.cancel() } }
     if (phase == ScanFlow.Phase.Closed || covered) return
     // A timer does not run while the phone sleeps: what ran out meanwhile goes as the app comes back.
     LifecycleEventEffect(Lifecycle.Event.ON_START) { flow.checkTime() }

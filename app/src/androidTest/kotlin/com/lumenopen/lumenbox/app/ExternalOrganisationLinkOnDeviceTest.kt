@@ -60,10 +60,11 @@ class ExternalOrganisationLinkOnDeviceTest {
                 assertTextVisible(serverUrl)
                 // No such server: its sign-in options were looked up with no tap, and the page says it was not reached.
                 waitForText(context.getString(R.string.organisation_discovery_network))
-                // Turning the phone keeps the page and the address.
+                // Turning the phone keeps the page, the address and what came of looking it up.
                 scenario.recreate()
                 assertTextVisible(context.getString(R.string.organisation_sign_in_title))
                 assertTextVisible(serverUrl)
+                waitForText(context.getString(R.string.organisation_discovery_network))
                 clickText(context.getString(R.string.pairing_back))
                 assertHomeScreen(context)
                 assertTextNotVisible(context.getString(R.string.organisation_sign_in_title))

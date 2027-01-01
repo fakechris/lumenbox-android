@@ -41,7 +41,6 @@ import com.lumenopen.lumenbox.app.words.text
 import com.lumenopen.lumenbox.session.OrganisationDiscoveryError
 import com.lumenopen.lumenbox.session.OrganisationOnboardingState
 import com.lumenopen.lumenbox.session.OrganisationSessionCoordinator
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 /**
@@ -60,8 +59,8 @@ fun OrganisationSignInScreen(
     val login = loginJourney()
     val scope = rememberCoroutineScope()
     var serverUrlInput by rememberSaveable { mutableStateOf(initialServerUrl.orEmpty()) }
-    // Once: the same page on a turned phone does not start over a sign-in that is under way in the browser.
-    var lookedUp by rememberSaveable { mutableStateOf(false) }
+    // The browser has the sign-in: the page made anew on a turned phone does not start over it.
+    var inBrowser by rememberSaveable { mutableStateOf(false) }
     var launchError by remember { mutableStateOf<String?>(null) }
     val browserLaunchError = stringResource(R.string.organisation_sign_in_browser_error)
     val unverifiedLinkError = stringResource(R.string.sign_in_oauth_link_unverified)
@@ -70,20 +69,20 @@ fun OrganisationSignInScreen(
     val isBusy = state is OrganisationOnboardingState.Discovering ||
         state is OrganisationOnboardingState.ExchangingCode
 
-    fun discover(serverUrl: String): Job {
+    fun discover(serverUrl: String) {
         launchError = null
-        return scope.launch {
+        inBrowser = false
+        scope.launch {
             val attempt = login?.begin()
             runCatching { coordinator.discoverProviders(serverUrl) }
                 .onFailure { login?.finish(it.journeyEnd(), attempt) }
         }
     }
     LaunchedEffect(initialServerUrl) {
-        // The coordinator's own state: the one this screen was given can be a step behind.
-        if (initialServerUrl != null && !lookedUp && coordinator.onboardingState.value == OrganisationOnboardingState.Idle) {
-            discover(initialServerUrl).join()
-        }
-        lookedUp = true
+        // The coordinator's own state: the one this screen was given can be a step behind. A turned phone may have a
+        // new one, which looks the same address up again.
+        val idle = coordinator.onboardingState.value == OrganisationOnboardingState.Idle
+        if (initialServerUrl != null && serverUrlInput == initialServerUrl && !inBrowser && idle) discover(initialServerUrl)
     }
 
     Column(
@@ -220,6 +219,7 @@ fun OrganisationSignInScreen(
                                                 .setShareState(CustomTabsIntent.SHARE_STATE_OFF)
                                                 .build()
                                             customTabs.launchUrl(context, Uri.parse(authUrl))
+                                            inBrowser = true
                                         }.onFailure {
                                             login?.finish(End.UNAVAILABLE)
                                             launchError = browserLaunchError
