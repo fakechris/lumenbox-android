@@ -37,8 +37,12 @@ sealed interface JoinState {
         override val organisationName get() = wait.organisationName
     }
 
-    /** The person was not let in by this wait: turned down, too long ago, or the server no longer knows it. */
-    data class Over(override val organisationName: String, val origin: String) : JoinState
+    /**
+     * The person was not let in by this wait: too long ago, or the server no longer knows it.
+     *
+     * @param declined an Admin turned the request down. A server from before client API 1.38 does not say so.
+     */
+    data class Over(override val organisationName: String, val origin: String, val declined: Boolean = false) : JoinState
 
     /** An Admin let the person in, and the account is on this phone. Which account is shown is the person's to say. */
     data class LetIn(override val organisationName: String, val connectionId: String) : JoinState
@@ -105,10 +109,9 @@ class JoinWaiting internal constructor(
         } catch (err: Exception) {
             // Only the server's own refusal ends a wait. No answer, one that is not LumenBox's, or a server in
             // trouble leaves it standing.
-            val refused = err is ApiEnvelopeException && err.statusCode in 400..499 && err.statusCode != 429
-            if (refused) {
+            if (err is ApiEnvelopeException && err.statusCode in 400..499 && err.statusCode != 429) {
                 unansweredKey = null
-                end(wait, JoinState.Over(wait.organisationName, wait.origin))
+                end(wait, JoinState.Over(wait.organisationName, wait.origin, declined = err.envelope.code == "join-declined"))
             } else {
                 show(wait, JoinState.Waiting(wait, unreached = true))
             }
