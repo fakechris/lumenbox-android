@@ -3,6 +3,7 @@ package com.lumenopen.lumenbox
 import com.lumenopen.lumenbox.auth.OAuthExchangeOutcome
 import com.lumenopen.lumenbox.contract.ApiEnvelopeException
 import com.lumenopen.lumenbox.contract.ApiErrorEnvelope
+import com.lumenopen.lumenbox.contract.JoinWaitOffer
 import com.lumenopen.lumenbox.pairing.PairingCodeAnswer
 import com.lumenopen.lumenbox.pairing.PairingQrDecoder
 import com.lumenopen.lumenbox.pairing.QrScanOutcome
@@ -253,6 +254,13 @@ class ScanFlowTest {
         val waiting = after(signInCode) { signIn = { OAuthExchangeOutcome.AskedToJoin("box.example.com", "Wait for an Admin.") } }
         assertEquals(ScanProblem.WaitingForAdmins("Wait for an Admin."), waiting.problem)
         assertEquals(listOf<ScanEnd>(ScanEnd.NotLetIn), waiting.ends)
+
+        // With something to wait with, the scan gives way to the waiting page, and closing it is not a cancel.
+        val waits = after(signInCode) { signIn = { OAuthExchangeOutcome.AskedToJoin("box.example.com", wait = JoinWaitOffer("w", 5)) } }
+        assertEquals(ScanFlow.Phase.WaitingForAdmins, waits.flow.phase.value)
+        waits.flow.close()
+        assertEquals(ScanFlow.Phase.Closed, waits.flow.phase.value)
+        assertEquals(listOf<ScanEnd>(ScanEnd.NotLetIn), waits.ends)
     }
 
     @Test

@@ -2,7 +2,7 @@
     <string name="pairing_back">Back</string>
     <string name="pairing_mac_default">Personal Mac</string>
     <string name="pairing_mac_saved_as">Will appear as %1$s</string>
-    <string name="pairing_fingerprint">Public key fingerprint (SHA-256):\n%1$s</string>
+    <string name="pairing_fingerprint">Security code:\n%1$s</string>
     <string name="pairing_connect">Connect</string>
     <string name="pairing_cancel">Cancel</string>
     <string name="pairing_mac_name">Mac nickname (optional)</string>

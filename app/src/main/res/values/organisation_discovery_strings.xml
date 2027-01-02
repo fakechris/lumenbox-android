@@ -1,19 +1,19 @@
 <resources>
-    <string name="organisation_discovery_denied">The server denied access to sign-in options. Ask your administrator to check the mobile sign-in address and access rules.</string>
+    <string name="organisation_discovery_denied">The organisation does not allow phones to sign in at this address. Ask your administrator.</string>
     <string name="organisation_discovery_missing">Mobile sign-in is unavailable at this address. Ask your administrator for the mobile sign-in address and try again.</string>
-    <string name="organisation_discovery_address">Enter a valid HTTPS address for your organisation server and try again.</string>
-    <string name="organisation_discovery_server">This address is not a LumenBox organisation server. Check the address with your administrator and try again.</string>
+    <string name="organisation_discovery_address">That is not a valid address. Check it and try again.</string>
+    <string name="organisation_discovery_server">This is not the address of an organisation on LumenBox. Check it with your administrator and try again.</string>
     <string name="organisation_discovery_providers">This organisation has no sign-in providers enabled. Ask your administrator to enable one and try again.</string>
-    <string name="organisation_discovery_certificate">The server certificate could not be verified. Ask your administrator to check it and try again.</string>
-    <string name="organisation_discovery_network">Could not reach the server. Check the address and your network connection, then try again.</string>
-    <string name="organisation_discovery_other">Could not check the server. Check the address and try again, or contact your administrator.</string>
+    <string name="organisation_discovery_certificate">The connection to this organisation is not secure. Ask your administrator to check its certificate.</string>
+    <string name="organisation_discovery_network">Could not reach the organisation. Check the address and your network connection, then try again.</string>
+    <string name="organisation_discovery_other">Could not reach the organisation. Check the address and try again, or contact your administrator.</string>
     <string name="organisation_discovery_retry">Retry</string>
     <string name="organisation_discovery_start">Find organisation sign-in options</string>
     <string name="organisation_code_not_accepted">This code has expired, was already used, or is not valid. Open a new code on your computer and scan it.</string>
     <string name="organisation_code_access_removed">This account no longer has access to the organisation. Contact your administrator.</string>
     <string name="organisation_code_too_many_tries">Too many attempts. Wait a moment, then scan a new code.</string>
-    <string name="organisation_code_network">Could not reach the server. Check your network connection, then scan the code again.</string>
+    <string name="organisation_code_network">Could not reach the organisation. Check your network connection, then scan the code again.</string>
     <string name="organisation_code_other">This code could not sign you in. Scan a new code, or use the organisation\'s address.</string>
-    <string name="organisation_external_link_invalid">This organisation link is invalid or unsafe. Ask your administrator to share a valid HTTPS server link.</string>
-    <string name="organisation_scan_loopback">This organisation QR points to this phone, not the server. Ask your administrator for an HTTPS address your phone can reach.</string>
+    <string name="organisation_external_link_invalid">This organisation link can\'t be used. Ask your administrator for a new one.</string>
+    <string name="organisation_scan_loopback">This code can only be used on the computer that shows it. Ask your administrator for an address your phone can reach.</string>
 </resources>

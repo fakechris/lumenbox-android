@@ -1,19 +1,19 @@
 <resources>
-    <string name="organisation_discovery_denied">服务器拒绝了查询登录渠道的请求。请联系管理员，确认手机登录地址和访问权限。</string>
-    <string name="organisation_discovery_missing">此地址未提供手机登录接口。请向管理员确认手机登录地址后重试。</string>
-    <string name="organisation_discovery_address">请输入有效的组织服务器 HTTPS 地址，然后重试。</string>
-    <string name="organisation_discovery_server">此地址不是 LumenBox 企业组织服务器。请向管理员确认地址后重试。</string>
-    <string name="organisation_discovery_providers">此组织未启用登录渠道。请联系管理员启用后重试。</string>
-    <string name="organisation_discovery_certificate">无法验证服务器证书。请联系组织管理员检查证书后重试。</string>
-    <string name="organisation_discovery_network">无法连接服务器。请检查服务器地址与网络后重试。</string>
-    <string name="organisation_discovery_other">暂时无法检查组织服务器。请检查地址后重试。</string>
+    <string name="organisation_discovery_denied">这个地址不允许手机登录。请联系管理员。</string>
+    <string name="organisation_discovery_missing">这个地址不支持手机登录。请向管理员确认地址后重试。</string>
+    <string name="organisation_discovery_address">这个地址不对。请检查后重试。</string>
+    <string name="organisation_discovery_server">这不是 LumenBox 组织的地址。请向管理员确认后重试。</string>
+    <string name="organisation_discovery_providers">这个组织还没有开启手机登录。请联系管理员。</string>
+    <string name="organisation_discovery_certificate">和这个组织的连接不安全。请联系管理员检查证书。</string>
+    <string name="organisation_discovery_network">连不上这个组织。请检查地址和网络后重试。</string>
+    <string name="organisation_discovery_other">暂时连不上这个组织。请检查地址后重试。</string>
     <string name="organisation_discovery_retry">重试</string>
-    <string name="organisation_discovery_start">查找企业登录渠道</string>
+    <string name="organisation_discovery_start">下一步</string>
     <string name="organisation_code_not_accepted">这个码已过期、已用过或无效。请在组织网页上打开新的码，再扫一次。</string>
     <string name="organisation_code_access_removed">这个账号已无法访问该组织。请联系组织管理员。</string>
     <string name="organisation_code_too_many_tries">尝试次数太多。请稍等片刻，再扫描新的码。</string>
-    <string name="organisation_code_network">无法连接服务器。请检查网络，然后重新扫码。</string>
+    <string name="organisation_code_network">连不上这个组织。请检查网络，然后重新扫码。</string>
     <string name="organisation_code_other">无法用这个码登录。请扫描新的码，或用组织地址登录。</string>
-    <string name="organisation_external_link_invalid">组织链接无效或不安全。请联系管理员分享有效的 HTTPS 服务器链接。</string>
-    <string name="organisation_scan_loopback">这个组织二维码里的地址指向手机自己，无法连接服务器。请向管理员索取手机可访问的 HTTPS 地址。</string>
+    <string name="organisation_external_link_invalid">这个组织链接不能用。请向管理员要一个新的。</string>
+    <string name="organisation_scan_loopback">这个码只能在显示它的那台设备上用。请向管理员要一个手机能打开的地址。</string>
 </resources>

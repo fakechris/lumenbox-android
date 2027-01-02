@@ -118,7 +118,6 @@ sealed interface OrganisationOnboardingState {
         val organisationName: String,
         val serverOrigin: String,
         val message: String?,
-        val requestId: String?,
     ) : OrganisationOnboardingState
 
     /**
@@ -152,6 +151,8 @@ class OrganisationSessionCoordinator(
         headers: Map<String, String>,
     ) -> TransportResponse = ::defaultHttpsRoundTrip,
     private val clockMillis: () -> Long = { System.currentTimeMillis() },
+    /** What this phone is called while it waits to be let in; a sign-in with a person at it is told its name. */
+    private val waitingDeviceName: String = "Android Phone",
 ) {
     companion object {
         private const val PENDING_OAUTH_NAMESPACE = "oauth.pkce.pending"
@@ -202,6 +203,9 @@ class OrganisationSessionCoordinator(
 
     private val _onboardingState = MutableStateFlow<OrganisationOnboardingState>(OrganisationOnboardingState.Idle)
     val onboardingState: StateFlow<OrganisationOnboardingState> = _onboardingState.asStateFlow()
+
+    /** The sign-in that waits for an Admin, if one does. */
+    val joining = JoinWaiting(vault, store.joinCheck, { store.findById(it) != null }) { wait, key -> askWhetherLetIn(wait, key) }
 
     /** Lookups of sign-in options begun so far: the last one is the one the state speaks of. */
     private val lookups = AtomicInteger()
@@ -407,20 +411,72 @@ class OrganisationSessionCoordinator(
     // The contract's `Installation` names the mode and nothing else; the origin's host is the name.
     private fun hostOf(origin: String): String = runCatching { URI(origin).host }.getOrNull() ?: origin
 
+    /**
+     * Asks about the wait with no page of it open, as the app comes to the front. Not while this phone is signed in
+     * to the same organisation as somebody else: the sign-in would take that account's place with nobody asked. The
+     * waiting page, once opened, does.
+     */
+    suspend fun checkJoiningInBackground() {
+        joining.catchUp()
+        val wait = (joining.state.value as? JoinState.Waiting)?.wait ?: return
+        if (store.findById(deriveOrganisationConnectionId(wait.origin)) == null) joining.check()
+    }
+
+    private suspend fun askWhetherLetIn(wait: JoinWait, idempotencyKey: String): JoinState.LetIn? {
+        val stepUp = runCatching {
+            stepUpSigner?.registrationKey(StepUpSecurityPolicy.ORGANISATION_DEFAULT)
+        }.getOrNull()
+        val connectionId = deriveOrganisationConnectionId(wait.origin)
+        val sessionBefore = store.findById(connectionId)?.connId
+        val outcome = oauthClient.checkJoin(
+            origin = wait.origin,
+            organisationName = wait.organisationName,
+            waitToken = wait.token,
+            deviceName = waitingDeviceName.take(DEVICE_NAME_MAX),
+            stepUpKeyId = stepUp?.keyId,
+            stepUpPublicKeySpki = stepUp?.publicKeySpki,
+            idempotencyKey = idempotencyKey,
+        )
+        if (outcome !is OAuthExchangeOutcome.Authenticated) return null
+        return store.replacingDeviceSession {
+            // The person signed in here themselves while the question was out: the later sign-in stays. Only this
+            // phone knows which came last on it; to the server both are good.
+            val session = store.findById(connectionId)?.connId
+            if ((session != null && session != sessionBefore) || joining.askedAgainSince(wait)) return@replacingDeviceSession null
+            adopt(
+                outcome = outcome,
+                origin = wait.origin,
+                organisationName = wait.organisationName,
+                redactLockScreenNotifications = false,
+                stepUpKeyId = stepUp?.keyId,
+                // The person may be in the middle of something in another account.
+                select = false,
+            )
+            JoinState.LetIn(wait.organisationName, connectionId)
+        }
+    }
+
     private fun adopt(
         outcome: OAuthExchangeOutcome,
         origin: String,
         organisationName: String,
         redactLockScreenNotifications: Boolean,
         stepUpKeyId: String?,
+        select: Boolean = true,
     ) {
+        // A wait that was answered is told by its own answer.
+        if (select) joining.settled(origin)
         when (outcome) {
             is OAuthExchangeOutcome.AskedToJoin -> {
+                outcome.wait?.let {
+                    joining.begin(
+                        JoinWait(origin, outcome.organisationName, outcome.message, it.token, it.checkAgainInSeconds.coerceIn(1, 3_600)),
+                    )
+                }
                 _onboardingState.value = OrganisationOnboardingState.AskedToJoin(
                     organisationName = outcome.organisationName,
                     serverOrigin = origin,
                     message = outcome.message,
-                    requestId = outcome.requestId,
                 )
             }
             // One step: another sign-in to this organisation is replaced by all of this one, or replaces all of it.
@@ -450,8 +506,10 @@ class OrganisationSessionCoordinator(
                 } else {
                     offline.deleteRow(META_TABLE, STEP_UP_KEY_ID_ROW)
                 }
-                store.selectActiveInstallation(connectionId)
-                _onboardingState.value = OrganisationOnboardingState.Idle
+                if (select) {
+                    store.selectActiveInstallation(connectionId)
+                    _onboardingState.value = OrganisationOnboardingState.Idle
+                }
             }
         }
     }

@@ -2,7 +2,7 @@
     <string name="health_safe_title">Safe mode</string>
     <string name="health_safe_detail">LumenBox could not finish opening twice. Your connections are still saved. Try again, or install an update if this keeps happening.</string>
     <string name="health_retry">Try opening again</string>
-    <string name="health_back">Back to pairing</string>
+    <string name="health_back">Back</string>
     <string name="health_scope_off">What would be recorded if enabled</string>
     <string name="health_title">Launch and activity diagnostics</string>
     <string name="health_local">Keep diagnostics</string>

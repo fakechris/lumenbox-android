@@ -12,30 +12,30 @@
     <string name="me_done">Done</string>
 
     <!-- Section 1 · installations: adding, one row per installation, its sentence, its next thing. -->
-    <string name="me_status_direct">Connection: Direct</string>
-    <string name="me_status_relay">Connection: Relay</string>
-    <string name="me_status_connected_org">Connected · HTTPS</string>
+    <string name="me_status_direct">Connected directly</string>
+    <string name="me_status_relay">Connected over the internet</string>
+    <string name="me_status_connected_org">Connected</string>
     <string name="me_status_reconnecting">Reconnecting…</string>
     <string name="me_status_mac_asleep">%1$s is asleep</string>
     <string name="me_status_mac_asleep_last_seen">%1$s is asleep · last seen %2$s</string>
     <string name="me_status_away_last_seen">Last seen %1$s</string>
     <string name="me_status_away_ever">Not connected yet</string>
-    <string name="me_status_pairing">Pairing…</string>
+    <string name="me_status_pairing">Connecting…</string>
     <string name="me_status_sign_in_expired">The sign-in ran out; sign in again</string>
-    <string name="me_status_server_unreachable">The server is not reached; check the network</string>
-    <string name="me_status_untrusted_certificate">The server\'s certificate is not trusted; check the server address</string>
-    <string name="me_status_not_paired">Not paired yet</string>
+    <string name="me_status_server_unreachable">The organisation can\'t be reached; check the network</string>
+    <string name="me_status_untrusted_certificate">The connection to the organisation is not secure; check its address</string>
+    <string name="me_status_not_paired">Not connected yet</string>
     <string name="me_status_not_signed_in">Not signed in yet</string>
     <string name="me_action_sign_in_again">Sign in again</string>
     <string name="me_action_sign_in">Sign in</string>
-    <string name="me_action_pair">Pair</string>
+    <string name="me_action_pair">Connect</string>
 
     <!-- Section 2 · notifications: one switch for every installation, and why no notification arrives. -->
     <string name="me_push_all_label">Reminder preferences across accounts</string>
     <string name="me_push_all_told">Reminder preferences synced for all accounts.</string>
     <plurals name="me_push_all_not_told">
-        <item quantity="one">%1$d installation could not be reached; it will be told when it is.</item>
-        <item quantity="other">%1$d installations could not be reached; they will be told when they are.</item>
+        <item quantity="one">%1$d account could not be reached; it will be told when it can.</item>
+        <item quantity="other">%1$d accounts could not be reached; they will be told when they can.</item>
     </plurals>
     <string name="me_diagnosis_entry">Why no notification arrives</string>
     <string name="me_diagnosis_title">Why no notification arrives</string>
@@ -46,24 +46,24 @@
     <string name="me_verdict_cannot_see">Cannot see</string>
     <string name="me_stage_system_permission">The system\'s permission</string>
     <string name="me_stage_system_permission_sentence">The system has to allow this app before it can post a notification.</string>
-    <string name="me_stage_push_token">The push token</string>
-    <string name="me_stage_push_token_sentence">This phone needs a push token to be woken gently.</string>
-    <string name="me_stage_told_installation">Telling the installation</string>
-    <string name="me_stage_told_installation_sentence">The token and the level have to be told to the installation, so it knows where to send.</string>
+    <string name="me_stage_push_token">This phone</string>
+    <string name="me_stage_push_token_sentence">This phone has to be registered for notifications before any can arrive.</string>
+    <string name="me_stage_told_installation">This account was told</string>
+    <string name="me_stage_told_installation_sentence">The account has to know this phone and the level, so it knows where to send.</string>
     <string name="me_stage_level">The level</string>
     <string name="me_stage_level_sentence">When the level is off, nothing is sent.</string>
     <string name="me_stage_quiet_hours">Quiet hours</string>
     <string name="me_stage_quiet_hours_sentence">Nothing arrives during quiet hours.</string>
     <string name="me_stage_focus_mode">Focus mode</string>
     <string name="me_stage_focus_mode_sentence">This app cannot see the system\'s focus mode; look at it in the settings.</string>
-    <string name="me_stage_installation_reachable">The installation\'s reach</string>
-    <string name="me_stage_installation_reachable_sentence">The notification is pulled back only while the installation is connected.</string>
+    <string name="me_stage_installation_reachable">This account can be reached</string>
+    <string name="me_stage_installation_reachable_sentence">What a notification says is fetched only while the account can be reached.</string>
     <string name="me_fix_open_notification_settings">Open the system\'s notification settings</string>
     <string name="me_fix_open_focus_settings">Open the focus settings</string>
-    <string name="me_fix_tell_again">Tell the installation again</string>
+    <string name="me_fix_tell_again">Tell the account again</string>
     <string name="me_fix_turn_level_on">Go turn the level on</string>
     <string name="me_fix_end_quiet_hours">Wait for the quiet hours to end, or change them where they are set.</string>
-    <string name="me_fix_connect">Wait for the installation to connect.</string>
+    <string name="me_fix_connect">Wait until the account can be reached.</string>
 
     <!-- Section 3 · troubleshooting: the sync watermark per installation, and the diagnostics bundle. -->
     <string name="me_sync_watermark">Synced up to item %1$d</string>
@@ -86,7 +86,7 @@
     <string name="me_app_lock_prompt_title">Unlock</string>
     <string name="me_app_lock_prompt_subtitle">Open the app with the fingerprint or the screen lock.</string>
     <string name="me_app_lock_unlock">Unlock</string>
-    <string name="me_security_details">The credentials live in the system\'s Android Keystore, one seat per installation. The connection is encrypted end to end: a personal Mac over Noise, an organisation over HTTPS with a short-lived token.</string>
+    <string name="me_security_details">Your sign-ins are kept in the system\'s keystore, apart for each account, and what is stored on this phone is encrypted. Connections to your organisations and your Mac are encrypted too.</string>
 
     <!-- Leaving an account: an organisation is signed out of, a Mac is disconnected. -->
     <string name="me_leave_org">Sign out of %1$s</string>
@@ -104,7 +104,7 @@
     <string name="me_org_member_unavailable">Couldn’t load the account name.</string>
     <!-- Section 6 · devices: asked before a device\'s sign-in is ended. -->
     <string name="me_device_remove_confirm_title">Remove %1$s?</string>
-    <string name="me_device_remove_confirm_message">It has to sign in or pair again before it can get anything new.</string>
+    <string name="me_device_remove_confirm_message">It has to sign in again before it can get anything new.</string>
     <string name="me_show_preferences">View saved reminder preferences</string>
     <string name="me_hide_preferences">Hide reminder preferences</string>
 </resources>

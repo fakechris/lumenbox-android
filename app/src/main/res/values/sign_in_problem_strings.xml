@@ -1,27 +1,27 @@
 <resources>
     <!-- The sentences for the sign-in problems core names (INV-2764); the key names the sentence. -->
-    <string name="sign_in_enter_server_address">Enter your organisation server address (https://…)</string>
-    <string name="sign_in_server_address_invalid">Not a valid server address: %1$s</string>
-    <string name="sign_in_server_address_missing_scheme">The address is missing its https:// scheme</string>
-    <string name="sign_in_server_address_missing_host">The address is missing a valid domain or host name</string>
-    <string name="sign_in_server_address_with_credentials">The address cannot contain a username or password, a ? query, or a # fragment</string>
-    <string name="sign_in_https_required">An organisation server must use HTTPS</string>
-    <string name="sign_in_not_organisation_server">This address is not an organisation server (current mode: %1$s). Pair with a personal Mac by scanning its QR code.</string>
-    <string name="sign_in_no_sign_in_providers">This organisation server has no DingTalk or Feishu sign-in channel yet.</string>
-    <string name="sign_in_authorization_url_invalid">The server returned an invalid authorization address</string>
-    <string name="sign_in_authorization_url_not_https">The OAuth authorization address must use HTTPS</string>
-    <string name="sign_in_oauth_callback_invalid">Invalid OAuth callback address</string>
+    <string name="sign_in_enter_server_address">Enter your organisation\'s address.</string>
+    <string name="sign_in_server_address_invalid">Not a valid address: %1$s</string>
+    <string name="sign_in_server_address_missing_scheme">The address has to start with https://</string>
+    <string name="sign_in_server_address_missing_host">The address is not complete</string>
+    <string name="sign_in_server_address_with_credentials">Enter only the address, like box.example.com</string>
+    <string name="sign_in_https_required">The address has to start with https://</string>
+    <string name="sign_in_not_organisation_server">This is someone\'s personal LumenBox, not an organisation. To connect to a Mac, scan the code it shows.</string>
+    <string name="sign_in_no_sign_in_providers">This organisation hasn\'t turned on sign-in for phones yet. Ask its admins.</string>
+    <string name="sign_in_authorization_url_invalid">The sign-in page could not be opened. Ask your administrator.</string>
+    <string name="sign_in_authorization_url_not_https">The sign-in page is not secure, so it was not opened. Ask your administrator.</string>
+    <string name="sign_in_oauth_callback_invalid">Sign-in did not finish. Try again.</string>
     <string name="sign_in_oauth_callback_unexpected">The sign-in returned to an unexpected address. Try signing in again.</string>
     <string name="sign_in_oauth_link_unconfigured">This build is not configured for organisation sign-in. Ask your administrator for an organisation-enabled build.</string>
     <string name="sign_in_oauth_link_unverified">Android hasn’t verified the sign-in link. Check your connection, then try again. If it still fails, contact your administrator.</string>
-    <string name="sign_in_request_failed_http">The request failed (HTTP %1$d)</string>
-    <string name="sign_in_connection_missing">This organisation\'s connection is gone, or was wiped remotely. Sign in again.</string>
-    <string name="sign_in_missing_refresh_token">This device\'s refresh credential is missing. Sign in again.</string>
-    <string name="sign_in_refresh_denied_http">Your sign-in is no longer valid (HTTP %1$d). Sign in again.</string>
-    <string name="sign_in_refresh_failed_http">Could not renew your sign-in (HTTP %1$d). Try again later.</string>
-    <string name="sign_in_refresh_response_missing_access_token">The refresh response is missing accessToken</string>
-    <string name="sign_in_refresh_response_missing_refresh_token">The refresh response is missing refreshToken</string>
-    <string name="sign_in_asked_to_join_default">Your activation request has been sent to the organisation\'s admin. You can sign in once it is approved.</string>
+    <string name="sign_in_request_failed_http">The request failed (%1$d)</string>
+    <string name="sign_in_connection_missing">This account is no longer on this phone. Sign in again.</string>
+    <string name="sign_in_missing_refresh_token">Your sign-in on this phone is incomplete. Sign in again.</string>
+    <string name="sign_in_refresh_denied_http">Your sign-in has expired. Sign in again.</string>
+    <string name="sign_in_refresh_failed_http">Could not renew your sign-in. Try again later.</string>
+    <string name="sign_in_refresh_response_missing_access_token">Could not renew your sign-in. Sign in again.</string>
+    <string name="sign_in_refresh_response_missing_refresh_token">Could not renew your sign-in. Sign in again.</string>
+    <string name="sign_in_asked_to_join_default">Your request was sent to the organisation\'s admins. You can sign in once it is approved.</string>
     <string name="sign_in_provider_dingtalk">DingTalk</string>
     <string name="sign_in_provider_feishu">Feishu</string>
 </resources>

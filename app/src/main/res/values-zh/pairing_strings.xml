@@ -2,10 +2,10 @@
     <string name="pairing_back">返回</string>
     <string name="pairing_mac_default">个人 Mac</string>
     <string name="pairing_mac_saved_as">将显示为「%1$s」</string>
-    <string name="pairing_fingerprint">公钥指纹（SHA-256）：\n%1$s</string>
+    <string name="pairing_fingerprint">安全码：\n%1$s</string>
     <string name="pairing_connect">连接</string>
     <string name="pairing_cancel">取消</string>
     <string name="pairing_mac_name">Mac 备注名（选填）</string>
-    <string name="pairing_failed">无法连接 Mac。请确认 Mac 上的 LumenBox 正在运行，重新生成配对码后重试。</string>
+    <string name="pairing_failed">连不上 Mac。请确认 Mac 上的 LumenBox 正在运行，换一个新的二维码再试。</string>
     <string name="pairing_add_installation">+ 添加</string>
 </resources>

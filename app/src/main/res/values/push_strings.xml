@@ -7,18 +7,18 @@
     <string name="push_quiet_invalid">Choose different start and end times.</string>
     <string name="push_quiet_saving">Saving quiet hours…</string>
     <string name="push_quiet_saved">Quiet hours saved.</string>
-    <string name="push_quiet_failed">Could not apply quiet hours. Try again when this installation is online.</string>
+    <string name="push_quiet_failed">Could not apply quiet hours. Try again once this account can be reached.</string>
     <string name="push_item_pending">An item needs your attention</string>
     <!-- A notification's "Later" (INV-2276): the notice goes, the card waits in the app. "Allow once" is the inbox's own words. -->
     <string name="notification_action_later">Later</string>
     <string name="notification_decision_not_carried">Decision saved. It will be sent the next time you sync in LumenBox.</string>
     <!-- The system notification channel (its name and description show in the system settings). -->
     <string name="push_channel_name">Needs you and tasks</string>
-    <string name="push_channel_description">Needs-you and task-completion reminders, pulled from the server by this phone after a zero-content wake-up.</string>
+    <string name="push_channel_description">Reminders of what needs you and of finished tasks.</string>
 
     <!-- The wake-only push section. -->
     <string name="push_wake_only_title">Notifications for this account</string>
-    <string name="push_wake_only_description">Choose which reminders to receive. Your phone fetches notification details directly from the server.</string>
+    <string name="push_wake_only_description">Choose which reminders to receive.</string>
     <string name="push_background_unavailable">Background notifications are not available in this build</string>
     <string name="push_background_check_app">Open LumenBox and check Needs you for approvals. Changing reminder preferences won’t enable background notifications.</string>
     <string name="push_preferences_saved_on_phone">Preferences saved on this phone.</string>
@@ -26,14 +26,14 @@
     <string name="push_level_needs_you_only">Needs you only</string>
     <string name="push_level_off">No reminders</string>
     <string name="push_synced_api">Push settings synced.</string>
-    <string name="push_saved_local">Saved on this phone. It uploads automatically once the native push token is ready.</string>
-    <string name="push_sync_success">Synced the LumenPushToken capability token and preferences</string>
-    <string name="push_sync_no_token">This environment returned no native push token. DingTalk/Feishu card links (lumenbox://open/...) still open the app directly.</string>
+    <string name="push_saved_local">Saved on this phone. It is sent once this phone is registered for notifications.</string>
+    <string name="push_sync_success">Notification settings synced.</string>
+    <string name="push_sync_no_token">This phone can\'t receive notifications in the background. Links in DingTalk and Feishu still open the app.</string>
     <string name="push_sync_now">Sync push settings now</string>
 
     <!-- Lock-screen redaction. -->
     <string name="push_redact_title">Hide details on the lock screen</string>
-    <string name="push_redact_description">The lock screen shows only the connection name and a generic notice, hiding approval and task titles.</string>
+    <string name="push_redact_description">The lock screen shows only the account\'s name and a generic message, and hides the titles of decisions and tasks.</string>
     <string name="push_current_preferences">Reminder preferences for this account</string>
     <string name="push_saved_only">Settings are saved on this phone. This build won’t send background notifications.</string>
 </resources>

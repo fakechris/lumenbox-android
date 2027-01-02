@@ -16,7 +16,7 @@
     <string name="share_queued">已存下，连上后发给 %1$s。</string>
     <string name="share_sent_unnamed">已发到 LumenBox。</string>
     <string name="share_queued_unnamed">已存下，连上后发出。</string>
-    <string name="share_no_installation">LumenBox 还没有连接任何安装。先配对 Mac 或登录组织，再回来分享。</string>
+    <string name="share_no_installation">LumenBox 在这台手机上还没有账号。先连接 Mac 或登录组织，再回来分享。</string>
     <string name="share_no_targets">这台手机上还没有智能体或对话。请在联网时打开一次 LumenBox，再回来分享。</string>
     <string name="share_open_app">打开 LumenBox</string>
     <string name="share_quick_summarise">帮我总结</string>

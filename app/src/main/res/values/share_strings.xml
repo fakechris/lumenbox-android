@@ -17,7 +17,7 @@
     <string name="share_queued">Saved. It goes to %1$s when LumenBox can reach it.</string>
     <string name="share_sent_unnamed">Sent to LumenBox.</string>
     <string name="share_queued_unnamed">Saved. It goes when LumenBox can reach it.</string>
-    <string name="share_no_installation">LumenBox is not connected to anything yet. Pair with a Mac or sign in to an organisation first, then share again.</string>
+    <string name="share_no_installation">LumenBox has no account on this phone yet. Connect a Mac or sign in to an organisation first, then share again.</string>
     <string name="share_no_targets">No agent or conversation is on this phone yet. Open LumenBox once while it is online, then share again.</string>
     <string name="share_open_app">Open LumenBox</string>
     <string name="share_quick_summarise">Summarise this</string>
