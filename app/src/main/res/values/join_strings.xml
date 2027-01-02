@@ -6,6 +6,9 @@
     <string name="join_stop">Stop waiting</string>
     <string name="join_over_title">This wait is over</string>
     <string name="join_over_message">Sign in again. If you were approved you go straight in, and if not your request is sent again.</string>
+    <string name="join_declined_title">Your request was declined</string>
+    <string name="join_declined_message">If you think it should be approved, talk to one of your organisation\'s admins, then ask again.</string>
+    <string name="join_ask_again">Ask to join again</string>
     <string name="join_let_in_title">You can use %1$s now</string>
     <string name="join_let_in_message">An admin approved your request.</string>
     <string name="join_switch">Switch to it</string>

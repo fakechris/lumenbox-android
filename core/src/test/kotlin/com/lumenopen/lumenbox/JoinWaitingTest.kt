@@ -238,6 +238,12 @@ class JoinWaitingTest {
         // Asked again: a new wait takes its place.
         phone.signInWithCode(offer, "Pixel 9")
         assertFalse(waiting.unreached)
+
+        // Turned down is an answer of its own.
+        server.check = { answer(400, """{"code":"join-declined","error":"-"}""") }
+        phone.joining.check()
+        assertEquals(JoinState.Over("box.example.com", "https://box.example.com", declined = true), phone.joining.state.value)
+        assertNull(coordinator().joining.state.value)
     }
 
     @Test

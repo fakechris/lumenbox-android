@@ -144,6 +144,20 @@ class JoinWaitOnDeviceTest {
     }
 
     @Test
+    fun aDeclinedRequestSaysSoAndAsksAgain() {
+        says = answer(400, """{"code":"join-declined","error":"-"}""")
+        show()
+        await("join-over")
+        compose.onNodeWithText(words(R.string.join_declined_title)).assertIsDisplayed()
+        compose.onNodeWithText(words(R.string.join_declined_message)).assertIsDisplayed()
+        picture("declined")
+        compose.onNodeWithTag("join-sign-in-again").assertTextEquals(words(R.string.join_ask_again)).performClick()
+        compose.waitUntil("the organisation looked up", 20_000) {
+            compose.onAllNodesWithText(words(R.string.organisation_sign_in_provider_prompt)).fetchSemanticsNodes().isNotEmpty()
+        }
+    }
+
+    @Test
     fun besideAnotherAccountTheWaitIsARowAndNothingIsLeftUnasked() {
         store.addConnection(
             InstallationConnection("org-other", "conn-other", InstallationConnection.Kind.ORGANISATION, "River Lab", "https://river.example.com"),

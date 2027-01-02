@@ -6,6 +6,9 @@
     <string name="join_stop">不再等待</string>
     <string name="join_over_title">这次等待已经结束</string>
     <string name="join_over_message">请重新登录。已经批准的话会直接进入，否则会再次提交申请。</string>
+    <string name="join_declined_title">申请没有通过</string>
+    <string name="join_declined_message">如果你认为应该通过，请联系组织的管理员，然后再次申请。</string>
+    <string name="join_ask_again">再次申请</string>
     <string name="join_let_in_title">可以使用「%1$s」了</string>
     <string name="join_let_in_message">管理员已批准你的申请。</string>
     <string name="join_switch">切换过去</string>

@@ -30,6 +30,13 @@ import com.lumenopen.lumenbox.app.R
 import com.lumenopen.lumenbox.session.JoinState
 import com.lumenopen.lumenbox.session.JoinWaiting
 
+private val JoinState.title
+    get() = when {
+        this !is JoinState.Over -> R.string.join_waiting_title
+        declined -> R.string.join_declined_title
+        else -> R.string.join_over_title
+    }
+
 /**
  * The person asked to join an organisation, and this page goes on by itself once an Admin approves: it asks
  * the server for as long as it is in front.
@@ -53,7 +60,7 @@ internal fun JoinWaitScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         OnboardingHeader(
-            title = stringResource(if (state is JoinState.Over) R.string.join_over_title else R.string.join_waiting_title),
+            title = stringResource(state.title),
             onBack = { onClose?.invoke() },
             backEnabled = onClose != null,
         )
@@ -71,14 +78,17 @@ internal fun JoinWaitScreen(
                 ) { Text(stringResource(R.string.join_stop)) }
             }
             is JoinState.Over -> {
-                Paragraph(stringResource(R.string.join_over_message), Modifier.testTag("join-over"))
+                Paragraph(
+                    stringResource(if (state.declined) R.string.join_declined_message else R.string.join_over_message),
+                    Modifier.testTag("join-over"),
+                )
                 Button(
                     onClick = {
                         joining.end()
                         onSignInAgain(state.origin)
                     },
                     modifier = Modifier.testTag("join-sign-in-again"),
-                ) { Text(stringResource(R.string.organisation_sign_in_retry_login)) }
+                ) { Text(stringResource(if (state.declined) R.string.join_ask_again else R.string.organisation_sign_in_retry_login)) }
                 TextButton(
                     onClick = {
                         joining.end()
@@ -102,7 +112,7 @@ internal fun JoinWaitRow(state: JoinState, onOpen: () -> Unit) {
     Column(modifier = Modifier.fillMaxWidth().clickable(onClick = onOpen).padding(vertical = 8.dp).testTag("me-joining")) {
         Text(state.organisationName, style = MaterialTheme.typography.bodyMedium)
         Text(
-            stringResource(if (state is JoinState.Over) R.string.join_over_title else R.string.join_waiting_title),
+            stringResource(state.title),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
